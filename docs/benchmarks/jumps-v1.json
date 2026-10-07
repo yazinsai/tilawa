@@ -23,8 +23,8 @@
    "followLatencyP90Ms": 6440,
    "followedWithin5s": 153,
    "startWithin5s": 111,
-   "checkerWarnings": 305,
-   "checkerWarningsPer5Min": 2.0418893032672014
+   "checkerWarnings": 309,
+   "checkerWarningsPer5Min": 2.0686681793756234
   },
   "Contiguous (tlog)": {
    "sessions": 84,
@@ -45,8 +45,8 @@
    "followLatencyP90Ms": null,
    "followedWithin5s": 0,
    "startWithin5s": 71,
-   "checkerWarnings": 236,
-   "checkerWarningsPer5Min": 2.1293924734998906
+   "checkerWarnings": 238,
+   "checkerWarningsPer5Min": 2.1474381724278557
   },
   "Planted jumps (tlog)": {
    "sessions": 35,
@@ -67,8 +67,8 @@
    "followLatencyP90Ms": 6720,
    "followedWithin5s": 35,
    "startWithin5s": 32,
-   "checkerWarnings": 47,
-   "checkerWarningsPer5Min": 1.6105009228969833
+   "checkerWarnings": 48,
+   "checkerWarningsPer5Min": 1.644766899979898
   },
   "Hard runs (tlog)": {
    "sessions": 2,
@@ -111,8 +111,8 @@
    "followLatencyP90Ms": 5920,
    "followedWithin5s": 117,
    "startWithin5s": 6,
-   "checkerWarnings": 22,
-   "checkerWarningsPer5Min": 2.7184657967576116
+   "checkerWarnings": 23,
+   "checkerWarningsPer5Min": 2.8420324238829577
   },
   "Any session with 3+ near-duplicate segments": {
    "sessions": 9,
@@ -41266,7 +41266,7 @@
    ],
    "timeline": [
     {
-     "source": "help-clip-redacted",
+     "source": "muo4dkge_1ccc6fb5",
      "ayahs": [
       "79:24"
      ],
@@ -41276,7 +41276,7 @@
      "planted": false
     },
     {
-     "source": "help-clip-redacted",
+     "source": "muo4e4ap_09510177",
      "ayahs": [
       "80:7"
      ],
@@ -41286,7 +41286,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "muo4ejmf_56023834",
      "ayahs": [
       "56:21"
      ],
@@ -41296,7 +41296,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "muo4f0da_fc40d634",
      "ayahs": [
       "88:17"
      ],
@@ -41306,7 +41306,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "muo4g2nu_50931052",
      "ayahs": [
       "18:106"
      ],
@@ -41316,7 +41316,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "muo4ge33_116ddb94",
      "ayahs": [
       "88:23"
      ],
@@ -41326,7 +41326,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "muo4gtu7_517dcd1f",
      "ayahs": [
       "55:76"
      ],
@@ -41336,7 +41336,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "muo4j4ap_3ca8e2c3",
      "ayahs": [
       "18:9"
      ],
@@ -41346,7 +41346,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "muo4ka6f_1e21cd28",
      "ayahs": [
       "36:53"
      ],
@@ -41356,7 +41356,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "muo4lwdh_130e6e60",
      "ayahs": [
       "18:36"
      ],
@@ -41366,7 +41366,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "mupjumfa_f8ecdfcc",
      "ayahs": [
       "36:9"
      ],
@@ -41376,7 +41376,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "mupjvw4z_823e4f46",
      "ayahs": [
       "18:104",
       "18:105"
@@ -41387,7 +41387,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "mupjxrcj_bb1be78b",
      "ayahs": [
       "11:80",
       "11:81"
@@ -41398,7 +41398,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "mupjy7fh_723724b9",
      "ayahs": [
       "55:59"
      ],
@@ -41408,7 +41408,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "mupjzg0x_3fa74861",
      "ayahs": [
       "44:15"
      ],
@@ -41418,7 +41418,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "mupk0zu1_99975799",
      "ayahs": [
       "4:125",
       "4:126"
@@ -41429,7 +41429,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "mupk2bst_925e7c73",
      "ayahs": [
       "50:28",
       "50:29"
@@ -41440,7 +41440,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "mupk2y0w_f4570b80",
      "ayahs": [
       "20:110"
      ],
@@ -41450,7 +41450,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "mupk3o43_96881537",
      "ayahs": [
       "78:27",
       "78:28",
@@ -41462,7 +41462,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "mupk49c7_1c638139",
      "ayahs": [
       "21:48"
      ],
@@ -41472,7 +41472,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "mupk4o2m_6f490a2f",
      "ayahs": [
       "6:15"
      ],
@@ -41482,7 +41482,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "mupk5ewi_7e9005d8",
      "ayahs": [
       "40:26"
      ],
@@ -41492,7 +41492,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "mupk5qz6_f62a02f7",
      "ayahs": [
       "100:8"
      ],
@@ -41502,7 +41502,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "mupk6qxm_3d1585bf",
      "ayahs": [
       "76:17",
       "76:18",
@@ -41514,7 +41514,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "mupk7d4h_0c2f4c1b",
      "ayahs": [
       "18:106"
      ],
@@ -41524,7 +41524,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "mupk7rz7_8ff7c0ad",
      "ayahs": [
       "82:8"
      ],
@@ -41534,7 +41534,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "mupk81ox_3ca3bca2",
      "ayahs": [
       "91:10"
      ],
@@ -41544,7 +41544,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "mupk8vfg_eaa4ea9c",
      "ayahs": [
       "105:2",
       "105:3"
@@ -41555,7 +41555,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "mupk9n1t_35716378",
      "ayahs": [
       "71:9",
       "71:10"
@@ -41566,7 +41566,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "mupka3rj_ef35b262",
      "ayahs": [
       "83:16"
      ],
@@ -41576,7 +41576,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "mupkatc0_25dd27a9",
      "ayahs": [
       "96:2",
       "96:3"
@@ -41587,7 +41587,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "mupkb5lv_1a4ff19e",
      "ayahs": [
       "56:75"
      ],
@@ -41597,7 +41597,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "mupkc3kd_e403d9b8",
      "ayahs": [
       "39:27",
       "39:28"
@@ -41608,7 +41608,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "mupkcgw9_a233a563",
      "ayahs": [
       "81:23"
      ],
@@ -41618,7 +41618,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "mupkdfbo_89459191",
      "ayahs": [
       "72:9"
      ],
@@ -41628,7 +41628,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "mupkegpa_7ff70daa",
      "ayahs": [
       "106:1",
       "106:2"
@@ -41639,7 +41639,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "mupkf8lp_dda6c3cd",
      "ayahs": [
       "9:56"
      ],
@@ -41685,7 +41685,7 @@
    ],
    "timeline": [
     {
-     "source": "help-clip-redacted",
+     "source": "muo6pjnl_5c65f263",
      "ayahs": [
       "101:3"
      ],
@@ -41695,7 +41695,7 @@
      "planted": false
     },
     {
-     "source": "help-clip-redacted",
+     "source": "muo6rvlr_999c3755",
      "ayahs": [
       "18:55"
      ],
@@ -41705,7 +41705,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "muo6te6o_feff3f75",
      "ayahs": [
       "83:18"
      ],
@@ -41715,7 +41715,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "muo6ue7n_4d6a640f",
      "ayahs": [
       "18:11"
      ],
@@ -41725,7 +41725,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "muo6w1iw_8de19af9",
      "ayahs": [
       "18:52"
      ],
@@ -41735,7 +41735,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "muo6x5yx_d63e3f28",
      "ayahs": [
       "18:41"
      ],
@@ -41745,7 +41745,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "muo6ybmi_4034d593",
      "ayahs": [
       "55:36"
      ],
@@ -41755,7 +41755,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "muo6yril_9f2b13e2",
      "ayahs": [
       "113:5"
      ],
@@ -41765,7 +41765,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "muo6zojx_d721fe57",
      "ayahs": [
       "78:15"
      ],
@@ -41775,7 +41775,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "muo732x1_3242fdf5",
      "ayahs": [
       "103:3"
      ],
@@ -41785,7 +41785,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "muo75eke_dc9bf279",
      "ayahs": [
       "81:25"
      ],
@@ -41795,7 +41795,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "muo76v9h_ac96243c",
      "ayahs": [
       "99:6"
      ],
@@ -41805,7 +41805,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "muo78bgo_00308ac4",
      "ayahs": [
       "89:25"
      ],
@@ -41815,7 +41815,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "muo792p3_095014f7",
      "ayahs": [
       "55:23"
      ],
@@ -41825,7 +41825,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "muo7c4rs_2bdfa321",
      "ayahs": [
       "18:34"
      ],
@@ -41835,7 +41835,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "muo7g71e_5521d938",
      "ayahs": [
       "80:26"
      ],
@@ -41845,7 +41845,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "muo7hbas_d588e7b5",
      "ayahs": [
       "104:3"
      ],
@@ -41855,7 +41855,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "muo7ie2p_cfc171e4",
      "ayahs": [
       "113:2"
      ],
@@ -41865,7 +41865,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "muo7jkqu_0fa50ebb",
      "ayahs": [
       "83:12"
      ],
@@ -41875,7 +41875,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "muo7nwih_37a15110",
      "ayahs": [
       "89:5"
      ],
@@ -41919,7 +41919,7 @@
    ],
    "timeline": [
     {
-     "source": "help-clip-redacted",
+     "source": "mupf7hpg_a330a97f",
      "ayahs": [
       "55:16"
      ],
@@ -41929,7 +41929,7 @@
      "planted": false
     },
     {
-     "source": "help-clip-redacted",
+     "source": "mupf8fr1_a1c73004",
      "ayahs": [
       "25:73"
      ],
@@ -41939,7 +41939,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "mupfbkdp_a46eb729",
      "ayahs": [
       "67:30"
      ],
@@ -41949,7 +41949,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "mupfbtuq_50d40785",
      "ayahs": [
       "89:22"
      ],
@@ -41959,7 +41959,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "mupfcemm_361840a6",
      "ayahs": [
       "98:5"
      ],
@@ -41969,7 +41969,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "mupfcuoi_4597c235",
      "ayahs": [
       "83:12"
      ],
@@ -41979,7 +41979,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "mupfd6e1_7268c749",
      "ayahs": [
       "86:2",
       "86:3"
@@ -41990,7 +41990,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "mupfdhbt_553161f0",
      "ayahs": [
       "90:12"
      ],
@@ -42000,7 +42000,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "mupfdppb_ef71cb60",
      "ayahs": [
       "55:55"
      ],
@@ -42010,7 +42010,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "mupfeb03_1e268ab2",
      "ayahs": [
       "93:4"
      ],
@@ -42020,7 +42020,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "mupfek96_17ff19e3",
      "ayahs": [
       "88:11"
      ],
@@ -42030,7 +42030,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "mupfeufl_701b1f79",
      "ayahs": [
       "67:24"
      ],
@@ -42040,7 +42040,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "mupffgb5_04942762",
      "ayahs": [
       "79:36",
       "79:37"
@@ -42051,7 +42051,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "mupffoda_6c9a077b",
      "ayahs": [
       "86:6"
      ],
@@ -42061,7 +42061,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "mupfg1yg_f339f2e2",
      "ayahs": [
       "39:35"
      ],
@@ -42071,7 +42071,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "mupfgbiw_9003e41a",
      "ayahs": [
       "1:5"
      ],
@@ -42081,7 +42081,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "mupfgsgf_4e4592c7",
      "ayahs": [
       "85:7",
       "85:8"
@@ -42092,7 +42092,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "mupfhw0p_9fc101fd",
      "ayahs": [
       "22:3"
      ],
@@ -42128,7 +42128,7 @@
    ],
    "timeline": [
     {
-     "source": "help-clip-redacted",
+     "source": "muph6o98_113f4045",
      "ayahs": [
       "36:54"
      ],
@@ -42138,7 +42138,7 @@
      "planted": false
     },
     {
-     "source": "help-clip-redacted",
+     "source": "muph7opr_c6fe9c1d",
      "ayahs": [
       "36:53",
       "36:54",
@@ -42150,7 +42150,7 @@
      "planted": false
     },
     {
-     "source": "help-clip-redacted",
+     "source": "muph90z2_1f44ed11",
      "ayahs": [
       "89:22",
       "89:23",
@@ -42162,7 +42162,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "muph9o5s_a5d989f4",
      "ayahs": [
       "21:86"
      ],
@@ -42172,7 +42172,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "mupha4bi_5c00df99",
      "ayahs": [
       "86:10"
      ],
@@ -42182,7 +42182,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "muphag55_1c455910",
      "ayahs": [
       "74:20"
      ],
@@ -42192,7 +42192,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "muphb95r_ac9d9a27",
      "ayahs": [
       "18:88"
      ],
@@ -42202,7 +42202,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "muphbu7j_d6e6e780",
      "ayahs": [
       "25:26"
      ],
@@ -42212,7 +42212,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "muphd23f_475abd74",
      "ayahs": [
       "26:107"
      ],
@@ -42222,7 +42222,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "muphdzhi_0426bb55",
      "ayahs": [
       "7:190",
       "7:191",
@@ -42234,7 +42234,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "muphg92o_9841cd0a",
      "ayahs": [
       "17:60",
       "17:61"
@@ -42285,7 +42285,7 @@
    ],
    "timeline": [
     {
-     "source": "help-clip-redacted",
+     "source": "muqsursd_f20eeca8",
      "ayahs": [
       "108:3"
      ],
@@ -42295,7 +42295,7 @@
      "planted": false
     },
     {
-     "source": "help-clip-redacted",
+     "source": "muqsvnmq_d71ba9b7",
      "ayahs": [
       "22:70"
      ],
@@ -42305,7 +42305,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "muqsw2b3_454c0c17",
      "ayahs": [
       "3:58"
      ],
@@ -42315,7 +42315,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "muqswmrg_027cb753",
      "ayahs": [
       "36:38"
      ],
@@ -42325,7 +42325,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "muqsx22i_eeadd8d8",
      "ayahs": [
       "51:24"
      ],
@@ -42335,7 +42335,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "muqsyh6y_db02b8ac",
      "ayahs": [
       "36:63",
       "36:64",
@@ -42347,7 +42347,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "muqszwl7_a8fa9e92",
      "ayahs": [
       "27:9",
       "27:10"
@@ -42358,7 +42358,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "muqt0gjh_907ba8cb",
      "ayahs": [
       "79:20",
       "79:21",
@@ -42370,7 +42370,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "muqt16tm_4e20ea61",
      "ayahs": [
       "67:23"
      ],
@@ -42380,7 +42380,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "muqt1isy_7a4d6123",
      "ayahs": [
       "100:8"
      ],
@@ -42390,7 +42390,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "muqt2s0j_582be6b8",
      "ayahs": [
       "87:15",
       "87:16",
@@ -42402,7 +42402,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "muqt5yun_22b5887d",
      "ayahs": [
       "33:20",
       "33:21"
@@ -42413,7 +42413,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "muqt6vfj_97e79f57",
      "ayahs": [
       "25:40"
      ],
@@ -42423,7 +42423,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "muqt79mq_26d81536",
      "ayahs": [
       "102:4",
       "102:5",
@@ -42435,7 +42435,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "muqt7sci_3f8b7d02",
      "ayahs": [
       "79:13",
       "79:14"
@@ -42446,7 +42446,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "muqt8l9w_1858dfd2",
      "ayahs": [
       "36:7",
       "36:8"
@@ -42457,7 +42457,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "muqtawg0_4b215cb4",
      "ayahs": [
       "32:14",
       "32:15",
@@ -42469,7 +42469,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "muqtbxzx_3ed4334e",
      "ayahs": [
       "55:29",
       "55:30",
@@ -42481,7 +42481,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "muqtcefl_c89e03b3",
      "ayahs": [
       "15:25"
      ],
@@ -42491,7 +42491,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "muqtcrmf_9511d184",
      "ayahs": [
       "81:10",
       "81:11"
@@ -42502,7 +42502,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "muqtemin_d59dad75",
      "ayahs": [
       "35:33",
       "35:34",
@@ -42514,7 +42514,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "muqtfmzk_4341a220",
      "ayahs": [
       "55:1"
      ],
@@ -42524,7 +42524,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "muqtg0gp_e5d336eb",
      "ayahs": [
       "96:6"
      ],
@@ -42534,7 +42534,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "muqtgdxi_33da881e",
      "ayahs": [
       "37:112"
      ],
@@ -42596,7 +42596,7 @@
    ],
    "timeline": [
     {
-     "source": "help-clip-redacted",
+     "source": "mur8qtbn_09b08e1f",
      "ayahs": [
       "75:23",
       "75:24"
@@ -42607,7 +42607,7 @@
      "planted": false
     },
     {
-     "source": "help-clip-redacted",
+     "source": "mur8s8wb_b8e96272",
      "ayahs": [
       "15:60"
      ],
@@ -42617,7 +42617,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "mur8u2nk_509a6edb",
      "ayahs": [
       "41:34",
       "41:35",
@@ -42629,7 +42629,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "mur8uf0h_1ae200c5",
      "ayahs": [
       "26:94"
      ],
@@ -42639,7 +42639,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "mur8uodk_1179411d",
      "ayahs": [
       "55:7"
      ],
@@ -42649,7 +42649,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "mur8uxt7_9748f769",
      "ayahs": [
       "100:10"
      ],
@@ -42659,7 +42659,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "mur8wsy9_4cee7c68",
      "ayahs": [
       "6:153"
      ],
@@ -42669,7 +42669,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "mur8xl5q_a23ee62a",
      "ayahs": [
       "10:95",
       "10:96",
@@ -42681,7 +42681,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "mur8ya74_a4c766d5",
      "ayahs": [
       "3:16",
       "3:17"
@@ -42692,7 +42692,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "mur8ys6j_c97101b5",
      "ayahs": [
       "78:12",
       "78:13",
@@ -42704,7 +42704,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "mur8z2br_518c0edb",
      "ayahs": [
       "96:19"
      ],
@@ -42714,7 +42714,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "mur8z95l_d5b6fe60",
      "ayahs": [
       "94:5"
      ],
@@ -42724,7 +42724,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "mur90d41_e75e8815",
      "ayahs": [
       "16:31"
      ],
@@ -42734,7 +42734,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "mur92bi5_f1a31e7d",
      "ayahs": [
       "12:69"
      ],
@@ -42744,7 +42744,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "mur93yrt_e044a7bc",
      "ayahs": [
       "2:64"
      ],
@@ -42754,7 +42754,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "mur96i02_26177036",
      "ayahs": [
       "100:9"
      ],
@@ -42764,7 +42764,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "mur97786_18637f6e",
      "ayahs": [
       "61:4"
      ],
@@ -42774,7 +42774,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "mur97kw0_d1d5799d",
      "ayahs": [
       "20:22"
      ],
@@ -42784,7 +42784,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "mur986v1_4b907ab0",
      "ayahs": [
       "79:1"
      ],
@@ -42794,7 +42794,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "mur99hkv_4f3316d8",
      "ayahs": [
       "7:26"
      ],
@@ -42804,7 +42804,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "mur9aetj_a75cc218",
      "ayahs": [
       "3:58",
       "3:59",
@@ -42816,7 +42816,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "mur9aqc3_4d67f1eb",
      "ayahs": [
       "44:42"
      ],
@@ -42826,7 +42826,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "mur9bbmy_8932870d",
      "ayahs": [
       "67:16",
       "67:17"
@@ -42837,7 +42837,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "mur9bnll_1f2b9ba9",
      "ayahs": [
       "56:18"
      ],
@@ -42847,7 +42847,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "mur9drel_4ce8daea",
      "ayahs": [
       "13:41",
       "13:42"
@@ -42858,7 +42858,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "mur9e5m2_d9f14ddd",
      "ayahs": [
       "85:11"
      ],
@@ -42868,7 +42868,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "mur9edq9_920399db",
      "ayahs": [
       "89:11"
      ],
@@ -42878,7 +42878,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "mur9eqt8_e91e6295",
      "ayahs": [
       "29:2"
      ],
@@ -42888,7 +42888,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "mur9f9wf_90f44e1c",
      "ayahs": [
       "11:70"
      ],
@@ -42898,7 +42898,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "mur9fju9_34f4dfd5",
      "ayahs": [
       "36:25"
      ],
@@ -42908,7 +42908,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "mur9fzld_ab4803b5",
      "ayahs": [
       "80:16",
       "80:17"
@@ -42919,7 +42919,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "mur9g9mp_b5ad75d3",
      "ayahs": [
       "50:30"
      ],
@@ -42929,7 +42929,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "mur9glh7_2a9a3021",
      "ayahs": [
       "55:72"
      ],
@@ -42939,7 +42939,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "mur9h6ot_67903443",
      "ayahs": [
       "10:108"
      ],
@@ -42949,7 +42949,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "mur9ixfx_fff2fb34",
      "ayahs": [
       "30:2",
       "30:3",
@@ -42961,7 +42961,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "mur9jv00_a2cd1d96",
      "ayahs": [
       "54:41",
       "54:42"
@@ -43030,7 +43030,7 @@
    ],
    "timeline": [
     {
-     "source": "help-clip-redacted",
+     "source": "murcaff9_a7f596ce",
      "ayahs": [
       "19:8"
      ],
@@ -43040,7 +43040,7 @@
      "planted": false
     },
     {
-     "source": "help-clip-redacted",
+     "source": "murcb6xo_0019e218",
      "ayahs": [
       "56:8",
       "56:9",
@@ -43052,7 +43052,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "murccfej_6dfa065e",
      "ayahs": [
       "83:26"
      ],
@@ -43062,7 +43062,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "murccznw_4d307b42",
      "ayahs": [
       "67:23"
      ],
@@ -43072,7 +43072,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "murcdrtb_bdbe5e52",
      "ayahs": [
       "78:28",
       "78:29",
@@ -43084,7 +43084,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "murceqhl_e0e33a46",
      "ayahs": [
       "56:67",
       "56:68"
@@ -43095,7 +43095,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "murcfv32_092fa1e6",
      "ayahs": [
       "86:2"
      ],
@@ -43105,7 +43105,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "murcgeca_f4b599cc",
      "ayahs": [
       "100:5",
       "100:6"
@@ -43116,7 +43116,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "murch3tr_d6fe92e1",
      "ayahs": [
       "44:1"
      ],
@@ -43126,7 +43126,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "murcjk0r_be3d95ea",
      "ayahs": [
       "1:2",
       "1:3",
@@ -43138,7 +43138,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "murckcon_81866804",
      "ayahs": [
       "90:7",
       "90:8",
@@ -43150,7 +43150,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "murcmo6j_f4893587",
      "ayahs": [
       "56:42",
       "56:43"
@@ -43161,7 +43161,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "murcn38s_6de70896",
      "ayahs": [
       "55:61"
      ],
@@ -43171,7 +43171,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "murcnxmx_cf5cac70",
      "ayahs": [
       "92:13"
      ],
@@ -43181,7 +43181,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "murcovji_63b85c87",
      "ayahs": [
       "10:84",
       "10:85",
@@ -43193,7 +43193,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "murcp9qs_1ec2be08",
      "ayahs": [
       "20:21"
      ],
@@ -43203,7 +43203,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "murcplgr_28f05569",
      "ayahs": [
       "37:37"
      ],
@@ -43213,7 +43213,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "murcqgrl_332bcc2c",
      "ayahs": [
       "29:58",
       "29:59"
@@ -43224,7 +43224,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "murcr5wc_a4b2f048",
      "ayahs": [
       "31:21"
      ],
@@ -43260,7 +43260,7 @@
    ],
    "timeline": [
     {
-     "source": "help-clip-redacted",
+     "source": "muu2b8wo_6b0791d9",
      "ayahs": [
       "4:72"
      ],
@@ -43270,7 +43270,7 @@
      "planted": false
     },
     {
-     "source": "help-clip-redacted",
+     "source": "muu2brve_8b27c8a0",
      "ayahs": [
       "90:19"
      ],
@@ -43280,7 +43280,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "muu2ch1c_055b1974",
      "ayahs": [
       "3:192"
      ],
@@ -43290,7 +43290,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "muu2ehk2_b517cf53",
      "ayahs": [
       "14:12",
       "14:13"
@@ -43301,7 +43301,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "muu2f6hj_c95f4413",
      "ayahs": [
       "88:3",
       "88:4",
@@ -43313,7 +43313,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "muu2g9ph_47aef0df",
      "ayahs": [
       "2:279",
       "2:280"
@@ -43324,7 +43324,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "muu2h303_b047bdcb",
      "ayahs": [
       "67:28"
      ],
@@ -43334,7 +43334,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "muu2hife_8611529f",
      "ayahs": [
       "6:3"
      ],
@@ -43344,7 +43344,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "muu2hrp4_ef0107a5",
      "ayahs": [
       "100:8"
      ],
@@ -43354,7 +43354,7 @@
      "planted": true
     },
     {
-     "source": "help-clip-redacted",
+     "source": "muu2i5vy_b1847401",
      "ayahs": [
       "23:115"
      ],
