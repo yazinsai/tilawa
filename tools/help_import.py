@@ -21,11 +21,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 DIR = Path(os.environ.get("HELP_DIR", ROOT / ".scratch/help"))
 RAW, WAV = DIR / "raw", DIR / "wav"
-QURAN = Path.home() / "ai/projects/offline-tarteel/web/frontend/public/quran.json"
+QURAN = ROOT / "web/frontend/public/quran.json"
 INDEX = ROOT / "packages/core/assets/ref-v2.json"
 VOLUME = "tilawa-help"
 # Clips whose planted mistake has no ref-v2 word. Anything else that fails to map stops the build.
-EXCLUDED = {"help-clip-redacted": "v1 repeat planted on the basmala word الرحمن before 104:1; ref-v2 has no basmala there"}
+EXCLUDED = {"muo3pp0v_f7928cdd": "v1 repeat planted on the basmala word الرحمن before 104:1; ref-v2 has no basmala there"}
 ARABIC_LETTER = re.compile(r"[\u0621-\u064a\u0671]")
 BASMALA = ["بسم", "الله", "الرحمن", "الرحيم"]
 AUDIT_FAIL = {"2": "mistake not made", "3": "other or extra mistake", "4": "wrong or incomplete passage", "5": "audio unusable"}
