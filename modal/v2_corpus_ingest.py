@@ -1,0 +1,778 @@
+"""Clean-room corpus preparation. All audio and processing stay on Modal.
+
+    modal run modal/v2_corpus_ingest.py --stage audit
+    modal run modal/v2_corpus_ingest.py --stage ingest --limit 1
+    modal run modal/v2_corpus_ingest.py --stage ingest --limit 0
+"""
+from pathlib import Path
+import modal
+
+ROOT = Path(__file__).resolve().parent.parent
+app = modal.App('tilawa-v2-corpus')
+data = modal.Volume.from_name('tilawa-v2-data', create_if_missing=True)
+cache = modal.Volume.from_name('tilawa-hf-cache')
+private = modal.Volume.from_name('tilawa-private-eval')
+help_v1 = modal.Volume.from_name('tilawa-help')
+tlog = modal.Volume.from_name('tilawa-tlog')
+image = (modal.Image.debian_slim(python_version='3.12').apt_install('ffmpeg', 'libsndfile1')
+         .pip_install('huggingface_hub==0.34.4', 'pyarrow==21.0.0', 'soundfile==0.13.1',
+                      'soxr==0.5.0.post1', 'numpy==2.2.6', 'rapidfuzz==3.14.1')
+         .env({'HF_HOME': '/cache/hf', 'HF_XET_HIGH_PERFORMANCE': '1'})
+         .add_local_dir(ROOT / 'tools', '/repo/tools', ignore=['__pycache__', '*.pyc'])
+         .add_local_file(ROOT / 'modal/v2_corpus_ingest.py', '/repo/ingest.py')
+         .add_local_file(ROOT / 'packages/core/assets/ref-v3.json', '/repo/ref-v3.json'))
+volumes = {'/data': data, '/cache': cache, '/private': private, '/help': help_v1, '/tlog': tlog}
+
+@app.function(image=image, volumes=volumes, timeout=3600, cpu=2, memory=8192)
+def audit():
+    import json, glob, sys
+    import pyarrow.parquet as pq
+    sys.path.insert(0, '/repo/tools')
+    out = {}
+    for repo in ['obadx/qdat', 'MBZUAI/ClArTTS', 'MBZUAI/ArVoice', 'MohamedRashad/common-voice-18-arabic', 'MohamedRashad/fleurs-ar-eg']:
+        paths = sorted(glob.glob('/cache/hf/hub/datasets--' + repo.replace('/', '--') + '/snapshots/*/**/*.parquet', recursive=True))
+        if paths:
+            p=pq.ParquetFile(paths[0]); rows=next(p.iter_batches(batch_size=1)).to_pylist()
+            r=rows[0]; out[repo]={'files':len(paths),'schema':str(p.schema_arrow),'row':{k:('<audio>' if isinstance(v,dict) and ('bytes' in v or 'array' in v) else ('<array length '+str(len(v))+'>' if isinstance(v,list) else v)) for k,v in r.items()}}
+    for name, path in [('split','/private/splits/help-v2-split.json'),('help_manifest','/private/help-v2/manifest.json')]:
+        d=json.load(open(path)); out[name]={'keys':list(d),'shape':{k:(len(v) if isinstance(v,(list,dict)) else v) for k,v in d.items()}}
+        if name=='help_manifest':
+            for k,v in d.items():
+                if isinstance(v,list) and v and isinstance(v[0],dict):out[name]['row_keys']=list(v[0]);out[name]['row_shape']={a:(list(b) if isinstance(b,dict) else type(b).__name__) for a,b in v[0].items()}
+    labels=[json.loads(x) for x in open('/help/labels.jsonl') if x.strip()]; out['help_v1']={'rows':len(labels),'keys':list(labels[0]),'shape':{k:(list(v) if isinstance(v,dict) else type(v).__name__) for k,v in labels[0].items()}}
+    Path('/data/manifests').mkdir(exist_ok=True,parents=True)
+    Path('/data/manifests/input-audit.json').write_text(json.dumps(out,ensure_ascii=False,default=str))
+    data.commit()
+    print(json.dumps(out,ensure_ascii=False,default=str))
+    return out
+
+@app.local_entrypoint()
+def main(stage: str='audit', limit: int=1, run_id: str=''):
+    if stage=='audit':audit.remote()
+    elif stage=='discover':print(discover.remote())
+    elif stage=='inspect':inspect_sources.remote()
+    elif stage=='hashes':print(exclusion_hashes.remote())
+    elif stage=='finalize':print(finalize.remote(run_id))
+    elif stage=='ingest':print(run_ingest.remote(limit))
+
+    else:raise ValueError(stage)
+
+# CPU orchestration is deliberately separate from bounded GPU alignment workers.
+@app.function(image=image, volumes=volumes, timeout=3600, cpu=2, memory=8192,
+              secrets=[modal.Secret.from_name('huggingface')])
+def discover():
+    import json, sys, hashlib,re
+    from huggingface_hub import HfApi,hf_hub_download
+    sys.path.insert(0, '/repo/tools')
+    from v2_corpus_manifest import SOURCES, license_decision, source_slug
+    from bench_v2_blocklist import load_blocklist
+    api = HfApi(); blocklist = load_blocklist(Path('/repo/tools/bench_v2_blocklist.json'))
+    result=[]
+    for source,bucket in SOURCES.items():
+        item={'source':source,'bucket':bucket,'files':[],'status':'eligible'}
+        if source in ('help/v1','field-dev-v2'):
+            item.update(license='consented', revision='private-frozen-split', gated=False)
+            if source=='field-dev-v2':
+                split=json.load(open('/private/splits/help-v2-split.json'))
+                manifest=json.load(open('/private/help-v2/manifest.json'))
+                if not split.get('frozen') or split['sourceFingerprint'] != manifest['sourceFingerprint']:
+                    raise ValueError('private split/manifest fingerprint mismatch')
+                eligible=set(split['trainingEligibleSessionIds'])
+                if len(eligible)!=76:raise ValueError('expected 76 explicit training eligible reports')
+                item['training_eligible_sessions']=len(eligible)
+            item['files']=['private']
+            result.append(item);continue
+        try:
+            info=api.dataset_info(source, files_metadata=False)
+            card=info.card_data.to_dict() if info.card_data else {}
+            item.update(revision=info.sha,license=card.get('license'),gated=info.gated,
+                        metadata_url=f'https://huggingface.co/api/datasets/{source}',
+                        license_url=f'https://huggingface.co/datasets/{source}/blob/{info.sha}/README.md')
+            if (source=='MohamedRashad/common-voice-18-arabic' and
+                info.sha=='1a52eefd8259398b1ddda495876f71c202943df2' and card.get('license')=='cc'):
+                readme=Path(hf_hub_download(source,'README.md',repo_type='dataset',revision=info.sha)).read_bytes()
+                text=readme.decode()
+                if ('**License:** CC-0 (Public Domain)' in text and
+                    'No additional annotation or modification of audio or text was performed.' in text and
+                    'Creative Commons Zero (CC-0)' in text):
+                    item.update(metadata_license='cc',license='cc0-1.0',
+                        readme_sha256=hashlib.sha256(readme).hexdigest(),
+                        license_basis='Pinned README explicitly says verbatim Mozilla Common Voice18 Arabic, Creative Commons Zero')
+            if (source=='tarteel-ai/tlog' and info.sha=='9fe4f7e6d1b372c2c11157d6d2f0f91ca344eb51' and
+                info.gated=='auto' and card.get('license')=='cc-by-4.0'):
+                api.auth_check(source,repo_type='dataset')
+                item.update(gate_access_verified=True,gate_authorization='explicit owner instruction: accepted CC-BY-4.0 click-through; cached 743 shards')
+            if why:=license_decision(source,item,blocklist):
+                item.update(status='skipped',reason=why)
+            else:
+                readme=Path(hf_hub_download(source,'README.md',repo_type='dataset',revision=info.sha)).read_bytes()
+                item['readme_sha256']=hashlib.sha256(readme).hexdigest()
+                # Recursive HF listing avoids dataset_info's 100,000-entry cap.
+                if source=='zaibihassan/Quranic-Recitation-Data':
+                    folders=[p.path for p in api.list_repo_tree(source,revision=info.sha,repo_type='dataset') if type(p).__name__=='RepoFolder']
+                    ref=json.load(open('/repo/ref-v3.json'))
+                    item['files']=[f'{folder}/Verses/{a["s"]:03d}/{a["s"]:03d}{a["a"]:03d}.opus' for folder in folders for a in ref['ayahs']]
+                    item['inventory_method']='top-level HF folders x frozen 6236 ayahs; missing individual files excluded explicitly'
+                else:
+                    paths=api.list_repo_files(source,revision=info.sha,repo_type='dataset')
+                if source=='zaibihassan/Quranic-Recitation-Data':
+                    pass
+                elif source in ('sobolev210/quran-recitation-errors','azizbekphd/ikhlas_recitations'):
+                    item['files']=['metadata.jsonl' if source.startswith('sobolev') else 'data/ikhlas_recitations.zip']
+                elif source=='google/fleurs':
+                    item['files']=['data/ar_eg/audio/train.tar.gz']
+                elif source=='tarteel-ai/tlog':
+                    item['files']=[p for p in paths if p.startswith('data/') and p.endswith('.parquet')]
+                    if len(item['files'])!=743:raise ValueError('expected exactly743 pinned TLOG audio shards')
+                else:
+                    item['files']=[p for p in paths if p.endswith('.parquet') and
+                                  (bucket=='clean_mushaf' or '/train-' in p or '/train_' in p) and
+                                  (source!='MBZUAI/ArVoice' or p.startswith('data/')) and
+                                  (source!='obadx/muaalem-annotated-v3' or re.match(r'moshaf_\d+\.\d+/',p))]
+                if not item['files'] and item['status']=='eligible':
+                    item.update(status='skipped',reason='no supported train audio files in immutable source inventory')
+        except Exception as e:
+            item.update(status='skipped',reason=f'license/availability check failed: {type(e).__name__}: {str(e)[:180]}')
+        print(json.dumps({k:v for k,v in item.items() if k!='files'}),flush=True)
+        result.append(item)
+    out=Path('/data/manifests/source-plan.json');out.parent.mkdir(parents=True,exist_ok=True)
+    out.write_text(json.dumps(result,indent=2));data.commit()
+    return [{**{k:v for k,v in r.items() if k!='files'},'file_count':len(r['files'])} for r in result]
+
+
+@app.function(image=image, volumes=volumes, timeout=3600, cpu=2, memory=8192,
+              secrets=[modal.Secret.from_name('huggingface')])
+def inspect_sources():
+    import json, sys
+    from huggingface_hub import hf_hub_download
+    import pyarrow.parquet as pq
+    out={}
+    plan=json.load(open('/data/manifests/source-plan.json'))
+    for r in plan:
+        if r['status']!='eligible' or not r['files'][0].endswith('.parquet'):continue
+        p=hf_hub_download(r['source'],r['files'][0],repo_type='dataset',revision=r['revision'])
+        pf=pq.ParquetFile(p)
+        cols=[c for c in pf.schema_arrow.names if c not in ('audio','original_wav','normalized_wav')]
+        row=next(pf.iter_batches(batch_size=1,columns=cols)).to_pylist()[0]
+        out[r['source']]={'columns':pf.schema_arrow.names,'row':{k:v for k,v in row.items() if k not in ('phonemes','sifat')}}
+        if r['source'] in ('Salama1429/tarteel-ai-everyayah-Quran','rabah2026/Quran-Ayah-Corpus'):
+            out[r['source']]['text_examples']=next(pf.iter_batches(batch_size=12,columns=['text','duration'])).to_pylist()
+    split=json.load(open('/private/splits/help-v2-split.json'))
+    out['field_split_shape']={k:(list(v) if isinstance(v,dict) else (type(v[0]).__name__ if isinstance(v,list) and v else type(v).__name__)) for k,v in split.items()}
+    cache.commit()
+    print(json.dumps(out,ensure_ascii=False,default=str))
+    return out
+
+gpu_image = (modal.Image.debian_slim(python_version='3.12').apt_install('ffmpeg', 'libsndfile1')
+    .pip_install('quran-muaalem==0.2.2', 'quran-transcript==0.6.4',
+                 'transformers==4.55.2', 'torch==2.8.0', 'huggingface_hub==0.34.4',
+                 'pyarrow==21.0.0', 'soundfile==0.13.1', 'soxr==0.5.0.post1',
+                 'numpy==2.2.6', 'rapidfuzz==3.14.1')
+    .env({'HF_HOME':'/cache/hf','HF_XET_HIGH_PERFORMANCE':'1','OMP_NUM_THREADS':'2'})
+    .add_local_dir(ROOT/'tools','/repo/tools',ignore=['__pycache__','*.pyc'])
+    .add_local_file(ROOT/'modal/v2_corpus_ingest.py','/repo/ingest.py')
+    .add_local_file(ROOT/'packages/core/assets/ref-v3.json','/repo/ref-v3.json'))
+MODEL='obadx/muaalem-model-v3_2'
+MODEL_REVISION='01a1ef9fbe40d144ef845101e89ff924aed3fef5'
+
+@app.cls(image=gpu_image, volumes=volumes, secrets=[modal.Secret.from_name('huggingface')],
+         gpu=['L4','A10G','A100-40GB'], cpu=4, memory=16384, timeout=7200, max_containers=8,
+         scaledown_window=60)
+class Aligner:
+    @modal.enter()
+    def load(self):
+        import sys, json, torch
+        from huggingface_hub import HfApi, snapshot_download
+        from quran_muaalem import Muaalem
+        sys.path.insert(0,'/repo/tools')
+        from v2_corpus_manifest import Reference, ExclusionPolicy, license_decision
+        from bench_v2_blocklist import load_blocklist
+        self.blocklist=load_blocklist(Path('/repo/tools/bench_v2_blocklist.json'))
+        info=HfApi().model_info(MODEL,revision=MODEL_REVISION)
+        card=info.card_data.to_dict() if info.card_data else {}
+        if info.gated or card.get('license')!='mit':raise ValueError('MIT alignment model license verification failed')
+        path=snapshot_download(MODEL,revision=MODEL_REVISION)
+        torch.set_num_threads(2)
+        self.torch=torch
+        model=Muaalem(path,device='cuda',dtype=torch.bfloat16)
+        self.model=model.model.eval();self.processor=model.processor
+        self.vocab=model.multi_level_tokenizer.id_to_vocab['phonemes']
+        self.ref=Reference(json.load(open('/repo/ref-v3.json')))
+        from quran_transcript import Aya
+        from v2_corpus_manifest import normalize_arabic
+        for entry in self.ref.by_ayah.values():
+            text=Aya(entry['s'],entry['a']).get().imlaey
+            key=normalize_arabic(text)
+            if entry not in self.ref.by_text[key]:self.ref.by_text[key].append(entry)
+        self.split=json.load(open('/private/splits/help-v2-split.json'))
+        field_manifest=json.load(open('/private/help-v2/manifest.json'))
+        if (not self.split.get('frozen') or len(self.split.get('trainingEligibleSessionIds',[]))!=76 or
+            self.split['sourceFingerprint']!=field_manifest['sourceFingerprint']):
+            raise ValueError('private split is stale or unfrozen')
+        self.policy=ExclusionPolicy(self.blocklist,self.split)
+        normalized=json.load(open('/data/manifests/holdout-normalized-hashes.json'))
+        if normalized['blocklist_sha256']!=__import__('hashlib').sha256(Path('/repo/tools/bench_v2_blocklist.json').read_bytes()).hexdigest():
+            raise ValueError('normalized holdout hash index is stale')
+        self.normalized_hashes=normalized['pcm_sha256']
+        self.policy.blocked_hashes.update(self.normalized_hashes)
+        self.plan={}  # Loaded once from the run's immutable plan before reading audio.
+        self.loaded_run_id=None
+        # Only metadata and this exact MIT model are reused from the shared cache.
+        cache.commit()
+
+    def infer(self, waves):
+        torch=self.torch
+        feats=self.processor(waves,sampling_rate=16000,return_tensors='pt',padding=True)
+        valid=feats['attention_mask'].sum(dim=1).tolist();total=feats['attention_mask'].shape[1]
+        feats={k:v.to('cuda',dtype=torch.bfloat16 if v.is_floating_point() else v.dtype) for k,v in feats.items()}
+        with torch.inference_mode():lg=self.model(**feats,return_dict=False)[0]['phonemes']
+        lp=torch.log_softmax(lg.float(),-1).cpu().numpy()
+        return [lp[i,:max(1,round(n*lp.shape[1]/total))] for i,n in enumerate(valid)]
+
+    def wave(self, audio, rate=None):
+        import io, subprocess
+        import numpy as np, soundfile as sf, soxr
+        if isinstance(audio,list):
+            x=np.asarray(audio,dtype=np.float32);sr=int(rate)
+        else:
+            value=audio['bytes'] if isinstance(audio,dict) and audio.get('bytes') is not None else None
+            path=audio.get('path') if isinstance(audio,dict) else audio
+            try:x,sr=sf.read(io.BytesIO(value) if value else path,dtype='float32')
+            except Exception:
+                # Opus/mp3 decoding stays on the worker, never on the laptop.
+                cmd=['ffmpeg','-v','error','-i','pipe:0' if value else str(path),'-f','f32le','-ac','1','-ar','16000','pipe:1']
+                r=subprocess.run(cmd,input=value,capture_output=True,check=True)
+                return np.frombuffer(r.stdout,dtype='<f4').copy()
+        if x.ndim>1:x=x.mean(axis=1)
+        if sr!=16000:x=soxr.resample(x,sr,16000)
+        if not np.isfinite(x).all():raise ValueError('nonfinite audio')
+        return np.ascontiguousarray(x,dtype=np.float32)
+
+    def canonical_entry(self,row):
+        """Use only the frozen clean-room reference, never supplied phonemes."""
+        from v2_corpus_manifest import normalize_arabic
+        entry=self.ref.resolve(row)
+        if entry:return entry
+        # Muaalem segmented text may be a strict subspan or cross-ayah span.
+        # Confirm its words verbatim against Tanzil before generating labels.
+        start=row.get('start_span') or {};end=row.get('end_span') or {}
+        s=start.get('sura_idx');a=start.get('aya_idx');ae=end.get('aya_idx')
+        if not s or not a or end.get('sura_idx')!=s or not ae or ae<a:return None
+        entries=[self.ref.by_ayah.get((s,i)) for i in range(a,ae+1)]
+        if not all(entries):return None
+        words=[w for e in entries for w in e['w']]
+        wanted=(row.get('uthmani') or '').split()
+        wanted_n=[normalize_arabic(w) for w in wanted if normalize_arabic(w)]
+        all_n=[normalize_arabic(w) for w in words]
+        starts=[i for i in range(len(words)-len(wanted_n)+1) if all_n[i:i+len(wanted_n)]==wanted_n]
+        if not wanted_n or len(starts)!=1:return None
+        selected=words[starts[0]:starts[0]+len(wanted_n)]
+        from build_ref_v3 import build_ayah_entry,PROFILE
+        from quran_transcript import MoshafAttributes
+        try:entry=build_ayah_entry(s,a,' '.join(selected),selected,MoshafAttributes(**PROFILE))
+        except ValueError:return None
+        keys=[(e['s'],e['a'],wi) for e in entries for wi in range(len(e['w']))]
+        entry['_word_keys']=keys[starts[0]:starts[0]+len(wanted_n)]
+        entry['ayah_end']=ae;entry['partial']=len(selected)!=len(words)
+        return entry
+
+    def process(self,source,row,wave,identity):
+        import io
+        import numpy as np,soundfile as sf
+        from rapidfuzz.distance import Levenshtein
+        from v2_corpus_manifest import (SR,AUX,SOURCES,LEGACY_MAP,LEGACY_DROP,
+             atomic_hypothesis,ctc_align,pause_segments,pcm_sha256,pcm16,sha256,
+             canonical_reciter,validate_record)
+        bucket=SOURCES[source]
+        if len(wave)<SR*.25: return [],'too_short'
+        if len(wave)>SR*1800:return [],'over_30min_safety_limit'
+        original_hash=pcm_sha256(wave)
+        if why:=self.policy.reject(source,{**row,'audio_sha256':original_hash}):return [],why
+        entry=self.canonical_entry(row) if (bucket=='clean_mushaf' or (source=='tarteel-ai/tlog' and row.get('is_clean') is True)) else None
+        if bucket=='clean_mushaf' and not entry:return [],'unresolved_canonical_reference'
+        if entry and any(row.get(k) for k in ('has_istiaatha','has_bismillah','has_sadaka')):
+            # A first-ayah basmala can be resolved by exact text; other lead-ins
+            # must not acquire Quran-only targets.
+            if row.get('has_istiaatha') or row.get('has_sadaka'):return [],'non_quran_leadin'
+        parts=pause_segments(wave)
+        # Keep long audio end-to-end: infer every pause segment, then align the
+        # entire canonical text, or preserve local acoustic labels for learners.
+        lps=[]
+        for start in range(0,len(parts),2):
+            group=parts[start:start+2]
+            lps.extend(self.infer([wave[a:b] for a,b in group]))
+        def acoustic_records():
+            records=[]
+            for i,((a,b),lp) in enumerate(zip(parts,lps)):
+                raw='';prev=-1
+                for token in lp.argmax(-1):
+                    if token and token!=prev:raw+=self.vocab[int(token)]
+                    prev=token
+                ids=atomic_hypothesis(raw,self.ref.char_ids)
+                if not ids:continue
+                x=wave[a:b];h=pcm_sha256(x)
+                if h in self.policy.blocked_hashes:continue
+                uid=sha256(f'{source}:{identity}:{a}:{b}'.encode())
+                aux={k:[None]*len(ids) for k in AUX}
+                r=dict(uid=uid,bucket=bucket,source=source,license=(self.plan[source]['license'][0] if isinstance(self.plan[source]['license'],list) else self.plan[source]['license']),
+                    reciter_id=canonical_reciter(str(row.get('reciter') or row.get('reciter_english_name') or '')) or None,
+                    speaker_id=sha256(f'{source}:{row.get("speaker_id") or row.get("speaker") or row.get("original_id", "").split("_")[0] or identity}'.encode()),
+                    surah=None,ayah=None,ayah_end=None,duration_s=len(x)/SR,audio_sha256=h,
+                    ref_v3_ids=ids,aux=aux,waqf_final=False,word_cuts_ms=[],per_est=None,len_ratio=None,
+                    is_resegmented=len(parts)>1,target_kind='acoustic_pseudo_label',
+                    aligner=dict(model=MODEL,revision=MODEL_REVISION),original_audio_sha256=original_hash)
+                validate_record(r);buf=io.BytesIO();sf.write(buf,pcm16(x),SR,format='FLAC',subtype='PCM_16')
+                records.append((r,buf.getvalue()))
+            return records,None if records else 'empty_acoustic_labels'
+        if not entry:return acoustic_records()
+        ids,aux=self.ref.targets(entry)
+        target=[i for i in ids if i!=1]
+        if not target:return [],'empty_reference'
+        lp=np.concatenate(lps)
+        raw='';prev=-1
+        for token in lp.argmax(-1):
+            if token and token!=prev:raw+=self.vocab[int(token)]
+            prev=token
+        predicted=atomic_hypothesis(raw,self.ref.char_ids)
+        per=Levenshtein.distance(target,predicted)/len(target);ratio=len(predicted)/len(target)
+        if per>.05:return acoustic_records() if bucket=='phone_crowd' else ([], 'studio_per_above_5pct')
+        if not .90<=ratio<=1.10:return acoustic_records() if bucket=='phone_crowd' else ([], 'studio_length_ratio')
+        # Sum legacy phones with the same atomic identity. Boundaries have no
+        # legacy acoustic output, so they are recovered between aligned words.
+        prob=np.zeros((len(lp),38),dtype=np.float32)
+        for k in range(lp.shape[1]):
+            c=self.vocab[k] if k else ''
+            c=LEGACY_MAP.get(c,c)
+            dst=0 if k==0 or c in LEGACY_DROP else self.ref.char_ids.get(c,0)
+            prob[:,dst]+=np.exp(lp[:,k])
+        spans=ctc_align(np.log(np.maximum(prob,1e-10)),target)
+        if spans is None:return acoustic_records() if bucket=='phone_crowd' else ([], 'ctc_alignment_failed')
+        # Each chunk may have a slightly different frame period. Recover sample
+        # clocks piecewise rather than assuming the concatenated frame rate.
+        clocks=[]
+        for (a,b),e in zip(parts,lps):clocks.extend(np.linspace(a,b,len(e)+1)[:-1])
+        clocks=np.r_[clocks,len(wave)]
+        token_word=[];wi=0
+        for token in ids:
+            if token==1:wi+=1
+            else:token_word.append(wi)
+        words=[]
+        for w in range(wi+1):
+            inds=[k for k,owner in enumerate(token_word) if owner==w]
+            if not inds:return [],'empty_reference_word'
+            a=round(clocks[spans[inds[0]][0]]);b=round(clocks[spans[inds[-1]][1]])
+            words.append((w,a,b))
+        # Pack at complete word boundaries; silence-only margins never become
+        # labels. Up to 200ms real context is retained at utterance edges.
+        groups=[];start=0
+        while start<len(words):
+            last=start
+            while last+1<len(words) and words[last+1][2]-words[start][1] <= int(29.5*SR):last+=1
+            if words[last][2]-words[start][1]>int(29.5*SR):return [],'word_over_30s'
+            groups.append((start,last));start=last+1
+        records=[]
+        for i,(first,last) in enumerate(groups):
+            a=max(0,words[first][1]-3200);b=min(len(wave),words[last][2]+3200)
+            if first>0:a=max(a,(words[first-1][2]+words[first][1])//2)
+            if last+1<len(words):b=min(b,(words[last][2]+words[last+1][1])//2)
+            x=wave[a:b]
+            begin=entry['o'][first];finish=entry['o'][last+1]-1 if last+1<len(entry['o']) else len(ids)
+            subids=ids[begin:finish];subaux={k:v[begin:finish] for k,v in aux.items()}
+            # A split within continuous speech remains wasl. Legal stopping
+            # variants are attached for downstream pause-aware supervision.
+            waqf=last==len(words)-1
+            cuts=[[w-first,(s-a)*1000/SR,(e-a)*1000/SR] for w,s,e in words[first:last+1]]
+            uid=sha256(f'{source}:{identity}:{a}:{b}'.encode())
+            r=dict(uid=uid,bucket=bucket,source=source,license=(self.plan[source]['license'][0] if isinstance(self.plan[source]['license'],list) else self.plan[source]['license']),
+                reciter_id=canonical_reciter(str(row.get('reciter') or row.get('reciter_english_name') or row.get('reciter_arabic_name') or '')),
+                speaker_id=canonical_reciter(str(row.get('reciter') or row.get('reciter_english_name') or row.get('reciter_arabic_name') or '')),
+                surah=entry['s'],ayah=entry['a'],ayah_end=entry.get('ayah_end',entry['a']),
+                duration_s=len(x)/SR,audio_sha256=pcm_sha256(x),ref_v3_ids=subids,aux=subaux,
+                waqf_final=waqf,word_cuts_ms=cuts,per_est=per,len_ratio=ratio,
+                is_resegmented=len(groups)>1 or len(parts)>1,
+                complete_ayah=not entry.get('partial',False) and len(groups)==1,
+                target_kind='cleanroom_canonical' if bucket=='clean_mushaf' else 'aligned_clean_tlog',legal_waqf=entry['waqf'][last],
+                canonical_words=(entry.get('_word_keys') or [(entry['s'],entry['a'],wi) for wi in range(len(entry['w']))])[first:last+1],
+                aligner=dict(model=MODEL,revision=MODEL_REVISION),original_audio_sha256=original_hash)
+            if bucket=='phone_crowd':r['speaker_id']=sha256(f'{source}:{row.get("speaker_id") or identity}'.encode())
+            validate_record(r);buf=io.BytesIO();sf.write(buf,pcm16(x),SR,format='FLAC',subtype='PCM_16')
+            records.append((r,buf.getvalue()))
+        return records,None
+
+    def iter_rows(self, source, files, revision):
+        """Yield source-native identity and decoded input without executing HF code."""
+        import json,re,io,zipfile,glob,tarfile
+        from huggingface_hub import hf_hub_download
+        import pyarrow.parquet as pq
+        def fetch(name):
+            try:return hf_hub_download(source,name,revision=revision,repo_type='dataset',local_files_only=True)
+            except Exception:return hf_hub_download(source,name,revision=revision,repo_type='dataset')
+        if source=='help/v1':
+            for row in map(json.loads,open('/help/labels.jsonl')):
+                row['clip_id']=row['id'];row['speaker_id']=row['speaker']
+                # Evaluate exclusions before locating or opening any private audio.
+                if why:=self.policy.reject(source,row):yield row,None,row['id'],why;continue
+                name=Path(row['wav']).name
+                choices=[Path('/help')/name,Path('/help/wav')/name]
+                path=next((p for p in choices if p.is_file()),None)
+                if path is None:yield row,None,row['id'],'missing_audio';continue
+                yield row,str(path),row['id'],None
+        elif source=='field-dev-v2':
+            doc=json.load(open('/private/help-v2/manifest.json'))
+            for native in doc['sessions']:
+                row={'id':native['id'],'session_id':native['id'],'speaker_id':native.get('contributor'),
+                     'consent':native['consent'],'field_split':native['split']}
+                if why:=self.policy.reject(source,row):yield row,None,native['id'],why;continue
+                path=(Path('/private/help-v2')/native['audio']).resolve()
+                if not path.is_relative_to(Path('/private/help-v2/reports').resolve()):raise ValueError('private audio escaped reports root')
+                if not path.is_file():yield row,None,native['id'],'missing_audio';continue
+                from v2_corpus_manifest import sha256
+                if sha256(path.read_bytes())!=native['sha256']:raise ValueError('private source audio hash changed')
+                yield row,str(path),native['id'],None
+        elif source=='google/fleurs':
+            import csv
+            metadata=fetch('data/ar_eg/train.tsv')
+            table={}
+            for fields in csv.reader(open(metadata),delimiter='\t'):
+                if len(fields)>=5:table[fields[1]]={'id':fields[0],'text':fields[3],'speaker_id':None}
+            with tarfile.open(fetch('data/ar_eg/audio/train.tar.gz'),'r:gz') as archive:
+                for member in archive:
+                    name=Path(member.name).name
+                    if not member.isfile() or name not in table:continue
+                    yield table[name],{'bytes':archive.extractfile(member).read()},name,None
+        elif source.startswith('sobolev210/'):
+            path=fetch('metadata.jsonl')
+            for i,line in enumerate(open(path)):
+                row=json.loads(line);row['speaker_id']=row['recording_id']
+                if row.get('riwayah')!='Hafs':yield row,None,str(i),'non_hafs_reference';continue
+                if why:=self.policy.reject(source,row):yield row,None,str(i),why;continue
+                try:audio=fetch(row['file_name'])
+                except Exception:yield row,None,str(i),'missing_audio';continue
+                yield row,audio,str(i),None
+        elif source.startswith('azizbekphd/'):
+            # The archive's labels use a different alphabet; ignore them and
+            # retain acoustically decoded as-said targets.
+            archive=zipfile.ZipFile(fetch('data/ikhlas_recitations.zip'))
+            for name in sorted(archive.namelist()):
+                if not name.lower().endswith(('.wav','.flac','.mp3')):continue
+                if '__MACOSX/' in name or Path(name).name.startswith('._'):
+                    yield {},None,name,'archive_resource_fork';continue
+                row={'speaker_id':name.split('/')[0]}
+                yield row,{'bytes':archive.read(name)},name,None
+        elif source=='zaibihassan/Quranic-Recitation-Data':
+            from concurrent.futures import ThreadPoolExecutor
+            items=[]
+            for path in files:
+                reciter=path.split('/')[0];m=re.search(r'/Verses/(\d{3})/(\d{3})(\d{3})\.opus$',path)
+                if not m:continue
+                row={'reciter':reciter,'folder':reciter,'surah':int(m[1]),'ayah':int(m[3])}
+                why=self.policy.reject(source,row)
+                items.append((row,path,why))
+            def download(item):
+                row,path,why=item
+                if why:return row,None,path,why
+                try:return row,fetch(path),path,None
+                except Exception:return row,None,path,'missing_audio'
+            with ThreadPoolExecutor(max_workers=8) as pool:
+                yield from pool.map(download,items)
+        else:
+            for path in files:
+                parquet=pq.ParquetFile(fetch(path))
+                # Avoid loading unneeded audio variants or pre-existing labels.
+                skip={'original_wav'} if source=='MBZUAI/ArVoice' else set()
+                columns=[c for c in parquet.schema_arrow.names if c not in skip and c not in ('phonemes','sifat')]
+                idx=0
+                for batch in parquet.iter_batches(batch_size=8,columns=columns):
+                    for row in batch.to_pylist():
+                        row['shard']=Path(path).stem;row['row']=idx
+                        identity=f'{path}:{idx}';idx+=1
+                        row['text']=row.get('text') or row.get('transcription') or row.get('sentence') or row.get('label') or ''
+                        row['reciter']=row.get('reciter') or row.get('reciter_english_name') or row.get('reciter_arabic_name') or ''
+                        if source=='fawazahmed0/quran-audio':row.update(surah=row['chapter'],ayah=row['verse'])
+                        if source=='obadx/qdat':row['speaker_id']=row.get('original_id','').split('_')[0]
+                        if source.endswith('common-voice-18-arabic'):
+                            row['speaker_id']=row.get('client_id')
+                            if row.get('down_votes',0)>row.get('up_votes',0):yield row,None,identity,'community_rejected';continue
+                        if why:=self.policy.reject(source,row):yield row,None,identity,why;continue
+                        audio=row.pop('audio',None) or row.pop('normalized_wav',None)
+                        if source=='tarteel-ai/tlog' and isinstance(audio,dict):
+                            m=re.search(r'(?:.*/)?(\d+)_(\d+)_([^/.]+)\.\w+$',audio.get('path') or '')
+                            if m:row.update(surah=int(m[1]),ayah=int(m[2]),speaker_id=m[3])
+                        yield row,audio,identity,None
+
+    @modal.method()
+    def prepare(self, job: dict):
+        import json,sys,io,tarfile,time
+        from collections import Counter
+        from v2_corpus_manifest import license_decision,source_slug,sha256
+        source=job['source']
+        run_id=job['job_id'].split('/')[0]
+        if self.loaded_run_id!=run_id:
+            from v2_corpus_manifest import configure_reciters,ExclusionPolicy
+            self.plan={r['source']:r for r in json.load(open(f'/data/runs/{run_id}/source-plan.json'))}
+            names={p.split('/')[0] for p in self.plan['zaibihassan/Quranic-Recitation-Data']['files']}
+            configure_reciters(names)
+            self.policy=ExclusionPolicy(self.blocklist,self.split)
+            self.policy.blocked_hashes.update(self.normalized_hashes)
+            self.loaded_run_id=run_id
+        plan=self.plan[source]
+        if plan['status']!='eligible':raise ValueError('ineligible source sent to worker')
+        if source not in ('help/v1','field-dev-v2'):
+            if why:=license_decision(source,plan,self.blocklist):raise ValueError(why)
+        job_id=job['job_id'];dest=Path('/data/staging')/job_id
+        dest.mkdir(parents=True,exist_ok=True)
+        receipt=dest/'receipt.json'
+        if receipt.exists():
+            old=json.load(open(receipt))
+            if old['fingerprint']!=job['fingerprint']:raise ValueError('stale staged job; use new run fingerprint')
+            return old
+        counts=Counter();seen=Counter();duration=0;accepted=0;resegmented=0
+        excluded_reciters=set();excluded_speakers=set()
+        part=dest/'records.tar.tmp';output=dest/'records.tar'
+        input_duration_s=0;long_duration_s=0;long_rows=0
+        started=time.time();deadline=job['deadline']
+        status='complete';error=None
+        try:
+            with tarfile.open(part,'w') as tar:
+                for row,audio,identity,why in self.iter_rows(source,job['files'],plan['revision']):
+                    if time.time()>deadline:status='budget_deadline';break
+                    seen['rows']+=1
+                    if why:
+                        counts[why]+=1
+                        if why=='blocked_reciter':
+                            from v2_corpus_manifest import canonical_reciter
+                            name=row.get('reciter') or row.get('reciter_english_name') or row.get('reciter_arabic_name') or row.get('folder') or ''
+                            excluded_reciters.add(sha256(canonical_reciter(str(name)).encode()))
+                        if why in ('help_eval_speaker','qdat_eval_speaker_or_clip'):
+                            sid=row.get('speaker_id') or row.get('speaker') or row.get('original_id','').split('_')[0]
+                            excluded_speakers.add(sha256(str(sid).encode()))
+                        continue
+                    try:
+                        x=self.wave(audio,row.get('sampling_rate') or row.get('sample_rate'))
+                        input_duration_s+=len(x)/16000
+                        if len(x)>30*16000:long_rows+=1;long_duration_s+=len(x)/16000
+                        records,why=self.process(source,row,x,identity)
+                    except Exception as e:
+                        # Data-level decode/quality errors are counted, whereas
+                        # programming/model/volume failures must fail the job.
+                        if isinstance(e,(ValueError,RuntimeError)) and 'out of memory' in str(e).lower():raise
+                        if isinstance(e,(ValueError,KeyError,TypeError)):raise
+                        counts['audio_decode_failure']+=1;continue
+                    if why:counts[why]+=1;continue
+                    for record,flac in records:
+                        for ext,payload in [('json',json.dumps(record,ensure_ascii=False).encode()),('flac',flac)]:
+                            member=tarfile.TarInfo(record['uid']+'.'+ext);member.size=len(payload);member.mtime=0
+                            tar.addfile(member,io.BytesIO(payload))
+                        duration+=record['duration_s'];accepted+=1;resegmented+=record['is_resegmented']
+                    if seen['rows']%250==0:print(json.dumps({'job':job_id,'seen':seen['rows'],'accepted':accepted,'hours':duration/3600}),flush=True)
+            part.replace(output)
+        except Exception as e:
+            # Failed staging is never packed. Return a typed failure so the
+            # controller can publish an explicitly incomplete aggregate.
+            status='failed';error=(type(e).__name__+' in private adapter' if source in ('help/v1','field-dev-v2') else f'{type(e).__name__}: {str(e)[:250]}')
+            if part.exists():part.unlink()
+            accepted=0;duration=0
+        result={'source':source,'job_id':job_id,'fingerprint':job['fingerprint'],
+                'status':status,'rows_seen':seen['rows'],'utterances':accepted,
+                'duration_s':duration,'excluded':dict(counts),'resegmented':resegmented,
+                'elapsed_s':time.time()-started,'error':error,
+                'input_duration_s':input_duration_s,'long_input_duration_s':long_duration_s,'long_input_rows':long_rows,
+                'excluded_reciter_hashes':sorted(excluded_reciters),'excluded_speaker_hashes':sorted(excluded_speakers)}
+        receipt.write_text(json.dumps(result,indent=2));data.commit();cache.commit()
+        print(json.dumps({k:v for k,v in result.items() if not k.endswith('_hashes')}),flush=True);return {k:v for k,v in result.items() if not k.endswith('_hashes')}
+
+
+@app.function(image=image,volumes=volumes,cpu=2,memory=8192,timeout=86400)
+def run_ingest(limit: int=1, wall_hours: float=12):
+    import json,time,sys,hashlib
+    sys.path.insert(0,'/repo/tools')
+    from v2_corpus_manifest import source_slug,sha256,ExclusionPolicy
+    from bench_v2_blocklist import load_blocklist
+    exclusion_hashes.remote()
+    data.reload()
+    plan_path=Path('/data/manifests/source-plan.json')
+    if not plan_path.exists():discover.remote();data.reload()
+    plan=json.load(open(plan_path));blocklist=load_blocklist(Path('/repo/tools/bench_v2_blocklist.json'))
+    split=json.load(open('/private/splits/help-v2-split.json'));policy=ExclusionPolicy(blocklist,split)
+    # The implementation and frozen dependencies are part of every resume key.
+    code=Path('/repo/tools/v2_corpus_manifest.py').read_bytes()+Path('/repo/ingest.py').read_bytes()
+    fingerprint=sha256(code+json.dumps(plan,sort_keys=True).encode()+json.dumps(split,sort_keys=True).encode()+
+                       Path('/repo/tools/bench_v2_blocklist.json').read_bytes()+Path('/repo/ref-v3.json').read_bytes())
+    run_id=f'{fingerprint[:12]}-limit{limit}';jobs=[];deadline=time.time()+wall_hours*3600
+    for r in plan:
+        if r['status']!='eligible':continue
+        files=r['files'];groups=[]
+        if r['source']=='zaibihassan/Quranic-Recitation-Data':
+            # Exclude blocked reciters before a single audio download.
+            folders={p.split('/')[0] for p in files}
+            rejected={f for f in folders if policy.reject(r['source'],{'reciter':f})}
+            r['excluded_reciter_folders']=len(rejected)
+            files=[p for p in files if p.split('/')[0] not in rejected]
+            groups=[files[i:i+100] for i in range(0,len(files),100)]
+        else:groups=[[p] for p in files]
+        selected=groups[:limit or None]
+        for i,group in enumerate(selected):
+            jobs.append({'source':r['source'],'files':group,'job_id':f'{run_id}/{source_slug(r["source"])}/{i:05d}',
+                         'fingerprint':fingerprint,'deadline':deadline})
+    # First exercise every source, then distribute the remaining shard jobs.
+    jobs.sort(key=lambda j:int(j['job_id'].rsplit('/',1)[1]))
+    run={'run_id':run_id,'fingerprint':fingerprint,'limit':limit,'jobs':jobs,'started_at':time.time(),
+         'deadline':deadline,'max_gpu_containers':8,'wall_hours':wall_hours,
+         'cost_bound_note':'8 L4/A10G/A100-40GB workers, 12h admission deadline plus <=2h drain; conservative compute bound below $300'  }
+    path=Path('/data/runs')/run_id;path.mkdir(exist_ok=True,parents=True)
+    (path/'source-plan.json').write_text(json.dumps(plan))
+    (path/'run.json').write_text(json.dumps(run));data.commit()
+    receipts=[]
+    worker=Aligner()
+    for res in worker.prepare.map(jobs,return_exceptions=True,wrap_returned_exceptions=False):
+        if isinstance(res,Exception):receipts.append({'status':'failed','error':type(res).__name__})
+        else:receipts.append(res)
+    data.reload()
+    (path/'results.json').write_text(json.dumps(receipts));data.commit()
+    return finalize.remote(run_id)
+
+
+@app.function(image=image,volumes={'/data':data},cpu=4,memory=16384,timeout=14400)
+def finalize(run_id: str):
+    import json,sys,tarfile,shutil
+    from collections import Counter,defaultdict
+    sys.path.insert(0,'/repo/tools')
+    from v2_corpus_manifest import (Deduplicator,ShardWriter,validate_record,
+        summarize,sha256,ExclusionPolicy,inventory_markdown,crop_word_run)
+    from bench_v2_blocklist import load_blocklist
+    data.reload()
+    blocklist=load_blocklist(Path('/repo/tools/bench_v2_blocklist.json'))
+    plan=json.load(open(f'/data/runs/{run_id}/source-plan.json'))
+    run=json.load(open(f'/data/runs/{run_id}/run.json'))
+    # A new immutable generation is packed and verified in isolation. The public
+    # manifest is switched only after every referenced tar is durably committed.
+    generation=Path('/data/generations')/run_id
+    if generation.exists():
+        manifest=generation/'corpus-v2.json'
+        if manifest.exists():return json.load(open(manifest))
+        raise ValueError('interrupted finalization; preserve generation for investigation')
+    generation.mkdir(parents=True)
+    dedup=Deduplicator(generation/'dedup.sqlite')
+    reports=[];complete=run['limit']==0
+    for source in plan:
+        report={k:v for k,v in source.items() if k!='files'}
+        report.update(utterances=0,duration_s=0,audio_samples=0,reciter_count=0,excluded={},duplicates={},shards=[],
+                      source_file_count=len(source['files']),processed_jobs=0,resegmented=0,
+                      input_duration_s=0,long_input_duration_s=0,long_input_rows=0,rows_seen=0)
+        reciters=set();excluded=Counter();duplicates=Counter();writer=None
+        excluded_reciters=set();excluded_speakers=set()
+        for job in [j for j in run['jobs'] if j['source']==source['source']]:
+            dest=Path('/data/staging')/job['job_id'];receipt_path=dest/'receipt.json'
+            if not receipt_path.exists():complete=False;report['status']='incomplete';continue
+            receipt=json.load(open(receipt_path));report['processed_jobs']+=1
+            excluded.update(receipt['excluded'])
+            excluded_reciters.update(receipt.get('excluded_reciter_hashes',[]))
+            excluded_speakers.update(receipt.get('excluded_speaker_hashes',[]))
+            for metric in ('input_duration_s','long_input_duration_s','long_input_rows','rows_seen'):
+                report[metric]+=receipt.get(metric,0)
+            if receipt['status']!='complete':
+                complete=False;report['status']='incomplete';report['reason']=receipt.get('error') or receipt['status'];continue
+            # JSON and FLAC are paired by UID and checked during the only global
+            # writer. No staging rows can leak into the training manifest.
+            with tarfile.open(dest/'records.tar','r') as archive:
+                it=iter(archive)
+                for member in it:
+                    if not member.name.endswith('.json'):raise ValueError('staging member ordering')
+                    row=json.load(archive.extractfile(member));audio_member=next(it)
+                    if audio_member.name!=row['uid']+'.flac':raise ValueError('staging pair mismatch')
+                    validate_record(row)
+                    flac=archive.extractfile(audio_member).read()
+                    import io,numpy as np,soundfile as sf
+                    samples,rate=sf.read(io.BytesIO(flac),dtype='int16')
+                    if rate!=16000 or samples.ndim!=1 or abs(len(samples)/16000-row['duration_s'])>1/16000:
+                        raise ValueError('stored audio format/duration mismatch')
+                    if sha256(samples.astype('<i2').tobytes())!=row['audio_sha256']:
+                        raise ValueError('stored audio PCM hash mismatch')
+                    if dedup.audio_seen(row['audio_sha256']):duplicates['audio_sha256']+=1;continue
+                    runs=dedup.novel_word_runs(row)
+                    if not runs:duplicates['canonical_reciter_surah_ayah']+=1;continue
+                    if row['bucket']=='clean_mushaf' and runs!=[(0,len(row['word_cuts_ms']))]:
+                        duplicates['partial_overlap_utterances']+=1
+                        duplicates['overlapping_words_removed']+=len(row['word_cuts_ms'])-sum(b-a for a,b in runs)
+                    for first,end in runs:
+                        r,x=crop_word_run(row,samples,first,end) if row['bucket']=='clean_mushaf' else (row,samples)
+                        if why:=dedup.accept(r):duplicates[why]+=1;continue
+                        payload=flac
+                        if r is not row:
+                            buf=io.BytesIO();sf.write(buf,x,16000,format='FLAC',subtype='PCM_16');payload=buf.getvalue()
+                        if writer is None:writer=ShardWriter(generation,r['bucket'],r['source'])
+                        writer.write(r,payload)
+                        report['utterances']+=1;report['audio_samples']+=len(x);report['resegmented']+=r['is_resegmented']
+                        if r['reciter_id']:reciters.add(r['reciter_id'])
+            if report['status']=='eligible':report['status']='ingested'
+        if writer:
+            writer.close()
+            report['shards']=[{'path':str(Path(p).relative_to('/data')),'sha256':sha256(Path(p).read_bytes())} for p in writer.paths]
+        report['duration_s']=report['audio_samples']/16000
+        report['reciter_count']=len(reciters);report['excluded']=dict(excluded);report['duplicates']=dict(duplicates)
+        report['excluded_reciter_count']=len(excluded_reciters)
+        report['excluded_speaker_count']=len(excluded_speakers)
+        if source['status']=='eligible' and not report['processed_jobs']:complete=False
+        reports.append(report)
+    dedup.close()
+    doc=summarize(reports,blocklist,complete=complete)
+    doc.update(forbidden_sources=blocklist['licenseFirewall']['forbiddenSources'],run_id=run_id,source_plan_sha256=sha256(Path(f'/data/runs/{run_id}/source-plan.json').read_bytes()),
+               ref_v3_sha256=sha256(Path('/repo/ref-v3.json').read_bytes()),
+               blocklist_sha256=sha256(Path('/repo/tools/bench_v2_blocklist.json').read_bytes()))
+    (generation/'corpus-v2.json').write_text(json.dumps(doc,indent=2));data.commit()
+    alias=Path('/data/shards.next')
+    alias.symlink_to(generation.relative_to('/data')/'shards',target_is_directory=True)
+    alias.replace('/data/shards')
+    manifest=Path('/data/manifests/corpus-v2.json')
+    manifest.with_suffix('.json.tmp').write_text(json.dumps(doc,indent=2));manifest.with_suffix('.json.tmp').replace(manifest)
+    (manifest.parent/'inventory.md').write_text(inventory_markdown(doc));data.commit()
+    print(json.dumps({k:v for k,v in doc.items() if k!='sources'}),flush=True)
+    return doc
+
+
+@app.function(image=image,volumes={'/data':data,'/cache':cache},cpu=4,memory=8192,
+              secrets=[modal.Secret.from_name('huggingface')],timeout=3600)
+def exclusion_hashes():
+    """Normalize held-out qdat hashes solely for exclusion, never supervision.
+
+    The frozen v1 hashes used ffmpeg-WAV bytes[44:], which can include an INFO
+    chunk. Recompute actual PCM16 digests from the same 159 original qdat rows
+    so re-encoding/headers cannot hide those exact clips in another source.
+    No held-out audio is saved or passed to the aligner.
+    """
+    import sys,json,io,subprocess
+    import numpy as np,pyarrow.parquet as pq,soundfile as sf,soxr
+    from huggingface_hub import hf_hub_download
+    sys.path.insert(0,'/repo/tools')
+    from bench_v2_blocklist import load_blocklist
+    from v2_corpus_manifest import sha256,pcm_sha256,license_decision
+    blockfile=Path('/repo/tools/bench_v2_blocklist.json');block=load_blocklist(blockfile)
+    digest=sha256(blockfile.read_bytes())
+    dest=Path('/data/manifests/holdout-normalized-hashes.json')
+    if dest.exists():
+        previous=json.load(open(dest))
+        if previous['blocklist_sha256']==digest:return {'rows':previous['rows'],'unique_hashes':len(previous['pcm_sha256'])}
+        raise ValueError('existing holdout hash index uses a different frozen blocklist')
+    plan={r['source']:r for r in json.load(open('/data/manifests/source-plan.json'))}
+    source=plan['obadx/qdat']
+    if why:=license_decision('obadx/qdat',source,block):raise ValueError(why)
+    expected=set(block['qdatBench']['originalIds']);found=set();hashes=set()
+    for file in source['files']:
+        path=hf_hub_download('obadx/qdat',file,revision=source['revision'],repo_type='dataset')
+        for batch in pq.ParquetFile(path).iter_batches(batch_size=8,columns=['audio','original_id']):
+            for row in batch.to_pylist():
+                if row['original_id'] not in expected:continue
+                raw=row['audio']['bytes']
+                try:x,rate=sf.read(io.BytesIO(raw),dtype='float32')
+                except Exception:
+                    result=subprocess.run(['ffmpeg','-v','error','-i','pipe:0','-f','f32le','-ac','1','-ar','16000','pipe:1'],input=raw,capture_output=True,check=True)
+                    x=np.frombuffer(result.stdout,dtype='<f4');rate=16000
+                if x.ndim>1:x=x.mean(axis=1)
+                if rate!=16000:x=soxr.resample(x,rate,16000)
+                hashes.add(pcm_sha256(x));found.add(row['original_id'])
+    if found!=expected:raise ValueError('could not account for all159 frozen qdat holdout originals')
+    if len(hashes)!=158:raise ValueError('expected158 unique normalized qdat holdout waveforms')
+    dest.parent.mkdir(parents=True,exist_ok=True)
+    dest.write_text(json.dumps({'blocklist_sha256':digest,'source_revision':source['revision'],
+                               'rows':len(found),'pcm_sha256':sorted(hashes)},indent=2));data.commit()
+    return {'rows':len(found),'unique_hashes':len(hashes)}
