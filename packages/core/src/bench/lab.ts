@@ -145,11 +145,46 @@ export function editDistance(a: string, b: string): number {
   }
   return prev[b.length];
 }
+const LEGACY_TO_V3: Record<string, string> = {
+  "َ": "a", "ِ": "i", "ُ": "u", "ا": "A", "ۦ": "I", "ۥ": "U",
+  "ٲ": "ء", "۾": "م", "۪": "A", "ـ": "A",
+};
+const LEGACY_DROP = new Set(["ڇ", "\u06dc", "\u0619"]);
+const SHORT_FOR_LONG: Record<string, string> = { A: "a", I: "i", U: "u" };
+
+/** Convert a legacy `ref-v2` phoneme string to `tilawa-atomic-v3` atomic tokens (no-op if already in `index.tokens`). */
+export function normalizeSaidForReference(said: string, index: ReferenceIndex): string {
+  if ([...said].every((c) => index.tokens.has(c))) return said;
+  if (index.inventoryId !== "tilawa-atomic-v3") return said;
+  const out: string[] = [];
+  for (const raw of said) {
+    if (LEGACY_DROP.has(raw)) continue;
+    const c = LEGACY_TO_V3[raw] ?? raw;
+    if (!index.tokens.has(c) || c === index.boundary) continue;
+    if (SHORT_FOR_LONG[c] && out.at(-1) === SHORT_FOR_LONG[c]) out.pop();
+    if (out.at(-1) !== c) out.push(c);
+  }
+  return out.join("") || said;
+}
+
+/** Ensures planted `said` phonemes match `index`'s inventory (converts legacy `ref-v2` strings when scoring `ref-v3`). */
+export function normalizeSessionForReference(s: BenchSession, index: ReferenceIndex): BenchSession {
+  if (!s.events.some((e) => e.said !== undefined && [...e.said].some((c) => !index.tokens.has(c)))) return s;
+  return {
+    ...s,
+    events: s.events.map((e) => (e.said === undefined ? e : { ...e, said: normalizeSaidForReference(e.said, index) })),
+  };
+}
+
 /** The decode against what was said; decoded phonemes inside non-Quran spans are left out. */
 export function listenerErrors(s: BenchSession, evidence: SessionEvidence, index: ReferenceIndex): { edits: number; phonemes: number } {
   const ref = saidItems(s, index).map(x => x.phonemes).join("");
   const noise = s.spans.filter(p => p.kind === "non_quran");
-  const obs = evidence.phonemes.filter(p => { const t = p.start * evidence.frameMs / 1000; return !noise.some(n => n.startS <= t && t < n.endS); }).map(p => p.p).join("");
+  const obs = evidence.phonemes.filter(p => {
+    if (index.boundary && p.p === index.boundary) return false;
+    const t = p.start * evidence.frameMs / 1000;
+    return !noise.some(n => n.startS <= t && t < n.endS);
+  }).map(p => p.p).join("");
   return { edits: editDistance(ref, obs), phonemes: ref.length };
 }
 

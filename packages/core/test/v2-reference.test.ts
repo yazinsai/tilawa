@@ -1,8 +1,10 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { HeadFrames, HeadsBuffer, PosteriorFrames, WORD_BOUNDARY, ctcNll, loadReferenceIndex, mergeBoundaryIntoBlank, splitBoundaries } from "../src/index.js";
+import { HeadFrames, HeadsBuffer, PosteriorFrames, WORD_BOUNDARY, collapseHeld, ctcNll, loadReferenceIndex, mergeBoundaryIntoBlank, splitBoundaries } from "../src/index.js";
 import type { ReferenceAsset, ReferenceAssetV3 } from "../src/index.js";
 import { logAdd } from "../src/ctc.js";
+import { UNIT, deletionCost, insertionCost, isHeld, subCost } from "../src/fuzzy.js";
+import { isMaddLetter } from "../src/madd-drops.js";
 
 const v2: ReferenceAsset = JSON.parse(readFileSync(new URL("../assets/ref-v2.json", import.meta.url), "utf8"));
 const v3: ReferenceAssetV3 = JSON.parse(readFileSync(new URL("../assets/ref-v3.json", import.meta.url), "utf8"));
@@ -121,5 +123,35 @@ describe("boundary split and head buffers", () => {
     expect(Math.exp(h.inter1Row(0)![0])).toBeCloseTo(0.7, 12);
     expect(h.inter1Nll([2], 0, 2)).toBeCloseTo(ctcNll((f) => h.inter1Row(f)!, [2], 0, 2), 12);
     expect(h.inter1Nll([2], 0, 3)).toBeNull();
+  });
+});
+
+describe("ref-v3 fuzzy alignment costs", () => {
+  it("gives ref-v3 Latin vowels, madds and `|` boundary appropriate costs without altering ref-v2", () => {
+    // ref-v3 short vowels (a/i/u) behave like ref-v2 short vowels (َ/ِ/ُ)
+    expect(subCost("a", "i")).toBe(5);
+    expect(subCost("i", "u")).toBe(5);
+    expect(insertionCost("بa", 1, "i")).toBe(5);
+    expect(deletionCost("بa", 1)).toBe(5);
+    // ref-v3 long vowels are distinct from short vowels & each other (matching ref-v2 َ vs ا)
+    expect(subCost("a", "A")).toBe(UNIT);
+    expect(subCost("A", "I")).toBe(UNIT);
+    // ref-v3 long vowels (A/I/U and symbol names aa/ii/uu) are held/madd tokens
+    for (const m of ["A", "I", "U", "aa", "ii", "uu"]) {
+      expect(isHeld(m)).toBe(true);
+      expect(collapseHeld([m, m])).toEqual([m]);
+    }
+    for (const m of ["A", "I", "U"]) expect(isMaddLetter(m)).toBe(true);
+    expect(insertionCost("لAه", 2, "A")).toBe(2);
+    // Word boundary `|` has low indel cost and full sub cost against real phonemes
+    expect(insertionCost("بa", 1, "|")).toBe(2);
+    expect(deletionCost("ب|ل", 1)).toBe(2);
+    expect(subCost("|", "|")).toBe(0);
+    expect(subCost("|", "ب")).toBe(UNIT);
+    // ref-v2 unchanged
+    expect(subCost("َ", "ِ")).toBe(5);
+    expect(subCost("ا", "ۦ")).toBe(UNIT);
+    expect(subCost("ح", "ه")).toBe(5);
+    expect(subCost("ب", "ت")).toBe(UNIT);
   });
 });
