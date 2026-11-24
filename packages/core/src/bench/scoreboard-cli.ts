@@ -5,9 +5,10 @@
 import { execSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { loadReferenceIndex } from "../reference.js";
-import type { PhraseAsset, ReferenceAsset } from "../reference.js";
+import type { PhraseAsset, ReferenceAsset, ReferenceAssetV3 } from "../reference.js";
 import type { WordRef } from "../events.js";
 import { MEMORIZATION_CLASSES, attribute, scoreClip, slices, visibleInEvidence } from "./acceptance.js";
 import type { AcceptanceClip, ClipScore } from "./acceptance.js";
@@ -19,13 +20,17 @@ import type { ClipEvidence, Segment } from "./jumps.js";
 import { CLIP_DUMP_VERSION, clipWords, dumpArm } from "./clip-dump.js";
 import type { ClipDump, DumpClip } from "./clip-dump.js";
 import { REPLAY_DEFAULTS } from "./component-replay.js";
-import { BLOCKED, DEFAULT_CANDIDATE, GATES, goldPerMetrics, oracleClip, renderScoreboard, scored, upsertRow } from "./scoreboard.js";
+import { BLOCKED, DEFAULT_CANDIDATE, GATES, goldPerMetrics, oracleClip, renderScoreboard, scored, substitutionFalseReds, upsertRow } from "./scoreboard.js";
 import type { Board, Metric, OracleLabel, ScoreRow } from "./scoreboard.js";
 import { ERROR_CLASSES, summarizeSessions } from "./sessions.js";
 import type { DelaySummary, RecallSlice } from "./sessions.js";
 
 const { values } = parseArgs({ options: {
   listener: { type: "string", default: "teacher" },
+  /** Optional model directory (or manifest.json) used to auto-select ref-v3.json vs ref-v2.json. */
+  model: { type: "string" },
+  /** Explicit reference asset JSON override (e.g. packages/core/assets/ref-v3.json). */
+  ref: { type: "string" },
   help: { type: "string", default: process.env.HELP_DIR ?? "../../.scratch/help" },
   /** Directory holding `<clip>.evidence.json` from this listener; defaults to the teacher's, next to the wavs. */
   evidence: { type: "string" },
@@ -83,12 +88,27 @@ if (modules?.some((m) => !moduleNames.includes(m as typeof moduleNames[number]))
 }
 const bench = resolve(values.out!, "..");
 const read = (f: string) => JSON.parse(readFileSync(join(bench, f), "utf8"));
-const asset = JSON.parse(readFileSync(new URL("../../assets/ref-v2.json", import.meta.url), "utf8")) as ReferenceAsset;
-const index = loadReferenceIndex(asset);
-const phrases = JSON.parse(readFileSync(new URL("../../assets/phrases-v1.json", import.meta.url), "utf8")) as PhraseAsset;
 const teacher = values.listener === "teacher";
 const helpDir = resolve(values.help!);
 const evidenceDir = values.evidence ? resolve(values.evidence) : teacher ? helpDir : null;
+const detectInventory = (): string | undefined => {
+  if (values.model) {
+    const p = resolve(values.model);
+    const mf = p.endsWith(".json") ? p : join(p, "manifest.json");
+    if (existsSync(mf)) return (JSON.parse(readFileSync(mf, "utf8")) as { inventory?: string }).inventory;
+  }
+  if (evidenceDir && existsSync(evidenceDir)) {
+    const first = readdirSync(evidenceDir).find((f) => f.endsWith(".evidence.json"));
+    if (first) return (JSON.parse(readFileSync(join(evidenceDir, first), "utf8")) as { inventory?: string }).inventory;
+  }
+  return undefined;
+};
+const refPath = values.ref
+  ? resolve(values.ref)
+  : fileURLToPath(new URL(detectInventory() === "tilawa-atomic-v3" ? "../../assets/ref-v3.json" : "../../assets/ref-v2.json", import.meta.url));
+const asset = JSON.parse(readFileSync(refPath, "utf8")) as ReferenceAsset | ReferenceAssetV3;
+const index = loadReferenceIndex(asset);
+const phrases = JSON.parse(readFileSync(new URL("../../assets/phrases-v1.json", import.meta.url), "utf8")) as PhraseAsset;
 const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
 const ratio = (n: number, d: number) => (d ? n / d : null);
 const median = (xs: number[]) => { const s = [...xs].sort((a, b) => a - b); return s.length ? (s.length % 2 ? s[s.length >> 1] : (s[s.length / 2 - 1] + s[s.length / 2]) / 2) : null; };
@@ -189,16 +209,20 @@ function memo(rs: Row[], arm: ArmKey) {
   const raised = sum(s.map(({ r, x }) => r.clip.events.filter((e) => raisedOf(e, x)).length));
   const mutashabihatRaised = sum(s.map(({ r, x }) => r.clip.events.filter((e) => e.forms_other_ayah && raisedOf(e, x)).length));
   const slice = (k: "unambiguous" | "mutashabihat") => s.map(({ r, x }) => slices(r.clip, x)[k]).reduce((a, b) => ({ pos: a.pos + b.pos, tp: a.tp + b.tp, fp: a.fp + b.fp }), { pos: 0, tp: 0, fp: 0 });
-  return { clips: s.length, tp, fp, fn, raised, mutashabihatRaised, perClass, unambiguous: slice("unambiguous"), mutashabihat: slice("mutashabihat"), cleanClips: clean.length, warnings, perClip: ratio(warnings, clean.length), per5: cleanS ? (warnings * 300) / cleanS : null,
+  const subsFalseReds = substitutionFalseReds(s.map(({ r, x }) => ({ kind: r.l.kind, positives: r.positives, score: x })));
+  return { clips: s.length, tp, fp, fn, raised, mutashabihatRaised, perClass, subsFalseReds, unambiguous: slice("unambiguous"), mutashabihat: slice("mutashabihat"), cleanClips: clean.length, warnings, perClip: ratio(warnings, clean.length), per5: cleanS ? (warnings * 300) / cleanS : null,
     repeats: s.filter(({ r }) => r.l.kind === "repeat").length, repeatFp: sum(s.map(({ x }) => x.repeatFalsePositives)) };
 }
 function memoMetrics(prefix: string, group: string, m: ReturnType<typeof memo>, note: string, perClass: boolean, arm = "") {
   const nm = (n: string) => arm + n;
   add({ id: `${prefix}.precision`, group, name: nm("Memorization precision"), value: ratio(m.tp, m.tp + m.fp), unit: "%", display: frac(m.tp, m.tp + m.fp), bar: MEM.precision, note });
   add({ id: `${prefix}.recall`, group, name: nm("Memorization recall"), value: ratio(m.tp, m.tp + m.fn), unit: "%", display: frac(m.tp, m.tp + m.fn), bar: MEM.recall });
-  if (perClass) for (const [c, x] of Object.entries(m.perClass)) {
-    add({ id: `${prefix}.${c}.precision`, group, name: nm(`${c} precision`), value: ratio(x.tp, x.tp + x.fp), unit: "%", display: x.tp + x.fp ? frac(x.tp, x.tp + x.fp) : "— (0 raised)", bar: MEM.precision });
-    add({ id: `${prefix}.${c}.recall`, group, name: nm(`${c} recall`), value: ratio(x.tp, x.pos), unit: "%", display: x.pos ? frac(x.tp, x.pos) : "— (0 positives)", bar: x.pos ? MEM.recall : undefined, status: x.pos ? undefined : "unmeasurable", note: x.pos ? "" : "no confirmed positives in the eval split" });
+  if (perClass) {
+    for (const [c, x] of Object.entries(m.perClass)) {
+      add({ id: `${prefix}.${c}.precision`, group, name: nm(`${c} precision`), value: ratio(x.tp, x.tp + x.fp), unit: "%", display: x.tp + x.fp ? frac(x.tp, x.tp + x.fp) : "— (0 raised)", bar: MEM.precision });
+      add({ id: `${prefix}.${c}.recall`, group, name: nm(`${c} recall`), value: ratio(x.tp, x.pos), unit: "%", display: x.pos ? frac(x.tp, x.pos) : "— (0 positives)", bar: x.pos ? MEM.recall : undefined, status: x.pos ? undefined : "unmeasurable", note: x.pos ? "" : "no confirmed positives in the eval split" });
+    }
+    add({ id: `${prefix}.wrong_word.falseReds`, group, name: nm("wrong_word false reds"), value: m.subsFalseReds.total, display: `${m.subsFalseReds.total} (${m.subsFalseReds.clean} clean, ${m.subsFalseReds.nonTarget} non-target)`, bar: { op: "<=", target: 2 }, note: "confirmed substitution/error warnings on clean controls or non-target words" });
   }
   add({ id: `${prefix}.cleanPerClip`, group, name: nm("False warnings per clean clip"), value: m.perClip, display: `${m.perClip?.toFixed(3)} (${m.warnings}/${m.cleanClips})` });
   add({ id: `${prefix}.cleanPer5`, group, name: nm("False warnings per 5 min (short clips)"), value: m.per5, bar: MEM.per5, note: "short clips; the gating number needs phase-2 long sessions" });
@@ -221,7 +245,8 @@ const E2E = "End to end";
 const LEAD_NOTE = leadManifest && `${leadManifest.version}: ${leadEntries.filter((c) => c.lead).length}/${leadEntries.length} clips get 1–2 preceding ayahs (${Object.entries(leadManifest.counts).map(([k, n]) => `${k} ${n}`).join(", ")})${leadManifest.followCounts ? `, ${leadEntries.filter((c) => c.follow).length}/${leadEntries.length} 1–2 following ayahs (${Object.entries(leadManifest.followCounts).map(([k, n]) => `${k} ${n}`).join(", ")})` : ""}, ${leadManifest.gapMs} ms silence, stitched at the evidence level; errors and false positives scored inside the original clip`;
 if (leadRows.length) {
   const free = memo(leadRows, "free");
-  memoMetrics("e2e.leadin", E2E, free, `free recitation with lead-in, the tracked free metric; ${LEAD_NOTE}`, false, "Free, with lead-in: ");
+  memoMetrics("e2e.leadin", E2E, free, `free recitation with lead-in, the tracked free metric; ${LEAD_NOTE}`, true, "Free, with lead-in: ");
+  add({ id: "subs.falseReds", group: E2E, name: "Held-out substitutions: false reds", value: free.subsFalseReds.total, display: `${free.subsFalseReds.total} (${free.subsFalseReds.clean} clean, ${free.subsFalseReds.nonTarget} non-target)`, bar: { op: "<=", target: 2 }, note: "confirmed substitution/error warnings on clean controls or non-target words (free, with lead-in)" });
   sliceMetrics("e2e.leadin", E2E, free, "Free, with lead-in: ", true);
   add({ id: "e2e.leadin.mutashabihat.raised", group: E2E, name: "Free, with lead-in: mutashabihat raised in any state", value: ratio(free.mutashabihatRaised, free.mutashabihat.pos), unit: "%", display: frac(free.mutashabihatRaised, free.mutashabihat.pos), note: "the rest of the gap to recall is events still suspected/uncertain when the session ends" });
   add({ id: "e2e.leadin.leadWarnings", group: E2E, name: "Free, with lead-in: false warnings in the lead-in", value: leadWarnings.seconds ? (leadWarnings.free * 300) / leadWarnings.seconds : null, bar: MEM.per5,
@@ -361,7 +386,7 @@ if (rows.length) {
   sliceMetrics("checker.oracleLock", CHECKER, declared, "Declared passage: ", true);
   if (leadRows.length) {
     const d = memo(leadRows, "declared");
-    memoMetrics("checker.leadin", CHECKER, d, `declared passage from the lead-in's first ayah; ${LEAD_NOTE}`, false, "Declared, with lead-in: ");
+    memoMetrics("checker.leadin", CHECKER, d, `declared passage from the lead-in's first ayah; ${LEAD_NOTE}`, true, "Declared, with lead-in: ");
     sliceMetrics("checker.leadin", CHECKER, d, "Declared, with lead-in: ", true);
     add({ id: "checker.leadin.leadWarnings", group: CHECKER, name: "Declared, with lead-in: false warnings in the lead-in", value: leadWarnings.seconds ? (leadWarnings.declared * 300) / leadWarnings.seconds : null, bar: MEM.per5,
       display: `${(leadWarnings.seconds ? (leadWarnings.declared * 300) / leadWarnings.seconds : 0).toFixed(2)} per 5 min (${leadWarnings.declared} in ${(leadWarnings.seconds / 60).toFixed(1)} min)` });
@@ -467,7 +492,7 @@ function writeClipDump() {
   const file = `${row.sha}-${row.listener}.json`;
   const dump: ClipDump = { version: CLIP_DUMP_VERSION, sha: row.sha, listener: row.listener, recordedAt: now, clips,
     replay: { helpEvidenceDir: evidenceDir!, helpEvidenceLayout: values.evidence ? "flat" : "wav", ...(leadDir ? { leadEvidenceDir: leadDir } : {}),
-      referenceAsset: resolve("assets/ref-v2.json"), phraseAsset: resolve("assets/phrases-v1.json"),
+      referenceAsset: refPath, phraseAsset: resolve("assets/phrases-v1.json"),
       settings: { ...REPLAY_DEFAULTS } },
   };
   writeFileSync(join(dir, file), JSON.stringify(dump));

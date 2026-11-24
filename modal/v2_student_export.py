@@ -697,6 +697,106 @@ def benchmark_cpu_rtf(
 # v2 Model Manifest JSON (`@tilawa/core` Compatible)
 # ---------------------------------------------------------------------------
 
+def _check_forbidden_source(source_id: str, blocklist_path: str | Path | None = None) -> dict[str, Any] | None:
+    """Verify a source ID against `bench_v2_blocklist.py` (with JSON fallback when rapidfuzz is absent)."""
+    bl_path: Path | None = Path(blocklist_path) if blocklist_path else None
+    if bl_path is None or not bl_path.exists():
+        for cand in (
+            _THIS_FILE.parent.parent / "tools/bench_v2_blocklist.json",
+            Path("/root/tools/bench_v2_blocklist.json"),
+        ):
+            if cand.exists():
+                bl_path = cand
+                break
+    if bl_path is None or not bl_path.exists():
+        return None
+    try:
+        from bench_v2_blocklist import is_forbidden_source, load_blocklist  # type: ignore
+
+        return is_forbidden_source(load_blocklist(bl_path), source_id)
+    except ImportError:
+        doc = json.loads(bl_path.read_text(encoding="utf-8"))
+        low = source_id.lower()
+        for item in (doc.get("licenseFirewall") or {}).get("forbiddenSources", []):
+            pat = str(item.get("pattern", "")).lower()
+            if pat and pat in low:
+                return item
+        return None
+
+
+def verify_training_sources(
+    sources: list[dict[str, Any]] | list[str],
+    *,
+    blocklist_path: str | Path | None = None,
+) -> list[dict[str, Any]]:
+    """Normalize and license-firewall-verify `trainingSources` entries (fail closed on NPL/NC)."""
+    by_id: dict[str, dict[str, Any]] = {}
+    for item in sources:
+        if isinstance(item, str):
+            sid = item.strip()
+            rec: dict[str, Any] = {"id": sid, "license": "unknown", "manifestSha256": None}
+        elif isinstance(item, dict):
+            sid = str(item.get("id") or item.get("source") or "").strip()
+            lic = item.get("license")
+            if isinstance(lic, list):
+                lic = ", ".join(str(x).strip() for x in lic if x) or "unknown"
+            rec = {
+                "id": sid,
+                "license": str(lic).strip() if lic else "unknown",
+                "manifestSha256": item.get("manifestSha256"),
+            }
+        else:
+            raise ValueError(f"Unsupported trainingSources entry: {item!r}")
+        if not sid:
+            raise ValueError(f"Empty source id in trainingSources entry: {item!r}")
+        hit = _check_forbidden_source(sid, blocklist_path)
+        if hit is not None:
+            raise ValueError(
+                f"Forbidden training source blocked by license firewall: {sid!r} ({hit.get('license', 'forbidden')})"
+            )
+        by_id[sid] = rec
+    return [by_id[k] for k in sorted(by_id)]
+
+
+def extract_training_sources(
+    ck: dict[str, Any],
+    *,
+    corpus_manifest: str | Path | None = None,
+    blocklist_path: str | Path | None = None,
+) -> list[dict[str, Any]] | None:
+    """Extract verified `trainingSources` from a checkpoint (or fallback `corpus-v2.json`)."""
+    raw = ck.get("training_sources") or ck.get("trainingSources")
+    if raw:
+        return verify_training_sources(raw, blocklist_path=blocklist_path)
+
+    mpath_val = corpus_manifest or (ck.get("cfg") or {}).get("manifest_path")
+    if mpath_val and Path(mpath_val).is_file():
+        mpath = Path(mpath_val)
+        raw_bytes = mpath.read_bytes()
+        msha = hashlib.sha256(raw_bytes).hexdigest()
+        doc = json.loads(raw_bytes.decode("utf-8"))
+        if isinstance(doc, dict) and isinstance(doc.get("sources"), list):
+            extracted: list[dict[str, Any]] = []
+            for s in doc["sources"]:
+                if not isinstance(s, dict):
+                    continue
+                sid = str(s.get("source") or s.get("id") or "").strip()
+                if not sid:
+                    continue
+                status = str(s.get("status", "")).lower()
+                utts = s.get("utterances")
+                if status in ("skipped", "blocked", "rejected", "error") or (utts is not None and int(utts) <= 0):
+                    continue
+                extracted.append({
+                    "id": sid,
+                    "license": s.get("license", "unknown"),
+                    "manifestSha256": msha,
+                })
+            if extracted:
+                return verify_training_sources(extracted, blocklist_path=blocklist_path)
+    return None
+
+
 def build_v2_manifest(
     model_id: str,
     onnx_path: str | Path,
@@ -708,6 +808,8 @@ def build_v2_manifest(
     train_step: int | None = None,
     quantized_from: str | None = None,
     excluded_nodes: list[str] | None = None,
+    training_sources: list[dict[str, Any]] | list[str] | None = None,
+    blocklist_path: str | Path | None = None,
 ) -> dict[str, Any]:
     """Generate a v2 model manifest JSON compatible with `@tilawa/core` loader conventions."""
     from v2_student_model import VOCAB_SPECS
@@ -755,6 +857,8 @@ def build_v2_manifest(
         "trainStep": train_step,
         "supported": ["wrong_word", "omitted_word", "added_word", "skipped_passage"],
     }
+    if training_sources is not None:
+        doc["trainingSources"] = verify_training_sources(training_sources, blocklist_path=blocklist_path)
     if quantized_from:
         doc["quantizedFrom"] = quantized_from
     if excluded_nodes is not None:
@@ -778,6 +882,7 @@ if modal is not None:
         quantize: str = "auto",
         max_per_delta: float = 0.0005,
         eval_wavs: list[tuple[str, bytes]] | None = None,
+        corpus_manifest: str = "",
     ) -> dict[str, Any]:
         _ensure_modal_onnx_deps()
         import numpy as np
@@ -789,6 +894,7 @@ if modal is not None:
         student_vol.reload()
         torch.set_num_threads(8)
         model, ck = load_student_checkpoint(ckpt, map_location="cpu", strict=False)
+        training_sources = extract_training_sources(ck, corpus_manifest=corpus_manifest or None)
         out_root = Path(out_dir)
         out_root.mkdir(parents=True, exist_ok=True)
         mid = model_id or f"{Path(ckpt).parent.name}-c{chunk}-l{left}"
@@ -828,6 +934,7 @@ if modal is not None:
             vocab=model.config.vocab,
             fmt="onnx-fp32",
             train_step=ck.get("state", {}).get("step"),
+            training_sources=training_sources,
         )
         (out_root / "manifest.json").write_text(json.dumps(m_fp32, ensure_ascii=False, indent=2), encoding="utf-8")
         (out_root / "parity.json").write_text(json.dumps(parity, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -866,6 +973,7 @@ if modal is not None:
                 train_step=ck.get("state", {}).get("step"),
                 quantized_from=m_fp32["sha256"],
                 excluded_nodes=quant_report["excluded_nodes"],
+                training_sources=training_sources,
             )
             (q_dir / "manifest.json").write_text(json.dumps(m_q, ensure_ascii=False, indent=2), encoding="utf-8")
             (q_dir / "quantize.json").write_text(json.dumps(quant_report, indent=2), encoding="utf-8")
@@ -883,6 +991,7 @@ if modal is not None:
         export_articulatory: bool = False,
         quantize: str = "auto",
         max_per_delta: float = 0.0005,
+        corpus_manifest: str = "",
     ):
         dest = out_dir or str(Path(ckpt).parent / f"onnx-c{chunk}-l{left}")
         res = export_remote.remote(
@@ -894,6 +1003,7 @@ if modal is not None:
             export_articulatory=export_articulatory,
             quantize=quantize,
             max_per_delta=max_per_delta,
+            corpus_manifest=corpus_manifest,
         )
         print(json.dumps(res, indent=2))
 
@@ -933,7 +1043,14 @@ def _run_local_smoke(chunk: int, left: int, export_articulatory: bool) -> None:
             states=exp["states"], head_names=exp["head_names"], chunk=chunk, target_mb=5.0,
         )
         rtf = benchmark_cpu_rtf(fp32_path, po_path, exp["states"], chunk=chunk, n_warmup=1, n_chunks=5)
-        manifest = build_v2_manifest("tiny-smoke", q_path, exp, profile="tiny", fmt="onnx-int8-selective")
+        manifest = build_v2_manifest(
+            "tiny-smoke",
+            q_path,
+            exp,
+            profile="tiny",
+            fmt="onnx-int8-selective",
+            training_sources=[{"id": "smoke_synthetic", "license": "mit", "manifestSha256": None}],
+        )
         print(
             json.dumps(
                 {

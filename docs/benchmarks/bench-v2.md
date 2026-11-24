@@ -13,7 +13,7 @@ Phoneme reference contract: [`packages/core/assets/ref-v3.json`](../../packages/
 - **Dev / Ablation Suites (Phase 2–4 tuning & gate selection):** `field-dev-v2`, `lab-practice`, `gold-dev`, `E1b` spliced-error probe, and `/help/v1` train.
 - **Frozen Holdout Suites (Phase 5 ONE-SHOT evaluation — zero peeking during training, checkpoint selection, or threshold tuning):**
   1. **Juz 1–13 Continuous Clean Stress Test** (private, 14 files, 7.49 h / 450 min, 90 five-minute windows)
-  2. **`field-eval-v2`** (frozen unseen 50% contributor/session holdout of consented `/help/v2` WebRTC sessions, ~54 sessions, ~105 min)
+  2. **`field-eval-v2`** (frozen unseen contributor/session holdout of consented `/help/v2` WebRTC sessions: 84 sessions, 67 contributors, 174.22 min, frozen on `tilawa-private-eval:/splits/help-v2-split.json`)
   3. **Scoreboard Release Gates** (`/help/v1` 388 eval clips / 29 scored speakers, `gold-per-v1` 233 human-verified clips, lead-in/lead-out, stitched clean sessions 743 min)
   4. **Lab Exam** (16 unseen mp3quran Hafs reciters in `lab-reciters-v1.json`, phone + studio, 532 planted mistakes)
   5. **External Holdouts** (`zaibihassan` 15-reciter holdout 8.03 h / 99 clean files, `obadx/qdat_bench` 159 learners, `QUD-Technologies/quran-alignment-benchmark` regression)
@@ -40,6 +40,10 @@ Phoneme reference contract: [`packages/core/assets/ref-v3.json`](../../packages/
 
 ## 3. Dataset Inventory, Splits & Metric Definitions
 
+Bench CLIs (`help`, `decode`, `scoreboard`, `lab`) select `ref-v3.json` for a model manifest with `inventory: "tilawa-atomic-v3"`; `--ref <path>` overrides the selection. Other models retain `ref-v2.json`.
+
+Phase 5 accepts `--asr` to triage Juz 1–13 warnings with the Phase 0 label-blind Qwen3-ASR + Whisper calibration protocol. Uncalibrated or unresolved findings remain in the human review queue. The license gate requires each exported `trainingSources` entry to include its source ID, MIT or CC-BY-4.0 license, and corpus manifest SHA-256.
+
 ### 3.1 Acoustic PER Metrics (`ref-v3` Atomic Space)
 - **Primary Identity PER (`per_atomic`):** Levenshtein edit distance divided by reference length over the 36 non-special phonetic tokens (`2..36`, excluding `blank` id 0, `|` id 1, and `foreign` id 37). Because `ref-v3` factors shadda (`gem`), madd duration (`madd`), and qalqalah (`qalqalah`) out of the primary identity stream and eliminates repeated runs, `per_atomic` is directly comparable across studio and phone without run-collapse distortion.
 - **Word-Boundary F1 (`boundary_f1`):** Precision/recall/F1 of emitted `|` (id 1) word boundaries against aligned `ref-v3` word boundaries within ±80 ms (2 frames @ 40 ms).
@@ -55,8 +59,8 @@ Phoneme reference contract: [`packages/core/assets/ref-v3.json`](../../packages/
 | Suite | Role | Split / Size | Primary Metrics | Storage / Provenance |
 |---|---|---|---|---|
 | **Juz 1–13 Continuous Clean** | **Holdout (Phase 5)** | 14 files, 1 private adult speaker, 7.49 h / 450 min (90 × 5-min windows) | FW / 5 min, time on right place, false jumps, waqf/wasl & breathing drift | Private Modal volume `tilawa-private-eval` (never in git) |
-| **`field-dev-v2`** | **Dev (Phase 2–4)** | 50% contributor/session split (~54 `/help/v2` WebRTC sessions, ~105 min) | User-denied FW Pareto, checker threshold calibration, Stage 2 learner adaptation | Private Modal volume `tilawa-private-eval` (never in git) |
-| **`field-eval-v2`** | **Holdout (Phase 5)** | 50% contributor/session split (~54 `/help/v2` WebRTC sessions, ~105 min, unseen contributors) | Phone PER, real-user FW / 5 min, confirmed/denied precision & missed-mistake recall | Private Modal volume `tilawa-private-eval` (never in git) |
+| **`field-dev-v2`** | **Dev (Phase 2–4)** | Frozen contributor/session dev split of consented `/help/v2` WebRTC sessions (`tilawa-private-eval:/splits/help-v2-split.json`) | User-denied FW Pareto, checker threshold calibration, Stage 2 learner adaptation | Private Modal volume `tilawa-private-eval` (never in git) |
+| **`field-eval-v2`** | **Holdout (Phase 5)** | Frozen unseen contributor/session holdout: **84 sessions**, **67 contributors**, **174.22 min** (`tilawa-private-eval:/splits/help-v2-split.json`) | Phone PER, real-user FW / 5 min, confirmed/denied precision & missed-mistake recall | Private Modal volume `tilawa-private-eval` (never in git) |
 | **`/help/v1` eval** | **Holdout (Phase 5)** | 388 scored clips (413 total eval clips), 29 scored speakers (30 total eval speakers) | Free+leadin & declared precision/recall, mutashabihat, short-clip FW/5 min, repeat FW (= 0), tracker ≤ 5 s / false jumps | Private Modal volume `tilawa-help`; split frozen in `tools/help_import.py` (seed 12) |
 | **`gold-per-v1`** | **Holdout (Phase 5)** | 233 human-verified exact clips (191 `tlog` + 42 audited `help`: 26 phone, 16 laptop, 191 tlog) | Gold PER overall + by device (phone/laptop/tlog) + by group (pharyngeals, emphatics, hamza/ain, short vowels) | `docs/benchmarks/gold-per-v1.json` + `gold-per-v1-exclude.txt` |
 | **`stitched-warnings-v1` & `leadin-v2`** | **Holdout (Phase 5)** | 129 stitched clean sessions (743 min) + 346 lead-ins (55.4 min) + 354 lead-outs (53.2 min) | FW / 5 min on stitched, lead-in, and lead-out recitation | `docs/benchmarks/stitched-warnings-v1.md`, `leadin-v2-manifest.json` |
@@ -87,7 +91,7 @@ Every Phase 1–3 ingestion, pseudo-labeling, splicing, and distillation script 
 | **`gold-per-v1` `help` clips** | **42** (19 eval-split + 23 train-split audited) | Exact clip IDs excluded from training |
 | **`/help/v1` eval speakers & clips** | **30 speakers** (29 scored + 1 audit-excluded) / **413 clips** (388 scored) | All 30 eval-split speakers and all 413 eval-split clips strictly excluded from training |
 | **Juz 1–13 private continuous speaker** | **1 speaker** (14 files, 7.49 h / 450 min) | Isolated on `tilawa-private-eval`; never ingested into training |
-| **`field-eval-v2` holdout placeholder** | **~54 sessions** (pending Phase 0.3 split freeze) | Anonymized contributor hashes & session IDs populated in `bench_v2_blocklist.json` once Phase 0.3 freezes the 50/50 split |
+| **`field-eval-v2` holdout** | **84 sessions** (67 contributors, 174.22 min) | Frozen on `tilawa-private-eval:/splits/help-v2-split.json` (private/anonymized; zero raw IDs or PII in git) |
 | **Forbidden NPL / NC datasets & models** | **6 source patterns** | Hard-blocked by clean-room license firewall |
 
 ### 4.2 Critical Audit Finding: `obadx/qdat_bench` vs `obadx/qdat` Speaker Overlap
