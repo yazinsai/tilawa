@@ -43,6 +43,8 @@ export interface ModelManifest {
   auxFrameMs?: number;
   /** Schema 2: every output head, by name. */
   heads?: Record<string, HeadSpec>;
+  /** Schema 2: verified clean-room training source provenance carried from `corpus-v2.json`. */
+  trainingSources?: (string | { id: string; license?: string; manifestSha256?: string | null })[];
   file: string;
   bytes: number;
   sha256: string;

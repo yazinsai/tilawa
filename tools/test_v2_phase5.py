@@ -66,8 +66,13 @@ class Guard(unittest.TestCase):
         head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT, capture_output=True, text=True).stdout.strip()
         p = ev.plan(head, "full-c16=/v2-runs/full/onnx-c16-int8,lite-c16=/v2-runs/lite/onnx-c16-int8", run_id="p5-test")
         self.assertTrue(p["dryRun"])
+        self.assertFalse(p["asrRequested"])
         self.assertFalse(p["workersRegistered"])
         self.assertFalse(p["computeStarted"])
+        p_asr = ev.plan(head, "full-c16=/v2-runs/full/onnx-c16-int8", run_id="p5-test-asr", asr=True)
+        self.assertTrue(p_asr["asrRequested"])
+        self.assertFalse(p_asr["workersRegistered"])
+        self.assertFalse(p_asr["computeStarted"])
         for k in ("engineArchiveSha256", "refV3Sha256", "tree"):
             self.assertRegex(p["frozen"][k], r"^[0-9a-f]{40,64}$")
         self.assertEqual(p["frozen"]["engineArchiveSha256"], ev.frozen_commit(head)["engineArchiveSha256"])  # deterministic
@@ -198,22 +203,100 @@ class Metrics(unittest.TestCase):
     def test_scoreboard_mapping(self):
         row = {"metrics": [{"id": "e2e.leadin.precision", "value": 0.95}, {"id": "tracker.clean.within5s", "value": 0.97},
                            {"id": "e2e.stitched.falseWords", "value": None},
-                           {"id": "e2e.leadin.wrong_word.recall", "value": 0.9, "display": "90.0% (27/30)"}]}
+                           {"id": "e2e.leadin.wrong_word.recall", "value": 0.9, "display": "90.0% (27/30)"},
+                           {"id": "e2e.leadin.wrong_word.falseReds", "value": 1}]}
         self.assertEqual(ev.scoreboard_metrics(row), {"mem.precision": 0.95, "tracker.within5s": 0.97,
-                                                      "subs.caught": 27, "subs.total": 30})
+                                                      "subs.caught": 27, "subs.total": 30, "subs.falseReds": 1})
+        direct = {"metrics": [{"id": "subs.falseReds", "value": 2}]}
+        self.assertEqual(ev.scoreboard_metrics(direct), {"subs.falseReds": 2})
 
-    def test_bench_blockers_at_head(self):
+    def test_bench_blockers_unblocked_for_ref_v3(self):
         read = lambda f: (ROOT / f).read_text()  # noqa: E731
-        self.assertEqual(set(ev.bench_blockers(read)), {"scoreboard", "lab-exam"})  # bench CLIs load ref-v2 only
+        self.assertEqual(ev.bench_blockers(read), {})
+        self.assertEqual(set(ev.bench_blockers(lambda f: "ref-v2.json")), {"scoreboard", "lab-exam"})
         self.assertEqual(ev.bench_blockers(lambda f: "ref-v3.json"), {})
+
+    def test_juz_asr_triage_is_label_blind_and_calibrates(self):
+        import wave
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            triage = root / "phase5-frozen/run1/triage/full-c16/juz-1-13"
+            wav_path = root / "juz-1-13/juzu-1.wav"
+            wav_path.parent.mkdir(parents=True, exist_ok=True)
+            with wave.open(str(wav_path), "wb") as w:
+                w.setparams((1, 2, 16000, 0, "NONE", "not compressed"))
+                w.writeframes(b"\x00\x00" * 32000)
+            clip_rel = "clips/juz-1-13.juzu-1.full-c16.0000.wav"
+            clip_dst = triage / clip_rel
+            ev.p0.clip_audio(wav_path, clip_dst, 0.0, 1.0)
+            clip_sha = ev.p0.digest(clip_dst)
+            warn = {"id": "w0", "timeMs": 500, "errorClass": "wrong_word", "location": {"surah": 1, "ayah": 2, "word": 2}}
+            qitem = {"id": "juz-1-13.juzu-1.full-c16.0000", "suite": "juz-1-13", "session": "juzu-1",
+                     "tier": "full-c16", "warning": warn, "audioSha256": clip_sha, "clip": clip_rel,
+                     "context": {"positions": [], "expectedText": "الحمد لله رب العالمين", "reliable": True}}
+            ev.p0.write_json(triage / "queue.json", {"items": [qitem], "denied": [], "replayKeys": [["juz-1-13", "juzu-1", "full-c16"]]})
+            cal = []
+            for kind in ("clean", "omission", "substitution"):
+                for i in range(5):
+                    cal.append({"id": f"{kind}{i}", "path": "juz-1-13/juzu-1.wav", "startS": 0.0, "endS": 1.0,
+                                "kind": kind, "verdict": "match" if kind == "clean" else "mismatch",
+                                "text": "الحمد لله رب العالمين", "humanReview": "verified"})
+            clips = ev.build_juz_asr_clips(triage, root, cal, calibration_only=False)
+            self.assertEqual(len(clips), 16)
+            # Label-blindness: only opaque id + relative path leave the planner
+            self.assertTrue(all(set(c.keys()) == {"id", "path"} for c in clips))
+            asr_results = {}
+            for c in clips:
+                sha = ev.p0.digest(root / c["path"])
+                cid = c["id"]
+                tx = ("الحمد لله رب العالمين" if cid.startswith("calibration.clean") or cid == qitem["id"]
+                      else "الحمد رب العالمين" if cid.startswith("calibration.omission")
+                      else "الحمد كتاب رب العالمين")
+                asr_results[cid] = {"audioSha256": sha, "transcript": tx}
+            for name in ("qwen3", "whisper"):
+                ev.p0.write_json(triage / "asr" / f"{name}.json", {"model": {"id": name}, "results": asr_results})
+            rep = {"id": "juzu-1", "suite": "juz-1-13", "tier": "full-c16", "durationS": 2.0, "warnings": [warn]}
+            res = ev.triage_juz_asr(triage, [rep], cal)
+            self.assertEqual(res["triageClips"], 1)
+            self.assertEqual(res["calibratedModels"], ["qwen3", "whisper"])
+            self.assertEqual(res["automated"], {"suspected-false-warning": 1})
+            self.assertTrue((triage / "triage.json").exists())
+            self.assertTrue((triage / "calibration.json").exists())
+            self.assertTrue((triage / "summary.md").exists())
+            self.assertTrue((triage / "pareto.svg").exists())
+
+    def test_suite_jobs_handles_symlinked_volume_root(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            real_root = Path(tmp) / "real-vol"
+            sym_root = Path(tmp) / "private"
+            suite_dir = real_root / ev.INPUTS / "gold-per-v1"
+            suite_dir.mkdir(parents=True, exist_ok=True)
+            wav = suite_dir / "clip.wav"
+            wav.write_bytes(b"RIFFtest")
+            sha = ev.p0.digest(wav)
+            ev.p0.write_json(suite_dir / "manifest.json", {
+                "schema": ev.p0.SCHEMA, "suite": "gold-per-v1",
+                "items": [{"id": "c1", "audio": "clip.wav", "durationS": 1.0, "sha256": sha}],
+            })
+            sym_root.symlink_to(real_root)
+            jobs = ev._suite_jobs("gold-per-v1", data_root=sym_root)
+            self.assertEqual(len(jobs), 1)
+            self.assertEqual(jobs[0]["audio"], f"{ev.INPUTS}/gold-per-v1/clip.wav")
+            self.assertEqual(jobs[0]["audioSha256"], sha)
 
     def test_license_audit(self):
         bl = json.loads((ROOT / "tools/bench_v2_blocklist.json").read_text())
-        ok = {"key": "full-c16", "trainingSources": ["tarteel-ai/tlog", "obadx/muaalem-annotated-v3"]}
+        ok = {"key": "full-c16", "trainingSources": [
+            {"id": "tarteel-ai/tlog", "license": "MIT", "manifestSha256": "a" * 64},
+            {"id": "obadx/muaalem-annotated-v3", "license": "CC-BY-4.0", "manifestSha256": "b" * 64},
+        ]}
         self.assertTrue(ev.license_audit(REF, "MIT License\n...", [ok], bl)["cleanRoom"])
         for bad in ({"key": "x", "trainingSources": ["Quran-Lab/zipformer_p-arabic-v3"]},
                     {"key": "x", "trainingSources": [{"id": "IqraEval/QuranMB.v2"}]},
-                    {"key": "x", "trainingSources": None}):
+                    {"key": "x", "trainingSources": None},
+                    {"key": "x", "trainingSources": ["tarteel-ai/tlog"]},
+                    {"key": "x", "trainingSources": [{"id": "other", "license": "CC-BY-NC-4.0", "manifestSha256": "a" * 64}]},
+                    {"key": "x", "trainingSources": [{"id": "other", "license": "MIT", "manifestSha256": "invalid"}]}):
             self.assertFalse(ev.license_audit(REF, "MIT License", [ok, bad], bl)["cleanRoom"], bad)
         self.assertFalse(ev.license_audit({"license": "NPL-1.3"}, "MIT License", [ok], bl)["cleanRoom"])
 

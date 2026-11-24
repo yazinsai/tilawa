@@ -45,6 +45,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import hashlib
 import io
 import json
 import math
@@ -301,8 +302,14 @@ if modal is not None:
         .add_local_file(str(_ROOT / "packages/core/assets/ref-v3.json"), "/root/ref-v3.json")
         .add_local_file(str(_THIS_FILE), "/root/v2_student_train.py")
     )
-    # Include Phase 1.3 modules automatically once merged onto the branch!
-    for _opt_tool in ("tools/v2_e3pp.py", "tools/v2_phone_aug.py", "tools/v2_arabic_g2p.py"):
+    # Include Phase 1.3 & blocklist modules automatically once present on the branch!
+    for _opt_tool in (
+        "tools/v2_e3pp.py",
+        "tools/v2_phone_aug.py",
+        "tools/v2_arabic_g2p.py",
+        "tools/bench_v2_blocklist.py",
+        "tools/lab_reciters.py",
+    ):
         if (_ROOT / _opt_tool).exists():
             _img = _img.add_local_file(str(_ROOT / _opt_tool), f"/root/{_opt_tool}")
     image = _img
@@ -421,6 +428,144 @@ def is_blocked_entry(entry: dict[str, Any], blocklist: dict[str, set[str]]) -> b
     if reciter and reciter in blocklist["reciters"]:
         return True
     return False
+
+
+def _resolve_blocklist_path(blocklist_path: str | Path | None = None) -> Path:
+    if blocklist_path:
+        p = Path(blocklist_path)
+        if p.exists():
+            return p
+    for cand in (
+        _THIS_FILE.parent.parent / "tools/bench_v2_blocklist.json",
+        Path("/root/tools/bench_v2_blocklist.json"),
+    ):
+        if cand.exists():
+            return cand
+    return Path(blocklist_path) if blocklist_path else (_THIS_FILE.parent.parent / "tools/bench_v2_blocklist.json")
+
+
+def check_forbidden_source(source_id: str, blocklist_path: str | Path | None = None) -> dict[str, Any] | None:
+    """Verify a source ID against `bench_v2_blocklist.py` (with JSON fallback when rapidfuzz is absent)."""
+    bl_path = _resolve_blocklist_path(blocklist_path)
+    if not bl_path.exists():
+        return None
+    try:
+        from bench_v2_blocklist import is_forbidden_source, load_blocklist  # type: ignore
+
+        return is_forbidden_source(load_blocklist(bl_path), source_id)
+    except ImportError:
+        doc = json.loads(bl_path.read_text(encoding="utf-8"))
+        low = source_id.lower()
+        for item in (doc.get("licenseFirewall") or {}).get("forbiddenSources", []):
+            pat = str(item.get("pattern", "")).lower()
+            if pat and pat in low:
+                return item
+        return None
+
+
+def _normalize_license(raw: Any) -> str:
+    if isinstance(raw, list):
+        vals = [str(x).strip() for x in raw if x]
+        return ", ".join(vals) if vals else "unknown"
+    return str(raw).strip() if raw else "unknown"
+
+
+def _file_sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def collect_training_sources(
+    train_entries: list[dict[str, Any]],
+    cfg: dict[str, Any],
+    *,
+    inherited: list[dict[str, Any]] | list[str] | None = None,
+) -> list[dict[str, Any]]:
+    """Build verified clean-room `trainingSources` provenance from `corpus-v2.json` and train entries.
+
+    Every source is checked through `bench_v2_blocklist.py` (fail-closed on any forbidden NPL/NC source).
+    """
+    mpath = Path(str(cfg.get("manifest_path", "")))
+    manifest_sha: str | None = None
+    manifest_licenses: dict[str, str] = {}
+    manifest_accepted: list[str] = []
+
+    if mpath.is_file():
+        manifest_sha = _file_sha256(mpath)
+        text = mpath.read_text(encoding="utf-8").strip()
+        if text.startswith("{"):
+            doc = json.loads(text)
+            for s in doc.get("sources") or []:
+                if not isinstance(s, dict):
+                    continue
+                sid = str(s.get("source") or s.get("id") or "").strip()
+                if not sid:
+                    continue
+                lic = _normalize_license(s.get("license"))
+                if lic != "unknown":
+                    manifest_licenses[sid] = lic
+                status = str(s.get("status", "")).lower()
+                utts = s.get("utterances")
+                if status not in ("skipped", "blocked", "rejected", "error") and (utts is None or int(utts) > 0):
+                    manifest_accepted.append(sid)
+
+    by_id: dict[str, dict[str, Any]] = {}
+
+    # Preserve provenance inherited from earlier stages (e.g. arabic_pretrain, Stage 1, causal teacher)
+    for item in inherited or []:
+        if isinstance(item, str):
+            sid = item.strip()
+            if sid:
+                by_id.setdefault(sid, {"id": sid, "license": manifest_licenses.get(sid, "unknown"), "manifestSha256": None})
+        elif isinstance(item, dict):
+            sid = str(item.get("id") or item.get("source") or "").strip()
+            if sid:
+                by_id.setdefault(sid, {
+                    "id": sid,
+                    "license": _normalize_license(item.get("license") or manifest_licenses.get(sid)),
+                    "manifestSha256": item.get("manifestSha256"),
+                })
+
+    # Record every source present in the active training set
+    for e in train_entries:
+        sid = str(e.get("source") or "").strip()
+        if not sid:
+            continue
+        entry_lic = _normalize_license(e.get("license"))
+        if entry_lic == "unknown":
+            entry_lic = manifest_licenses.get(sid, "unknown")
+        if entry_lic == "unknown":
+            if sid == "smoke_synthetic":
+                entry_lic = "mit"
+            elif sid in ("help_v1_train", "help/v1", "field-dev-v2"):
+                entry_lic = "consented"
+        prev = by_id.get(sid)
+        if prev is None:
+            by_id[sid] = {"id": sid, "license": entry_lic, "manifestSha256": manifest_sha}
+        else:
+            if prev.get("license") in (None, "", "unknown") and entry_lic != "unknown":
+                prev["license"] = entry_lic
+            if prev.get("manifestSha256") is None and manifest_sha is not None:
+                prev["manifestSha256"] = manifest_sha
+
+    # If entries did not carry explicit source names, fall back to accepted manifest sources
+    if not by_id and manifest_accepted:
+        for sid in manifest_accepted:
+            by_id[sid] = {"id": sid, "license": manifest_licenses.get(sid, "unknown"), "manifestSha256": manifest_sha}
+
+    bl_path = cfg.get("blocklist_path")
+    verified: list[dict[str, Any]] = []
+    for sid in sorted(by_id):
+        hit = check_forbidden_source(sid, bl_path)
+        if hit is not None:
+            raise ValueError(
+                f"Forbidden training source blocked by license firewall: {sid!r} ({hit.get('license', 'forbidden')})"
+            )
+        verified.append(by_id[sid])
+    return verified
 
 
 def normalize_target_ids(entry: dict[str, Any], vocab: str) -> list[int]:
@@ -1403,12 +1548,20 @@ def average_last_k_checkpoints(ckpt_paths: list[Path], out_path: Path) -> Path:
     loaded = [torch.load(p, map_location="cpu", weights_only=False) for p in ckpt_paths]
     avg_sd = average_state_dicts([ck["model"] for ck in loaded])
     latest = loaded[-1]
+    merged_sources: dict[str, dict[str, Any]] = {}
+    for ck in loaded:
+        for src in ck.get("training_sources") or ck.get("trainingSources") or []:
+            if isinstance(src, dict) and src.get("id"):
+                merged_sources[str(src["id"])] = dict(src)
+            elif isinstance(src, str) and src:
+                merged_sources.setdefault(src, {"id": src, "license": "unknown", "manifestSha256": None})
     payload = {
         "model": avg_sd,
         "student_config": latest["student_config"],
         "cfg": latest["cfg"],
         "state": latest["state"],
         "averaged_from": [p.name for p in ckpt_paths],
+        "training_sources": [merged_sources[k] for k in sorted(merged_sources)],
     }
     tmp = out_path.with_suffix(".pt.tmp")
     torch.save(payload, tmp)
@@ -1606,14 +1759,26 @@ def run_ddp_worker(cfg: dict[str, Any]) -> dict[str, Any]:
     emit("data", stage=cfg["stage"], bucket_weights=bucket_weights, world_size=world_size, device=str(device), **data_stats)
 
     # Optional frozen Causal `Tilawa-v2-full` teacher for Phase 3 `lite` dual-teacher distillation
+    inherited_sources: list[Any] = []
+    init_ckpt_path = str(cfg.get("init_ckpt", "")).strip()
+    if init_ckpt_path and Path(init_ckpt_path).exists():
+        init_ck = torch.load(init_ckpt_path, map_location="cpu", weights_only=False)
+        if isinstance(init_ck, dict):
+            inherited_sources.extend(init_ck.get("training_sources") or init_ck.get("trainingSources") or [])
+
     causal_teacher = None
     ct_path = str(cfg.get("causal_teacher_ckpt", "")).strip()
     if ct_path:
-        causal_teacher, _ = load_student_checkpoint(ct_path, map_location="cpu", strict=False)
+        causal_teacher, ct_ck = load_student_checkpoint(ct_path, map_location="cpu", strict=False)
+        if isinstance(ct_ck, dict):
+            inherited_sources.extend(ct_ck.get("training_sources") or ct_ck.get("trainingSources") or [])
         causal_teacher = causal_teacher.to(device).eval()
         for p in causal_teacher.parameters():
             p.requires_grad = False
         emit("causal_teacher", ckpt=ct_path, profile=causal_teacher.config.profile, **causal_teacher.parameter_summary())
+
+    training_sources = collect_training_sources(train_entries, cfg, inherited=inherited_sources)
+    emit("training_sources", count=len(training_sources), sources=training_sources)
 
     # Optional extracted 600M Super-Teacher target store
     teacher_store = None
@@ -1651,6 +1816,10 @@ def run_ddp_worker(cfg: dict[str, Any]) -> dict[str, Any]:
     latest_ckpt = run_dir / "ckpt.pt"
     if latest_ckpt.exists():
         ck = torch.load(latest_ckpt, map_location="cpu", weights_only=False)
+        training_sources = collect_training_sources(
+            train_entries, cfg,
+            inherited=training_sources + (ck.get("training_sources") or ck.get("trainingSources") or []),
+        )
         raw_model.load_state_dict(ck["model"])
         opt.load_state_dict(ck["opt"])
         sched.load_state_dict(ck["sched"])
@@ -1669,6 +1838,7 @@ def run_ddp_worker(cfg: dict[str, Any]) -> dict[str, Any]:
             "state": dict(state),
             "cfg": cfg,
             "rolling_ckpts": [str(p) for p in rolling_ckpts],
+            "training_sources": training_sources,
         }
         tmp = latest_ckpt.with_suffix(".pt.tmp")
         torch.save(payload, tmp)
@@ -1834,6 +2004,7 @@ def run_ddp_worker(cfg: dict[str, Any]) -> dict[str, Any]:
         "epoch": state["epoch"],
         "ckpt_latest": str(latest_ckpt),
         "ckpt_avg": str(avg_path) if avg_path else None,
+        "training_sources": training_sources,
         "final_eval": final_eval,
     }
     if is_main:

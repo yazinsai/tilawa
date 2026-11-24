@@ -19,7 +19,10 @@
     "helpV1EvalClipsAll": 413,
     "juz1To13PrivateFiles": 14,
     "juz1To13PrivateSpeakers": 1,
-    "fieldEvalV2SessionsTarget": 54,
+    "fieldEvalV2Sessions": 84,
+    "fieldEvalV2Contributors": 67,
+    "fieldEvalV2Minutes": 174.22,
+    "fieldEvalV2SessionsTarget": 84,
     "forbiddenSources": 6
   },
   "namedReciters": {
@@ -2323,11 +2326,15 @@
     "policy": "Strictly held out long-form continuous clean benchmark (Juz 1-13, single everyday adult speaker). Audio lives ONLY on private Modal volume `tilawa-private-eval`, never in git, never in any training shard."
   },
   "fieldEvalV2": {
-    "status": "placeholder_pending_phase_0_3_split",
-    "source": "Consented /help/v2 WebRTC sessions (108 valid sessions, 210.3 min / 3.50 h, 401 labeled incidents)",
+    "status": "frozen_private_split",
+    "source": "Consented /help/v2 WebRTC sessions (frozen holdout split on tilawa-private-eval:/splits/help-v2-split.json)",
     "modalVolume": "tilawa-private-eval",
-    "targetSplitRule": "50/50 deterministic split by contributor/session into `field-dev-v2` (~54 sessions) and frozen `field-eval-v2` (~54 sessions, ~105 min).",
-    "policy": "Never commit raw /help/v2 audio, server data, or PII. Once Phase 0.3 freezes the 50/50 split, populate `contributorHashes` and `sessionIds` here (anonymized IDs only) before Phase 1 training begins.",
+    "splitPath": "splits/help-v2-split.json",
+    "sessionCount": 84,
+    "contributorCount": 67,
+    "durationMinutes": 174.22,
+    "targetSplitRule": "Deterministic identity-component split into `field-dev-v2` and frozen `field-eval-v2` (84 sessions, 67 contributors, 174.22 min) on `tilawa-private-eval:/splits/help-v2-split.json`.",
+    "policy": "Never commit raw /help/v2 audio, server data, report IDs, or PII to git. Frozen split membership lives exclusively on private Modal volume `tilawa-private-eval:/splits/help-v2-split.json` and is enforced at ingestion, training, and Phase 5 evaluation.",
     "contributorHashes": [],
     "sessionIds": []
   },

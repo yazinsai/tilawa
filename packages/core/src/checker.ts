@@ -2629,10 +2629,11 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
       if (occurrencesOn) newPass(next);
       anchor = next;
       const end = events.filter((e): e is PositionEvent => e.type === "position").at(-1)!.observed[0].word;
-      const span = words[wordIndex(end)].end - words[next].start;
+      const endWord = wordIndex(end);
+      const span = words[endWord].end - words[next].start;
       lead = Math.max(0, obs.length - span - 4);
       fromLock = true;
-      furthest = -1;
+      furthest = v3 ? Math.max(next, endWord) : -1;
     }
   };
 
