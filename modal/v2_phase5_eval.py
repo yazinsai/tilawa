@@ -213,11 +213,16 @@ def license_audit(ref_v3: dict, license_text: str, models: list[dict], bl: dict)
         provenance_ok = bool(sources) and all(
             isinstance(s, dict)
             and bool(s.get("id"))
-            and str(s.get("license", "")).strip().lower() in ("mit", "cc-by-4.0")
+            # Match the Phase 1.1 ingestion policy. Private consent is scoped to
+            # our explicitly consented adapters, never an arbitrary dataset.
+            and (all(lic.strip() in ("mit", "apache-2.0", "cc0", "cc0-1.0", "cc-by-4.0")
+                     for lic in str(s.get("license", "")).lower().split(","))
+                 or (str(s.get("license", "")).lower() == "consented" and
+                     s.get("id") in ("help/v1", "help_v1_train", "field-dev-v2")))
             and bool(re.fullmatch(r"[0-9a-fA-F]{64}", str(s.get("manifestSha256", ""))))
             for s in sources or []
         )
-        checks.append((f"{m['key']} sources have MIT/CC-BY-4.0 licenses and manifest hashes", provenance_ok))
+        checks.append((f"{m['key']} sources have ingestion-approved licenses/consent and manifest hashes", provenance_ok))
     return {"cleanRoom": all(ok for _, ok in checks), "checks": [{"check": c, "pass": ok} for c, ok in checks]}
 
 

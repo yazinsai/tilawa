@@ -291,11 +291,17 @@ class Metrics(unittest.TestCase):
             {"id": "obadx/muaalem-annotated-v3", "license": "CC-BY-4.0", "manifestSha256": "b" * 64},
         ]}
         self.assertTrue(ev.license_audit(REF, "MIT License\n...", [ok], bl)["cleanRoom"])
+        for source, license in (("fawazahmed0/quran-audio", "cc0-1.0"),
+                                ("zaibihassan/Quranic-Recitation-Data", "apache-2.0"),
+                                ("help/v1", "consented"), ("field-dev-v2", "consented")):
+            approved = {"key": "approved", "trainingSources": [dict(ok["trainingSources"][0], id=source, license=license)]}
+            self.assertTrue(ev.license_audit(REF, "MIT License", [approved], bl)["cleanRoom"])
         for bad in ({"key": "x", "trainingSources": ["Quran-Lab/zipformer_p-arabic-v3"]},
                     {"key": "x", "trainingSources": [{"id": "IqraEval/QuranMB.v2"}]},
                     {"key": "x", "trainingSources": None},
                     {"key": "x", "trainingSources": ["tarteel-ai/tlog"]},
                     {"key": "x", "trainingSources": [{"id": "other", "license": "CC-BY-NC-4.0", "manifestSha256": "a" * 64}]},
+                    {"key": "x", "trainingSources": [{"id": "other", "license": "consented", "manifestSha256": "a" * 64}]},
                     {"key": "x", "trainingSources": [{"id": "other", "license": "MIT", "manifestSha256": "invalid"}]}):
             self.assertFalse(ev.license_audit(REF, "MIT License", [ok, bad], bl)["cleanRoom"], bad)
         self.assertFalse(ev.license_audit({"license": "NPL-1.3"}, "MIT License", [ok], bl)["cleanRoom"])
