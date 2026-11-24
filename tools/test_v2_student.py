@@ -31,10 +31,12 @@ from v2_student_export import (  # noqa: E402
     benchmark_cpu_rtf,
     build_v2_manifest,
     export_v2_onnx,
+    extract_training_sources,
     find_sensitive_matmul_nodes,
     quantize_selective_int8,
     stream_v2_onnx,
     verify_streaming_parity,
+    verify_training_sources,
 )
 from v2_student_model import (  # noqa: E402
     PROFILES,
@@ -57,6 +59,7 @@ from v2_student_train import (  # noqa: E402
     FORBIDDEN_HOLDOUT_SPLITS,
     average_last_k_checkpoints,
     build_student_and_criterion,
+    collect_training_sources,
     compute_kaldi_fbank,
     is_blocked_entry,
     load_blocklist_sets,
@@ -480,6 +483,9 @@ def test_trainer_stages_blocklist_and_smoke_loop(tmp_path: Path) -> None:
     assert res["step"] >= 2
     assert Path(res["ckpt_latest"]).exists()
     assert res["ckpt_avg"] is not None and Path(res["ckpt_avg"]).exists()
+    assert res["training_sources"]
+    ck_avg = torch.load(res["ckpt_avg"], map_location="cpu", weights_only=False)
+    assert ck_avg["training_sources"] == res["training_sources"]
     assert "c16_l64" in res["final_eval"]["splits"]["gold-dev"]
     assert "c24_l64" in res["final_eval"]["splits"]["gold-dev"]
 
@@ -576,7 +582,7 @@ def test_onnx_export_streaming_parity_and_selective_int8(
     rtf = benchmark_cpu_rtf(fp32_path, po_path, exp["states"], chunk=chunk, n_warmup=1, n_chunks=5)
     assert rtf["multihead"]["rtf"] > 0 and rtf["primary_only"]["rtf"] > 0
 
-    # v2 Manifest validation
+    # v2 Manifest validation (including trainingSources provenance)
     manifest = build_v2_manifest(
         f"tiny-c{chunk}-int8",
         q_sel_path,
@@ -586,6 +592,10 @@ def test_onnx_export_streaming_parity_and_selective_int8(
         fmt="onnx-int8-selective",
         train_step=100,
         excluded_nodes=q_sel["excluded_nodes"],
+        training_sources=[
+            {"id": "tarteel-ai/tlog", "license": "cc-by-4.0", "manifestSha256": "a" * 64},
+            {"id": "obadx/muaalem-annotated-v3", "license": "mit", "manifestSha256": "a" * 64},
+        ],
     )
     assert manifest["schema"] == 2
     assert manifest["vocab"] == "tilawa-atomic-v3"
@@ -594,3 +604,56 @@ def test_onnx_export_streaming_parity_and_selective_int8(
     assert manifest["leftContext"] == left
     assert set(manifest["heads"].keys()) == set(expected_heads)
     assert len(manifest["sha256"]) == 64
+    assert [s["id"] for s in manifest["trainingSources"]] == ["obadx/muaalem-annotated-v3", "tarteel-ai/tlog"]
+
+
+def test_training_sources_provenance_roundtrip_and_license_firewall(tmp_path: Path) -> None:
+    import hashlib
+    import v2_phase5_eval as p5
+
+    corpus_doc = {
+        "schema": "tilawa-corpus-v2/1",
+        "sources": [
+            {"source": "tarteel-ai/tlog", "license": "cc-by-4.0", "status": "ok", "utterances": 100},
+            {"source": "obadx/muaalem-annotated-v3", "license": "mit", "status": "ok", "utterances": 50},
+            {"source": "Quran-Lab/tajweedformer-v4", "license": "NPL-1.3", "status": "skipped", "utterances": 0},
+        ],
+    }
+    corpus_path = tmp_path / "corpus-v2.json"
+    corpus_bytes = json.dumps(corpus_doc).encode("utf-8")
+    corpus_path.write_bytes(corpus_bytes)
+    expected_sha = hashlib.sha256(corpus_bytes).hexdigest()
+
+    entries = [
+        {"uid": "u1", "source": "tarteel-ai/tlog"},
+        {"uid": "u2", "source": "obadx/muaalem-annotated-v3"},
+    ]
+    cfg = {
+        "manifest_path": str(corpus_path),
+        "blocklist_path": str(ROOT / "tools/bench_v2_blocklist.json"),
+    }
+    sources = collect_training_sources(entries, cfg)
+    assert sources == [
+        {"id": "obadx/muaalem-annotated-v3", "license": "mit", "manifestSha256": expected_sha},
+        {"id": "tarteel-ai/tlog", "license": "cc-by-4.0", "manifestSha256": expected_sha},
+    ]
+
+    # Forbidden source fails closed in both trainer and exporter
+    with pytest.raises(ValueError, match="license firewall"):
+        collect_training_sources([{"uid": "bad", "source": "Quran-Lab/zipformer_p-arabic-v3"}], cfg)
+    with pytest.raises(ValueError, match="license firewall"):
+        verify_training_sources([{"id": "IqraEval/QuranMB.v2", "license": "cc-by-nc-4.0"}])
+
+    # Checkpoint -> export manifest -> Phase 5 license_audit passes clean-room automatically
+    ck = {"training_sources": sources, "cfg": cfg}
+    extracted = extract_training_sources(ck)
+    assert extracted == sources
+
+    # Fallback extraction from corpus-v2.json when older checkpoint lacks training_sources
+    fallback = extract_training_sources({"cfg": cfg}, corpus_manifest=corpus_path)
+    assert fallback == sources
+
+    bl = json.loads((ROOT / "tools/bench_v2_blocklist.json").read_text(encoding="utf-8"))
+    ref_v3 = json.loads((ROOT / "packages/core/assets/ref-v3.json").read_text(encoding="utf-8"))
+    audit = p5.license_audit(ref_v3, "MIT License\n", [{"key": "full-c16", "trainingSources": extracted}], bl)
+    assert audit["cleanRoom"] is True

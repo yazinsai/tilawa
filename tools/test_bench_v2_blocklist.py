@@ -51,7 +51,10 @@ def test_blocklist_frozen_counts(bl: dict) -> None:
     assert c["helpV1EvalClipsAll"] == 413
     assert c["juz1To13PrivateFiles"] == 14
     assert c["juz1To13PrivateSpeakers"] == 1
-    assert c["fieldEvalV2SessionsTarget"] == 54
+    assert c["fieldEvalV2Sessions"] == 84
+    assert c["fieldEvalV2Contributors"] == 67
+    assert c["fieldEvalV2Minutes"] == 174.22
+    assert c["fieldEvalV2SessionsTarget"] == 84
     assert c["forbiddenSources"] == 6
 
     # Verify list lengths match declared counts
@@ -63,7 +66,14 @@ def test_blocklist_frozen_counts(bl: dict) -> None:
     assert len(bl["helpV1Eval"]["speakersAll"]) == 30
     assert len(bl["helpV1Eval"]["speakersScored"]) == 29
     assert len(bl["helpV1Eval"]["clipIdsScored"]) == 388
-    assert bl["fieldEvalV2"]["status"] == "placeholder_pending_phase_0_3_split"
+    fe = bl["fieldEvalV2"]
+    assert fe["status"] == "frozen_private_split"
+    assert fe["splitPath"] == "splits/help-v2-split.json"
+    assert fe["sessionCount"] == 84
+    assert fe["contributorCount"] == 67
+    assert fe["durationMinutes"] == 174.22
+    assert fe["contributorHashes"] == []
+    assert fe["sessionIds"] == []
 
 
 @pytest.mark.parametrize(

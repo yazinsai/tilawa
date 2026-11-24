@@ -7,13 +7,14 @@ import { mkdirSync, readFileSync, writeFileSync, existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { loadReferenceIndex } from "@tilawa/core";
-import type { PhraseAsset, ReferenceAsset } from "@tilawa/core";
+import type { PhraseAsset, ReferenceAsset, ReferenceAssetV3 } from "@tilawa/core";
 import { loadNodeModel } from "../node.js";
 import { percentile } from "../latency.js";
 import { runHelpBench } from "./help.js";
 
 const { values } = parseArgs({ options: {
   model: { type: "string", default: process.env.TILAWA_MODEL_DIR ?? "../../../tilawa/.scratch/models/spliced-clean" },
+  ref: { type: "string", description: "explicit reference asset JSON override (default: ref-v3.json for tilawa-atomic-v3, else ref-v2.json)" },
   help: { type: "string", default: process.env.HELP_DIR ?? "../../../tilawa/.scratch/help" },
   out: { type: "string", default: "../../../tilawa/.scratch/sdk-help/spliced-clean-onnx-node" },
   torch: { type: "string", default: "../../../tilawa/.scratch/gold/spliced-clean", description: "PyTorch evidence of the same clips" },
@@ -23,11 +24,14 @@ const { values } = parseArgs({ options: {
   limit: { type: "string" },
 } });
 const asset = (p: string) => JSON.parse(readFileSync(new URL(`../../../core/assets/${p}`, import.meta.url), "utf8"));
-const reference = loadReferenceIndex(asset("ref-v2.json") as ReferenceAsset);
 const phrases = asset("phrases-v1.json") as PhraseAsset;
 const out = resolve(values.out!);
 mkdirSync(out, { recursive: true });
 const model = await loadNodeModel(resolve(values.model!));
+const refAsset = values.ref
+  ? JSON.parse(readFileSync(resolve(values.ref), "utf8"))
+  : asset(model.manifest.inventory === "tilawa-atomic-v3" ? "ref-v3.json" : "ref-v2.json");
+const reference = loadReferenceIndex(refAsset as ReferenceAsset | ReferenceAssetV3);
 
 let same = 0, compared = 0;
 const res = await runHelpBench({

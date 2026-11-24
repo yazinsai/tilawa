@@ -61,20 +61,19 @@ INPUTS = "phase5-inputs"  # normalized eval-manifest/1 inputs on tilawa-private-
 TOLERANCE_MS = 3000
 
 # Every holdout. `replay` suites stream eval-manifest/1 items through tools/v2_phase5_replay.mjs (ref-v3).
-# `bench` suites run the research bench CLIs on their own manifests; they are blocked (fail closed) while those
-# CLIs load ref-v2 only, since a tilawa-atomic-v3 model cannot be scored against ref-v2.
+# `bench` suites run the research bench CLIs on their own manifests (auto-selecting ref-v3.json for tilawa-atomic-v3).
 SUITES: dict[str, dict] = {
     "juz-1-13": {"kind": "replay", "group": "Juz 1-13 continuous clean", "manifest": "juz-1-13/manifest.json",
                  "items": "recordings", "count": 14, "minutes": 449.4, "clean": True},
     "field-eval-v2": {"kind": "replay", "group": "field-eval-v2", "manifest": "help-v2/manifest.json",
                       "items": "sessions", "split": "field-eval-v2", "splitFile": "splits/help-v2-split.json",
-                      "count": 84, "minutes": 174.2, "clean": False},
+                      "count": 84, "minutes": 174.22, "clean": False},
     "scoreboard": {"kind": "bench", "group": "Scoreboard release gates",
                    "inputs": ["/help", f"/private/{INPUTS}/leadin-audio"],
                    "commands": [
                        "HELP_DIR=/help pnpm --filter @tilawa/sdk bench:help --model $MODEL --out $OUT/help",
                        f"pnpm --filter @tilawa/sdk decode --model $MODEL --wavs /private/{INPUTS}/leadin-audio --out $OUT/leadin",
-                       "HELP_DIR=/help pnpm --filter @tilawa/core scoreboard --listener $LISTENER --evidence $OUT/help "
+                       "HELP_DIR=/help pnpm --filter @tilawa/core scoreboard --model $MODEL --listener $LISTENER --evidence $OUT/help "
                        "--leadin-evidence $OUT/leadin --out $OUT/scoreboard --sha $FROZEN --clip-dump $OUT/clips"],
                    "clis": ["packages/sdk/src/bench/help-cli.ts", "packages/sdk/src/bench/decode-cli.ts",
                             "packages/core/src/bench/scoreboard-cli.ts"]},
@@ -83,7 +82,7 @@ SUITES: dict[str, dict] = {
     "lab-exam": {"kind": "bench", "group": "Lab exam", "inputs": ["/lab/data/lab-v1.4/manifest-v1.json"],
                  "commands": [
                      "pnpm --filter @tilawa/sdk decode --model $MODEL --wavs /lab/data/lab-v1.4/audio --out $OUT/evidence",
-                     "LAB_DATA=/lab/data LAB_OUT=$OUT pnpm --filter @tilawa/core lab --split exam"],
+                     "LAB_DATA=/lab/data LAB_OUT=$OUT pnpm --filter @tilawa/core lab --split exam --model $MODEL --listener $LISTENER"],
                  "clis": ["packages/sdk/src/bench/decode-cli.ts", "packages/core/src/bench/lab-cli.ts"]},
     "zaibihassan": {"kind": "replay", "group": "External holdouts", "manifest": f"{INPUTS}/zaibihassan/manifest.json",
                     "items": "items", "count": 99, "minutes": 336.9, "clean": True},
@@ -97,7 +96,8 @@ SCOREBOARD_MAP = {"e2e.leadin.precision": "mem.precision", "e2e.leadin.recall": 
                   "checker.leadin.precision": "mem.declaredPrecision", "checker.leadin.recall": "mem.declaredRecall",
                   "e2e.stitched.falseWords": "fw5.stitched", "e2e.leadin.followWarnings": "fw5.leadout",
                   "e2e.leadin.leadWarnings": "fw5.leadin", "listener.e1b.canon": "e1b.canonRate",
-                  "tracker.clean.within5s": "tracker.within5s", "tracker.clean.falseJumps": "tracker.falseJumps"}
+                  "tracker.clean.within5s": "tracker.within5s", "tracker.clean.falseJumps": "tracker.falseJumps",
+                  "e2e.leadin.wrong_word.falseReds": "subs.falseReds", "subs.falseReds": "subs.falseReds"}
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -210,6 +210,14 @@ def license_audit(ref_v3: dict, license_text: str, models: list[dict], bl: dict)
         ids = [str(s if isinstance(s, str) else s.get("id", "")).lower() for s in sources or []]
         bad = [i for i in ids if any(pat in i for pat in patterns)]
         checks.append((f"{m['key']} trains on no forbidden (NPL/NC) source", not bad))
+        provenance_ok = bool(sources) and all(
+            isinstance(s, dict)
+            and bool(s.get("id"))
+            and str(s.get("license", "")).strip().lower() in ("mit", "cc-by-4.0")
+            and bool(re.fullmatch(r"[0-9a-fA-F]{64}", str(s.get("manifestSha256", ""))))
+            for s in sources or []
+        )
+        checks.append((f"{m['key']} sources have MIT/CC-BY-4.0 licenses and manifest hashes", provenance_ok))
     return {"cleanRoom": all(ok for _, ok in checks), "checks": [{"check": c, "pass": ok} for c, ok in checks]}
 
 
@@ -296,10 +304,76 @@ def scoreboard_metrics(row: dict) -> dict:
     out = {}
     for m in row.get("metrics", []):
         if m["id"] in SCOREBOARD_MAP and m.get("value") is not None:
-            out[SCOREBOARD_MAP[m["id"]]] = m["value"]
+            k = SCOREBOARD_MAP[m["id"]]
+            out[k] = int(m["value"]) if k == "subs.falseReds" else m["value"]
         if m["id"] == "e2e.leadin.wrong_word.recall" and (x := re.search(r"\((\d+)/(\d+)\)", m.get("display", ""))):
             out["subs.caught"], out["subs.total"] = int(x[1]), int(x[2])
     return out
+
+
+def build_juz_asr_clips(
+    triage_dir: Path,
+    data_root: Path,
+    calibration_items: list[dict] | None = None,
+    *,
+    calibration_only: bool = False,
+) -> list[dict]:
+    """Build label-blind clip list for Juz 1-13 ASR triage (reusing Phase 0's calibration + queue protocol).
+
+    Only opaque `id` and volume-relative `path` leave this function — never reference text or labels.
+    """
+    root = data_root.resolve()
+    clips: list[dict] = []
+    for item in calibration_items or []:
+        if (
+            not item.get("humanReview")
+            or item.get("kind") not in ("clean", "omission", "substitution")
+            or item.get("verdict") != ("match" if item.get("kind") == "clean" else "mismatch")
+        ):
+            raise ValueError("calibration requires reviewed clean/omission/substitution findings")
+        ident = "calibration." + item["id"]
+        if not re.fullmatch(r"[A-Za-z0-9_.-]+", ident):
+            raise ValueError("unsafe calibration id")
+        dst = triage_dir / "clips" / f"{ident}.wav"
+        p0.clip_audio(p0.within(root, item["path"]), dst, item["startS"], item["endS"])
+        clips.append({"id": ident, "path": str(dst.resolve().relative_to(root))})
+    if not calibration_only:
+        queue_path = triage_dir / "queue.json"
+        if queue_path.exists():
+            queue = json.loads(queue_path.read_text())
+            for it in queue.get("items", []):
+                clip_path = p0.within(triage_dir, it["clip"])
+                clips.append({"id": it["id"], "path": str(clip_path.resolve().relative_to(root))})
+    return clips
+
+
+def triage_juz_asr(
+    triage_dir: Path,
+    replays: list[dict],
+    calibration_items: list[dict] | None = None,
+) -> dict:
+    """Calibrate Qwen3-ASR + Whisper against Phase 0 calibration clips and triage Juz 1-13 warnings."""
+    cal_items = [c | {"id": "calibration." + c["id"]} for c in (calibration_items or [])]
+    asr_dir = triage_dir / "asr"
+    asr = {p.stem: json.loads(p.read_text()) for p in sorted(asr_dir.glob("*.json"))} if asr_dir.exists() else {}
+    assessments = {name: p0.calibrate(cal_items, data.get("results", {})) | {"model": data.get("model")}
+                   for name, data in asr.items()}
+    p0.write_json(triage_dir / "calibration.json", assessments)
+    queue = json.loads((triage_dir / "queue.json").read_text())
+    reviews_path = triage_dir / "human-reviews.json"
+    reviews = json.loads(reviews_path.read_text()) if reviews_path.exists() else {}
+    items = [p0.analyze_item(i, asr, assessments, reviews) for i in queue.get("items", [])]
+    summary = p0.summarize(replays, items, queue.get("denied", []))
+    p0.write_json(triage_dir / "triage.json", {"items": items, "calibration": assessments, "summary": summary})
+    (triage_dir / "summary.md").write_text(p0.markdown(summary))
+    (triage_dir / "pareto.svg").write_text(p0.pareto_svg(summary["pareto"]))
+    return {
+        "triageClips": len(items),
+        "automated": summary["automated"],
+        "humanQueueCount": len(summary["humanQueue"]),
+        "calibratedModels": sorted(name for name, a in assessments.items() if a.get("passed")),
+        "models": sorted(asr.keys()),
+    }
 
 
 def canonical(model: dict, suites: dict[str, dict], license_ok: bool) -> dict:
@@ -362,7 +436,8 @@ def frozen_commit(sha: str) -> dict:
                               REPLAY: hashlib.sha256(git("show", f"{sha}:{REPLAY}").encode()).hexdigest()}}
 
 
-def plan(frozen_sha: str, models: str, suites: str = ",".join(SUITES), run_id: str = "", execute: bool = False) -> dict:
+def plan(frozen_sha: str, models: str, suites: str = ",".join(SUITES), run_id: str = "", execute: bool = False,
+         asr: bool = False) -> dict:
     chosen = [s for s in suites.split(",") if s]
     if not chosen or any(s not in SUITES for s in chosen):
         raise ValueError(f"--suites must be a subset of {','.join(SUITES)}")
@@ -375,7 +450,8 @@ def plan(frozen_sha: str, models: str, suites: str = ",".join(SUITES), run_id: s
     blockers = bench_blockers(lambda f: git("show", f"{frozen_sha}:{f}"))
     return {"dryRun": not execute, "runId": run_id, "frozen": frozen, "models": specs,
             "modelsValidatedLocally": local, "suites": {s: SUITES[s] for s in chosen},
-            "benchBlockers": blockers, "volume": "tilawa-private-eval", "output": f"/{RUN_ROOT}/{run_id}/",
+            "benchBlockers": blockers, "asrRequested": asr, "volume": "tilawa-private-eval",
+            "output": f"/{RUN_ROOT}/{run_id}/",
             "workersRegistered": bool(modal) and workers_enabled(sys.argv, modal.is_local()), "computeStarted": False}
 
 
@@ -386,21 +462,35 @@ def plan(frozen_sha: str, models: str, suites: str = ",".join(SUITES), run_id: s
 if modal is not None:
     app = modal.App("tilawa-v2-phase5-eval")
     EXECUTE = workers_enabled(sys.argv, modal.is_local())
+    ASR_EXECUTE = EXECUTE and (not modal.is_local() or "--asr" in sys.argv)
     worker = app.function if EXECUTE else (lambda **_kw: lambda fn: fn)
+    asr_worker = app.function if ASR_EXECUTE else (lambda **_kw: lambda fn: fn)
     private = modal.Volume.from_name("tilawa-private-eval")
     student = modal.Volume.from_name("tilawa-student")
     lab = modal.Volume.from_name("tilawa-lab")
     help_v1 = modal.Volume.from_name("tilawa-help")
+    cache = modal.Volume.from_name("tilawa-hf-cache")
     DATA, OUT = Path("/private"), Path("/private") / RUN_ROOT
     image = (modal.Image.debian_slim(python_version="3.12").apt_install("curl", "ca-certificates", "ffmpeg")
              .run_commands("curl -fsSL https://deb.nodesource.com/setup_22.x | bash -", "apt-get install -y nodejs",
                            "corepack enable && corepack prepare pnpm@10.18.0 --activate")
              .add_local_file(ROOT / "tools/v2_phase0_pareto.py", "/harness/v2_phase0_pareto.py")
+             .add_local_file(ROOT / "tools/review_asr_core.py", "/harness/review_asr_core.py")
              .add_local_file(ROOT / "tools/bench_v2_blocklist.json", "/harness/bench_v2_blocklist.json"))
+    asr_image = (modal.Image.from_registry("nvidia/cuda:12.4.1-cudnn-runtime-ubuntu22.04", add_python="3.12")
+                 .apt_install("ffmpeg").pip_install("qwen-asr==0.0.6", "faster-whisper==1.2.1", "torch==2.8.0",
+                                                    "torchaudio==2.8.0", "ctranslate2==4.6.0", "soundfile",
+                                                    "huggingface_hub==0.36.0")
+                 .env({"HF_HOME": "/cache/hf"})
+                 .add_local_file(ROOT / "tools/v2_phase0_pareto.py", "/harness/v2_phase0_pareto.py")
+                 .add_local_file(ROOT / "tools/review_asr_core.py", "/harness/review_asr_core.py"))
     mounts = {"/private": private, "/student": student.read_only(), "/lab": lab.read_only(), "/help": help_v1.read_only()}
 else:
     app = None
+    EXECUTE = False
+    ASR_EXECUTE = False
     worker = lambda **_kw: lambda fn: fn  # noqa: E731
+    asr_worker = lambda **_kw: lambda fn: fn  # noqa: E731
 
 
 def _ledger() -> list[dict]:
@@ -423,15 +513,16 @@ def _engine(src: bytes, target: Path) -> Path:
     return target
 
 
-def _suite_jobs(suite: str) -> list[dict]:
+def _suite_jobs(suite: str, data_root: Path | None = None) -> list[dict]:
+    root = (data_root if data_root is not None else DATA).resolve()
     spec = SUITES[suite]
     if suite in ("juz-1-13", "field-eval-v2"):
-        jobs = [j for j in p0.inventory(DATA) if j["suite"] == ("juz-1-13" if suite == "juz-1-13" else "help-v2")]
+        jobs = [j for j in p0.inventory(root) if j["suite"] == ("juz-1-13" if suite == "juz-1-13" else "help-v2")]
         if suite == "field-eval-v2":
-            jobs = field_eval_jobs(jobs, json.loads((DATA / spec["splitFile"]).read_text()))
+            jobs = field_eval_jobs(jobs, json.loads((root / spec["splitFile"]).read_text()))
         return [j | {"clean": spec["clean"]} for j in jobs]
-    base = (DATA / spec["manifest"]).parent
-    manifest = json.loads((DATA / spec["manifest"]).read_text())
+    base = (root / spec["manifest"]).parent
+    manifest = json.loads((root / spec["manifest"]).read_text())
     if manifest.get("schema") != p0.SCHEMA or manifest.get("suite") != suite:
         raise ValueError(f"{suite}: invalid manifest schema/suite")
     jobs = []
@@ -440,7 +531,7 @@ def _suite_jobs(suite: str) -> list[dict]:
         sha = p0.digest(audio)
         if e.get("sha256") and e["sha256"] != sha:
             raise ValueError(f"{suite}/{e['id']}: audio hash differs from manifest")
-        jobs.append(e | {"suite": suite, "audio": str(audio.relative_to(DATA)), "audioSha256": sha, "clockOffsetMs": 0})
+        jobs.append(e | {"suite": suite, "audio": str(audio.relative_to(root)), "audioSha256": sha, "clockOffsetMs": 0})
     return jobs
 
 
@@ -561,6 +652,96 @@ def run_model(src: bytes, run_id: str, key: str, model_path: str, suites: list[s
     return out
 
 
+def _calibration_items(run_id: str) -> list[dict]:
+    for cand in (OUT / run_id / "calibration-input.json", DATA / "baseline-rc1/calibration-input.json"):
+        if cand.exists():
+            return json.loads(cand.read_text()).get("items", [])
+    return []
+
+
+@worker(image=image if modal else None, volumes=mounts if modal else None, cpu=2, memory=4096, timeout=30 * 60)
+def juz_asr_plan(run_id: str, key: str, calibration_only: bool = False) -> list[dict]:
+    """Label-blind Juz 1-13 ASR triage clip planner (reuses Phase 0 calibration + queue schema)."""
+    private.reload()
+    triage_dir = OUT / run_id / "triage" / key / "juz-1-13"
+    clips = build_juz_asr_clips(triage_dir, DATA, _calibration_items(run_id), calibration_only=calibration_only)
+    private.commit()
+    return clips
+
+
+@asr_worker(image=asr_image if modal else None, gpu="L4",
+            volumes={"/private": private, "/cache": cache} if modal else None,
+            memory=16384, timeout=6 * 60 * 60, max_containers=1)
+def transcribe_juz(run_id: str, key: str, name: str, clips: list[dict]) -> dict:
+    """Label-blind Qwen3-ASR 1.7B + faster-whisper-large-v3 transcription reused from Phase 0."""
+    import dataclasses
+    import importlib.metadata
+    from huggingface_hub import snapshot_download
+    private.reload()
+    cache.reload()
+    repo = "Qwen/Qwen3-ASR-1.7B" if name == "qwen3" else "Systran/faster-whisper-large-v3"
+    output = OUT / run_id / "triage" / key / "juz-1-13" / "asr" / f"{name}.json"
+    previous = json.loads(output.read_text()) if output.exists() else {}
+    path = snapshot_download(repo, revision=previous.get("model", {}).get("revision"))
+    revision = Path(path).name
+    config = {"language": "Arabic" if name == "qwen3" else "ar", "referencePrompt": None,
+              "decoding": "max_new_tokens=512" if name == "qwen3" else "beam=5,vad=false,condition_on_previous_text=false"}
+    meta = {"id": repo, "revision": revision, "config": config, "provider": "Modal/HuggingFace",
+            "torchVersion": importlib.metadata.version("torch"),
+            "ctranslate2Version": importlib.metadata.version("ctranslate2"),
+            "packageVersion": importlib.metadata.version("qwen-asr" if name == "qwen3" else "faster-whisper")}
+    if previous and previous["model"] != meta:
+        raise ValueError("ASR revision/config changed; archive previous outputs before replacing")
+    results = previous.get("results", {})
+    if name == "qwen3":
+        import torch
+        from qwen_asr import Qwen3ASRModel
+        model = Qwen3ASRModel.from_pretrained(path, dtype=torch.bfloat16, device_map="cuda:0",
+                                              max_inference_batch_size=1, max_new_tokens=512)
+    else:
+        from faster_whisper import WhisperModel
+        model = WhisperModel(path, device="cuda", compute_type="float16")
+    for clip in clips:
+        audio = p0.within(DATA, clip["path"])
+        sha = hashlib.sha256(audio.read_bytes()).hexdigest()
+        if clip["id"] in results:
+            if results[clip["id"]]["audioSha256"] != sha:
+                raise ValueError("stale ASR audio")
+            continue
+        if name == "qwen3":
+            r = model.transcribe(audio=str(audio), language="Arabic")[0]
+            raw = dataclasses.asdict(r) if dataclasses.is_dataclass(r) else {"text": r.text, "language": r.language}
+            transcript = r.text
+        else:
+            segs, info = model.transcribe(str(audio), language="ar", beam_size=5, condition_on_previous_text=False,
+                                          vad_filter=False, word_timestamps=True)
+            raw = {"segments": [{"start": s.start, "end": s.end, "text": s.text, "avgLogprob": s.avg_logprob,
+                                  "words": [{"word": w.word, "start": w.start, "end": w.end, "probability": w.probability}
+                                            for w in s.words or []]} for s in segs],
+                   "languageProbability": info.language_probability}
+            transcript = " ".join(s["text"].strip() for s in raw["segments"])
+        results[clip["id"]] = {"audioSha256": sha, "transcript": transcript, "raw": raw, "prompt": None}
+        p0.write_json(output, {"model": meta, "results": results})
+        private.commit()
+    cache.commit()
+    return {"model": meta, "count": len(results)}
+
+
+@worker(image=image if modal else None, volumes=mounts if modal else None, cpu=2, memory=4096, timeout=30 * 60)
+def finish_juz_asr(run_id: str, key: str) -> dict:
+    private.reload()
+    triage_dir = OUT / run_id / "triage" / key / "juz-1-13"
+    replay_dir = OUT / run_id / "replays" / key / "juz-1-13"
+    replays = []
+    for rp in sorted(replay_dir.glob("*.json")):
+        r = json.loads(rp.read_text())
+        r.pop("evidence", None)
+        replays.append(r | {"tier": key, "suite": "juz-1-13"})
+    summary = triage_juz_asr(triage_dir, replays, _calibration_items(run_id))
+    private.commit()
+    return summary
+
+
 @worker(image=image if modal else None, volumes=mounts if modal else None, cpu=2, memory=4096, timeout=60 * 60)
 def finish(run_id: str, per_model: dict) -> dict:
     private.reload()
@@ -579,9 +760,10 @@ def finish(run_id: str, per_model: dict) -> dict:
 
 
 def _modal_main(frozen_sha: str = "", models: str = "", suites: str = ",".join(SUITES), run_id: str = "",
-                execute: bool = False, confirm_frozen_pass: bool = False, allow_second_pass: str = ""):
+                execute: bool = False, confirm_frozen_pass: bool = False, allow_second_pass: str = "",
+                asr: bool = False):
     confirmed = guard(execute, confirm_frozen_pass)
-    p = plan(frozen_sha, models, suites, run_id, confirmed)
+    p = plan(frozen_sha, models, suites, run_id, confirmed, asr=asr)
     if not confirmed:
         print(json.dumps(p, indent=2, ensure_ascii=False))
         return
@@ -595,7 +777,20 @@ def _modal_main(frozen_sha: str = "", models: str = "", suites: str = ",".join(S
     ready = [s for s, x in reg["suiteInputs"].items() if x["status"] == "ready"]
     keys = list(p["models"])
     outs = list(run_model.starmap([(src, p["runId"], k, p["models"][k], chosen, ready) for k in keys]))
-    print(json.dumps(finish.remote(p["runId"], dict(zip(keys, outs))), indent=2))
+    per_model = dict(zip(keys, outs))
+    if asr and "juz-1-13" in ready:
+        for k in keys:
+            cal_clips = juz_asr_plan.remote(p["runId"], k, True)
+            if cal_clips:
+                for name in ("qwen3", "whisper"):
+                    transcribe_juz.remote(p["runId"], k, name, cal_clips)
+                finish_juz_asr.remote(p["runId"], k)
+            clips = juz_asr_plan.remote(p["runId"], k, False)
+            if clips:
+                for name in ("qwen3", "whisper"):
+                    transcribe_juz.remote(p["runId"], k, name, clips)
+            per_model[k]["juz-1-13"]["metrics"]["asrTriage"] = finish_juz_asr.remote(p["runId"], k)
+    print(json.dumps(finish.remote(p["runId"], per_model), indent=2))
 
 
 if app is not None:
@@ -610,5 +805,6 @@ if __name__ == "__main__":
     d.add_argument("--models", required=True)
     d.add_argument("--suites", default=",".join(SUITES))
     d.add_argument("--run-id", default="")
+    d.add_argument("--asr", action="store_true", help="include label-blind Qwen3-ASR + Whisper triage for Juz 1-13")
     a = ap.parse_args()
-    print(json.dumps(plan(a.frozen_sha, a.models, a.suites, a.run_id), indent=2, ensure_ascii=False))
+    print(json.dumps(plan(a.frozen_sha, a.models, a.suites, a.run_id, asr=a.asr), indent=2, ensure_ascii=False))
