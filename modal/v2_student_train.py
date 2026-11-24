@@ -55,6 +55,7 @@ import sys
 import tempfile
 import time
 from collections import defaultdict
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -86,9 +87,8 @@ DEFAULT_FINETUNE_BUCKET_WEIGHTS: dict[str, float] = {
     "broad_arabic": 0.075,
 }
 PRETRAIN_ARABIC_BUCKET_WEIGHTS: dict[str, float] = {
-    "broad_arabic": 0.45,
-    "clean_mushaf": 0.45,
-    "phone_crowd": 0.10,
+    "broad_arabic": 0.50,
+    "clean_mushaf": 0.50,
 }
 LEARNER_ADAPT_BUCKET_WEIGHTS: dict[str, float] = {
     "learner_real": 0.15,  # /help/v1 train + field-dev-v2 training-eligible + disjoint qdat train
@@ -188,6 +188,7 @@ DEFAULTS: dict[str, Any] = {
     "kd_temperature": 1.0,
     "hidden_kd_weight": 0.25,
     "teacher_targets_dir": "/data/teacher-targets/v2-r1",
+    "teacher_vocab_size": 38,
     "teacher_hidden_layers": "12",     # "12" (256d) or "12,24" (128+128d)
     "teacher_hidden_dim": "256",       # "256" or "128,128"
     # Ablation 4: E3++ Anti-LM & Phone/WebRTC Augmentation
@@ -233,6 +234,7 @@ DEFAULTS: dict[str, Any] = {
     "out_root": "/student/v2-runs",
     "blocklist_path": "/root/tools/bench_v2_blocklist.json",
     "ref_v3_path": "/root/ref-v3.json",
+    "ref_v2_path": "/root/ref-v2.json",
     "aug_bank_dir": "/data/aug",
     "max_hours": 0.0,                  # 1500.0 for Phase 2 ablations; 0.0 (all ~5000h) for Phase 3
     "min_clip_s": 0.4,
@@ -299,6 +301,7 @@ if modal is not None:
         .add_local_file(str(_ROOT / "tools/v2_student_model.py"), "/root/tools/v2_student_model.py")
         .add_local_file(str(_ROOT / "tools/bench_v2_blocklist.json"), "/root/tools/bench_v2_blocklist.json")
         .add_local_file(str(_ROOT / "packages/core/assets/ref-v3.json"), "/root/ref-v3.json")
+        .add_local_file(str(_ROOT / "packages/core/assets/ref-v2.json"), "/root/ref-v2.json")
         .add_local_file(str(_THIS_FILE), "/root/v2_student_train.py")
     )
     # Include Phase 1.3 & blocklist modules automatically once present on the branch!
@@ -330,7 +333,8 @@ if modal is not None:
 from v2_training_data import (manifest_entries, full_record, read_wave, OnlineE3PP, paired_bucket_sample,
                               prepare_training_data, FORBIDDEN_DEV, parquet_row)
 FORBIDDEN_HOLDOUT_SPLITS |= FORBIDDEN_DEV
-DEFAULTS.update(dev_manifests="auto", private_eval_root="/private", e1b_dev_pairs=4)
+DEFAULTS.update(dev_manifests="auto", private_eval_root="/private", e1b_dev_pairs=4,
+                field_split_path="", eval_each_epoch=True, phase2_dev_only=False, require_legacy_targets=False)
 
 
 def canonical_bucket(raw: str, source: str = "") -> str:
@@ -577,22 +581,106 @@ def collect_training_sources(
     return verified
 
 
-def normalize_target_ids(entry: dict[str, Any], vocab: str) -> list[int]:
-    """Normalize target token IDs for either `ref_v3` (V=38) or `legacy_43` (V=43)."""
+def resolve_config(overrides: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Resolve launch configs locally; reject misspelled knobs and unsafe KD."""
+    overrides = overrides or {}
+    unknown = set(overrides) - DEFAULTS.keys()
+    if unknown:
+        raise ValueError(f"Unknown student config keys: {sorted(unknown)}")
+    cfg = {**DEFAULTS, **overrides}
+    for key, choices in {
+        "size": {"full", "lite", "tiny"},
+        "stage": {"pretrain_arabic", "finetune", "learner_adapt"},
+        "init": {"scratch", "librispeech", "arabic_pretrain"},
+        "vocab": {"ref_v3", "legacy_43"},
+        "kd_mode": {"none", "posterior", "posterior_hidden"},
+        "phone_aug": {"on", "off"},
+    }.items():
+        if cfg[key] not in choices:
+            raise ValueError(f"Invalid {key}: {cfg[key]!r}")
+    if cfg["init"] == "librispeech" and cfg["size"] != "full":
+        raise ValueError("LibriSpeech initialization requires size=full")
+    if cfg["init"] == "arabic_pretrain" and not cfg["init_ckpt"]:
+        raise ValueError("Arabic initialization requires init_ckpt")
+    expected = 43 if cfg["vocab"] == "legacy_43" else 38
+    if cfg["kd_mode"] != "none" and int(cfg["teacher_vocab_size"]) != expected:
+        raise ValueError(f"{cfg['vocab']} student has {expected} classes, but teacher posterior KD has "
+                         f"{cfg['teacher_vocab_size']}; use kd_mode='none' or a matching teacher")
+    if cfg["vocab"] == "legacy_43" and cfg["use_aux_20ms"]:
+        raise ValueError("legacy_43 requires use_aux_20ms=False (aux targets use ref_v3)")
+    for key in ("dynamic_chunks", "dynamic_left", "eval_chunks"):
+        values = [int(x) for x in str(cfg[key]).split(",")]
+        if not values or any(v <= 0 and not (key == "dynamic_chunks" and v == -1) for v in values):
+            raise ValueError(f"Invalid {key}: {cfg[key]!r}")
+    if int(cfg["epochs"]) < 1 or float(cfg["max_hours"]) < 0:
+        raise ValueError("epochs must be positive and max_hours nonnegative")
+    return cfg
+
+
+@lru_cache(maxsize=4)
+def _legacy_reference(path: str) -> dict[tuple[int, int], dict]:
+    source = Path(path)
+    if not source.exists() and path == DEFAULTS["ref_v2_path"]:
+        source = _THIS_FILE.parent.parent / "packages/core/assets/ref-v2.json"
+    doc = json.loads(source.read_text(encoding="utf-8"))
+    return {(int(a["s"]), int(a["a"])): a for a in doc["ayahs"]}
+
+
+def normalize_target_ids(entry: dict[str, Any], vocab: str, ref_v2_path: str | Path | None = None) -> list[int]:
+    """Resolve native targets. Atomic IDs are never valid legacy labels.
+
+    Phase 1.1 canonical_words retains original zero-based word coordinates even
+    after cropping/reindexing word_cuts_ms. Unlocated broad Arabic and as-said
+    errors need explicit native labels; canonical text is not their ground truth.
+    """
     from v2_teacher_model import BLANK_ID, encode_ref_v3_compact
 
     if vocab == "legacy_43":
-        raw = entry.get("legacy_43_ids") or entry.get("ref_v2_ids") or entry.get("ref_v2")
-        if raw is None:
-            raw = entry.get("ref_v3_ids")
-        if raw is None:
+        from student import phoneme_ids
+        raw = next((entry[k] for k in ("legacy_43_ids", "ref_v2_ids", "ref_v2")
+                    if entry.get(k) is not None), None)
+        if raw is not None:
+            ids = phoneme_ids(raw) if isinstance(raw, str) else list(raw)
+            if any(type(i) is not int or not 0 <= i < 43 for i in ids):
+                raise ValueError("legacy_43 targets must contain native integer IDs in [0, 42]")
+            return [i for i in ids if i != 0]
+        # Never relabel learner mistakes or generated splices as canonical Quran.
+        rv = entry.get("refV3") or {}
+        if (entry.get("_online_generated") or entry.get("canonical_ref_v3_ids") or
+            entry.get("plantedMistakes") or entry.get("asSaid") or rv.get("asSaidIds") or
+            entry.get("split") == "field-dev-v2"):
             return []
-        if isinstance(raw, str):
-            from student import phoneme_ids
+        if not entry.get("surah") or not entry.get("ayah"):
+            return []
+        ref = _legacy_reference(str(ref_v2_path or DEFAULTS["ref_v2_path"]))
+        keys = entry.get("canonical_words")
+        ay = ref.get((int(entry["surah"]), int(entry["ayah"])))
+        if not keys:
+            if ay is None or int(entry.get("ayah_end") or entry["ayah"]) != int(entry["ayah"]):
+                return []  # Multi-ayah segments require canonical_words.
+            cuts = entry.get("word_cuts_ms") or []
+            if cuts:
+                indices = [int(cut[0]) for cut in cuts]
+                # Cropped rows reset cut indices. Only canonical_words is safe there.
+                if entry.get("is_resegmented") and indices == list(range(len(indices))) and len(indices) != len(ay["w"]):
+                    return []
+            elif entry.get("complete_ayah", not entry.get("is_resegmented", False)):
+                indices = list(range(len(ay["w"])))
+            else:
+                return []
+            keys = [(entry["surah"], entry["ayah"], wi) for wi in indices]
+        phones = []
+        for surah, ayah, wi in keys:
+            ay = ref.get((int(surah), int(ayah)))
+            if ay is None or not 0 <= int(wi) < len(ay["o"]):
+                raise ValueError(f"Invalid legacy_43 canonical word: {(surah, ayah, wi)}")
+            wi = int(wi)
+            offsets = [*ay["o"], len(ay["p"])]
+            phones.append(ay["p"][offsets[wi]:offsets[wi+1]])
+        return phoneme_ids("".join(phones))
 
-            return [t for t in phoneme_ids(raw) if t != 0]
-        return [int(x) for x in raw if int(x) != 0]
-
+    if vocab != "ref_v3":
+        raise ValueError(f"Unknown vocabulary: {vocab}")
     raw = entry.get("ref_v3_ids")
     if raw is None:
         return []
@@ -626,7 +714,8 @@ def load_corpus_entries(
                 c
                 for c in (
                     "uid", "bucket", "source", "reciter_id", "surah", "ayah",
-                    "duration_s", "ref_v3_ids", "ref_v2_ids", "aux", "waqf_final",
+                    "duration_s", "ref_v3_ids", "ref_v2_ids", "legacy_43_ids", "ref_v2", "aux", "waqf_final",
+                    "canonical_words", "complete_ayah", "is_resegmented", "ayah_end",
                     "word_cuts_ms", "seam_spans_ms", "kd_mask_40ms", "split",
                     "canonical_ref_v3_ids", "edit_span",
                 )
@@ -656,7 +745,7 @@ def load_corpus_entries(
     max_s = float(cfg["max_clip_s"])
 
     for entry in raw_entries:
-        if entry.get("tar_path") and "ref_v3_ids" not in entry:
+        if entry.get("tar_path") and (vocab == "legacy_43" or cfg.get("require_legacy_targets") or "ref_v3_ids" not in entry):
             entry = full_record(entry)
         split = str(entry.get("split", "train")).strip().lower()
         if split in FORBIDDEN_HOLDOUT_SPLITS:
@@ -668,7 +757,10 @@ def load_corpus_entries(
             stats["skipped_duration"] += 1
             continue
 
-        ids = normalize_target_ids(entry, vocab)
+        ids = normalize_target_ids(entry, vocab, cfg.get("ref_v2_path"))
+        if cfg.get("require_legacy_targets") and vocab != "legacy_43":
+            if not normalize_target_ids(entry, "legacy_43", cfg.get("ref_v2_path")):
+                ids = []
         if not ids:
             stats["skipped_empty_target"] += 1
             continue
@@ -695,7 +787,7 @@ def load_corpus_entries(
             stats["blocked"] += 1
             continue
 
-        if stage == "pretrain_arabic" and b_canon == "e3pp":
+        if stage == "pretrain_arabic" and b_canon not in PRETRAIN_ARABIC_BUCKET_WEIGHTS:
             continue
 
         train_entries.append(norm)
@@ -1173,6 +1265,8 @@ class StudentV2Dataset:
         wave = self._read_waveform(entry)
         bucket = entry.get("bucket_canonical") or canonical_bucket(str(entry.get("bucket", "clean_mushaf")))
 
+        if not self.train and entry.get("device") == "studio":
+            bucket = "clean_mushaf"
         seam_spans = entry.get("seam_spans_ms") or []
         mask_margin = 80.
         if entry.get("kd_mask_40ms") is not None:
@@ -1211,7 +1305,7 @@ class StudentV2Dataset:
             conf_scalar = float(conf_arr.mean()) if conf_arr.size > 0 else 0.90
 
         target_ids = entry["target_ids"]
-        raw_aux = entry.get("aux") or {}
+        raw_aux = (entry.get("aux") or {}) if self.cfg["vocab"] == "ref_v3" else {}
         aux_parsed = {f: parse_aux_sequence(raw_aux.get(f), len(target_ids)) for f in AUX_FIELDS}
 
         return {
@@ -1332,6 +1426,31 @@ def collate_student_batch(items: list[dict[str, Any]]) -> dict[str, Any]:
 # Dev-Only Multi-Chunk Evaluation (Primary + Inter1 + Minimal-Pair Retention)
 # ---------------------------------------------------------------------------
 
+def dev_alignment_counts(hyp: list[int], ref: list[int], boundary_id: int | None = None) -> dict:
+    """Deterministic edit alignment: substitutions, then deletions, then insertions.
+
+    Boundary precision counts correctly aligned CTC `|` tokens, not timestamps.
+    """
+    dp = [list(range(len(hyp)+1))]
+    for i, target in enumerate(ref, 1):
+        row = [i]
+        for j, token in enumerate(hyp, 1):
+            row.append(min(dp[i-1][j-1] + (target != token), dp[i-1][j]+1, row[-1]+1))
+        dp.append(row)
+    i, j, deletions, correct_boundaries = len(ref), len(hyp), 0, 0
+    while i or j:
+        if i and j and dp[i][j] == dp[i-1][j-1] + (ref[i-1] != hyp[j-1]):
+            correct_boundaries += int(boundary_id is not None and ref[i-1] == hyp[j-1] == boundary_id)
+            i, j = i-1, j-1
+        elif i and dp[i][j] == dp[i-1][j]+1:
+            deletions += 1
+            i -= 1
+        else:
+            j -= 1
+    return {"deletions": deletions, "correct_boundaries": correct_boundaries,
+            "predicted_boundaries": hyp.count(boundary_id) if boundary_id is not None else 0}
+
+
 def evaluate_student_split(
     model,
     entries: list[dict[str, Any]],
@@ -1372,6 +1491,9 @@ def evaluate_student_split(
 
     pairs: list[tuple[list[int], list[int]]] = []
     inter1_pairs: list[tuple[list[int], list[int]]] = []
+    studio_pairs, phone_pairs = [], []
+    deletions = correct_boundaries = predicted_boundaries = 0
+    boundary_id = 1 if cfg["vocab"] == "ref_v3" else None
     mp_total = mp_faithful = mp_canon = 0
     inter1_mp_faithful = inter1_mp_canon = 0
 
@@ -1390,6 +1512,17 @@ def evaluate_student_split(
             for b, (t40, ref_ids) in enumerate(zip(lens_40, batch["targets_list"])):
                 hyp = ctc_greedy_decode(pred[b, :t40])
                 pairs.append((hyp, ref_ids))
+                bucket = batch["buckets"][b]
+                if bucket == "clean_mushaf":
+                    studio_pairs.append((hyp, ref_ids))
+                elif bucket == "phone_crowd":
+                    phone_pairs.append((hyp, ref_ids))
+                aligned = dev_alignment_counts(hyp, ref_ids, boundary_id)
+                correct_boundaries += aligned["correct_boundaries"]
+                predicted_boundaries += aligned["predicted_boundaries"]
+                phone_hyp = [t for t in hyp if t != boundary_id]
+                phone_ref = [t for t in ref_ids if t != boundary_id]
+                deletions += dev_alignment_counts(phone_hyp, phone_ref)["deletions"]
                 ihyp = ctc_greedy_decode(inter1_pred[b, :t40]) if inter1_pred is not None else None
                 if ihyp is not None:
                     inter1_pairs.append((ihyp, ref_ids))
@@ -1419,6 +1552,10 @@ def evaluate_student_split(
         "unscored_no_as_said": unscored,
         "chunk": chunk,
         "left": left,
+        "per_studio": round(corpus_per(studio_pairs, strip_word_boundary=strip_wb), 5) if studio_pairs else None,
+        "per_phone_audio": round(corpus_per(phone_pairs, strip_word_boundary=strip_wb), 5) if phone_pairs else None,
+        "deletion_count": deletions,
+        "word_boundary_precision": correct_boundaries / predicted_boundaries if predicted_boundaries else None,
         "per_full": round(corpus_per(pairs, strip_word_boundary=False), 5),
         "per_phone": round(corpus_per(pairs, strip_word_boundary=strip_wb), 5),
     }
@@ -1545,6 +1682,7 @@ def build_student_and_criterion(cfg: dict[str, Any], *, causal_teacher=None):
         parse_int_tuple,
     )
 
+    cfg = resolve_config(cfg)
     stage = str(cfg.get("stage", "finetune")).lower()
     kd_mode = "none" if stage == "pretrain_arabic" else str(cfg.get("kd_mode", "posterior_hidden")).lower()
 
@@ -1661,6 +1799,7 @@ def make_synthetic_smoke_entries(
 
 
 def run_ddp_worker(cfg: dict[str, Any]) -> dict[str, Any]:
+    cfg = resolve_config(cfg)
     import numpy as np
     import torch
     import torch.distributed as dist
@@ -1718,9 +1857,25 @@ def run_ddp_worker(cfg: dict[str, Any]) -> dict[str, Any]:
         raise RuntimeError(f"No training entries at manifest={cfg['manifest_path']} shards={cfg['shards_root']}.")
 
     bucket_weights = resolve_stage_bucket_weights(cfg)
+    if cfg["vocab"] == "legacy_43" and bucket_weights.get("e3pp", 0) > 0:
+        raise ValueError("legacy_43 online E3++ needs native as-said targets; set e3pp_word_ratio=0")
     if not use_synthetic:
         train_entries, dev_splits = prepare_training_data(train_entries, dev_splits, cfg,
             e3pp=float(bucket_weights.get("e3pp", 0)) > 0)
+        if cfg["vocab"] == "legacy_43" or cfg.get("require_legacy_targets"):
+            for rows in dev_splits.values():
+                for row in rows:
+                    native = normalize_target_ids(row, "legacy_43", cfg["ref_v2_path"])
+                    if cfg["vocab"] == "legacy_43":
+                        row["target_ids"] = native
+                        # Explicit legacy canonical labels permit native E1b scoring.
+                        row["canonical_ref_v3_ids"] = row.get("canonical_legacy_43_ids")
+                    elif not native:
+                        row["target_ids"] = []
+        if cfg.get("phase2_dev_only"):
+            from v2_training_data import DEV_SUITES
+            if set(dev_splits) - DEV_SUITES:
+                raise ValueError("Phase 2 evaluation requires explicit allowed dev splits")
     data_stats["dev_counts"] = {name: len(rows) for name, rows in dev_splits.items()}
     emit("data", stage=cfg["stage"], bucket_weights=bucket_weights, world_size=world_size, device=str(device),
          online_e3pp=sum(bool(e.get("_e3pp")) for e in train_entries), **data_stats)
@@ -2097,6 +2252,7 @@ if modal is not None:
             "smoke": smoke,
             "dev_manifests": dev_manifests,
         }
+        cfg = resolve_config(cfg)
         if dry_run:
             print(json.dumps({"mode": "dry-run", "bucket_weights": resolve_stage_bucket_weights(cfg), "cfg": cfg}, indent=2))
             return
@@ -2160,6 +2316,7 @@ def _cli() -> None:
     ):
         cfg[k] = getattr(args, k)
 
+    cfg = resolve_config(cfg)
     if args.dry_run:
         print(json.dumps({"mode": "dry-run", "bucket_weights": resolve_stage_bucket_weights(cfg), "cfg": cfg}, indent=2))
         return
