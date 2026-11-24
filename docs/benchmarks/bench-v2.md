@@ -112,3 +112,9 @@ Never use for training, G2P/reference generation, distillation, checkpoint selec
 6. `MohamedRashad/SADA22` — **CC-BY-NC-SA-4.0**
 
 *(Note: `QUD-Technologies/quran-alignment-benchmark` CC-BY-4.0 annotations are kept strictly eval-only for long-form regression.)*
+
+## 5. Phase 5 Frozen-Pass Harness
+
+- `modal/v2_phase5_eval.py`: the one-shot pass. Dry run by default (zero Modal workers); the pass needs `--execute --confirm-frozen-pass`, pre-registers `tilawa-private-eval:/phase5-frozen/<run_id>/frozen.json` (commit, tree, SHA-256 of engine archive, ref-v3, harness, models, manifests) and refuses a second pass via `/phase5-frozen/ledger.jsonl`.
+- `tools/v2_phase5_scorecard.py`: `results.json` → `scorecard.md` / `scorecard.json` against §2; missing metrics fail closed.
+- `tools/v2_device_bench.mjs` (+ `tools/v2_device_bench.html` for phones): B1 chunk p50/p95/p99, latency, RTF, memory, thermal drift.
