@@ -396,6 +396,8 @@ class Aligner:
                 surah=entry['s'],ayah=entry['a'],ayah_end=entry.get('ayah_end',entry['a']),
                 duration_s=len(x)/SR,audio_sha256=pcm_sha256(x),ref_v3_ids=subids,aux=subaux,
                 waqf_final=waqf,word_cuts_ms=cuts,per_est=per,len_ratio=ratio,
+                phone_cuts_ms=[[max(0,(clocks[s]-a)*1000/SR),min(len(x)*1000/SR,(clocks[e]-a)*1000/SR)]
+                               for (s,e),w in zip(spans,token_word) if first<=w<=last],
                 is_resegmented=len(groups)>1 or len(parts)>1,
                 complete_ayah=not entry.get('partial',False) and len(groups)==1,
                 target_kind='cleanroom_canonical' if bucket=='clean_mushaf' else 'aligned_clean_tlog',legal_waqf=entry['waqf'][last],

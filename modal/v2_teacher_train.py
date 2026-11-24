@@ -26,7 +26,6 @@ from __future__ import annotations
 
 import argparse
 import importlib
-import io
 import json
 import math
 import os
@@ -51,6 +50,8 @@ except ImportError:  # Allow local CPU smoke/dry-run even if `modal` is not inst
     modal = None  # type: ignore[assignment]
 
 SR = 16_000
+from v2_training_data import (manifest_entries, full_record, tar_member, read_wave,
+                              OnlineE3PP, paired_bucket_sample, prepare_training_data, FORBIDDEN_DEV)
 
 # Target bucket proportions from PLAN-v2.md Section 2.B (phone-first 40-45% mix).
 DEFAULT_BUCKET_WEIGHTS: dict[str, float] = {
@@ -116,6 +117,7 @@ FORBIDDEN_HOLDOUT_SPLITS: frozenset[str] = frozenset({
     "zaibihassan-eval",
     "zaibihassan_eval",
 })
+FORBIDDEN_HOLDOUT_SPLITS |= FORBIDDEN_DEV
 
 DEFAULTS: dict[str, Any] = {
     "name": "super-teacher-v2",
@@ -171,11 +173,14 @@ DEFAULTS: dict[str, Any] = {
     # Sampling, eval, checkpointing
     "bucket_weights": dict(DEFAULT_BUCKET_WEIGHTS),
     "eval_every": 2000,
-    "eval_max_per_split": 1500,
+    "eval_max_per_split": 32,
     "ckpt_every": 1000,
     "avg_last_k": 3,
     "log_every": 25,
     "num_workers": 6,
+    "dev_manifests": "auto",
+    "private_eval_root": "/private",
+    "e1b_dev_pairs": 4,
     "seed": 42,
     "wandb_project": "",
     "wandb_entity": "",
@@ -220,10 +225,16 @@ if modal is not None:
         .add_local_file(str(_THIS_FILE), "/root/v2_teacher_train.py")
     )
 
+    for _tool in ("v2_training_data.py", "v2_e3pp.py", "splice.py", "v2_phone_aug.py",
+                  "v2_arabic_g2p.py", "bench_v2_blocklist.py", "lab_reciters.py"):
+        image = image.add_local_file(str(_ROOT / "tools" / _tool), f"/root/tools/{_tool}")
+
     app = modal.App("tilawa-v2-teacher-train", image=image)
     data_vol = modal.Volume.from_name("tilawa-v2-data", create_if_missing=True)
     teacher_vol = modal.Volume.from_name("tilawa-v2-teacher", create_if_missing=True)
     cache_vol = modal.Volume.from_name("tilawa-hf-cache", create_if_missing=True)
+    # Read-only by convention: training never writes or commits this volume.
+    private_vol = modal.Volume.from_name("tilawa-private-eval")
     hf_secret = modal.Secret.from_name("huggingface")
 
 
@@ -332,22 +343,7 @@ def load_corpus_manifest(
     raw_entries: list[dict[str, Any]] = []
 
     if mpath.exists():
-        text = mpath.read_text(encoding="utf-8").strip()
-        if text.startswith("{"):
-            doc = json.loads(text)
-            raw_entries = doc.get("entries") or doc.get("clips") or doc.get("items") or []
-            if not raw_entries and doc.get("entries_path"):
-                # Phase 1.1 index: one line per utterance; paths relative to the volume root.
-                root = mpath.parent.parent
-                with open(root / doc["entries_path"], encoding="utf-8") as f:
-                    for line in f:
-                        row = json.loads(line)
-                        row["tar_path"] = str(root / row.pop("tar"))
-                        raw_entries.append(row)
-        elif text.startswith("["):
-            raw_entries = json.loads(text)
-        else:
-            raw_entries = [json.loads(line) for line in text.splitlines() if line.strip()]
+        raw_entries = manifest_entries(mpath)
     elif Path(shards_root).exists():
         # Fallback: scan shard parquet metadata directly if manifest is per-shard
         import pyarrow.parquet as pq
@@ -381,6 +377,8 @@ def load_corpus_manifest(
     }
 
     for entry in raw_entries:
+        if entry.get("tar_path") and "ref_v3_ids" not in entry:
+            entry = full_record(entry)
         split = str(entry.get("split", "train")).strip().lower()
         if split in FORBIDDEN_HOLDOUT_SPLITS:
             stats["skipped_holdout_split"] += 1
@@ -501,12 +499,7 @@ class BucketBalancedBatchSampler:
         sampled: list[int] = []
         for b in present:
             target_n = max(1, int(round(self.epoch_size * probs[b])))
-            pool = list(self.by_bucket[b])
-            while target_n > 0:
-                rng.shuffle(pool)
-                take = min(target_n, len(pool))
-                sampled.extend(pool[:take])
-                target_n -= take
+            sampled.extend(paired_bucket_sample(self.entries, self.by_bucket[b], target_n, rng))
         rng.shuffle(sampled)
         return sampled
 
@@ -689,15 +682,16 @@ class CorpusV2Dataset:
         self.train = train
         self.synthetic = synthetic
         self.augmenter = TeacherAugmenter(cfg) if train else None
-        self._pq_cache: dict[str, Any] = {}
+        self.e3pp = OnlineE3PP(entries, cfg) if any(e.get("_e3pp") for e in entries) else None
 
     def __len__(self) -> int:
         return len(self.entries)
 
     def _read_waveform(self, entry: dict[str, Any]) -> Any:
         import numpy as np
-        import soundfile as sf
 
+        if "wave" in entry:
+            return read_wave(entry)
         if self.synthetic:
             n_samples = max(int(0.5 * SR), int(round(float(entry["duration_s"]) * SR)))
             rng = np.random.default_rng(abs(hash(entry.get("uid", "0"))) % (2**32))
@@ -705,53 +699,11 @@ class CorpusV2Dataset:
             wave = 0.15 * np.sin(2 * np.pi * 220.0 * t) + 0.05 * rng.standard_normal(n_samples).astype(np.float32)
             return wave.astype(np.float32)
 
-        raw_bytes: bytes | None = None
-        if "flac" in entry and entry["flac"] is not None:
-            raw_bytes = entry["flac"]
-        elif "audio_path" in entry and entry["audio_path"]:
-            p = Path(entry["audio_path"])
-            if not p.is_absolute():
-                p = Path("/data") / p
-            wave, sr = sf.read(str(p), dtype="float32")
-            return self._normalize_mono_16k(wave, sr)
-        elif "tar_path" in entry:
-            raw_bytes = self._read_tar_member(entry, "flac")
-        elif "shard_path" in entry:
-            import pyarrow.parquet as pq
-
-            spath = str(entry["shard_path"])
-            row_idx = int(entry["row_idx"])
-            pf = self._pq_cache.get(spath)
-            if pf is None:
-                if len(self._pq_cache) > 8:
-                    self._pq_cache.clear()
-                pf = pq.ParquetFile(spath)
-                self._pq_cache[spath] = pf
-            schema_names = set(pf.schema_arrow.names)
-            audio_col = next((c for c in ("flac", "audio", "wav_bytes", "audio_bytes") if c in schema_names), None)
-            if audio_col is None:
-                raise KeyError(f"No audio column found in {spath}: {sorted(schema_names)}")
-            # Read row group containing row_idx cleanly
-            offset = 0
-            for rg in range(pf.num_row_groups):
-                n_rg = pf.metadata.row_group(rg).num_rows
-                if row_idx < offset + n_rg:
-                    val = pf.read_row_group(rg, columns=[audio_col]).column(0)[row_idx - offset].as_py()
-                    raw_bytes = val["bytes"] if isinstance(val, dict) else val
-                    break
-                offset += n_rg
-
-        if raw_bytes is None:
-            raise ValueError(f"Could not resolve audio for entry uid={entry.get('uid')}")
-
-        wave, sr = sf.read(io.BytesIO(raw_bytes), dtype="float32")
-        return self._normalize_mono_16k(wave, sr)
+        return read_wave(entry)
 
     @staticmethod
     def _read_tar_member(entry: dict[str, Any], kind: str) -> bytes:
-        with open(entry["tar_path"], "rb") as f:
-            f.seek(int(entry[f"{kind}_offset"]))
-            return f.read(int(entry[f"{kind}_size"]))
+        return tar_member(entry, kind)
 
     @staticmethod
     def _normalize_mono_16k(wave, sr: int):
@@ -770,6 +722,7 @@ class CorpusV2Dataset:
         from v2_teacher_model import AUX_FIELDS, parse_aux_sequence, snr_to_conf_target
 
         entry = self.entries[idx]
+        entry = self.e3pp.generate(entry) if entry.get("_e3pp") and not entry.get("_online_generated") else full_record(entry)
         wave = self._read_waveform(entry)
         bucket = entry.get("bucket_canonical") or canonical_bucket(str(entry.get("bucket", "clean_mushaf")))
 
@@ -781,8 +734,6 @@ class CorpusV2Dataset:
 
         ref_ids = entry["ref_v3_ids"]
         raw_aux = entry.get("aux")
-        if raw_aux is None and "tar_path" in entry:
-            raw_aux = json.loads(self._read_tar_member(entry, "json")).get("aux")
         raw_aux = raw_aux or {}
         aux_parsed = {f: parse_aux_sequence(raw_aux.get(f), len(ref_ids)) for f in AUX_FIELDS}
 
@@ -853,6 +804,10 @@ def evaluate_split(
 
     cap = int(cfg.get("eval_max_per_split", 1500))
     subset = entries[:cap] if cap > 0 else entries
+    unscored = sum(not e.get("ref_v3_ids") for e in subset)
+    subset = [e for e in subset if e.get("ref_v3_ids")]
+    if not subset:
+        return {"clips": 0, "unscored_no_as_said": unscored, "per_full": None, "per_phone": None}
     ds = CorpusV2Dataset(subset, cfg, train=False, synthetic=synthetic)
     sampler = BucketBalancedBatchSampler(subset, max_batch_s=cfg["max_batch_s_per_gpu"], shuffle=False)
     loader = torch.utils.data.DataLoader(
@@ -899,6 +854,7 @@ def evaluate_split(
 
     res: dict[str, Any] = {
         "clips": len(pairs),
+        "unscored_no_as_said": unscored,
         "per_full": round(corpus_per(pairs, strip_word_boundary=False), 5),
         "per_phone": round(corpus_per(pairs, strip_word_boundary=True), 5),
     }
@@ -1132,7 +1088,11 @@ def run_ddp_worker(cfg: dict[str, Any]) -> dict[str, Any]:
             f"No training entries found at manifest={cfg['manifest_path']} shards={cfg['shards_root']}. "
             "Wait for Phase 1.1 `tilawa-v2-data` ingestion or run with `--smoke`."
         )
-    emit("data", world_size=world_size, device=str(device), **data_stats)
+    if not use_synthetic:
+        train_entries, dev_splits = prepare_training_data(train_entries, dev_splits, cfg,
+            e3pp=float(cfg["bucket_weights"].get("e3pp", 0)) > 0)
+    data_stats["dev_counts"] = {name: len(rows) for name, rows in dev_splits.items()}
+    emit("data", world_size=world_size, device=str(device), online_e3pp=sum(bool(e.get("_e3pp")) for e in train_entries), **data_stats)
 
     # Feature extractor & model
     feature_extractor = SeamlessM4TFeatureExtractor(
@@ -1176,7 +1136,7 @@ def run_ddp_worker(cfg: dict[str, Any]) -> dict[str, Any]:
     param_info = raw_model.parameter_summary()
     emit("model", **param_info, distill_layers=list(raw_model.config.distill_layers))
 
-    model = DDP(raw_model, device_ids=[local_rank], find_unused_parameters=False) if is_distributed else raw_model
+    model = DDP(raw_model, device_ids=[local_rank] if device.type == "cuda" else None, find_unused_parameters=True) if is_distributed else raw_model
 
     sampler = BucketBalancedBatchSampler(
         train_entries,
@@ -1281,6 +1241,8 @@ def run_ddp_worker(cfg: dict[str, Any]) -> dict[str, Any]:
     stop_training = False
     while state["epoch"] < int(cfg["epochs"]) and not stop_training:
         sampler.set_epoch(state["epoch"])
+        if ds.e3pp:
+            ds.e3pp.epoch = state["epoch"]
         loader = torch.utils.data.DataLoader(
             ds,
             batch_sampler=sampler,
@@ -1356,10 +1318,10 @@ def run_ddp_worker(cfg: dict[str, Any]) -> dict[str, Any]:
                     )
                     seen_s, t_tick = 0.0, time.time()
 
-                if state["step"] % int(cfg["ckpt_every"]) == 0:
+                if int(cfg["ckpt_every"]) > 0 and state["step"] % int(cfg["ckpt_every"]) == 0:
                     save_checkpoint(tag_step=state["step"])
 
-                if state["step"] % int(cfg["eval_every"]) == 0:
+                if int(cfg["eval_every"]) > 0 and state["step"] % int(cfg["eval_every"]) == 0:
                     if is_main:
                         for split_name, split_entries in dev_splits.items():
                             ev = evaluate_split(raw_model, split_entries, feature_extractor, cfg, device, synthetic=use_synthetic)
@@ -1373,6 +1335,12 @@ def run_ddp_worker(cfg: dict[str, Any]) -> dict[str, Any]:
 
         state["epoch"] += 1
         save_checkpoint(tag_step=state["step"])
+        if is_main and cfg.get("eval_each_epoch", True):
+            for split_name, split_entries in dev_splits.items():
+                ev = evaluate_split(raw_model, split_entries, feature_extractor, cfg, device, synthetic=use_synthetic)
+                emit("eval", split=split_name, epoch=state["epoch"], step=state["step"], **ev)
+        if is_distributed:
+            dist.barrier()
 
     # Average last K checkpoints on rank 0 & run final validation on averaged weights
     final_eval: dict[str, Any] = {}
@@ -1457,7 +1425,7 @@ if modal is not None:
         gpu="H100:8",
         cpu=64,
         memory=524288,
-        volumes={"/data": data_vol, "/teacher": teacher_vol, "/cache": cache_vol},
+        volumes={"/data": data_vol, "/teacher": teacher_vol, "/cache": cache_vol, "/private": private_vol},
         secrets=[hf_secret],
         timeout=24 * 60 * 60,
     )
@@ -1472,7 +1440,7 @@ if modal is not None:
         gpu="L4",
         cpu=8,
         memory=32768,
-        volumes={"/data": data_vol, "/teacher": teacher_vol, "/cache": cache_vol},
+        volumes={"/data": data_vol, "/teacher": teacher_vol, "/cache": cache_vol, "/private": private_vol},
         secrets=[hf_secret],
         timeout=60 * 60,
     )
@@ -1511,6 +1479,7 @@ if modal is not None:
         head_lr: float = 3e-4,
         aux_warmup_steps: int = 2000,
         wandb_project: str = "",
+        dev_manifests: str = "auto",
     ):
         cfg = {
             **DEFAULTS,
@@ -1524,6 +1493,7 @@ if modal is not None:
             "head_lr": head_lr,
             "aux_warmup_steps": aux_warmup_steps,
             "wandb_project": wandb_project,
+            "dev_manifests": dev_manifests,
         }
         if dry_run:
             _print_dry_run(cfg)
@@ -1563,6 +1533,7 @@ def _cli() -> None:
     parser.add_argument("--smoke", action="store_true", help="Run fast synthetic smoke test")
     parser.add_argument("--local-smoke", action="store_true", help="Run smoke test locally on CPU with tiny backbone")
     parser.add_argument("--name", type=str, default="smoke-local")
+    parser.add_argument("--dev-manifests", default="auto")
     args = parser.parse_args()
 
     if args.ddp_worker:
@@ -1581,6 +1552,7 @@ def _cli() -> None:
                 "name": args.name,
                 "out_root": tmp,
                 "manifest_path": "/nonexistent/smoke.json",
+                "dev_manifests": args.dev_manifests,
                 "blocklist_path": str(_THIS_FILE.parent.parent / "tools/bench_v2_blocklist.json"),
                 "ref_v3_path": str(_THIS_FILE.parent.parent / "packages/core/assets/ref-v3.json"),
                 "smoke": True,
