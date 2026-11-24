@@ -1,4 +1,4 @@
-import { EVENT_SCHEMA_VERSION, createChecker, createTracker, trackerInput } from "@tilawa/core";
+import { EVENT_SCHEMA_VERSION, HeadsBuffer, createChecker, createTracker, trackerInput } from "@tilawa/core";
 import type {
   CapabilityEvent,
   CheckerEvent,
@@ -238,6 +238,7 @@ function evidenceGrid(ms: number) {
   let frameMs = 0;
   let inventory = "";
   let post: { k: number; startFrame: number; ids: number[]; probs: number[] } | null = null;
+  const heads = new HeadsBuffer();
   const cellOf = (frame: number) => Math.floor((frame * frameMs) / ms);
   const cut = (n: number, until: number, decodedTo?: number): PhonemeEvidence => {
     const e: PhonemeEvidence = { inventory, frameMs, phonemes: held.slice(0, n), ...(decodedTo !== undefined && { decodedTo }) };
@@ -246,6 +247,10 @@ function evidenceGrid(ms: number) {
       const take = Math.max(0, Math.min(until, post.startFrame + post.ids.length / post.k) - post.startFrame);
       e.posteriors = { k: post.k, startFrame: post.startFrame, nFrames: take, ids: post.ids.splice(0, take * post.k), probs: post.probs.splice(0, take * post.k) };
       post.startFrame += take;
+      if (heads.length) {
+        const h = heads.take(take);
+        if (h) e.heads = h;
+      }
     }
     return e;
   };
@@ -259,6 +264,7 @@ function evidenceGrid(ms: number) {
         post.ids.push(...Array.from(e.posteriors.ids));
         post.probs.push(...Array.from(e.posteriors.probs));
       }
+      if (e.heads) heads.add(e.heads);
     },
     /** Complete cells; `decoded`: the first frame whose phonemes may still be coming, when the source knows it. */
     ready(decoded?: number): PhonemeEvidence[] {

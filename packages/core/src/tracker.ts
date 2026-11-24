@@ -11,6 +11,9 @@ import type { AyahRef, PhraseAsset, ReferenceIndex } from "./reference.js";
 import { letterSkeleton } from "./parallel-phrases.js";
 import { continuationDecision, longestSpanAt, spanId, slotSpans } from "./slot-spans.js";
 import type { SlotSpan } from "./slot-spans.js";
+import { Hypotheses } from "./hypotheses.js";
+import type { HypothesisOptions } from "./hypotheses.js";
+import { splitBoundaries } from "./multihead.js";
 
 export interface TrackerOptions {
   mode?: "free" | "memorization";
@@ -56,6 +59,17 @@ export interface TrackerOptions {
    * the events don't depend on how the caller chunks evidence. Default: once per push (offline locate of a whole clip).
    */
   acquireMs?: number;
+  /**
+   * Tilawa-v2: retain the top-K competing hypotheses across ambiguous (mutashabihat) phrases and resolve one early
+   * once the continuation picks it (see {@link Hypotheses}). Ambiguous events then list them in `hypotheses`.
+   * Default on with a `ref-v3` index, off otherwise; `false` turns it off.
+   */
+  hypotheses?: boolean | HypothesisOptions;
+  /**
+   * Tilawa-v2: ranking cost, in `UNIT`s, for each heard `|` word boundary a candidate's alignment puts inside a word.
+   * Used only when the evidence carries boundaries. Default `UNIT / 4`.
+   */
+  boundaryCost?: number;
 }
 
 export interface Tracker {
@@ -299,6 +313,15 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
   let observedConf: number[] = [];
   const observedFrames: { start: number; end: number }[] = [];
   const tokenIds = new Map([...index.tokens].map((t, i) => [t, i + 1]));
+  /** `ref-v3`: `|` is timing. It is split out of the phonemes and merged into blank in posterior rows. */
+  const boundaryToken = index.boundary;
+  const boundaryId = boundaryToken ? tokenIds.get(boundaryToken) : undefined;
+  const boundaryCost = options.boundaryCost ?? UNIT / 4;
+  /** Frames where a `|` run started, ascending; the latest few hundred. */
+  let boundaryFrames: number[] = [];
+  const hyps = options.hypotheses === false || (!options.hypotheses && !boundaryToken)
+    ? null
+    : new Hypotheses(typeof options.hypotheses === "object" ? options.hypotheses : {});
   /** Only the first acquisition reranks with posteriors; dropped at lock, so later global searches are decoded-only. */
   let posteriors: PosteriorFrames | null = null;
   let decodedOnly = false;
@@ -575,6 +598,24 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
   };
 
   /** Overlapping or touching ranges describe one location, e.g. shifted spans of the same ayah. */
+  /** Observed indices with a heard `|` between them and the phoneme before. */
+  const boundaryObs = (): Set<number> => {
+    const out = new Set<number>();
+    let j = 0;
+    for (let k = 1; k < observedFrames.length; k++) {
+      const a = observedFrames[k - 1].end, b = observedFrames[k].start;
+      while (j < boundaryFrames.length && boundaryFrames[j] <= a) j++;
+      if (j < boundaryFrames.length && boundaryFrames[j] <= b) out.add(k);
+    }
+    return out;
+  };
+  /** `boundaryCost` per heard boundary the candidate aligns inside a word. */
+  const boundaryPenalty = (m: Match, heard: Set<number>): number => {
+    let n = 0;
+    for (const op of m.path) if ((op.op === "match" || op.op === "sub") && heard.has(op.obsAt) && !isWordStart(m.offset + op.refAt)) n++;
+    return n * boundaryCost;
+  };
+
   const sameLocation = (a: Match, b: Match) => a.offset <= b.offset + b.length && b.offset <= a.offset + a.length;
 
   /** Phoneme offset where the ayah containing `offset` starts. */
@@ -650,18 +691,21 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
     const frames = posteriors;
     const self = frames ? frames.nll(toIds([...observed]), observedFrames[0].start, observedFrames.at(-1)!.end + 1) : 0;
     const matches = frames ? locate().map((m) => ({ ...m, cost: posteriorCost(frames, m, self), decodedCost: m.cost })) : locate();
-    const scored = matches.map((m) => ({ m, score: m.cost - priorBonus(m) })).sort((a, b) => a.score - b.score || a.m.offset - b.m.offset);
+    const heardBoundaries = boundaryFrames.length ? boundaryObs() : null;
+    const scored = matches
+      .map((m) => ({ m, score: m.cost - priorBonus(m) + (heardBoundaries ? boundaryPenalty(m, heardBoundaries) : 0) }))
+      .sort((a, b) => a.score - b.score || a.m.offset - b.m.offset);
     const distinct: typeof scored = [];
     for (const c of scored) if (!distinct.some((k) => sameLocation(k.m, c.m))) distinct.push(c);
     const fitting = distinct.filter((c) => c.m.per <= maxPer && fitCost(c.m) <= maxCost);
 
     const n = observed.length;
     const required = UNIT * Math.max(minSeparation, separationScale / n);
-    const decide = (pool: typeof fitting) => {
+    const decide = (pool: typeof fitting, resolved = false) => {
       // How far each candidate leads the best other fitting candidate; negative when it trails.
       const lead = (c: (typeof pool)[number]) => Math.min(...pool.filter((o) => o !== c).map((o) => o.score - c.score), Infinity);
       const top = pool[0];
-      const separated = top !== undefined && lead(top) >= required;
+      const separated = top !== undefined && (resolved || lead(top) >= required);
       const terms = (c: (typeof pool)[number]) => ({
         fit: Math.max(0, 1 - c.m.per / maxPer) * Math.max(0, 1 - fitCost(c.m) / maxCost),
         separation: Math.min(1, Math.max(0, 0.5 + lead(c) / (2 * required))),
@@ -702,6 +746,15 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
     };
 
     let decision = decide(fitting);
+    if (hyps) {
+      const { resolved } = hyps.update(fitting.map((c) => ({ firstWord: firstWord(c.m), lastWord: lastWord(c.m), score: c.score })), required);
+      if (decision.state === "ambiguous" && resolved) decision = decide(fitting, true);
+      if (decision.state === "ambiguous") {
+        const shown = fitting.slice(0, hyps.retained.length || 1);
+        decision.event.hypotheses = shown.map((c) => toCandidate(c.m, 0));
+      }
+      if (decision.state === "locked") hyps.reset();
+    }
     // First lock only. A suffix window can prefer a look-alike whose own ayah matches the tail. Score each
     // candidate on the contiguous ayahs back to the speech onset, and drop the commit when that winner is beaten
     // by the same margin that would commit a lock. A winner that is not beaten is left exactly as ranked.
@@ -1439,12 +1492,17 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
 
   return {
     push(evidence) {
+      if (boundaryToken) {
+        const split = splitBoundaries(evidence, boundaryToken);
+        evidence = split.evidence;
+        if (split.boundaries.length) boundaryFrames = [...boundaryFrames, ...split.boundaries].slice(-512);
+      }
       validate(evidence);
       frameMs = evidence.frameMs;
       if (evidence.posteriors) withPosteriors = true;
       else decodedOnly = true;
       if (local || reacquiring) return follow(evidence);
-      if (evidence.posteriors) (posteriors ??= new PosteriorFrames(index.tokens.size)).append(evidence.posteriors);
+      if (evidence.posteriors) (posteriors ??= new PosteriorFrames(index.tokens.size, boundaryId)).append(evidence.posteriors);
       if (!options.acquireMs) return acquire(evidence.phonemes);
       const events: EngineEvent[] = [];
       const phs = evidence.phonemes;
