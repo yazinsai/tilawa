@@ -49,6 +49,7 @@ except ImportError:
     modal = None  # type: ignore[assignment]
 
 SR = 16_000
+from v2_training_data import read_wave, shard_rows, manifest_entries
 MAX_BATCH_SECONDS = 120.0
 DEFAULT_HIDDEN_LAYERS = "12"
 DEFAULT_HIDDEN_DIM = 256
@@ -77,6 +78,7 @@ if modal is not None:
             "TOKENIZERS_PARALLELISM": "false",
         })
         .add_local_file(str(_ROOT / "tools/v2_teacher_model.py"), "/root/tools/v2_teacher_model.py")
+        .add_local_file(str(_ROOT / "tools/v2_training_data.py"), "/root/tools/v2_training_data.py")
     )
     app = modal.App("tilawa-v2-teacher-extract", image=image)
     data_vol = modal.Volume.from_name("tilawa-v2-data", create_if_missing=True)
@@ -133,6 +135,8 @@ def decode_audio_row(row: dict[str, Any]):
     import numpy as np
     import soundfile as sf
 
+    if row.get("tar_path"):
+        return read_wave(row)
     raw = None
     for col in ("flac", "audio", "wav_bytes", "audio_bytes"):
         if col in row and row[col] is not None:
@@ -306,11 +310,109 @@ def run_extraction_on_rows(
     return final_rows, stats
 
 
-def discover_shards(shards_root: str | Path) -> list[str]:
+def corpus_shards_root(shards_root: str | Path) -> Path:
     root = Path(shards_root)
+    if root.is_file():
+        rows = manifest_entries(root)
+        if not rows:
+            raise ValueError("Corpus manifest has no indexed shards")
+        path = Path(rows[0]["tar_path"])
+        return next(parent for parent in path.parents if parent.name == "shards")
+    return root
+
+
+def discover_shards(shards_root: str | Path) -> list[str]:
+    root = corpus_shards_root(shards_root)
     if not root.exists():
         return []
-    return sorted(str(p.relative_to(root)) for p in root.rglob("*.parquet"))
+    shards = sorted(str(p.relative_to(root)) for p in root.rglob("*") if p.suffix in (".tar", ".parquet"))
+    if len({str(Path(s).with_suffix(".parquet")) for s in shards}) != len(shards):
+        raise ValueError("Tar/parquet shard output collision")
+    return shards
+
+
+def fit_pca_on_shards(model, feature_extractor, shards_root, *, device, layers,
+                      hidden_dim, pca_frames=DEFAULT_PCA_FRAMES, seed=42):
+    """The same bounded PCA pass for local contracts and Modal extraction."""
+    import random
+    import torch
+    from v2_teacher_model import HiddenStateProjector, StreamingCovariancePCA
+    root = corpus_shards_root(shards_root)
+    acc = {layer: StreamingCovariancePCA(model.config.hidden_size) for layer in layers}
+    shards = discover_shards(shards_root)
+    rng = random.Random(seed)
+    rng.shuffle(shards)
+    collected = 0
+    for rel in shards:
+        rows = shard_rows(root / rel)
+        rng.shuffle(rows)
+        waves = [decode_audio_row(row) for row in rows[:64]]
+        waves = [wave for wave in waves if wave is not None and len(wave) >= .4 * SR]
+        for indices in build_duration_batches([len(wave)/SR for wave in waves]):
+            enc = feature_extractor([waves[i] for i in indices], sampling_rate=SR, return_tensors="pt", padding=True)
+            with torch.no_grad(), torch.autocast("cuda", dtype=torch.bfloat16, enabled=device.type == "cuda"):
+                out = model(enc["input_features"].to(device), enc["attention_mask"].to(device),
+                            return_hidden_states=True, apply_spec_aug=False)
+            for batch_index, length in enumerate(out["lengths_40ms"].cpu().tolist()):
+                n = min(int(length), pca_frames-collected)
+                for layer in layers:
+                    acc[layer].update(out["hidden_40ms"][layer][batch_index, :n].float().cpu().numpy())
+                collected += n
+                if collected >= pca_frames:
+                    break
+            if collected >= pca_frames:
+                break
+        if collected >= pca_frames:
+            break
+    if collected < 2:
+        raise ValueError("Insufficient corpus frames for PCA")
+    projectors, explained = {}, {}
+    for layer in layers:
+        fitted = acc[layer].fit(hidden_dim)
+        projectors[layer] = HiddenStateProjector(mean=fitted["mean"], components=fitted["components"])
+        explained[layer] = float(fitted["explained_variance_ratio"])
+    return projectors, {"frames_sampled": collected, "explained": explained}
+
+
+def extract_shard_targets(model, feature_extractor, src, dst, *, device, projectors=None,
+                          timing_topk=DEFAULT_TIMING_TOPK, full_timing_fp16=False):
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+    rows, waves = [], []
+    for row in shard_rows(src):
+        wave = decode_audio_row(row)
+        if wave is not None and len(wave) >= .2 * SR:
+            rows.append(row)
+            waves.append(wave)
+    if len({row["uid"] for row in rows}) != len(rows):
+        raise ValueError("Duplicate corpus shard UID")
+    if not rows:
+        raise ValueError("No extractable audio in corpus shard")
+    packed, stats = run_extraction_on_rows(model, feature_extractor, rows, waves, device=device,
+        projectors=projectors, timing_topk=timing_topk, full_timing_fp16=full_timing_fp16)
+    dst = Path(dst)
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dst.with_suffix(".parquet.tmp")
+    pq.write_table(pa.Table.from_pylist(packed), tmp, compression="zstd", compression_level=3)
+    os.replace(tmp, dst)
+    return {**stats, "path": str(dst), "size_mb": round(dst.stat().st_size / 1024**2, 2)}
+
+
+def write_targets_manifest(out_dir, results, **metadata):
+    ok = [r for r in results if "error" not in r]
+    manifest = {"schema": "tilawa-teacher-targets-v2/1", "uid_key": "uid", **metadata,
+                "shards_total": len(results), "shards_succeeded": len(ok),
+                "shards_failed": len(results)-len(ok),
+                "total_rows": sum(int(r.get("rows", 0)) for r in ok),
+                "total_hours": round(sum(float(r.get("hours", 0)) for r in ok), 4),
+                "total_size_gb": round(sum(float(r.get("size_mb", 0)) for r in ok)/1024, 3),
+                "shards": results}
+    path = Path(out_dir) / "manifest.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(manifest, indent=2))
+    os.replace(tmp, path)
+    return manifest
 
 
 # ---------------------------------------------------------------------------
@@ -336,12 +438,8 @@ if modal is not None:
         seed: int = 42,
     ) -> dict[str, Any]:
         """Fit incremental PCA projection basis on stratified 40 ms hidden frames and save to `/data/teacher-targets/<tag>/`."""
-        import random
-
-        import pyarrow.parquet as pq
         import torch
         from transformers import SeamlessM4TFeatureExtractor
-        from v2_teacher_model import HiddenStateProjector, StreamingCovariancePCA
 
         data_vol.reload()
         teacher_vol.reload()
@@ -355,52 +453,13 @@ if modal is not None:
         device = torch.device("cuda")
         model, _ = load_teacher_from_checkpoint(ckpt, device, distill_layers=layers)
         fe = SeamlessM4TFeatureExtractor(feature_size=80, sampling_rate=SR, num_mel_bins=80, padding_value=0.0, stride=2)
-        D_in = model.config.hidden_size
-        accumulators = {layer: StreamingCovariancePCA(D_in) for layer in layers}
-
-        shards = discover_shards(shards_root)
-        rng = random.Random(seed)
-        rng.shuffle(shards)
-
-        collected = 0
-        for rel in shards:
-            if collected >= pca_frames:
-                break
-            rows = pq.read_table(Path(shards_root) / rel).to_pylist()
-            rng.shuffle(rows)
-            waves = []
-            for r in rows[:64]:
-                w = decode_audio_row(r)
-                if w is not None and len(w) >= int(0.4 * SR):
-                    waves.append(w)
-            if not waves:
-                continue
-            for start in range(0, len(waves), 16):
-                chunk = waves[start : start + 16]
-                enc = fe(chunk, sampling_rate=SR, return_tensors="pt", padding=True)
-                feats = enc["input_features"].to(device)
-                mask = enc["attention_mask"].to(device)
-                with torch.no_grad(), torch.autocast("cuda", dtype=torch.bfloat16):
-                    out = model(feats, mask, return_hidden_states=True, apply_spec_aug=False)
-                l40 = out["lengths_40ms"].cpu().tolist()
-                for layer in layers:
-                    h = out["hidden_40ms"][layer].float().cpu().numpy()
-                    for b, t40 in enumerate(l40):
-                        accumulators[layer].update(h[b, :t40])
-                collected += sum(l40)
-                if collected >= pca_frames:
-                    break
-
-        results: dict[str, Any] = {"tag": tag, "frames_sampled": collected, "hidden_dim": hidden_dim, "layers": {}}
-        for layer in layers:
-            fitted = accumulators[layer].fit(hidden_dim)
-            proj = HiddenStateProjector(mean=fitted["mean"], components=fitted["components"])
+        projectors, info = fit_pca_on_shards(model, fe, shards_root, device=device,
+            layers=layers, hidden_dim=hidden_dim, pca_frames=pca_frames, seed=seed)
+        results = {"tag": tag, "frames_sampled": info["frames_sampled"], "hidden_dim": hidden_dim, "layers": {}}
+        for layer, proj in projectors.items():
             npz_path = out_dir / f"pca_l{layer}.npz"
-            proj.save_npz(npz_path, layer_idx=layer, explained_ratio=float(fitted["explained_variance_ratio"]))
-            results["layers"][str(layer)] = {
-                "path": str(npz_path),
-                "explained_variance_ratio": round(float(fitted["explained_variance_ratio"]), 5),
-            }
+            proj.save_npz(npz_path, layer_idx=layer, explained_ratio=info["explained"][layer])
+            results["layers"][str(layer)] = {"path": str(npz_path), "explained_variance_ratio": info["explained"][layer]}
 
         data_vol.commit()
         return results
@@ -447,49 +506,22 @@ if modal is not None:
 
         @modal.method()
         def extract_shard(self, rel_shard: str, shards_root: str = "/data/shards", overwrite: bool = False) -> dict[str, Any]:
-            import pyarrow as pa
             import pyarrow.parquet as pq
 
-            src = Path(shards_root) / rel_shard
-            dst = Path(f"/data/teacher-targets/{self.tag}") / rel_shard
+            src = corpus_shards_root(shards_root) / rel_shard
+            dst = Path(f"/data/teacher-targets/{self.tag}") / Path(rel_shard).with_suffix(".parquet")
             if dst.exists() and not overwrite:
-                return {"shard": rel_shard, "skipped": True}
-
+                # Read saved metadata so resumed manifests retain complete counts.
+                durations = pq.read_table(dst, columns=["duration_s"]).column(0).to_pylist()
+                stats = {"rows": len(durations), "hours": sum(durations)/3600,
+                         "size_mb": round(dst.stat().st_size / 1024**2, 2)}
+                return {"shard": rel_shard, "skipped": True, **stats}
             t0 = time.time()
-            raw_rows = pq.read_table(src).to_pylist()
-            valid_rows, waves = [], []
-            for r in raw_rows:
-                w = decode_audio_row(r)
-                if w is not None and len(w) >= int(0.2 * SR):
-                    valid_rows.append(r)
-                    waves.append(w)
-
-            if not valid_rows:
-                return {"shard": rel_shard, "rows": 0, "hours": 0.0, "empty": True}
-
-            packed_rows, stats = run_extraction_on_rows(
-                self.model,
-                self.fe,
-                valid_rows,
-                waves,
-                device=self.device,
-                projectors=self.projectors or None,
-                timing_topk=self.timing_topk,
-                full_timing_fp16=self.full_timing_fp16,
-            )
-
-            dst.parent.mkdir(parents=True, exist_ok=True)
-            tmp = dst.with_suffix(".parquet.tmp")
-            pq.write_table(pa.Table.from_pylist(packed_rows), tmp, compression="zstd", compression_level=3)
-            os.replace(tmp, dst)
-            size_mb = dst.stat().st_size / (1024 * 1024)
+            stats = extract_shard_targets(self.model, self.fe, src, dst, device=self.device,
+                projectors=self.projectors or None, timing_topk=self.timing_topk,
+                full_timing_fp16=self.full_timing_fp16)
             data_vol.commit()
-            return {
-                "shard": rel_shard,
-                "size_mb": round(size_mb, 2),
-                "elapsed_s": round(time.time() - t0, 1),
-                **stats,
-            }
+            return {"shard": rel_shard, "elapsed_s": round(time.time()-t0, 1), **stats}
 
     @app.function(
         volumes={"/data": data_vol, "/teacher": teacher_vol},
@@ -546,27 +578,13 @@ if modal is not None:
             results.append(rec)
 
         data_vol.reload()
-        ok = [r for r in results if "error" not in r]
-        manifest = {
-            "tag": tag,
-            "ckpt": ckpt,
-            "hidden_layers": list(parse_layer_list(hidden_layers)),
-            "hidden_dim": hidden_dim,
-            "timing_topk": timing_topk,
-            "full_timing_fp16": full_timing_fp16,
-            "pca": pca_info,
-            "shards_total": len(shards),
-            "shards_succeeded": len(ok),
-            "shards_failed": len(results) - len(ok),
-            "total_rows": sum(int(r.get("rows", 0)) for r in ok),
-            "total_hours": round(sum(float(r.get("hours", 0.0)) for r in ok), 3),
-            "total_size_gb": round(sum(float(r.get("size_mb", 0.0)) for r in ok) / 1024.0, 3),
-            "shards": results,
-        }
-        mpath = Path(f"/data/teacher-targets/{tag}/manifest.json")
-        mpath.parent.mkdir(parents=True, exist_ok=True)
-        mpath.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+        manifest = write_targets_manifest(f"/data/teacher-targets/{tag}", results,
+            tag=tag, ckpt=ckpt, hidden_layers=list(parse_layer_list(hidden_layers)),
+            hidden_dim=hidden_dim, timing_topk=timing_topk,
+            full_timing_fp16=full_timing_fp16, pca=pca_info)
         data_vol.commit()
+        if manifest["shards_failed"]:
+            raise RuntimeError(f"Teacher target extraction failed for {manifest['shards_failed']} shards")
         return manifest
 
     @app.local_entrypoint()
