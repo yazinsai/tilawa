@@ -233,6 +233,10 @@ class PackingTests(unittest.TestCase):
             w=ShardWriter(Path(tmp),'clean_mushaf','fawazahmed0/quran-audio',max_rows=1)
             w.write(record(),b'fLaC-one');w.write(record(uid='c'*64),b'fLaC-two');w.close()
             self.assertEqual(len(w.paths),2)
+            loc=ShardWriter(Path(tmp),'phone_crowd','help/v1').write(record(bucket='phone_crowd',source='help/v1',license='consented'),b'x'*700)
+            with open(loc['tar'].replace('.tar','.tar.tmp'),'rb') as f:
+                f.seek(loc['flac_offset']);self.assertEqual(f.read(loc['flac_size']),b'x'*700)
+                f.seek(loc['json_offset']);self.assertEqual(json.loads(f.read(loc['json_size']))['source'],'help/v1')
             for p in w.paths:
                 with tarfile.open(p) as t:
                     members=t.getmembers();self.assertEqual(len(members),2)
