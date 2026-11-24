@@ -1,5 +1,6 @@
 import type { WordRef } from "./events.js";
 
+/** `ref-v2`: one continuous phoneme string per ayah. */
 export interface ReferenceAsset {
   version: string;
   text: string;
@@ -7,6 +8,34 @@ export interface ReferenceAsset {
   inventory: { id: string; tokens: string };
   ayahs: { s: number; a: number; w: string[]; p: string; o: number[]; iso: string[] }[];
 }
+
+/** Per-token factorized metadata in `ref-v3`, one digit per character of `p`. See the asset's `aux_schema`. */
+export interface AuxStrings {
+  gem: string;
+  madd: string;
+  tafkheem: string;
+  ghunna: string;
+  qalqalah: string;
+}
+
+/**
+ * `ref-v3` (`tilawa-atomic-v3`): 38 atomic CTC ids, `1 = "|"` between the words of `p`, legal pausal forms per word
+ * (`waqf`), isolated (ibtida + waqf) forms (`iso`), pausal madd classes (`wm`), the ayah-final word joined to the next
+ * ayah (`we`), and per-token aux metadata.
+ */
+export interface ReferenceAssetV3 {
+  version: string;
+  source?: string;
+  profile: Record<string, unknown>;
+  inventory: { id: string; size: number; compact_tokens: string; vocab?: { id: number; symbol: string; char: string }[] };
+  ayahs: {
+    s: number; a: number; w: string[]; p: string; o: number[];
+    iso: string[][]; waqf: string[][]; wm: number[]; we: string; aux: AuxStrings;
+  }[];
+}
+
+/** The `|` word-boundary token of `ref-v3`. */
+export const WORD_BOUNDARY = "|";
 
 /** Non-Quran phrases said around a recitation (isti'adha, takbir, amin...), phonemized with the reference profile. */
 export interface PhraseAsset {
@@ -56,6 +85,17 @@ export interface ReferenceIndex {
   grams: ReadonlyMap<string, readonly number[]>;
   /** Index into `words` of the word covering a phoneme offset. */
   wordAt(offset: number): number;
+  /**
+   * `ref-v3` only. The word-boundary token: in `tokens` (so CTC ids follow the model) but never in `phonemes`;
+   * evidence carries it as a timing signal (see `splitBoundaries`).
+   */
+  boundary?: string;
+  /** `ref-v3` only. Legal pausal (waqf) forms of each word, in word order. */
+  waqfForms?: readonly (readonly string[])[];
+  /** `ref-v3` only. The ayah-final word as joined to the next ayah (wasl); undefined for other words. */
+  waslForms?: readonly (string | undefined)[];
+  /** `ref-v3` only. Aux metadata aligned 1:1 with `phonemes`. */
+  aux?: AuxStrings;
 }
 
 const GRAM_SIZE = 4;
@@ -72,7 +112,8 @@ function plainOnset(connected: string, iso: string | undefined): string | undefi
   return extra > 0 ? connected.slice(extra) : undefined;
 }
 
-export function loadReferenceIndex(asset: ReferenceAsset): ReferenceIndex {
+export function loadReferenceIndex(asset: ReferenceAsset | ReferenceAssetV3): ReferenceIndex {
+  if (isV3(asset)) return loadV3(asset);
   const words: ReferenceWord[] = [];
   const wordForms: string[][] = [];
   const isolatedWordForms: string[] = [];
@@ -91,6 +132,48 @@ export function loadReferenceIndex(asset: ReferenceAsset): ReferenceIndex {
     phonemes += ayah.p;
   }
 
+  return finish(asset.version, asset.inventory.id, asset.inventory.tokens, phonemes, words, { wordForms, isolatedWordForms, wordText });
+}
+
+const isV3 = (a: ReferenceAsset | ReferenceAssetV3): a is ReferenceAssetV3 => "compact_tokens" in a.inventory;
+
+function loadV3(asset: ReferenceAssetV3): ReferenceIndex {
+  const words: ReferenceWord[] = [];
+  const wordForms: string[][] = [];
+  const isolatedWordForms: string[] = [];
+  const waqfForms: string[][] = [];
+  const waslForms: (string | undefined)[] = [];
+  const wordText: string[] = [];
+  const aux: AuxStrings = { gem: "", madd: "", tafkheem: "", ghunna: "", qalqalah: "" };
+  const keys = Object.keys(aux) as (keyof AuxStrings)[];
+  let phonemes = "";
+  for (const ayah of asset.ayahs) {
+    ayah.w.forEach((text, i) => {
+      // `p` puts `|` between words; the word is everything up to it.
+      const end = i + 1 < ayah.o.length ? ayah.o[i + 1] - 1 : ayah.p.length;
+      const connected = ayah.p.slice(ayah.o[i], end);
+      const start = phonemes.length;
+      phonemes += connected;
+      for (const k of keys) aux[k] += ayah.aux[k].slice(ayah.o[i], end);
+      words.push({ surah: ayah.s, ayah: ayah.a, word: i + 1, start, end: phonemes.length });
+      const last = i === ayah.w.length - 1;
+      const wasl = last && ayah.we && ayah.we !== connected ? ayah.we : undefined;
+      wordForms.push([...new Set([connected, ...(ayah.waqf[i] ?? []), ...(ayah.iso[i] ?? []), ...(wasl ? [wasl] : [])].filter(Boolean))]);
+      isolatedWordForms.push(ayah.iso[i]?.[0] ?? connected);
+      waqfForms.push([...(ayah.waqf[i] ?? [])]);
+      waslForms.push(wasl);
+      wordText.push(text);
+    });
+  }
+  return finish(asset.version, asset.inventory.id, asset.inventory.compact_tokens, phonemes, words, {
+    wordForms, isolatedWordForms, wordText, boundary: WORD_BOUNDARY, waqfForms, waslForms, aux,
+  });
+}
+
+function finish(
+  version: string, inventoryId: string, tokens: string, phonemes: string, words: ReferenceWord[],
+  extra: Partial<ReferenceIndex>,
+): ReferenceIndex {
   const grams = new Map<string, number[]>();
   for (let i = 0; i + GRAM_SIZE <= phonemes.length; i++) {
     const g = phonemes.slice(i, i + GRAM_SIZE);
@@ -111,17 +194,5 @@ export function loadReferenceIndex(asset: ReferenceAsset): ReferenceIndex {
     return lo;
   };
 
-  return {
-    version: asset.version,
-    inventoryId: asset.inventory.id,
-    tokens: new Set(asset.inventory.tokens),
-    phonemes,
-    words,
-    wordForms,
-    isolatedWordForms,
-    wordText,
-    gramSize: GRAM_SIZE,
-    grams,
-    wordAt,
-  };
+  return { version, inventoryId, tokens: new Set(tokens), phonemes, words, ...extra, gramSize: GRAM_SIZE, grams, wordAt };
 }
