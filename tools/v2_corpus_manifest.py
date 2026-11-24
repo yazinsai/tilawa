@@ -243,6 +243,11 @@ def validate_record(row: dict) -> None:
         if type(wi) is not int or wi <= prev or not 0 <= start < end <= row['duration_s'] * 1000 + 1:
             raise ValueError('invalid word cuts')
         prev = wi
+    if row.get('phone_cuts_ms') is not None:
+        if len(row['phone_cuts_ms']) != sum(t!=1 for t in ids):
+            raise ValueError('phone cut / atomic target length mismatch')
+        if any(not 0 <= start < end <= row['duration_s']*1000+1 for start,end in row['phone_cuts_ms']):
+            raise ValueError('invalid phone cuts')
     if row['bucket'] == 'clean_mushaf':
         if row['per_est'] is None or not math.isfinite(row['per_est']) or not 0 <= row['per_est'] <= .05:
             raise ValueError('studio PER filter')
@@ -407,6 +412,11 @@ def crop_word_run(row: dict, samples, first: int, end: int):
          'word_cuts_ms':[[i-first,s-a*1000/SR,e-a*1000/SR] for i,s,e in cuts[first:end]],
          'duration_s':(b-a)/SR,'audio_sha256':sha256(samples[a:b].astype('<i2').tobytes()),
          'waqf_final':row['waqf_final'] and end==n,'is_resegmented':True,'complete_ayah':False}
+    if row.get('phone_cuts_ms') is not None:
+        phone_lo=sum(t!=1 for t in row['ref_v3_ids'][:lo])
+        phone_hi=sum(t!=1 for t in row['ref_v3_ids'][:hi])
+        out['phone_cuts_ms']=[[s-a*1000/SR,e-a*1000/SR]
+                              for s,e in row['phone_cuts_ms'][phone_lo:phone_hi]]
     if row.get('canonical_words'):
         out['canonical_words']=row['canonical_words'][first:end]
         out['surah'],out['ayah']=out['canonical_words'][0][:2]
@@ -447,7 +457,7 @@ class ShardWriter:
             self.tar.close(); Path(str(self.path)+'.tmp').replace(self.path); self.tar=None
 
 
-INDEX_OMIT = {'aux', 'word_cuts_ms', 'canonical_words', 'legal_waqf', 'aligner'}
+INDEX_OMIT = {'aux', 'word_cuts_ms', 'phone_cuts_ms', 'canonical_words', 'legal_waqf', 'aligner'}
 
 
 def index_line(row: dict, loc: dict, root: str = '/data') -> str:

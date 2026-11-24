@@ -175,6 +175,22 @@ class AlignmentTests(unittest.TestCase):
 
 
 class PackingTests(unittest.TestCase):
+    def test_word_crop_preserves_phone_alignment(self):
+        r=record()
+        words=[];current=[]
+        for token in r['ref_v3_ids']:
+            if token==1:words.append(current);current=[]
+            else:current.append(token)
+        words.append(current)
+        r['phone_cuts_ms']=[]
+        for tokens,(_,start,end) in zip(words,r['word_cuts_ms']):
+            edges=np.linspace(start,end,len(tokens)+1)
+            r['phone_cuts_ms'].extend([list(x) for x in zip(edges[:-1],edges[1:])])
+        cropped,_=crop_word_run(r,np.zeros(64000,dtype=np.int16),1,3)
+        self.assertEqual(len(cropped['phone_cuts_ms']),sum(t!=1 for t in cropped['ref_v3_ids']))
+        self.assertGreaterEqual(cropped['phone_cuts_ms'][0][0],0)
+        validate_record(cropped)
+
     def test_global_audio_and_reciter_ayah_dedup(self):
         with tempfile.TemporaryDirectory() as tmp:
             d=Deduplicator(Path(tmp)/'dedup.sqlite')

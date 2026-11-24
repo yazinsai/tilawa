@@ -46,7 +46,6 @@ from __future__ import annotations
 
 import argparse
 import hashlib
-import io
 import json
 import math
 import os
@@ -249,7 +248,7 @@ DEFAULTS: dict[str, Any] = {
     "clipping_scale": 2.0,
     "avg_last_k": 3,                   # checkpoint averaging over last 3-5 epochs
     "eval_every": 2000,
-    "eval_max_per_split": 1500,
+    "eval_max_per_split": 32,
     "ckpt_every": 1000,
     "log_every": 25,
     "num_workers": 8,
@@ -309,6 +308,8 @@ if modal is not None:
         "tools/v2_arabic_g2p.py",
         "tools/bench_v2_blocklist.py",
         "tools/lab_reciters.py",
+        "tools/splice.py",
+        "tools/v2_training_data.py",
     ):
         if (_ROOT / _opt_tool).exists():
             _img = _img.add_local_file(str(_ROOT / _opt_tool), f"/root/{_opt_tool}")
@@ -317,12 +318,20 @@ if modal is not None:
     data_vol = modal.Volume.from_name("tilawa-v2-data", create_if_missing=True)
     student_vol = modal.Volume.from_name("tilawa-student", create_if_missing=True)
     cache_vol = modal.Volume.from_name("tilawa-hf-cache", create_if_missing=True)
+    # Read-only by convention: training never writes or commits this volume.
+    private_vol = modal.Volume.from_name("tilawa-private-eval")
     hf_secret = modal.Secret.from_name("huggingface")
 
 
 # ---------------------------------------------------------------------------
 # Blocklist Firewall & Stage Bucket Mix Resolution
 # ---------------------------------------------------------------------------
+
+from v2_training_data import (manifest_entries, full_record, read_wave, OnlineE3PP, paired_bucket_sample,
+                              prepare_training_data, FORBIDDEN_DEV, parquet_row)
+FORBIDDEN_HOLDOUT_SPLITS |= FORBIDDEN_DEV
+DEFAULTS.update(dev_manifests="auto", private_eval_root="/private", e1b_dev_pairs=4)
+
 
 def canonical_bucket(raw: str, source: str = "") -> str:
     low_src = (source or "").lower()
@@ -604,14 +613,7 @@ def load_corpus_entries(
 
     raw_entries: list[dict[str, Any]] = []
     if mpath.exists():
-        text = mpath.read_text(encoding="utf-8").strip()
-        if text.startswith("{"):
-            doc = json.loads(text)
-            raw_entries = doc.get("entries") or doc.get("clips") or doc.get("items") or []
-        elif text.startswith("["):
-            raw_entries = json.loads(text)
-        else:
-            raw_entries = [json.loads(line) for line in text.splitlines() if line.strip()]
+        raw_entries = manifest_entries(mpath)
     elif shards_root.exists():
         import pyarrow.parquet as pq
 
@@ -654,6 +656,8 @@ def load_corpus_entries(
     max_s = float(cfg["max_clip_s"])
 
     for entry in raw_entries:
+        if entry.get("tar_path") and "ref_v3_ids" not in entry:
+            entry = full_record(entry)
         split = str(entry.get("split", "train")).strip().lower()
         if split in FORBIDDEN_HOLDOUT_SPLITS:
             stats["skipped_holdout_split"] += 1
@@ -732,13 +736,14 @@ class TeacherTargetStore:
     def __init__(self, targets_dir: str | Path | None):
         self.root = Path(targets_dir) if targets_dir else None
         self.index: dict[str, tuple[str, int]] = {}
-        self._pf_cache: dict[str, Any] = {}
         if self.root is not None and self.root.exists():
             import pyarrow.parquet as pq
 
             for pq_file in sorted(self.root.rglob("*.parquet")):
                 tbl = pq.read_table(pq_file, columns=["uid"])
                 for r_idx, uid in enumerate(tbl.column("uid").to_pylist()):
+                    if str(uid) in self.index:
+                        raise ValueError(f"Duplicate teacher-target UID: {uid}")
                     self.index[str(uid)] = (str(pq_file), r_idx)
 
     def __len__(self) -> int:
@@ -748,24 +753,10 @@ class TeacherTargetStore:
         loc = self.index.get(str(uid))
         if loc is None:
             return None
-        import pyarrow.parquet as pq
         from v2_teacher_model import unpack_teacher_targets
 
         path, row_idx = loc
-        pf = self._pf_cache.get(path)
-        if pf is None:
-            if len(self._pf_cache) > 8:
-                self._pf_cache.clear()
-            pf = pq.ParquetFile(path)
-            self._pf_cache[path] = pf
-        offset = 0
-        for rg in range(pf.num_row_groups):
-            n_rg = pf.metadata.row_group(rg).num_rows
-            if row_idx < offset + n_rg:
-                row = pf.read_row_group(rg).slice(row_idx - offset, 1).to_pylist()[0]
-                return unpack_teacher_targets(row)
-            offset += n_rg
-        return None
+        return unpack_teacher_targets(parquet_row(path, row_idx))
 
 
 # ---------------------------------------------------------------------------
@@ -920,7 +911,7 @@ class E3PPHook:
             self._Clip = Clip
             self._ReciterPool = ReciterPool
             if ref_v3_path and Path(ref_v3_path).exists():
-                self.ref_doc = json.loads(Path(ref_v3_path).read_text(encoding="utf-8"))
+                self.ref_doc = str(ref_v3_path)
             self.available = True
         except ImportError:
             pass
@@ -933,7 +924,7 @@ class E3PPHook:
                 wav=c["wav"],
                 s=int(c["surah"]),
                 a=int(c["ayah"]),
-                word_cuts_ms=c["word_cuts_ms"],
+                word_cuts_ms=[tuple(cut[-2:]) for cut in c["word_cuts_ms"]],
                 reciter=str(c["reciter_id"]),
                 phone_cuts_ms=c.get("phone_cuts_ms"),
                 fresh_start=bool(c.get("fresh_start", True)),
@@ -941,7 +932,8 @@ class E3PPHook:
             )
             for c in clips_data
         ]
-        return self._ReciterPool(clips, cfg, self.ref_doc)
+        from v2_e3pp import CFG
+        return self._ReciterPool(clips, cfg or CFG, self.ref_doc)
 
 
 # ---------------------------------------------------------------------------
@@ -1066,12 +1058,7 @@ class BucketBalancedBatchSampler:
         sampled: list[int] = []
         for b in present:
             target_n = max(1, int(round(self.epoch_size * probs[b])))
-            pool = list(self.by_bucket[b])
-            while target_n > 0:
-                rng.shuffle(pool)
-                take = min(target_n, len(pool))
-                sampled.extend(pool[:take])
-                target_n -= take
+            sampled.extend(paired_bucket_sample(self.entries, self.by_bucket[b], target_n, rng))
         rng.shuffle(sampled)
         return sampled
 
@@ -1089,7 +1076,8 @@ class BucketBalancedBatchSampler:
             for idx in pool:
                 dur = float(self.entries[idx]["duration_s"])
                 longest2 = max(longest, dur)
-                if cur and longest2 * (len(cur) + 1) > self.max_batch_s:
+                if cur and (longest2 * (len(cur) + 1) > self.max_batch_s or
+                            bool(self.entries[cur[-1]].get("_e3pp")) != bool(self.entries[idx].get("_e3pp"))):
                     batches.append(cur)
                     cur, longest2 = [], dur
                 cur.append(idx)
@@ -1139,7 +1127,10 @@ class StudentV2Dataset:
         self.teacher_store = teacher_store
         self.synthetic = synthetic
         self.augmenter = StudentPhoneAugmenter(cfg) if train else None
-        self._pq_cache: dict[str, Any] = {}
+        # Cached targets use the original audio clock. Keep tempo unchanged for
+        # those rows; bounded KD delay cannot undo utterance-wide time scaling.
+        self.kd_augmenter = StudentPhoneAugmenter({**cfg, "tempo_min": 1., "tempo_max": 1.}) if train and teacher_store else None
+        self.e3pp = OnlineE3PP(entries, cfg) if any(e.get("_e3pp") for e in entries) else None
 
     def __len__(self) -> int:
         return len(self.entries)
@@ -1147,6 +1138,8 @@ class StudentV2Dataset:
     def _read_waveform(self, entry: dict[str, Any]):
         import numpy as np
 
+        if "wave" in entry or entry.get("tar_path"):
+            return read_wave(entry)
         if self.synthetic:
             n_samples = max(int(0.6 * SR), int(round(float(entry["duration_s"]) * SR)))
             rng = np.random.default_rng(abs(hash(entry.get("uid", "0"))) % (2**32))
@@ -1154,45 +1147,8 @@ class StudentV2Dataset:
             wave = 0.15 * np.sin(2 * np.pi * 220.0 * t) + 0.05 * rng.standard_normal(n_samples).astype(np.float32)
             return wave.astype(np.float32)
 
-        import soundfile as sf
 
-        raw_bytes: bytes | None = None
-        if "flac" in entry and entry["flac"] is not None:
-            raw_bytes = entry["flac"]
-        elif entry.get("audio_path"):
-            p = Path(entry["audio_path"])
-            if not p.is_absolute():
-                p = Path("/data") / p
-            wave, sr = sf.read(str(p), dtype="float32")
-            return self._norm_16k(wave, sr)
-        elif "shard_path" in entry:
-            import pyarrow.parquet as pq
-
-            spath = str(entry["shard_path"])
-            row_idx = int(entry["row_idx"])
-            pf = self._pq_cache.get(spath)
-            if pf is None:
-                if len(self._pq_cache) > 8:
-                    self._pq_cache.clear()
-                pf = pq.ParquetFile(spath)
-                self._pq_cache[spath] = pf
-            schema_names = set(pf.schema_arrow.names)
-            audio_col = next((c for c in ("flac", "audio", "wav_bytes", "audio_bytes") if c in schema_names), None)
-            if audio_col is None:
-                raise KeyError(f"No audio column in {spath}")
-            offset = 0
-            for rg in range(pf.num_row_groups):
-                n_rg = pf.metadata.row_group(rg).num_rows
-                if row_idx < offset + n_rg:
-                    val = pf.read_row_group(rg, columns=[audio_col]).column(0)[row_idx - offset].as_py()
-                    raw_bytes = val["bytes"] if isinstance(val, dict) else val
-                    break
-                offset += n_rg
-
-        if raw_bytes is None:
-            raise ValueError(f"Cannot resolve audio for uid={entry.get('uid')}")
-        wave, sr = sf.read(io.BytesIO(raw_bytes), dtype="float32")
-        return self._norm_16k(wave, sr)
+        return read_wave(entry)
 
     @staticmethod
     def _norm_16k(wave, sr: int):
@@ -1213,15 +1169,24 @@ class StudentV2Dataset:
         from v2_teacher_model import AUX_FIELDS, parse_aux_sequence, snr_to_conf_target
 
         entry = self.entries[idx]
+        entry = self.e3pp.generate(entry) if entry.get("_e3pp") and not entry.get("_online_generated") else full_record(entry)
         wave = self._read_waveform(entry)
         bucket = entry.get("bucket_canonical") or canonical_bucket(str(entry.get("bucket", "clean_mushaf")))
 
         seam_spans = entry.get("seam_spans_ms") or []
+        mask_margin = 80.
+        if entry.get("kd_mask_40ms") is not None:
+            zero = np.asarray(entry["kd_mask_40ms"]) < .5
+            edges = np.flatnonzero(np.diff(np.r_[False, zero, False]))
+            seam_spans = [(float(a*40), float(b*40)) for a,b in edges.reshape(-1, 2)]
+            mask_margin = 0.  # E3++ already includes its 80 ms seam margin.
         flat_times = [float(t) for span in seam_spans for t in span[:2]]
 
+        t_rec = self.teacher_store.get(entry.get("uid", "")) if (self.teacher_store and self.train and not entry.get("_online_generated")) else None
         if self.train and self.augmenter is not None:
             rng = np.random.default_rng()
-            wave, warped_times, conf_val, _ = self.augmenter(wave, rng, bucket=bucket, times_ms=flat_times)
+            augmenter = self.kd_augmenter if t_rec is not None else self.augmenter
+            wave, warped_times, conf_val, _ = augmenter(wave, rng, bucket=bucket, times_ms=flat_times)
             if warped_times and len(warped_times) == len(flat_times):
                 seam_spans = [(warped_times[i], warped_times[i + 1]) for i in range(0, len(warped_times), 2)]
         else:
@@ -1236,13 +1201,7 @@ class StudentV2Dataset:
         T40 = (T20 + 1) // 2
 
         # Respect E3++ `kd_mask` (either explicit frame array or seam spans)
-        if entry.get("kd_mask_40ms") is not None:
-            raw_m = np.asarray(entry["kd_mask_40ms"], dtype=np.float32)
-            kd_mask = np.ones(T40, dtype=np.float32)
-            n_copy = min(T40, len(raw_m))
-            kd_mask[:n_copy] = raw_m[:n_copy]
-        else:
-            kd_mask = build_kd_mask_from_seam_spans_ms(T40, seam_spans)
+        kd_mask = build_kd_mask_from_seam_spans_ms(T40, seam_spans, margin_ms=mask_margin)
 
         # Normalize scalar vs per-20ms-frame conf from PhoneAug
         if isinstance(conf_val, (float, int)):
@@ -1250,8 +1209,6 @@ class StudentV2Dataset:
         else:
             conf_arr = np.asarray(conf_val, dtype=np.float32)
             conf_scalar = float(conf_arr.mean()) if conf_arr.size > 0 else 0.90
-
-        t_rec = self.teacher_store.get(entry.get("uid", "")) if (self.teacher_store and self.train) else None
 
         target_ids = entry["target_ids"]
         raw_aux = entry.get("aux") or {}
@@ -1394,6 +1351,10 @@ def evaluate_student_split(
 
     cap = int(cfg.get("eval_max_per_split", 1500))
     subset = entries[:cap] if cap > 0 else entries
+    unscored = sum(not e.get("target_ids") for e in subset)
+    subset = [e for e in subset if e.get("target_ids")]
+    if not subset:
+        return {"clips": 0, "unscored_no_as_said": unscored, "per_full": None, "per_phone": None}
     ds = StudentV2Dataset(subset, cfg, train=False, teacher_store=None, synthetic=synthetic)
     sampler = BucketBalancedBatchSampler(
         subset, bucket_weights=DEFAULT_FINETUNE_BUCKET_WEIGHTS, max_batch_s=600.0, shuffle=False
@@ -1455,6 +1416,7 @@ def evaluate_student_split(
     strip_wb = cfg.get("vocab", "ref_v3") == "ref_v3"
     res: dict[str, Any] = {
         "clips": len(pairs),
+        "unscored_no_as_said": unscored,
         "chunk": chunk,
         "left": left,
         "per_full": round(corpus_per(pairs, strip_word_boundary=False), 5),
@@ -1756,7 +1718,12 @@ def run_ddp_worker(cfg: dict[str, Any]) -> dict[str, Any]:
         raise RuntimeError(f"No training entries at manifest={cfg['manifest_path']} shards={cfg['shards_root']}.")
 
     bucket_weights = resolve_stage_bucket_weights(cfg)
-    emit("data", stage=cfg["stage"], bucket_weights=bucket_weights, world_size=world_size, device=str(device), **data_stats)
+    if not use_synthetic:
+        train_entries, dev_splits = prepare_training_data(train_entries, dev_splits, cfg,
+            e3pp=float(bucket_weights.get("e3pp", 0)) > 0)
+    data_stats["dev_counts"] = {name: len(rows) for name, rows in dev_splits.items()}
+    emit("data", stage=cfg["stage"], bucket_weights=bucket_weights, world_size=world_size, device=str(device),
+         online_e3pp=sum(bool(e.get("_e3pp")) for e in train_entries), **data_stats)
 
     # Optional frozen Causal `Tilawa-v2-full` teacher for Phase 3 `lite` dual-teacher distillation
     inherited_sources: list[Any] = []
@@ -1793,7 +1760,7 @@ def run_ddp_worker(cfg: dict[str, Any]) -> dict[str, Any]:
     init_info = apply_init_weights(raw_model, cfg)
     emit("model", profile=raw_model.config.profile, vocab=raw_model.config.vocab, init=init_info, **raw_model.parameter_summary())
 
-    model = DDP(raw_model, device_ids=[local_rank], find_unused_parameters=False) if is_distributed else raw_model
+    model = DDP(raw_model, device_ids=[local_rank] if device.type == "cuda" else None, find_unused_parameters=True) if is_distributed else raw_model
 
     sampler = BucketBalancedBatchSampler(
         train_entries,
@@ -1881,6 +1848,8 @@ def run_ddp_worker(cfg: dict[str, Any]) -> dict[str, Any]:
         if max_steps > 0 and state["step"] >= max_steps:
             break
         sampler.set_epoch(state["epoch"])
+        if ds.e3pp:
+            ds.e3pp.epoch = state["epoch"]
         if opt_kind == "scaled_adam_eden":
             sched.step_epoch(state["epoch"])
 
@@ -1980,6 +1949,10 @@ def run_ddp_worker(cfg: dict[str, Any]) -> dict[str, Any]:
                     eval_results = run_dev_eval(f"step-{state['step']}")
 
         state["epoch"] += 1
+        if cfg.get("eval_each_epoch", True) and dev_splits:
+            eval_results = run_dev_eval(f"epoch-{state['epoch']}")
+        if is_distributed:
+            dist.barrier()
         ep_path = save_checkpoint(tag=f"epoch_{state['epoch']:02d}")
         if is_main and ep_path is not None:
             rolling_ckpts.append(ep_path)
@@ -2044,7 +2017,7 @@ if modal is not None:
         gpu="H100:8",
         cpu=64,
         memory=262144,
-        volumes={"/data": data_vol, "/student": student_vol, "/cache": cache_vol},
+        volumes={"/data": data_vol, "/student": student_vol, "/cache": cache_vol, "/private": private_vol},
         secrets=[hf_secret],
         timeout=24 * 60 * 60,
     )
@@ -2056,7 +2029,7 @@ if modal is not None:
         gpu="H100:1",
         cpu=16,
         memory=131072,
-        volumes={"/data": data_vol, "/student": student_vol, "/cache": cache_vol},
+        volumes={"/data": data_vol, "/student": student_vol, "/cache": cache_vol, "/private": private_vol},
         secrets=[hf_secret],
         timeout=24 * 60 * 60,
     )
@@ -2093,6 +2066,7 @@ if modal is not None:
         gpus: int = 8,
         smoke: bool = False,
         dry_run: bool = False,
+        dev_manifests: str = "auto",
     ):
         cfg = {
             **DEFAULTS,
@@ -2121,6 +2095,7 @@ if modal is not None:
             "base_lr": base_lr,
             "avg_last_k": avg_last_k,
             "smoke": smoke,
+            "dev_manifests": dev_manifests,
         }
         if dry_run:
             print(json.dumps({"mode": "dry-run", "bucket_weights": resolve_stage_bucket_weights(cfg), "cfg": cfg}, indent=2))
@@ -2164,6 +2139,7 @@ def _build_arg_parser() -> argparse.ArgumentParser:
     p.add_argument("--epochs", type=int, default=DEFAULTS["epochs"])
     p.add_argument("--base-lr", type=float, default=DEFAULTS["base_lr"])
     p.add_argument("--avg-last-k", type=int, default=DEFAULTS["avg_last_k"])
+    p.add_argument("--dev-manifests", default="auto")
     return p
 
 
@@ -2180,7 +2156,7 @@ def _cli() -> None:
         "enable_articulatory", "kd_mode", "kd_weight", "kd_delays", "hidden_kd_weight",
         "teacher_targets_dir", "teacher_hidden_layers", "teacher_hidden_dim",
         "e3pp_word_ratio", "phone_aug", "dynamic_chunks", "dynamic_left", "eval_chunks",
-        "causal_teacher_ckpt", "max_hours", "epochs", "base_lr", "avg_last_k",
+        "causal_teacher_ckpt", "max_hours", "epochs", "base_lr", "avg_last_k", "dev_manifests",
     ):
         cfg[k] = getattr(args, k)
 
