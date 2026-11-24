@@ -2,7 +2,13 @@
 
     modal run modal/v2_corpus_ingest.py --stage audit
     modal run modal/v2_corpus_ingest.py --stage ingest --limit 1
-    modal run modal/v2_corpus_ingest.py --stage ingest --limit 0
+    modal run --detach modal/v2_corpus_ingest.py --stage ingest --limit 0
+    modal run --detach modal/v2_corpus_ingest.py --stage resume --run-id <run_id>
+
+Bulk runs must use --detach: a plain `modal run` dies with its local process.
+`resume` re-admits an existing run's unfinished jobs (no complete receipt) under
+the run's original fingerprint; use it only for changes that leave record
+content unchanged (orchestration, retries, packing).
 """
 from pathlib import Path
 import modal
@@ -54,6 +60,7 @@ def main(stage: str='audit', limit: int=1, run_id: str=''):
     elif stage=='hashes':print(exclusion_hashes.remote())
     elif stage=='finalize':print(finalize.remote(run_id))
     elif stage=='ingest':print(run_ingest.remote(limit))
+    elif stage=='resume':print(resume_ingest.remote(run_id))
 
     else:raise ValueError(stage)
 
@@ -176,7 +183,7 @@ MODEL='obadx/muaalem-model-v3_2'
 MODEL_REVISION='01a1ef9fbe40d144ef845101e89ff924aed3fef5'
 
 @app.cls(image=gpu_image, volumes=volumes, secrets=[modal.Secret.from_name('huggingface')],
-         gpu=['L4','A10G','A100-40GB'], cpu=4, memory=16384, timeout=7200, max_containers=8,
+         gpu=['L4','A10G','A100-40GB'], cpu=4, memory=16384, timeout=7200, max_containers=16,
          scaledown_window=60)
 class Aligner:
     @modal.enter()
@@ -407,6 +414,17 @@ class Aligner:
         def fetch(name):
             try:return hf_hub_download(source,name,revision=revision,repo_type='dataset',local_files_only=True)
             except Exception:return hf_hub_download(source,name,revision=revision,repo_type='dataset')
+        def fetch_optional(name):
+            """None only for a file absent at the pinned revision. Rate limits and
+            outages retry, then fail the job so resume re-admits it."""
+            import time
+            from huggingface_hub.errors import EntryNotFoundError
+            for attempt in range(6):
+                try:return fetch(name)
+                except EntryNotFoundError:return None
+                except Exception:
+                    if attempt==5:raise
+                    time.sleep(5*2**attempt)
         if source=='help/v1':
             for row in map(json.loads,open('/help/labels.jsonl')):
                 row['clip_id']=row['id'];row['speaker_id']=row['speaker']
@@ -446,8 +464,8 @@ class Aligner:
                 row=json.loads(line);row['speaker_id']=row['recording_id']
                 if row.get('riwayah')!='Hafs':yield row,None,str(i),'non_hafs_reference';continue
                 if why:=self.policy.reject(source,row):yield row,None,str(i),why;continue
-                try:audio=fetch(row['file_name'])
-                except Exception:yield row,None,str(i),'missing_audio';continue
+                audio=fetch_optional(row['file_name'])
+                if audio is None:yield row,None,str(i),'missing_audio';continue
                 yield row,audio,str(i),None
         elif source.startswith('azizbekphd/'):
             # The archive's labels use a different alphabet; ignore them and
@@ -471,8 +489,8 @@ class Aligner:
             def download(item):
                 row,path,why=item
                 if why:return row,None,path,why
-                try:return row,fetch(path),path,None
-                except Exception:return row,None,path,'missing_audio'
+                audio=fetch_optional(path)
+                return row,audio,path,(None if audio else 'missing_audio')
             with ThreadPoolExecutor(max_workers=8) as pool:
                 yield from pool.map(download,items)
         else:
@@ -523,9 +541,11 @@ class Aligner:
         dest.mkdir(parents=True,exist_ok=True)
         receipt=dest/'receipt.json'
         if receipt.exists():
-            old=json.load(open(receipt))
-            if old['fingerprint']!=job['fingerprint']:raise ValueError('stale staged job; use new run fingerprint')
-            return old
+            try:old=json.load(open(receipt))
+            except ValueError:old=None  # torn write from a killed container
+            if old and old['fingerprint']!=job['fingerprint']:raise ValueError('stale staged job; use new run fingerprint')
+            # Deadline/failed receipts are retried; only complete work is final.
+            if old and old['status']=='complete':return {k:v for k,v in old.items() if not k.endswith('_hashes')}
         counts=Counter();seen=Counter();duration=0;accepted=0;resegmented=0
         excluded_reciters=set();excluded_speakers=set()
         part=dest/'records.tar.tmp';output=dest/'records.tar'
@@ -578,7 +598,8 @@ class Aligner:
                 'elapsed_s':time.time()-started,'error':error,
                 'input_duration_s':input_duration_s,'long_input_duration_s':long_duration_s,'long_input_rows':long_rows,
                 'excluded_reciter_hashes':sorted(excluded_reciters),'excluded_speaker_hashes':sorted(excluded_speakers)}
-        receipt.write_text(json.dumps(result,indent=2));data.commit();cache.commit()
+        receipt.with_suffix('.tmp').write_text(json.dumps(result,indent=2));receipt.with_suffix('.tmp').replace(receipt)
+        data.commit();cache.commit()
         print(json.dumps({k:v for k,v in result.items() if not k.endswith('_hashes')}),flush=True);return {k:v for k,v in result.items() if not k.endswith('_hashes')}
 
 
@@ -617,28 +638,51 @@ def run_ingest(limit: int=1, wall_hours: float=12):
     # First exercise every source, then distribute the remaining shard jobs.
     jobs.sort(key=lambda j:int(j['job_id'].rsplit('/',1)[1]))
     run={'run_id':run_id,'fingerprint':fingerprint,'limit':limit,'jobs':jobs,'started_at':time.time(),
-         'deadline':deadline,'max_gpu_containers':8,'wall_hours':wall_hours,
-         'cost_bound_note':'8 L4/A10G/A100-40GB workers, 12h admission deadline plus <=2h drain; conservative compute bound below $300'  }
+         'deadline':deadline,'max_gpu_containers':16,'wall_hours':wall_hours,
+         'cost_bound_note':'16 L4/A10G/A100-40GB workers, 12h admission deadline plus <=2h drain; conservative compute bound below $600'  }
     path=Path('/data/runs')/run_id;path.mkdir(exist_ok=True,parents=True)
     (path/'source-plan.json').write_text(json.dumps(plan))
     (path/'run.json').write_text(json.dumps(run));data.commit()
+    return drain(run_id,jobs)
+
+
+def drain(run_id,jobs):
+    import json
     receipts=[]
-    worker=Aligner()
-    for res in worker.prepare.map(jobs,return_exceptions=True,wrap_returned_exceptions=False):
+    for res in Aligner().prepare.map(jobs,return_exceptions=True,wrap_returned_exceptions=False):
         if isinstance(res,Exception):receipts.append({'status':'failed','error':type(res).__name__})
         else:receipts.append(res)
     data.reload()
-    (path/'results.json').write_text(json.dumps(receipts));data.commit()
+    (Path('/data/runs')/run_id/'results.json').write_text(json.dumps(receipts));data.commit()
+    failed=[r for r in receipts if r.get('status')!='complete']
+    if failed:
+        # Never pack a partial corpus; rerun `--stage resume` for the rest.
+        print(json.dumps({'run_id':run_id,'unfinished_jobs':len(failed)}),flush=True)
+        return {'run_id':run_id,'unfinished_jobs':len(failed),'jobs':len(receipts)}
     return finalize.remote(run_id)
 
 
-@app.function(image=image,volumes={'/data':data},cpu=4,memory=16384,timeout=14400)
+@app.function(image=image,volumes=volumes,cpu=2,memory=8192,timeout=86400)
+def resume_ingest(run_id: str, wall_hours: float=12):
+    import json,time
+    data.reload()
+    run=json.load(open(Path('/data/runs')/run_id/'run.json'))
+    def complete(job):
+        try:return json.load(open(Path('/data/staging')/job['job_id']/'receipt.json'))['status']=='complete'
+        except (OSError,ValueError):return False
+    deadline=time.time()+wall_hours*3600
+    jobs=[{**j,'deadline':deadline} for j in run['jobs'] if not complete(j)]
+    print(json.dumps({'run_id':run_id,'jobs':len(run['jobs']),'pending':len(jobs)}),flush=True)
+    return drain(run_id,jobs)
+
+
+@app.function(image=image,volumes={'/data':data},cpu=4,memory=16384,timeout=86400)
 def finalize(run_id: str):
     import json,sys,tarfile,shutil
     from collections import Counter,defaultdict
     sys.path.insert(0,'/repo/tools')
     from v2_corpus_manifest import (Deduplicator,ShardWriter,validate_record,
-        summarize,sha256,ExclusionPolicy,inventory_markdown,crop_word_run)
+        summarize,sha256,ExclusionPolicy,inventory_markdown,crop_word_run,index_line)
     from bench_v2_blocklist import load_blocklist
     data.reload()
     blocklist=load_blocklist(Path('/repo/tools/bench_v2_blocklist.json'))
@@ -653,6 +697,9 @@ def finalize(run_id: str):
         raise ValueError('interrupted finalization; preserve generation for investigation')
     generation.mkdir(parents=True)
     dedup=Deduplicator(generation/'dedup.sqlite')
+    # One light JSON line per stored utterance: record fields minus per-token
+    # payloads (read lazily from the tar json member) plus byte ranges.
+    entries_path=generation/'entries.jsonl';entries=open(entries_path,'w')
     reports=[];complete=run['limit']==0
     for source in plan:
         report={k:v for k,v in source.items() if k!='files'}
@@ -701,7 +748,7 @@ def finalize(run_id: str):
                         if r is not row:
                             buf=io.BytesIO();sf.write(buf,x,16000,format='FLAC',subtype='PCM_16');payload=buf.getvalue()
                         if writer is None:writer=ShardWriter(generation,r['bucket'],r['source'])
-                        writer.write(r,payload)
+                        entries.write(index_line(r,writer.write(r,payload)))
                         report['utterances']+=1;report['audio_samples']+=len(x);report['resegmented']+=r['is_resegmented']
                         if r['reciter_id']:reciters.add(r['reciter_id'])
             if report['status']=='eligible':report['status']='ingested'
@@ -714,8 +761,13 @@ def finalize(run_id: str):
         report['excluded_speaker_count']=len(excluded_speakers)
         if source['status']=='eligible' and not report['processed_jobs']:complete=False
         reports.append(report)
-    dedup.close()
+    dedup.close();entries.close()
+    import hashlib
+    digest=hashlib.sha256()
+    with open(entries_path,'rb') as f:
+        for block in iter(lambda:f.read(1<<24),b''):digest.update(block)
     doc=summarize(reports,blocklist,complete=complete)
+    doc.update(entries_path=str(entries_path.relative_to('/data')),entries_sha256=digest.hexdigest())
     doc.update(forbidden_sources=blocklist['licenseFirewall']['forbiddenSources'],run_id=run_id,source_plan_sha256=sha256(Path(f'/data/runs/{run_id}/source-plan.json').read_bytes()),
                ref_v3_sha256=sha256(Path('/repo/ref-v3.json').read_bytes()),
                blocklist_sha256=sha256(Path('/repo/tools/bench_v2_blocklist.json').read_bytes()))

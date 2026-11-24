@@ -336,6 +336,14 @@ def load_corpus_manifest(
         if text.startswith("{"):
             doc = json.loads(text)
             raw_entries = doc.get("entries") or doc.get("clips") or doc.get("items") or []
+            if not raw_entries and doc.get("entries_path"):
+                # Phase 1.1 index: one line per utterance; paths relative to the volume root.
+                root = mpath.parent.parent
+                with open(root / doc["entries_path"], encoding="utf-8") as f:
+                    for line in f:
+                        row = json.loads(line)
+                        row["tar_path"] = str(root / row.pop("tar"))
+                        raw_entries.append(row)
         elif text.startswith("["):
             raw_entries = json.loads(text)
         else:
@@ -706,6 +714,8 @@ class CorpusV2Dataset:
                 p = Path("/data") / p
             wave, sr = sf.read(str(p), dtype="float32")
             return self._normalize_mono_16k(wave, sr)
+        elif "tar_path" in entry:
+            raw_bytes = self._read_tar_member(entry, "flac")
         elif "shard_path" in entry:
             import pyarrow.parquet as pq
 
@@ -738,6 +748,12 @@ class CorpusV2Dataset:
         return self._normalize_mono_16k(wave, sr)
 
     @staticmethod
+    def _read_tar_member(entry: dict[str, Any], kind: str) -> bytes:
+        with open(entry["tar_path"], "rb") as f:
+            f.seek(int(entry[f"{kind}_offset"]))
+            return f.read(int(entry[f"{kind}_size"]))
+
+    @staticmethod
     def _normalize_mono_16k(wave, sr: int):
         import numpy as np
 
@@ -764,7 +780,10 @@ class CorpusV2Dataset:
             conf_val = snr_to_conf_target(None, is_clean_source=(bucket in ("clean_mushaf", "e3pp")))
 
         ref_ids = entry["ref_v3_ids"]
-        raw_aux = entry.get("aux") or {}
+        raw_aux = entry.get("aux")
+        if raw_aux is None and "tar_path" in entry:
+            raw_aux = json.loads(self._read_tar_member(entry, "json")).get("aux")
+        raw_aux = raw_aux or {}
         aux_parsed = {f: parse_aux_sequence(raw_aux.get(f), len(ref_ids)) for f in AUX_FIELDS}
 
         return {

@@ -423,22 +423,39 @@ class ShardWriter:
         self.max_rows, self.count, self.index, self.tar = max_rows, 0, 0, None
         self.paths = []
 
-    def write(self, row: dict, flac: bytes):
+    def write(self, row: dict, flac: bytes) -> dict:
+        """Append one pair; return its tar path and member data byte ranges."""
         validate_record(row)
         if self.tar is None or self.count >= self.max_rows:
             self.close()
             self.path = self.root / f'shard-{self.index:04d}.tar'
             self.tar = tarfile.open(str(self.path)+'.tmp', 'w')
             self.paths.append(str(self.path)); self.index += 1; self.count = 0
+        loc = {'tar': str(self.path)}
         for suffix, payload in [('flac', flac), ('json', json.dumps(row, ensure_ascii=False, sort_keys=True).encode())]:
             info = tarfile.TarInfo(row['uid'] + '.' + suffix)
             info.size = len(payload); info.mtime = 0
             self.tar.addfile(info, io.BytesIO(payload))
+            # addfile leaves tar.offset after the data padded to 512-byte blocks.
+            loc[suffix+'_offset'] = self.tar.offset - -(-len(payload)//512)*512
+            loc[suffix+'_size'] = len(payload)
         self.count += 1
+        return loc
 
     def close(self):
         if self.tar:
             self.tar.close(); Path(str(self.path)+'.tmp').replace(self.path); self.tar=None
+
+
+INDEX_OMIT = {'aux', 'word_cuts_ms', 'canonical_words', 'legal_waqf', 'aligner'}
+
+
+def index_line(row: dict, loc: dict, root: str = '/data') -> str:
+    """One entries.jsonl line: the record minus per-token payloads (read lazily
+    from the tar json member) plus tar byte ranges, path relative to the volume."""
+    out = {k: v for k, v in row.items() if k not in INDEX_OMIT}
+    out.update(loc, tar=str(Path(loc['tar']).relative_to(root)))
+    return json.dumps(out, ensure_ascii=False) + '\n'
 
 
 def summarize(source_reports: list[dict], blocklist: dict, *, complete: bool,
