@@ -1273,6 +1273,11 @@ class StudentDistillationCriterion(nn.Module):
             and "log_probs_40ms" in teacher_batch
             and teacher_batch["log_probs_40ms"] is not None
         )
+        if self.w.kd_mode != "none" and has_teacher_lp:
+            teacher_classes = teacher_batch["log_probs_40ms"].shape[-1]
+            if teacher_classes != log_probs.shape[-1]:
+                raise ValueError(f"Student has {log_probs.shape[-1]} classes but teacher posterior KD has "
+                                 f"{teacher_classes}; use kd_mode='none' or matching targets")
         if self.w.kd_mode in ("posterior", "posterior_hidden") and self.w.kd_weight > 0.0 and has_teacher_lp:
             t_lens_40 = teacher_batch["lengths_40ms"].to(device=device, dtype=torch.long)
             kd_loss, chosen_delays_40, aligned_idx_40 = bounded_monotonic_posterior_kd(
