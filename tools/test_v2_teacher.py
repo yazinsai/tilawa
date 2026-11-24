@@ -60,8 +60,10 @@ from v2_teacher_train import (  # noqa: E402
     BucketBalancedBatchSampler,
     TeacherAugmenter,
     evaluate_split,
+    CorpusV2Dataset,
     is_blocked_entry,
     load_blocklist_sets,
+    load_corpus_manifest,
     make_synthetic_smoke_entries,
 )
 
@@ -588,3 +590,42 @@ def test_checkpoint_averaging_and_minimal_pair_eval() -> None:
     assert ev["minimal_pair_total"] == 2
     assert 0.0 <= ev["minimal_pair_faithful_rate"] <= 1.0
     assert 0.0 <= ev["minimal_pair_canonicalization_rate"] <= 1.0
+
+
+def test_reads_phase_1_1_entries_index_and_tar_members(tmp_path: Path) -> None:
+    """corpus-v2.json -> entries.jsonl -> tar byte ranges, as written by the ingest finalize."""
+    import io
+
+    import soundfile as sf
+    from v2_corpus_manifest import Reference, ShardWriter, index_line
+
+    ref = Reference(json.loads((ROOT / "packages/core/assets/ref-v3.json").read_text()))
+    ids, aux = ref.targets(ref.by_ayah[(1, 1)])
+    base = dict(surah=1, ayah=1, ayah_end=1, duration_s=4.0, audio_sha256="b" * 64, ref_v3_ids=ids,
+                waqf_final=True, word_cuts_ms=[], per_est=None, len_ratio=None, is_resegmented=False)
+    rows = [
+        dict(base, uid="a" * 64, bucket="clean_mushaf", source="fawazahmed0/quran-audio", license="cc0-1.0",
+             reciter_id="husary", speaker_id="husary", aux=aux, per_est=0.01, len_ratio=1.0, complete_ayah=True,
+             word_cuts_ms=[[0, 200, 800], [1, 900, 1400], [2, 1500, 2400], [3, 2600, 3800]]),
+        dict(base, uid="c" * 64, bucket="phone_crowd", source="help/v1", license="consented",
+             reciter_id=None, speaker_id="s", aux={k: [None] * len(ids) for k in aux}),
+    ]
+    gen = tmp_path / "generations" / "run"
+    with open(gen.parent.mkdir(parents=True) or gen.mkdir() or gen / "entries.jsonl", "w") as entries:
+        for i, row in enumerate(rows):
+            buf = io.BytesIO()
+            sf.write(buf, (np.arange(64000) % 50 * 100 + i).astype(np.int16), 16000, format="FLAC", subtype="PCM_16")
+            writer = ShardWriter(gen, row["bucket"], row["source"])
+            entries.write(index_line(row, writer.write(row, buf.getvalue()), root=str(tmp_path)))
+            writer.close()
+    (tmp_path / "manifests").mkdir()
+    manifest = tmp_path / "manifests" / "corpus-v2.json"
+    manifest.write_text(json.dumps({"entries_path": "generations/run/entries.jsonl"}))
+    train, dev, stats = load_corpus_manifest(manifest, tmp_path / "shards", ROOT / "tools/bench_v2_blocklist.json")
+    assert stats["raw_total"] == 2 and len(train) == 2 and not dev
+    assert "aux" not in train[0]
+    ds = CorpusV2Dataset(train, {}, train=False)
+    clean, phone = ds[0], ds[1]
+    assert clean["wave"].shape == (64000,) and clean["ref_ids"] == [i for i in ids if i != BLANK_ID]
+    assert clean["aux"]["gem"] == aux["gem"]
+    assert all(v is None for v in phone["aux"].values())

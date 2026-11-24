@@ -766,6 +766,8 @@ def parse_aux_sequence(raw: str | list[int] | np.ndarray | None, expected_len: i
     elif isinstance(raw, np.ndarray):
         seq = [int(x) for x in raw.tolist()]
     else:
+        if any(x is None for x in raw):  # unknown acoustic aux: mask, never negative
+            return None
         seq = [int(x) for x in raw]
     if len(seq) != expected_len:
         return None

@@ -27,7 +27,6 @@ Usage:
     python3 -c "import modal; modal.Function.from_name('tilawa-v2-teacher-extract', 'extract_all').spawn(ckpt='/teacher/runs/super-teacher-v2-r1/ckpt_avg3.pt', tag='v2-r1')"
 """
 
-from __future__ import annotations
 
 import argparse
 import io
