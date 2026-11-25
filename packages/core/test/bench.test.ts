@@ -4,6 +4,7 @@ import { createTracker, loadReferenceIndex } from "../src/index.js";
 import type { PositionEvent, ReferenceAsset, WordRef } from "../src/index.js";
 import { benchRecording, chunk, summarise, wordsToUnique } from "../src/bench/index.js";
 import type { QudRecording } from "../src/bench/index.js";
+import { stitchSession } from "../src/bench/jumps.js";
 import { perfGate, perfReplay } from "../src/bench/perf.js";
 import { syntheticFixture, withPosteriors } from "../src/fixtures/index.js";
 
@@ -38,6 +39,25 @@ const recording = (from: WordRef, to: WordRef): QudRecording => {
 };
 
 describe("chunking", () => {
+  it("preserves native multi-head cells through JSON, replay and stitched clock offsets", () => {
+    const rec = recording(w(36, 1, 1), w(36, 1, 1));
+    const cells = chunk(rec, .04, true).map(e => ({ ...e, heads: {
+      startFrame: e.posteriors!.startFrame, nFrames: e.posteriors!.nFrames, vocab: 3,
+      inter1: Array(e.posteriors!.nFrames * 3).fill(-Math.log(3)),
+      aux: { startFrame: 2 * e.posteriors!.startFrame, nFrames: 2 * e.posteriors!.nFrames,
+        conf: Array(2 * e.posteriors!.nFrames).fill(.9) },
+    } }));
+    const restored = JSON.parse(JSON.stringify({ ...rec, cells })) as QudRecording;
+    expect(chunk(restored, 1, true)).toEqual(cells);
+    const part = { source: "a", ayahs: ["36:1"], gapBeforeMs: 80, evidence: restored };
+    const stitched = stitchSession(index, [part, part]);
+    const shifted = stitched.evidence.cells!.filter(c => c.heads);
+    expect(shifted[0].heads!.startFrame).toBe(cells[0].heads.startFrame + 4);
+    expect(shifted[cells.length].heads!.startFrame).toBe(cells[0].heads.startFrame + rec.nFrames + 8);
+    expect(shifted[cells.length].heads!.aux!.startFrame).toBe(2 * shifted[cells.length].heads!.startFrame);
+    expect(shifted.flatMap(c => c.heads!.inter1!)).toEqual([...cells, ...cells].flatMap(c => c.heads.inter1));
+  });
+
   it("keeps every phoneme whole and inside its chunk's posterior frames", () => {
     const rec = recording(w(36, 1, 1), w(36, 5, 3));
     const chunks = chunk(rec, 0.3, true);

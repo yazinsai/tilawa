@@ -44,7 +44,8 @@ for (const f of wavs) {
   const nFrames = Math.floor((Math.floor((fbankFrames - 7) / 2) + 1) / 2);
   const rows = s.evidence().flatMap((e) => (e.posteriors ? [e.posteriors] : []));
   const posteriors = rows.length ? { k: rows[0].k, ids: rows.flatMap((r) => Array.from(r.ids)), probs: rows.flatMap((r) => Array.from(r.probs)) } : undefined;
-  writeFileSync(dst, JSON.stringify({ inventory: reference.inventoryId, frameMs: model.manifest.frameMs, nFrames, phonemes: s.evidence().flatMap((e) => e.phonemes), ...(posteriors && { posteriors }) }));
+  const cells = s.evidence().some(e => e.heads) ? s.evidence() : undefined;
+  writeFileSync(dst, JSON.stringify({ inventory: reference.inventoryId, frameMs: model.manifest.frameMs, nFrames, phonemes: s.evidence().flatMap((e) => e.phonemes), ...(posteriors && { posteriors }), ...(cells && { cells }) }));
   if (++done % 25 === 0) console.log(`${done}/${wavs.length}`);
 }
 console.log(`${wavs.length} wavs -> ${out}`);
