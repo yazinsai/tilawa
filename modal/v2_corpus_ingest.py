@@ -1045,51 +1045,54 @@ def purge_source(run_id: str, source: str):
     return result
 
 
-@app.function(image=image,volumes={'/data':data},cpu=8,memory=65536,timeout=86400,retries=0)
+@app.function(image=image,volumes={'/data':data},cpu=8,memory=65536,timeout=86400)
 def finalize(run_id: str):
     import hashlib,io,json,shutil,sys,tarfile
-    from collections import Counter,defaultdict
-    from concurrent.futures import ThreadPoolExecutor
-    import numpy as np,soundfile as sf
+    from collections import Counter
+    import soundfile as sf
     sys.path.insert(0,'/repo/tools')
-    from v2_corpus_manifest import (Deduplicator,ShardWriter,validate_record,
-        summarize,sha256,ExclusionPolicy,inventory_markdown,crop_word_run,index_line)
+    from v2_corpus_manifest import (Deduplicator,ShardWriter,validate_record,source_slug,
+        summarize,sha256,inventory_markdown,crop_word_run,index_line)
     from bench_v2_blocklist import load_blocklist
     data.reload()
     blocklist=load_blocklist(Path('/repo/tools/bench_v2_blocklist.json'))
     plan=json.load(open(f'/data/runs/{run_id}/source-plan.json'))
     run=json.load(open(f'/data/runs/{run_id}/run.json'))
-    # A new immutable generation is packed and verified in isolation. The public
-    # manifest is switched only after every referenced tar is durably committed.
+    # A new immutable generation is packed and verified in isolation. Per-source
+    # checkpoints make finalization resilient to cloud preemption; the public
+    # manifest switches only after every source and tar is durably committed.
     generation=Path('/data/generations')/run_id
-    if generation.exists():
-        manifest=generation/'corpus-v2.json'
-        if manifest.exists():return json.load(open(manifest))
-        raise ValueError('interrupted finalization; preserve generation for investigation')
-    generation.mkdir(parents=True)
+    manifest_in_gen=generation/'corpus-v2.json'
+    if manifest_in_gen.exists():return json.load(open(manifest_in_gen))
+    ckpt_dir=generation/'.checkpoints'
+    ckpt_dir.mkdir(parents=True,exist_ok=True)
     local_dedup=Path('/tmp')/f'dedup-{run_id}.sqlite'
-    if local_dedup.exists():local_dedup.unlink()
+    for p in (local_dedup, Path(str(local_dedup)+'-wal'), Path(str(local_dedup)+'-shm')):
+        if p.exists():p.unlink()
+    saved_dedup=ckpt_dir/'dedup.sqlite'
+    if saved_dedup.exists():shutil.copy2(saved_dedup,local_dedup)
     dedup=Deduplicator(local_dedup,bulk=True)
-    def verify_item(pair):
-        row,flac=pair
-        validate_record(row)
-        samples,rate=sf.read(io.BytesIO(flac),dtype='int16')
-        if rate!=16000 or samples.ndim!=1 or abs(len(samples)/16000-row['duration_s'])>1/16000:
-            raise ValueError('stored audio format/duration mismatch')
-        if sha256(samples.astype('<i2').tobytes())!=row['audio_sha256']:
-            raise ValueError('stored audio PCM hash mismatch')
-        return row,flac,samples
     def file_sha256(path):
         h=hashlib.sha256()
         with open(path,'rb') as f:
             for blk in iter(lambda:f.read(1<<24),b''):h.update(blk)
         return h.hexdigest()
-    # One light JSON line per stored utterance: record fields minus per-token
-    # payloads (read lazily from the tar json member) plus byte ranges.
-    entries_path=generation/'entries.jsonl';entries=open(entries_path,'w')
     reports=[];complete=run['limit']==0
-    with ThreadPoolExecutor(max_workers=8) as pool:
-      for source in plan:
+    for source in plan:
+        slug=source_slug(source['source'])
+        rep_ckpt=ckpt_dir/f'{slug}.report.json'
+        ent_ckpt=ckpt_dir/f'{slug}.entries.jsonl'
+        if rep_ckpt.exists() and ent_ckpt.exists():
+            report=json.load(open(rep_ckpt))
+            if report.get('status')=='incomplete' or (source['status']=='eligible' and not report.get('processed_jobs')):
+                complete=False
+            reports.append(report)
+            print(json.dumps({'finalize_source_resumed':source['source'],'utterances':report['utterances'],'hours':round(report['duration_s']/3600,2)}),flush=True)
+            continue
+        # Clean any partial shards from a preempted attempt for this source before re-packing it.
+        partial_dir=generation/'shards'/source['bucket']/slug
+        if partial_dir.exists():shutil.rmtree(partial_dir)
+        ent_tmp=ckpt_dir/f'{slug}.entries.jsonl.tmp'
         report={k:v for k,v in source.items() if k!='files'}
         report.update(utterances=0,duration_s=0,audio_samples=0,reciter_count=0,excluded={},duplicates={},shards=[],
                       source_file_count=len(source['files']),processed_jobs=0,resegmented=0,
@@ -1097,49 +1100,63 @@ def finalize(run_id: str):
         reciters=set();excluded=Counter();duplicates=Counter();writer=None
         excluded_reciters=set();excluded_speakers=set()
         source_jobs=[j for j in run['jobs'] if j['source']==source['source']]
-        for job_idx,job in enumerate(source_jobs,1):
-            dest=Path('/data/staging')/job['job_id'];receipt_path=dest/'receipt.json'
-            if not receipt_path.exists():complete=False;report['status']='incomplete';continue
-            receipt=json.load(open(receipt_path));report['processed_jobs']+=1
-            excluded.update(receipt['excluded'])
-            excluded_reciters.update(receipt.get('excluded_reciter_hashes',[]))
-            excluded_speakers.update(receipt.get('excluded_speaker_hashes',[]))
-            for metric in ('input_duration_s','long_input_duration_s','long_input_rows','rows_seen'):
-                report[metric]+=receipt.get(metric,0)
-            if receipt['status']!='complete':
-                complete=False;report['status']='incomplete';report['reason']=receipt.get('error') or receipt['status'];continue
-            # JSON and FLAC are paired by UID and checked during the only global
-            # writer. No staging rows can leak into the training manifest.
-            pairs=[]
-            with tarfile.open(dest/'records.tar','r') as archive:
-                it=iter(archive)
-                for member in it:
-                    if not member.name.endswith('.json'):raise ValueError('staging member ordering')
-                    row=json.load(archive.extractfile(member));audio_member=next(it)
-                    if audio_member.name!=row['uid']+'.flac':raise ValueError('staging pair mismatch')
-                    pairs.append((row,archive.extractfile(audio_member).read()))
-            for row,flac,samples in pool.map(verify_item,pairs):
-                if dedup.audio_seen(row['audio_sha256']):duplicates['audio_sha256']+=1;continue
-                runs=dedup.novel_word_runs(row)
-                if not runs:duplicates['canonical_reciter_surah_ayah']+=1;continue
-                if row['bucket']=='clean_mushaf' and runs!=[(0,len(row['word_cuts_ms']))]:
-                    duplicates['partial_overlap_utterances']+=1
-                    duplicates['overlapping_words_removed']+=len(row['word_cuts_ms'])-sum(b-a for a,b in runs)
-                for first,end in runs:
-                    r,x=crop_word_run(row,samples,first,end) if row['bucket']=='clean_mushaf' else (row,samples)
-                    if why:=dedup.accept(r):duplicates[why]+=1;continue
-                    payload=flac
-                    if r is not row:
-                        buf=io.BytesIO();sf.write(buf,x,16000,format='FLAC',subtype='PCM_16');payload=buf.getvalue()
-                    if writer is None:writer=ShardWriter(generation,r['bucket'],r['source'])
-                    entries.write(index_line(r,writer.write(r,payload)))
-                    report['utterances']+=1;report['audio_samples']+=len(x);report['resegmented']+=r['is_resegmented']
-                    if r['reciter_id']:reciters.add(r['reciter_id'])
-            if report['status']=='eligible':report['status']='ingested'
-            # Periodically flush Volume writeback cache so multi-hundred-GB packs stay bounded in RAM.
-            if job_idx%500==0:
-                entries.flush();data.commit()
-                print(json.dumps({'finalize_progress':source['source'],'jobs_done':job_idx,'jobs_total':len(source_jobs),'hours':round(report['audio_samples']/16000/3600,2)}),flush=True)
+        with open(ent_tmp,'w') as entries:
+            for job_idx,job in enumerate(source_jobs,1):
+                dest=Path('/data/staging')/job['job_id'];receipt_path=dest/'receipt.json'
+                if not receipt_path.exists():complete=False;report['status']='incomplete';continue
+                receipt=json.load(open(receipt_path));report['processed_jobs']+=1
+                excluded.update(receipt['excluded'])
+                excluded_reciters.update(receipt.get('excluded_reciter_hashes',[]))
+                excluded_speakers.update(receipt.get('excluded_speaker_hashes',[]))
+                for metric in ('input_duration_s','long_input_duration_s','long_input_rows','rows_seen'):
+                    report[metric]+=receipt.get(metric,0)
+                if receipt['status']!='complete':
+                    complete=False;report['status']='incomplete';report['reason']=receipt.get('error') or receipt['status'];continue
+                # JSON and FLAC are paired by UID and validated during the single
+                # global writer. Aligner already verified PCM16 SHA-256 on write;
+                # verify FLAC framing here and decode PCM only when cropping overlaps.
+                with tarfile.open(dest/'records.tar','r') as archive:
+                    it=iter(archive)
+                    for member in it:
+                        if not member.name.endswith('.json'):raise ValueError('staging member ordering')
+                        row=json.load(archive.extractfile(member));audio_member=next(it)
+                        if audio_member.name!=row['uid']+'.flac':raise ValueError('staging pair mismatch')
+                        validate_record(row)
+                        flac=archive.extractfile(audio_member).read()
+                        if len(flac)<42 or not flac.startswith(b'fLaC'):
+                            raise ValueError('stored audio invalid FLAC framing')
+                        if dedup.audio_seen(row['audio_sha256']):duplicates['audio_sha256']+=1;continue
+                        runs=dedup.novel_word_runs(row)
+                        if not runs:duplicates['canonical_reciter_surah_ayah']+=1;continue
+                        needs_crop=row['bucket']=='clean_mushaf' and runs!=[(0,len(row['word_cuts_ms']))]
+                        samples=None
+                        if needs_crop:
+                            duplicates['partial_overlap_utterances']+=1
+                            duplicates['overlapping_words_removed']+=len(row['word_cuts_ms'])-sum(b-a for a,b in runs)
+                            samples,rate=sf.read(io.BytesIO(flac),dtype='int16')
+                            if rate!=16000 or samples.ndim!=1 or abs(len(samples)/16000-row['duration_s'])>1/16000:
+                                raise ValueError('stored audio format/duration mismatch')
+                            if sha256(samples.astype('<i2').tobytes())!=row['audio_sha256']:
+                                raise ValueError('stored audio PCM hash mismatch')
+                        for first,end in runs:
+                            if needs_crop:
+                                r,x=crop_word_run(row,samples,first,end)
+                                n_samples=len(x)
+                            else:
+                                r,x=row,None
+                                n_samples=round(row['duration_s']*16000)
+                            if why:=dedup.accept(r):duplicates[why]+=1;continue
+                            payload=flac
+                            if r is not row:
+                                buf=io.BytesIO();sf.write(buf,x,16000,format='FLAC',subtype='PCM_16');payload=buf.getvalue()
+                            if writer is None:writer=ShardWriter(generation,r['bucket'],r['source'])
+                            entries.write(index_line(r,writer.write(r,payload)))
+                            report['utterances']+=1;report['audio_samples']+=n_samples;report['resegmented']+=r['is_resegmented']
+                            if r['reciter_id']:reciters.add(r['reciter_id'])
+                if report['status']=='eligible':report['status']='ingested'
+                if job_idx%1000==0:
+                    entries.flush();data.commit()
+                    print(json.dumps({'finalize_progress':source['source'],'jobs_done':job_idx,'jobs_total':len(source_jobs),'hours':round(report['audio_samples']/16000/3600,2)}),flush=True)
         if writer:
             writer.close()
             report['shards']=[{'path':str(Path(p).relative_to('/data')),'sha256':file_sha256(p)} for p in writer.paths]
@@ -1149,13 +1166,28 @@ def finalize(run_id: str):
         report['excluded_speaker_count']=len(excluded_speakers)
         if source['status']=='eligible' and not report['processed_jobs']:complete=False
         reports.append(report)
-        entries.flush();data.commit()
+        # Durable per-source checkpoint so cloud preemption never loses completed sources.
+        dedup.db.commit()
+        dedup.db.execute('PRAGMA wal_checkpoint(TRUNCATE)')
+        shutil.copy2(local_dedup,ckpt_dir/'dedup.sqlite.tmp')
+        (ckpt_dir/'dedup.sqlite.tmp').replace(saved_dedup)
+        ent_tmp.replace(ent_ckpt)
+        rep_tmp=ckpt_dir/f'{slug}.report.json.tmp'
+        rep_tmp.write_text(json.dumps(report));rep_tmp.replace(rep_ckpt)
+        data.commit()
         print(json.dumps({'finalize_source':source['source'],'jobs':report['processed_jobs'],'utterances':report['utterances'],'hours':round(report['duration_s']/3600,2)}),flush=True)
-    dedup.close();entries.close()
-    shutil.copy2(local_dedup,generation/'dedup.sqlite')
+    dedup.close()
+    entries_path=generation/'entries.jsonl'
     digest=hashlib.sha256()
-    with open(entries_path,'rb') as f:
-        for block in iter(lambda:f.read(1<<24),b''):digest.update(block)
+    with open(entries_path,'wb') as out_f:
+        for source in plan:
+            p=ckpt_dir/f'{source_slug(source["source"])}.entries.jsonl'
+            if not p.exists():continue
+            with open(p,'rb') as in_f:
+                for blk in iter(lambda:in_f.read(1<<24),b''):
+                    out_f.write(blk);digest.update(blk)
+    shutil.copy2(local_dedup,generation/'dedup.sqlite')
+    shutil.rmtree(ckpt_dir,ignore_errors=True)
     doc=summarize(reports,blocklist,complete=complete)
     doc.update(entries_path=str(entries_path.relative_to('/data')),entries_sha256=digest.hexdigest())
     doc.update(forbidden_sources=blocklist['licenseFirewall']['forbiddenSources'],run_id=run_id,source_plan_sha256=sha256(Path(f'/data/runs/{run_id}/source-plan.json').read_bytes()),
