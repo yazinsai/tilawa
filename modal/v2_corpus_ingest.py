@@ -1045,10 +1045,12 @@ def purge_source(run_id: str, source: str):
     return result
 
 
-@app.function(image=image,volumes={'/data':data},cpu=4,memory=16384,timeout=86400)
+@app.function(image=image,volumes={'/data':data},cpu=8,memory=65536,timeout=86400,retries=0)
 def finalize(run_id: str):
-    import json,sys,tarfile,shutil
+    import hashlib,io,json,shutil,sys,tarfile
     from collections import Counter,defaultdict
+    from concurrent.futures import ThreadPoolExecutor
+    import numpy as np,soundfile as sf
     sys.path.insert(0,'/repo/tools')
     from v2_corpus_manifest import (Deduplicator,ShardWriter,validate_record,
         summarize,sha256,ExclusionPolicy,inventory_markdown,crop_word_run,index_line)
@@ -1068,18 +1070,34 @@ def finalize(run_id: str):
     local_dedup=Path('/tmp')/f'dedup-{run_id}.sqlite'
     if local_dedup.exists():local_dedup.unlink()
     dedup=Deduplicator(local_dedup,bulk=True)
+    def verify_item(pair):
+        row,flac=pair
+        validate_record(row)
+        samples,rate=sf.read(io.BytesIO(flac),dtype='int16')
+        if rate!=16000 or samples.ndim!=1 or abs(len(samples)/16000-row['duration_s'])>1/16000:
+            raise ValueError('stored audio format/duration mismatch')
+        if sha256(samples.astype('<i2').tobytes())!=row['audio_sha256']:
+            raise ValueError('stored audio PCM hash mismatch')
+        return row,flac,samples
+    def file_sha256(path):
+        h=hashlib.sha256()
+        with open(path,'rb') as f:
+            for blk in iter(lambda:f.read(1<<24),b''):h.update(blk)
+        return h.hexdigest()
     # One light JSON line per stored utterance: record fields minus per-token
     # payloads (read lazily from the tar json member) plus byte ranges.
     entries_path=generation/'entries.jsonl';entries=open(entries_path,'w')
     reports=[];complete=run['limit']==0
-    for source in plan:
+    with ThreadPoolExecutor(max_workers=8) as pool:
+      for source in plan:
         report={k:v for k,v in source.items() if k!='files'}
         report.update(utterances=0,duration_s=0,audio_samples=0,reciter_count=0,excluded={},duplicates={},shards=[],
                       source_file_count=len(source['files']),processed_jobs=0,resegmented=0,
                       input_duration_s=0,long_input_duration_s=0,long_input_rows=0,rows_seen=0)
         reciters=set();excluded=Counter();duplicates=Counter();writer=None
         excluded_reciters=set();excluded_speakers=set()
-        for job in [j for j in run['jobs'] if j['source']==source['source']]:
+        source_jobs=[j for j in run['jobs'] if j['source']==source['source']]
+        for job_idx,job in enumerate(source_jobs,1):
             dest=Path('/data/staging')/job['job_id'];receipt_path=dest/'receipt.json'
             if not receipt_path.exists():complete=False;report['status']='incomplete';continue
             receipt=json.load(open(receipt_path));report['processed_jobs']+=1
@@ -1092,50 +1110,49 @@ def finalize(run_id: str):
                 complete=False;report['status']='incomplete';report['reason']=receipt.get('error') or receipt['status'];continue
             # JSON and FLAC are paired by UID and checked during the only global
             # writer. No staging rows can leak into the training manifest.
+            pairs=[]
             with tarfile.open(dest/'records.tar','r') as archive:
                 it=iter(archive)
                 for member in it:
                     if not member.name.endswith('.json'):raise ValueError('staging member ordering')
                     row=json.load(archive.extractfile(member));audio_member=next(it)
                     if audio_member.name!=row['uid']+'.flac':raise ValueError('staging pair mismatch')
-                    validate_record(row)
-                    flac=archive.extractfile(audio_member).read()
-                    import io,numpy as np,soundfile as sf
-                    samples,rate=sf.read(io.BytesIO(flac),dtype='int16')
-                    if rate!=16000 or samples.ndim!=1 or abs(len(samples)/16000-row['duration_s'])>1/16000:
-                        raise ValueError('stored audio format/duration mismatch')
-                    if sha256(samples.astype('<i2').tobytes())!=row['audio_sha256']:
-                        raise ValueError('stored audio PCM hash mismatch')
-                    if dedup.audio_seen(row['audio_sha256']):duplicates['audio_sha256']+=1;continue
-                    runs=dedup.novel_word_runs(row)
-                    if not runs:duplicates['canonical_reciter_surah_ayah']+=1;continue
-                    if row['bucket']=='clean_mushaf' and runs!=[(0,len(row['word_cuts_ms']))]:
-                        duplicates['partial_overlap_utterances']+=1
-                        duplicates['overlapping_words_removed']+=len(row['word_cuts_ms'])-sum(b-a for a,b in runs)
-                    for first,end in runs:
-                        r,x=crop_word_run(row,samples,first,end) if row['bucket']=='clean_mushaf' else (row,samples)
-                        if why:=dedup.accept(r):duplicates[why]+=1;continue
-                        payload=flac
-                        if r is not row:
-                            buf=io.BytesIO();sf.write(buf,x,16000,format='FLAC',subtype='PCM_16');payload=buf.getvalue()
-                        if writer is None:writer=ShardWriter(generation,r['bucket'],r['source'])
-                        entries.write(index_line(r,writer.write(r,payload)))
-                        report['utterances']+=1;report['audio_samples']+=len(x);report['resegmented']+=r['is_resegmented']
-                        if r['reciter_id']:reciters.add(r['reciter_id'])
+                    pairs.append((row,archive.extractfile(audio_member).read()))
+            for row,flac,samples in pool.map(verify_item,pairs):
+                if dedup.audio_seen(row['audio_sha256']):duplicates['audio_sha256']+=1;continue
+                runs=dedup.novel_word_runs(row)
+                if not runs:duplicates['canonical_reciter_surah_ayah']+=1;continue
+                if row['bucket']=='clean_mushaf' and runs!=[(0,len(row['word_cuts_ms']))]:
+                    duplicates['partial_overlap_utterances']+=1
+                    duplicates['overlapping_words_removed']+=len(row['word_cuts_ms'])-sum(b-a for a,b in runs)
+                for first,end in runs:
+                    r,x=crop_word_run(row,samples,first,end) if row['bucket']=='clean_mushaf' else (row,samples)
+                    if why:=dedup.accept(r):duplicates[why]+=1;continue
+                    payload=flac
+                    if r is not row:
+                        buf=io.BytesIO();sf.write(buf,x,16000,format='FLAC',subtype='PCM_16');payload=buf.getvalue()
+                    if writer is None:writer=ShardWriter(generation,r['bucket'],r['source'])
+                    entries.write(index_line(r,writer.write(r,payload)))
+                    report['utterances']+=1;report['audio_samples']+=len(x);report['resegmented']+=r['is_resegmented']
+                    if r['reciter_id']:reciters.add(r['reciter_id'])
             if report['status']=='eligible':report['status']='ingested'
+            # Periodically flush Volume writeback cache so multi-hundred-GB packs stay bounded in RAM.
+            if job_idx%500==0:
+                entries.flush();data.commit()
+                print(json.dumps({'finalize_progress':source['source'],'jobs_done':job_idx,'jobs_total':len(source_jobs),'hours':round(report['audio_samples']/16000/3600,2)}),flush=True)
         if writer:
             writer.close()
-            report['shards']=[{'path':str(Path(p).relative_to('/data')),'sha256':sha256(Path(p).read_bytes())} for p in writer.paths]
+            report['shards']=[{'path':str(Path(p).relative_to('/data')),'sha256':file_sha256(p)} for p in writer.paths]
         report['duration_s']=report['audio_samples']/16000
         report['reciter_count']=len(reciters);report['excluded']=dict(excluded);report['duplicates']=dict(duplicates)
         report['excluded_reciter_count']=len(excluded_reciters)
         report['excluded_speaker_count']=len(excluded_speakers)
         if source['status']=='eligible' and not report['processed_jobs']:complete=False
         reports.append(report)
+        entries.flush();data.commit()
         print(json.dumps({'finalize_source':source['source'],'jobs':report['processed_jobs'],'utterances':report['utterances'],'hours':round(report['duration_s']/3600,2)}),flush=True)
     dedup.close();entries.close()
     shutil.copy2(local_dedup,generation/'dedup.sqlite')
-    import hashlib
     digest=hashlib.sha256()
     with open(entries_path,'rb') as f:
         for block in iter(lambda:f.read(1<<24),b''):digest.update(block)

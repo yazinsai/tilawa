@@ -471,9 +471,9 @@ class Deduplicator:
         self.db = sqlite3.connect(path)
         if bulk:
             self.db.execute('PRAGMA synchronous = OFF')
-            self.db.execute('PRAGMA journal_mode = MEMORY')
-            self.db.execute('PRAGMA temp_store = MEMORY')
-            self.db.execute('PRAGMA cache_size = -262144')
+            self.db.execute('PRAGMA journal_mode = WAL')
+            self.db.execute('PRAGMA temp_store = FILE')
+            self.db.execute('PRAGMA cache_size = -524288')
         self.db.executescript('CREATE TABLE IF NOT EXISTS audio (hash TEXT PRIMARY KEY);'
             'CREATE TABLE IF NOT EXISTS ayah (reciter TEXT, surah INT, ayah INT, PRIMARY KEY(reciter,surah,ayah));'
             'CREATE TABLE IF NOT EXISTS word (reciter TEXT, surah INT, ayah INT, word INT, PRIMARY KEY(reciter,surah,ayah,word));')
