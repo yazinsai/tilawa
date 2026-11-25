@@ -533,12 +533,14 @@ class ReciterPool:
         j, ch, to, ctl = cands[int(rng.integers(len(cands)))]
         donors = (idx[to][int(rng.integers(len(idx[to])))], ctl[int(rng.integers(len(ctl)))])
         host = self.clips[ci].wav
-        a, b = (snap(host, x) for x in self._phone_cut(ci, j))
+        a, b = (max(0, min(len(host), snap(host, x))) for x in self._phone_cut(ci, j))
+        b = max(a, b)
         cuts = []
         for di, dj in donors:
             dw = self.clips[di].wav
-            cuts.append((dw, *(snap(dw, x) for x in self._phone_cut(di, dj))))
-        h = min([int(self.cfg.fade_ms * SR / 1000) // 2, a, len(host) - b] + [min(d0, len(dw) - d1) for dw, d0, d1 in cuts])
+            d0, d1 = (max(0, min(len(dw), snap(dw, x))) for x in self._phone_cut(di, dj))
+            cuts.append((dw, d0, max(d0, d1)))
+        h = max(0, min([int(self.cfg.fade_ms * SR / 1000) // 2, a, len(host) - b] + [min(d0, len(dw) - d1) for dw, d0, d1 in cuts]))
         word_of, k = _locate(labels, j)
         outs = []
         for (di, dj), (dw, d0, d1), new in zip(donors, cuts, (to, ch)):

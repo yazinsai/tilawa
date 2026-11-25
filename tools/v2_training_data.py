@@ -221,7 +221,7 @@ class OnlineE3PP:
         self.epoch = 0
 
     def _make_clip(self, entry: dict, reciter: str, ayahs: dict):
-        from v2_e3pp import Clip
+        from v2_e3pp import CFG, Clip, word_form
         row = full_record(entry)
         cuts = row.get("word_cuts_ms") or []
         if isinstance(cuts, str):
@@ -231,13 +231,33 @@ class OnlineE3PP:
             row["duration_s"] > float(self.cfg.get("max_clip_s", 30)) / 2 - 1):
             return None
         # Phase 1.1 uses [word_index,start,end], E3++ uses [start,end].
+        wcuts = [tuple(c[-2:]) for c in cuts]
+        # Mid-ayah pauses (>=250 ms) rewrite words to waqf/iso forms, changing phone count
+        # relative to canonical phone_cuts_ms. Only attach phone_cuts_ms when length matches.
+        phone_cuts = row.get("phone_cuts_ms")
+        pausal_end = row.get("waqf_final", True)
+        if phone_cuts is not None:
+            t = CFG.pause_threshold_ms
+            n = len(wcuts)
+            ref = self.cfg["ref_v3_path"]
+            expected = sum(
+                len(word_form(
+                    row["surah"], row["ayah"], i,
+                    True if i == 0 else wcuts[i][0] - wcuts[i - 1][1] >= t,
+                    pausal_end if i == n - 1 else wcuts[i + 1][0] - wcuts[i][1] >= t,
+                    ref,
+                )[0])
+                for i in range(n)
+            )
+            if len(phone_cuts) != expected:
+                phone_cuts = None
         # Decode audio lazily so pool construction touches zero FLAC bytes for unselected clips.
         wav = row.get("wave")
         wav_fn = None if wav is not None else (lambda r=row: read_wave(r))
         return Clip(wav, row["surah"], row["ayah"],
-                    [tuple(c[-2:]) for c in cuts], reciter,
-                    phone_cuts_ms=row.get("phone_cuts_ms"),
-                    pausal_end=row.get("waqf_final", True),
+                    wcuts, reciter,
+                    phone_cuts_ms=phone_cuts,
+                    pausal_end=pausal_end,
                     wav_fn=wav_fn)
 
     def _mini_pool(self, reciter: str, selected_entries: list[dict]):
@@ -313,11 +333,19 @@ class OnlineE3PP:
         seed = int.from_bytes(hashlib.sha256(f"{self.cfg.get('seed', 42)}:{self.epoch}:{uid}:{mode}".encode()).digest()[:8], "little")
         rng = np.random.default_rng(seed)
         canonical = None
+        max_s = float(self.cfg.get("max_clip_s", 30))
         if mode in ("word", "restart"):
             candidates = self.groups[reciter]
             host_idx = self.uid_pos[reciter][uid]
-            pool = self._mini_pool(reciter, [candidates[host_idx]])
-            ex = pool.repeat(0, mode, rng) or pool.repeat(0, "word", rng)
+            try:
+                pool = self._mini_pool(reciter, [candidates[host_idx]])
+                ci = 0
+            except ValueError:
+                pool = self.pool(reciter, uid, window=16, include_support=False)
+                ci = pool.by_key.get((entry["surah"], entry["ayah"]), 0)
+            ex = pool.repeat(ci, mode, rng) or pool.repeat(ci, "word", rng)
+            if ex is not None and len(ex.wav) / 16000 > max_s:
+                ex = pool.repeat(ci, "word", rng)
         elif mode == "concat":
             candidates = self.groups[reciter]
             host_idx = self.uid_pos[reciter][uid]
@@ -325,12 +353,19 @@ class OnlineE3PP:
             nxt_idx = self.ayah_pos[reciter].get((entry["surah"], entry["ayah"] + 1))
             if nxt_idx is not None and nxt_idx != host_idx:
                 sel.append(candidates[nxt_idx])
-            pool = self._mini_pool(reciter, sel)
-            ex = pool.concat(0, 2, rng) or pool.repeat(0, "restart", rng) or pool.repeat(0, "word", rng)
+            try:
+                pool = self._mini_pool(reciter, sel)
+                ci = 0
+            except ValueError:
+                pool = self.pool(reciter, uid, window=16, include_support=False)
+                ci = pool.by_key.get((entry["surah"], entry["ayah"]), 0)
+            ex = pool.concat(ci, 2, rng) or pool.repeat(ci, "restart", rng) or pool.repeat(ci, "word", rng)
+            if ex is not None and len(ex.wav) / 16000 > max_s:
+                ex = pool.repeat(ci, "word", rng)
         elif mode == "random":
             pool = self.pool(reciter, uid, window=16, include_support=False)
             ex = pool.random_stream(rng)
-            if len(ex.wav) / 16000 > float(self.cfg.get("max_clip_s", 30)):
+            if len(ex.wav) / 16000 > max_s:
                 ex = pool.random_stream(rng, n_words=2)
         elif mode in ("consonant", "vowel"):
             pair = None
