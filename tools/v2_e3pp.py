@@ -27,7 +27,7 @@ from __future__ import annotations
 import difflib
 import json
 import os
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
@@ -68,24 +68,48 @@ class Config:
 CFG = Config()
 
 
-@dataclass
 class Clip:
     """One recorded ayah. `word_cuts_ms[i]` = (start, end) of word i of ayah (s, a) in `wav`.
 
     `phone_cuts_ms` (optional, from teacher forced alignment) = one (start, end) per non-`|` token of
     `ReciterPool.labels[i]`; it enables phone-level minimal pairs, otherwise they fall back to word-level donors."""
 
-    wav: np.ndarray
-    s: int
-    a: int
-    word_cuts_ms: Sequence[tuple[float, float]]
-    reciter: str = ""
-    phone_cuts_ms: Sequence[tuple[float, float]] | None = None
-    fresh_start: bool = True   # audio starts fresh (per-ayah clip); False for a slice of continuous wasl recitation
-    pausal_end: bool = True    # audio ends with a stop (per-ayah clip)
+    __slots__ = ("_wav", "s", "a", "word_cuts_ms", "reciter", "phone_cuts_ms", "fresh_start", "pausal_end", "wav_fn")
 
-    def __post_init__(self):
-        self.wav = np.asarray(self.wav, dtype=np.float32).reshape(-1)
+    def __init__(
+        self,
+        wav: np.ndarray | None,
+        s: int,
+        a: int,
+        word_cuts_ms: Sequence[tuple[float, float]],
+        reciter: str = "",
+        phone_cuts_ms: Sequence[tuple[float, float]] | None = None,
+        fresh_start: bool = True,
+        pausal_end: bool = True,
+        wav_fn: Callable[[], np.ndarray] | None = None,
+    ):
+        self._wav = None if wav is None else np.asarray(wav, dtype=np.float32).reshape(-1)
+        self.s = s
+        self.a = a
+        self.word_cuts_ms = word_cuts_ms
+        self.reciter = reciter
+        self.phone_cuts_ms = phone_cuts_ms
+        self.fresh_start = fresh_start
+        self.pausal_end = pausal_end
+        self.wav_fn = wav_fn
+        if self._wav is None and self.wav_fn is None:
+            raise ValueError("Clip requires either wav or wav_fn")
+
+    @property
+    def wav(self) -> np.ndarray:
+        if self._wav is None:
+            assert self.wav_fn is not None
+            self._wav = np.asarray(self.wav_fn(), dtype=np.float32).reshape(-1)
+        return self._wav
+
+    @wav.setter
+    def wav(self, value: np.ndarray | None) -> None:
+        self._wav = None if value is None else np.asarray(value, dtype=np.float32).reshape(-1)
 
 
 @dataclass
@@ -314,6 +338,25 @@ def _ms(rng: np.random.Generator, lo_hi: tuple[float, float]) -> int:
 # ---------------------------------------------------------------- per-reciter pool
 
 
+class _LazyClipTable:
+    """Sequence view that computes per-clip waveform values (floor / word bounds) only for clips touched."""
+
+    def __init__(self, n: int, compute: Callable[[int], object]):
+        self._n = n
+        self._compute = compute
+        self._cache: dict[int, object] = {}
+
+    def __len__(self) -> int:
+        return self._n
+
+    def __getitem__(self, idx: int):
+        if idx < 0:
+            idx += self._n
+        if idx not in self._cache:
+            self._cache[idx] = self._compute(idx)
+        return self._cache[idx]
+
+
 class ReciterPool:
     """All clips of one reciter plus the indexes the generators sample from. Build once per reciter per worker."""
 
@@ -325,8 +368,7 @@ class ReciterPool:
         self.by_key = {(c.s, c.a): i for i, c in enumerate(self.clips)}
         self.ctx: list[list[tuple[bool, bool]]] = []
         self.labels: list[list[Form]] = []
-        self.bounds: list[list[tuple[int, int]]] = []
-        self.floors = [_floor(c.wav) for c in self.clips]
+        self._cuts: list[list[tuple[float, float]]] = []
         for c in self.clips:
             n = len(ayahs[(c.s, c.a)]["w"])
             cuts = [tuple(map(float, w)) for w in c.word_cuts_ms]
@@ -337,7 +379,9 @@ class ReciterPool:
                     c.pausal_end if i == n - 1 else cuts[i + 1][0] - cuts[i][1] >= t) for i in range(n)]
             self.ctx.append(ctx)
             self.labels.append([word_form(c.s, c.a, i, f, p, ref) for i, (f, p) in enumerate(ctx)])
-            self.bounds.append(self._bounds(c, cuts))
+            self._cuts.append(cuts)
+        self.floors = _LazyClipTable(len(self.clips), lambda i: _floor(self.clips[i].wav))
+        self.bounds = _LazyClipTable(len(self.clips), lambda i: self._bounds(self.clips[i], self._cuts[i]))
         self._words: dict[str, list[tuple[int, int]]] | None = None
         self._phones: dict[str, list[tuple[int, int]]] | None = None
 

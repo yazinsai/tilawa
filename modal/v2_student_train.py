@@ -250,10 +250,11 @@ DEFAULTS: dict[str, Any] = {
     "clipping_scale": 2.0,
     "avg_last_k": 3,                   # checkpoint averaging over last 3-5 epochs
     "eval_every": 2000,
-    "eval_max_per_split": 32,
+    "eval_max_per_split": 0,
     "ckpt_every": 1000,
     "log_every": 25,
     "num_workers": 8,
+    "e1b_dev_pairs": 24,
     "seed": 42,
     "wandb_project": "",
     "wandb_entity": "",
@@ -1118,7 +1119,8 @@ class BucketBalancedBatchSampler:
         self.entries = entries
         self.bucket_weights = dict(bucket_weights)
         self.max_batch_s = float(max_batch_s)
-        self.epoch_size = epoch_size or len(entries)
+        default_epoch_size = sum(1 for e in entries if not e.get("_e3pp")) or len(entries)
+        self.epoch_size = epoch_size or default_epoch_size
         self.rank = int(rank)
         self.world_size = max(1, int(world_size))
         self.seed = int(seed)

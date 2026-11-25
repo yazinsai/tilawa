@@ -322,7 +322,7 @@ def test_cpu_pipeline_to_onnx(corpus):
     scfg = {**config(student.DEFAULTS, corpus), "name": "student-contract", "size": "tiny",
             "teacher_targets_dir": str(targets), "teacher_hidden_layers": "2,4", "teacher_hidden_dim": "8,8",
             "kd_mode": "posterior_hidden", "phone_aug": "off", "spec_aug": False,
-            "epochs": 1, "max_steps": 6, "grad_accum": 1, "max_batch_s_per_gpu": 32.,
+            "epochs": 3, "max_steps": 6, "grad_accum": 1, "max_batch_s_per_gpu": 32.,
             "eval_every": 0, "log_every": 1, "eval_chunks": "16", "eval_left": 64,
             "dev_manifests": str(gold), "e1b_dev_pairs": 1, "eval_max_per_split": 2}
     trained = student.run_ddp_worker(scfg)
@@ -352,3 +352,29 @@ def test_cpu_pipeline_to_onnx(corpus):
     audit = license_audit(json.loads((ROOT / "packages/core/assets/ref-v3.json").read_text()), "MIT License\n",
         [{"key": "contract", **exported}], json.loads((ROOT / "tools/bench_v2_blocklist.json").read_text()))
     assert audit["cleanRoom"] is True
+
+
+def test_online_e3pp_lazy_decode_and_real_epoch_size(corpus, monkeypatch):
+    import v2_training_data as td
+    cfg = config(student.DEFAULTS, corpus)
+    train, _, _ = student.load_corpus_entries(cfg)
+    entries = online_entries(train, cfg)
+    assert len(entries) > len(train) * 3
+    # Default epoch_size counts real utterances, not the 8x E3++ proxy expansion.
+    assert teacher.BucketBalancedBatchSampler(entries, bucket_weights=teacher.DEFAULT_BUCKET_WEIGHTS).epoch_size == len(train)
+    assert student.BucketBalancedBatchSampler(entries, bucket_weights=student.DEFAULT_FINETUNE_BUCKET_WEIGHTS).epoch_size == len(train)
+    # OnlineE3PP decodes waveforms lazily only for clips actually spliced.
+    decoded = []
+    orig_read_wave = td.read_wave
+    def counted_read_wave(entry):
+        decoded.append(entry["uid"])
+        return orig_read_wave(entry)
+    monkeypatch.setattr(td, "read_wave", counted_read_wave)
+    gen = OnlineE3PP(entries, cfg)
+    word_proxy = next(e for e in entries if e.get("_e3pp") and e["_e3pp"][1] == "word")
+    gen.generate(word_proxy)
+    assert len(decoded) == 1
+    decoded.clear()
+    pair_proxy = next(e for e in entries if e.get("_e3pp") and e["_e3pp"][1] == "consonant" and e["_e3pp"][2] == 0)
+    gen.generate(pair_proxy)
+    assert 1 <= len(decoded) <= 3
