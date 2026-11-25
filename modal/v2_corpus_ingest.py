@@ -200,18 +200,33 @@ def prefetch_zaibihassan(run_id: str='affcf1ab3c9c-limit0', limit_reciters: int=
         if dest.exists():shutil.rmtree(dest)
         dest.mkdir(parents=True,exist_ok=True)
         def target_for(entry):return dest/Path(entry['path']).relative_to(reciter)
+        skipped_non_opus=set()
         def download(item):
             entry,action=item;target=target_for(entry);target.parent.mkdir(parents=True,exist_ok=True)
-            part=target.with_suffix('.tmp');h=hasher(entry);size=0;head=b''
-            with request('GET',action['href'],headers=action.get('header',{}),stream=True) as response, part.open('wb') as out:
-                for chunk in response.iter_content(1024*1024):
-                    if not chunk:continue
-                    head=(head+chunk)[:64] if len(head)<64 else head
-                    size+=len(chunk);h.update(chunk);out.write(chunk)
-            if (size!=entry['size'] or h.hexdigest()!=digest(entry)[1] or
-                not head.startswith(b'OggS') or b'OpusHead' not in head):
-                part.unlink(missing_ok=True);raise RuntimeError('prefetch audio size/hash/Opus verification failed')
-            part.replace(target)
+            part=target.with_suffix('.tmp')
+            for attempt in range(4):
+                h=hasher(entry);size=0;head=b''
+                try:
+                    with request('GET',action['href'],headers=action.get('header',{}),stream=True) as response, part.open('wb') as out:
+                        for chunk in response.iter_content(1024*1024):
+                            if not chunk:continue
+                            head=(head+chunk)[:64] if len(head)<64 else head
+                            size+=len(chunk);h.update(chunk);out.write(chunk)
+                except requests.RequestException:
+                    part.unlink(missing_ok=True)
+                    if attempt<3:time.sleep(min(15,2**attempt));continue
+                    raise
+                if size!=entry['size'] or h.hexdigest()!=digest(entry)[1]:
+                    part.unlink(missing_ok=True)
+                    if attempt<3:time.sleep(min(15,2**attempt));continue
+                    raise RuntimeError('prefetch audio size/hash verification failed')
+                if not head.startswith(b'OggS') or b'OpusHead' not in head:
+                    # Exact upstream hash matched, so the pinned upstream file itself is non-Opus; skip only this verse.
+                    part.unlink(missing_ok=True)
+                    with lock:skipped_non_opus.add(entry['path'])
+                    return
+                part.replace(target)
+                return
         pending=[e for e in entries if not valid(target_for(e),e)]
         with ThreadPoolExecutor(max_workers=16) as pool:
             for offset in range(0,len(pending),500):
@@ -234,14 +249,16 @@ def prefetch_zaibihassan(run_id: str='affcf1ab3c9c-limit0', limit_reciters: int=
                              'header':auth})
                     work.append((entry,action))
                 list(pool.map(download,work))
-        byte_count=sum(e['size'] for e in entries)
-        summary={'revision':revision,'files':len(entries),'bytes':byte_count,
-                 'lfs_files':sum(bool(e.get('lfs')) for e in entries),'missing_verses':len(allowed)-len(entries)}
+        valid_entries=[e for e in entries if e['path'] not in skipped_non_opus]
+        byte_count=sum(e['size'] for e in valid_entries)
+        summary={'revision':revision,'files':len(valid_entries),'bytes':byte_count,
+                 'lfs_files':sum(bool(e.get('lfs')) for e in valid_entries),
+                 'missing_verses':len(allowed)-len(valid_entries),'skipped_non_opus':len(skipped_non_opus)}
         tar_tmp=root/f'.{reciter}.tar.tmp';tar_final=root/f'{reciter}.tar'
         idx_tmp=root/f'.{reciter}.idx.json.tmp';idx_final=root/f'{reciter}.idx.json'
         idx_map={}
         with tarfile.open(tar_tmp,'w') as archive:
-            for entry in sorted(entries,key=lambda e:e['path']):
+            for entry in sorted(valid_entries,key=lambda e:e['path']):
                 rel=str(Path(entry['path']).relative_to(reciter))
                 fpath=target_for(entry);data_bytes=fpath.read_bytes()
                 info=tarfile.TarInfo(rel);info.size=len(data_bytes);info.mtime=0
