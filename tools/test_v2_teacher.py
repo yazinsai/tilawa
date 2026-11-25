@@ -114,6 +114,8 @@ def test_ref_v3_contract_matches_frozen_json() -> None:
 
 def test_full_600m_architecture_parameter_count_on_meta_device() -> None:
     """Verify exact 600M w2v-bert-2.0 multi-head parameter counts without downloading weights."""
+    # First-importing the model module under a meta device breaks torch._dynamo init.
+    from transformers import Wav2Vec2BertModel  # noqa: F401
     with torch.device("meta"):
         full_cfg = Wav2Vec2BertConfig()  # 24 layers, D=1024, 16 heads, 4096 FFN
         tcfg = SuperTeacherConfig(distill_layers=(12, 24), enable_articulatory_heads=True)

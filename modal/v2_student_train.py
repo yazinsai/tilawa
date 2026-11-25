@@ -235,7 +235,7 @@ DEFAULTS: dict[str, Any] = {
     "blocklist_path": "/root/tools/bench_v2_blocklist.json",
     "ref_v3_path": "/root/ref-v3.json",
     "ref_v2_path": "/root/ref-v2.json",
-    "aug_bank_dir": "/data/aug",
+    "aug_bank_dir": "/student/aug",    # tilawa-student:/aug/{noise,rir}.npz
     "max_hours": 0.0,                  # 1500.0 for Phase 2 ablations; 0.0 (all ~5000h) for Phase 3
     "min_clip_s": 0.4,
     "max_clip_s": 30.0,
@@ -276,6 +276,7 @@ if modal is not None:
             "kaldialign",
             "sentencepiece",
             "tensorboard",
+            "pypinyin==0.50.0",  # icefall/utils.py imports it at module load
             "typeguard",
             "dill",
             "pyarrow>=18.0.0",
@@ -874,11 +875,12 @@ class StudentPhoneAugmenter:
         self.v2_phone_aug = None
         self.noise_bank = None
         self.rir_bank = None
+        self.bank_counts = {"noise": 0, "rir": 0}
 
         if not self.enabled:
             return
 
-        aug_dir = Path(cfg.get("aug_bank_dir", "/data/aug"))
+        aug_dir = Path(cfg.get("aug_bank_dir", "/student/aug"))
         try:
             from v2_phone_aug import PhoneAug, load_bank  # type: ignore
 
@@ -891,14 +893,17 @@ class StudentPhoneAugmenter:
                 snr_db=(float(cfg.get("snr_db_min", 0.0)), float(cfg.get("snr_db_max", 25.0))),
                 kbps=(16, 64),
             )
+            self.bank_counts = {"noise": len(noises), "rir": len(rirs)}
             return
-        except Exception:
+        except ImportError:
             pass
 
         if (aug_dir / "noise.npz").exists():
             self.noise_bank = dict(np.load(aug_dir / "noise.npz"))
         if (aug_dir / "rir.npz").exists():
             self.rir_bank = dict(np.load(aug_dir / "rir.npz"))
+        self.bank_counts = {k: len(b["offsets"]) - 1 if b else 0
+                            for k, b in (("noise", self.noise_bank), ("rir", self.rir_bank))}
 
     @staticmethod
     def _pick(bank: dict[str, Any], rng) -> Any:
@@ -1469,9 +1474,10 @@ def evaluate_student_split(
         return {"clips": 0, "chunk": chunk, "left": left, "per_full": None, "per_phone": None}
 
     cap = int(cfg.get("eval_max_per_split", 1500))
-    subset = entries[:cap] if cap > 0 else entries
-    unscored = sum(not e.get("target_ids") for e in subset)
-    subset = [e for e in subset if e.get("target_ids")]
+    # Cap scorable rows: unscored rows (planted mistakes, raw field sessions) can fill the head of a split.
+    scorable = [e for e in entries if e.get("target_ids")]
+    unscored = len(entries) - len(scorable)
+    subset = scorable[:cap] if cap > 0 else scorable
     if not subset:
         return {"clips": 0, "unscored_no_as_said": unscored, "per_full": None, "per_phone": None}
     ds = StudentV2Dataset(subset, cfg, train=False, teacher_store=None, synthetic=synthetic)
@@ -1908,7 +1914,12 @@ def run_ddp_worker(cfg: dict[str, Any]) -> dict[str, Any]:
         tdir = cfg.get("teacher_targets_dir", "")
         if tdir and Path(tdir).exists():
             teacher_store = TeacherTargetStore(tdir)
-            emit("teacher_targets", dir=tdir, indexed_uids=len(teacher_store))
+            # Collation drops KD for any batch with one uncovered row, so a UID gap
+            # (e.g. corpus regenerated after extraction) silently disables KD.
+            cached = [e for e in train_entries if not e.get("_e3pp")]
+            covered = sum(str(e.get("uid", "")) in teacher_store.index for e in cached)
+            emit("teacher_targets", dir=tdir, indexed_uids=len(teacher_store),
+                 train_rows=len(cached), covered_rows=covered, coverage=round(covered / max(1, len(cached)), 4))
 
     raw_model, criterion = build_student_and_criterion(cfg, causal_teacher=causal_teacher)
     raw_model = raw_model.to(device)
@@ -1991,6 +2002,8 @@ def run_ddp_worker(cfg: dict[str, Any]) -> dict[str, Any]:
         return summary
 
     ds = StudentV2Dataset(train_entries, cfg, train=True, teacher_store=teacher_store, synthetic=use_synthetic)
+    emit("aug", phone_aug=ds.augmenter.enabled, bank_dir=cfg.get("aug_bank_dir"),
+         hook="v2_phone_aug" if ds.augmenter.v2_phone_aug is not None else "builtin", **ds.augmenter.bank_counts)
     use_bf16 = device.type == "cuda"
     eval_results: dict[str, Any] = {}
     max_steps = int(cfg["max_steps"])
@@ -2222,10 +2235,14 @@ if modal is not None:
         smoke: bool = False,
         dry_run: bool = False,
         dev_manifests: str = "auto",
+        manifest_path: str = DEFAULTS["manifest_path"],
+        phase2_dev_only: bool = False,
     ):
         cfg = {
             **DEFAULTS,
             "name": name,
+            "manifest_path": manifest_path,
+            "phase2_dev_only": phase2_dev_only,
             "size": size,
             "stage": stage,
             "init": init,
@@ -2252,6 +2269,8 @@ if modal is not None:
             "smoke": smoke,
             "dev_manifests": dev_manifests,
         }
+        if smoke:  # Bounded 1-GPU run: a few steps, one epoch checkpoint, dev eval at c16/c24.
+            cfg.update(epochs=1, max_steps=6, eval_every=0, ckpt_every=0, log_every=1, eval_max_per_split=8)
         cfg = resolve_config(cfg)
         if dry_run:
             print(json.dumps({"mode": "dry-run", "bucket_weights": resolve_stage_bucket_weights(cfg), "cfg": cfg}, indent=2))
