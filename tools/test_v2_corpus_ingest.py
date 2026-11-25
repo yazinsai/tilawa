@@ -173,8 +173,11 @@ class ZaibihassanCacheTests(unittest.TestCase):
             with patch('requests.Session',return_value=session), patch('v2_corpus_manifest.configure_reciters'):
                 result=namespace['prefetch_zaibihassan']('fixture',1)
                 cached=path('/cache')/f'zaibihassan-{self.revision[:8]}'
-                self.assertEqual((cached/self.verse).read_bytes(),audio)
-                self.assertEqual((cached/second).read_bytes(),audio)
+                idx=json.loads((cached/'New Reciter.idx.json').read_text())['files']
+                tar_bytes=(cached/'New Reciter.tar').read_bytes()
+                for rel in ('Verses/001/001001.opus','Verses/001/001002.opus'):
+                    off,sz=idx[rel]
+                    self.assertEqual(tar_bytes[off:off+sz],audio)
                 self.assertEqual(result['files'],2);self.assertEqual(result['lfs_batches'],1)
                 self.assertEqual(result['http_429'],0);self.assertEqual(result['requests'],4)
                 session.request.reset_mock()
