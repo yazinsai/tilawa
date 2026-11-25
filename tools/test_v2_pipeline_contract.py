@@ -285,7 +285,7 @@ def test_cpu_pipeline_to_onnx(corpus):
     import torch
     from transformers import SeamlessM4TFeatureExtractor
     from v2_student_model import load_student_checkpoint
-    from v2_phase5_eval import license_audit
+    from v2_phase5_eval import license_audit, validate_model
 
     torch.set_num_threads(1)
     root, _ = corpus
@@ -346,6 +346,8 @@ def test_cpu_pipeline_to_onnx(corpus):
     assert parity["per_onnx_vs_torch"] == 0.
     assert parity["max_abs_diff_overall"] < .005
     exported = export.build_v2_manifest("contract", onnx, meta, profile="tiny", training_sources=sources)
+    (root / "manifest.json").write_text(json.dumps(exported))
+    assert validate_model(root, "full-c16", require_int8=False)["id"] == "contract"
     assert exported["trainingSources"] == sources
     audit = license_audit(json.loads((ROOT / "packages/core/assets/ref-v3.json").read_text()), "MIT License\n",
         [{"key": "contract", **exported}], json.loads((ROOT / "tools/bench_v2_blocklist.json").read_text()))

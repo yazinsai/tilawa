@@ -71,18 +71,19 @@ SUITES: dict[str, dict] = {
     "scoreboard": {"kind": "bench", "group": "Scoreboard release gates",
                    "inputs": ["/help", f"/private/{INPUTS}/leadin-audio"],
                    "commands": [
-                       "HELP_DIR=/help pnpm --filter @tilawa/sdk bench:help --model $MODEL --out $OUT/help",
-                       f"pnpm --filter @tilawa/sdk decode --model $MODEL --wavs /private/{INPUTS}/leadin-audio --out $OUT/leadin",
+                       "cp docs/benchmarks/*.json $OUT/",
+                       "HELP_DIR=/help pnpm --filter @tilawa/sdk bench:help --model $MODEL --out $OUT/help --report $OUT/latency.json",
+                       f"pnpm --filter @tilawa/sdk decode --model $MODEL --wavs /private/{INPUTS}/leadin-audio/audio --out $OUT/leadin",
                        "HELP_DIR=/help pnpm --filter @tilawa/core scoreboard --model $MODEL --listener $LISTENER --evidence $OUT/help "
-                       "--leadin-evidence $OUT/leadin --out $OUT/scoreboard --sha $FROZEN --clip-dump $OUT/clips"],
+                       "--leadin-evidence $OUT/leadin --latency $OUT/latency.json --out $OUT/scoreboard --sha $FROZEN --clip-dump $OUT/clips"],
                    "clis": ["packages/sdk/src/bench/help-cli.ts", "packages/sdk/src/bench/decode-cli.ts",
                             "packages/core/src/bench/scoreboard-cli.ts"]},
     "gold-per-v1": {"kind": "replay", "group": "Scoreboard release gates", "manifest": f"{INPUTS}/gold-per-v1/manifest.json",
                     "items": "items", "count": 233, "clean": True},
     "lab-exam": {"kind": "bench", "group": "Lab exam", "inputs": ["/lab/data/lab-v1.4/manifest-v1.json"],
                  "commands": [
-                     "pnpm --filter @tilawa/sdk decode --model $MODEL --wavs /lab/data/lab-v1.4/audio --out $OUT/evidence",
-                     "LAB_DATA=/lab/data LAB_OUT=$OUT pnpm --filter @tilawa/core lab --split exam --model $MODEL --listener $LISTENER"],
+                     "node tools/v2_phase5_lab.mjs /lab/data/lab-v1.4/manifest-v1.json $MODEL $LISTENER $OUT",
+                     "LAB_DATA=/lab/data LAB_OUT=$OUT pnpm --filter @tilawa/core lab --manifest $OUT/manifest.json --split exam --teacher none --model $MODEL --listener $LISTENER"],
                  "clis": ["packages/sdk/src/bench/decode-cli.ts", "packages/core/src/bench/lab-cli.ts"]},
     "zaibihassan": {"kind": "replay", "group": "External holdouts", "manifest": f"{INPUTS}/zaibihassan/manifest.json",
                     "items": "items", "count": 99, "minutes": 336.9, "clean": True},
@@ -149,18 +150,55 @@ def validate_model(model_dir: Path, key: str, require_int8: bool = True) -> dict
         problems.append(f"chunk {m.get('chunk')} != {CHUNK[variant]} for {variant}")
     if require_int8 and not str(m.get("format", "")).startswith("onnx-int8"):
         problems.append(f"format {m.get('format')!r} is not int8")
-    if not {"log_probs", "inter1_log_probs"} <= set(m.get("heads", {})):
-        problems.append("missing log_probs / inter1_log_probs heads")
+    required = {"log_probs": [1, CHUNK[variant] // 2, 38], "inter1_log_probs": [1, CHUNK[variant] // 2, 38],
+                "timing_log_probs": [1, CHUNK[variant], 38], "gem": [1, CHUNK[variant], 2],
+                "boundary": [1, CHUNK[variant]], "conf": [1, CHUNK[variant]]}
+    for name, shape in required.items():
+        h = m.get("heads", {}).get(name, {})
+        kind = "log_probs" if name.endswith("log_probs") else "logits" if name == "gem" else "logit"
+        if (h.get("name"), h.get("shape"), h.get("frameMs"), h.get("dtype"), h.get("kind")) != (
+                name, shape, 40 if name in ("log_probs", "inter1_log_probs") else 20, "float32", kind):
+            problems.append(f"invalid or missing {name} head")
+    if (m.get("frameMs"), m.get("auxFrameMs"), m.get("sampleRate"), m.get("blank"), m.get("wordBoundary"),
+        m.get("window"), m.get("shift"), m.get("fbank", {}).get("mels")) != (
+            40, 20, 16000, 0, 1, CHUNK[variant] * 2 + 13, CHUNK[variant] * 2, 80):
+        problems.append("invalid streaming frame/sample/cache window contract")
+    for field, value in {"frameShiftMs": 10, "frameLengthMs": 25, "highFreq": -400,
+                         "snipEdges": True, "padValue": -23.0259}.items():
+        if m.get("fbank", {}).get(field) != value:
+            problems.append(f"invalid fbank {field}")
+    if m.get("tokens") != "|ءبتثجحخدذرزسشصضطظعغفقكلمنهويںaiuAIU~":
+        problems.append("tokens differ from tilawa-atomic-v3")
     onnx = p0.within(model_dir, m.get("file", ""))
     sha = p0.digest(onnx)
     if sha != m.get("sha256") or onnx.stat().st_size != m.get("bytes"):
         problems.append("ONNX bytes differ from the manifest sha256/bytes")
     if problems:
         raise ValueError(f"{key} ({model_dir}): " + "; ".join(problems))
+    validate_onnx_contract(onnx, m)
     return {"key": key, "tier": tier, "variant": variant, "id": m["id"], "format": m["format"],
             "onnxSha256": sha, "manifestSha256": hashlib.sha256(raw).hexdigest(), "bytes": m["bytes"],
             "mb": m["bytes"] / 1e6, "hopMs": m["shift"] * 10, "lookaheadMs": (m["window"] - m["shift"]) * 10,
             "tokens": m["tokens"], "trainingSources": m.get("trainingSources")}
+
+
+def validate_onnx_contract(path: Path, manifest: dict) -> None:
+    """Check the graph itself; a self-consistent JSON manifest is not evidence of runtime compatibility."""
+    import onnx
+    graph = onnx.load(str(path), load_external_data=False).graph
+    states = manifest["states"]
+    inputs = {"x": {"shape": [1, manifest["window"], 80], "dtype": "float32"},
+              **{s["name"]: s for s in states}}
+    outputs = {**manifest["heads"], **{f"new_{s['name']}": s for s in states}}
+    for label, actual, expected in (("inputs", graph.input, inputs), ("outputs", graph.output, outputs)):
+        if {v.name for v in actual} != set(expected):
+            raise ValueError(f"ONNX {label} names differ from manifest")
+        for v in actual:
+            t = v.type.tensor_type
+            shape = [d.dim_value for d in t.shape.dim]
+            spec = expected[v.name]
+            if shape != spec["shape"] or t.elem_type != {"float32": 1, "int64": 7}.get(spec["dtype"]):
+                raise ValueError(f"ONNX {v.name} shape/dtype differs from manifest: {shape}")
 
 
 def field_eval_jobs(help_jobs: list[dict], split: dict) -> list[dict]:
@@ -266,7 +304,12 @@ def replay_metrics(jobs: list[dict], replays: dict[str, dict], reference: dict, 
     clean_w = sum(len(replays[j["id"]]["warnings"]) for j in clean_jobs)
     per = defaultdict(lambda: [0, 0])
     for j in jobs:
-        truth = j.get("asSaid") or (ref_phonemes(reference, j["refSpan"]) if j.get("refSpan") else None)
+        # Prepared QUD truth preserves repeats and partial ayahs; a broad refSpan does not.
+        # Learner recordings need as-said truth: a prompted passage is not a transcription.
+        rv3 = j.get("refV3") or {}
+        truth = j.get("asSaid") or rv3.get("asSaid")
+        if truth is None and j.get("clean", clean):
+            truth = rv3.get("canonical") or (ref_phonemes(reference, j["refSpan"]) if j.get("refSpan") else None)
         if truth is None:
             continue
         e, n = per_counts(truth, replays[j["id"]]["decoded"], keep)
@@ -415,7 +458,10 @@ def engine_paths(sha: str) -> list[str]:
     files = set(git("ls-tree", "-r", "--name-only", sha).split())
     manifests = sorted(f for f in files if re.fullmatch(r"packages/[^/]+/package\.json", f) and "tilawa-core" not in f)
     paths = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "tsconfig.json", "packages/core", "packages/sdk",
-             "LICENSE", REPLAY, *manifests]
+             "docs/benchmarks", "LICENSE", REPLAY, *manifests]
+    # Older commits remain plannable, but new passes include the manifest-aware lab decoder.
+    if "tools/v2_phase5_lab.mjs" in files:
+        paths.append("tools/v2_phase5_lab.mjs")
     missing = [p for p in paths if p not in files and not any(f.startswith(p + "/") for f in files)]
     if missing:
         raise ValueError(f"frozen commit {sha} lacks {missing}")
@@ -451,6 +497,10 @@ def plan(frozen_sha: str, models: str, suites: str = ",".join(SUITES), run_id: s
     if not RUN_ID.match(run_id):
         raise ValueError("unsafe --run-id")
     frozen = frozen_commit(frozen_sha)
+    if execute and not frozen["onMain"]:
+        raise ValueError("the frozen engine must be merged to main before Phase 5 execution")
+    if execute and "tools/v2_phase5_lab.mjs" not in engine_paths(frozen_sha):
+        raise ValueError("the frozen engine lacks the manifest-aware lab decoder")
     local = {k: validate_model(Path(p), k) for k, p in specs.items() if (Path(p) / "manifest.json").exists()}
     blockers = bench_blockers(lambda f: git("show", f"{frozen_sha}:{f}"))
     return {"dryRun": not execute, "runId": run_id, "frozen": frozen, "models": specs,
@@ -477,6 +527,7 @@ if modal is not None:
     cache = modal.Volume.from_name("tilawa-hf-cache")
     DATA, OUT = Path("/private"), Path("/private") / RUN_ROOT
     image = (modal.Image.debian_slim(python_version="3.12").apt_install("curl", "ca-certificates", "ffmpeg")
+             .pip_install("onnx==1.19.0")
              .run_commands("curl -fsSL https://deb.nodesource.com/setup_22.x | bash -", "apt-get install -y nodejs",
                            "corepack enable && corepack prepare pnpm@10.18.0 --activate")
              .add_local_file(ROOT / "tools/v2_phase0_pareto.py", "/harness/v2_phase0_pareto.py")
@@ -602,7 +653,7 @@ def run_model(src: bytes, run_id: str, key: str, model_path: str, suites: list[s
         raise ValueError("engine archive differs from the registered one")
     model_dir = Path("/student") / model_path.lstrip("/")
     model = validate_model(model_dir, key)
-    if model["onnxSha256"] != frozen["models"][key]["onnxSha256"]:
+    if any(model[h] != frozen["models"][key][h] for h in ("onnxSha256", "manifestSha256")):
         raise ValueError(f"{key}: model changed since registration")
     out = {}
     with tempfile.TemporaryDirectory() as tmp:
@@ -631,7 +682,12 @@ def run_model(src: bytes, run_id: str, key: str, model_path: str, suites: list[s
                 metrics = {}
                 if ok and s == "scoreboard":
                     rows = json.loads((dst / "scoreboard.json").read_text())["rows"]
-                    metrics = scoreboard_metrics(rows[-1])
+                    row = next(r for r in rows if r["sha"] == frozen["frozenSha"] and r["listener"] == f"v2-{key}")
+                    metrics = scoreboard_metrics(row)
+                if ok and s == "lab-exam":
+                    report = json.loads((dst / "score.json").read_text())
+                    expected = len(json.loads((dst / "manifest.json").read_text())["sessions"])
+                    ok = report["sessions"]["scored"] == expected and not report["sessions"]["excluded"]
                 out[s] = {"status": "ok" if ok else "failed", "commands": logs, "metrics": metrics}
                 private.commit()
                 continue

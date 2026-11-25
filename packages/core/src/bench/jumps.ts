@@ -8,7 +8,7 @@ import { chunk } from "./index.js";
 import type { QudRecording } from "./index.js";
 
 /** Posteriors are optional: a decode without them stitches to phonemes only. */
-export type ClipEvidence = Pick<QudRecording, "inventory" | "frameMs" | "nFrames" | "phonemes"> & { posteriors?: QudRecording["posteriors"] };
+export type ClipEvidence = Pick<QudRecording, "inventory" | "frameMs" | "nFrames" | "phonemes" | "cells"> & { posteriors?: QudRecording["posteriors"] };
 
 export interface SessionPart {
   /** Source clip ID. */
@@ -105,6 +105,8 @@ export function stitchSession(index: ReferenceIndex, parts: SessionPart[]): Stit
   const probs: number[] = [];
   const phonemes: ClipEvidence["phonemes"] = [];
   const segments: Segment[] = [];
+  const cells: NonNullable<ClipEvidence["cells"]> = [];
+  const native = parts.some(p => p.evidence.cells);
   let frames = 0;
   const silence = (n: number) => {
     for (let f = 0; f < n; f++) for (let j = 0; j < k; j++) {
@@ -125,6 +127,18 @@ export function stitchSession(index: ReferenceIndex, parts: SessionPart[]): Stit
       }
     } else silence(gap);
     const start = frames + gap;
+    if (native) {
+      // Gap rows come from exactly the same silence/room-tone posteriors as the flat recording.
+      for (let f = frames; f < start; f++) cells.push({ inventory, frameMs, phonemes: [], decodedTo: f + 1,
+        ...(withPosteriors && { posteriors: { k, startFrame: f, nFrames: 1, ids: ids.slice(f * k, (f + 1) * k), probs: probs.slice(f * k, (f + 1) * k) } }) });
+      for (const c of chunk(e as QudRecording, frameMs / 1000, withPosteriors)) cells.push({ ...c,
+        phonemes: c.phonemes.map(ph => ({ ...ph, start: ph.start + start, end: ph.end + start })),
+        ...(c.decodedTo !== undefined && { decodedTo: c.decodedTo + start }),
+        ...(c.posteriors && { posteriors: { ...c.posteriors, startFrame: c.posteriors.startFrame + start } }),
+        ...(c.heads && { heads: { ...c.heads, startFrame: c.heads.startFrame + start,
+          ...(c.heads.aux && { aux: { ...c.heads.aux, startFrame: c.heads.aux.startFrame + 2 * start } }) } }),
+      });
+    }
     ids.push(...(e.posteriors?.ids.slice(0, e.nFrames * k) ?? []));
     probs.push(...(e.posteriors?.probs.slice(0, e.nFrames * k) ?? []));
     for (const ph of e.phonemes) phonemes.push({ ...ph, start: ph.start + start, end: ph.end + start });
@@ -139,7 +153,7 @@ export function stitchSession(index: ReferenceIndex, parts: SessionPart[]): Stit
       planted: i > 0 && !near(index, prev!.ayahs.at(-1)!, p.ayahs[0]),
     });
   }
-  return { evidence: { inventory, frameMs, nFrames: frames, phonemes, ...(withPosteriors ? { posteriors: { k, ids, probs } } : {}) }, segments };
+  return { evidence: { inventory, frameMs, nFrames: frames, phonemes, ...(withPosteriors ? { posteriors: { k, ids, probs } } : {}), ...(native && { cells }) }, segments };
 }
 
 export function scoreSession(index: ReferenceIndex, s: StitchedSession, o: { phrases: PhraseAsset; chunkS?: number; posteriors?: boolean; checker?: boolean; policy?: CheckerPolicy }): SessionScore {

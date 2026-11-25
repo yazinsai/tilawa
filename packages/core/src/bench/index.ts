@@ -14,12 +14,15 @@ export interface QudRecording {
   frameMs: number;
   nFrames: number;
   phonemes: DecodedPhoneme[];
+  /** Native runtime cells, including v2 heads. Replay these without losing their timing. */
+  cells?: PhonemeEvidence[];
   posteriors: { k: number; ids: number[]; probs: number[] };
   truth: { words: { word: string; start_s: number; end_s: number }[]; non_quran: { start_s: number; end_s: number }[] };
 }
 
 /** Consecutive evidence chunks of about `seconds` each, never splitting a phoneme. */
 export function chunk(rec: QudRecording, seconds: number, posteriors: boolean): PhonemeEvidence[] {
+  if (rec.cells) return rec.cells.map(e => posteriors ? e : { ...e, posteriors: undefined });
   const per = Math.max(1, Math.round((seconds * 1000) / rec.frameMs));
   const out: PhonemeEvidence[] = [];
   let p = 0;

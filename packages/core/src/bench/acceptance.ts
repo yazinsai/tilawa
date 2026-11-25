@@ -27,7 +27,7 @@ export interface AcceptanceClip {
   events: LabelEvent[];
   /** Planted repeats: correct recitation, so a confirmed event here is a false positive. */
   nonErrors: WordRef[];
-  evidence: Pick<QudRecording, "inventory" | "frameMs" | "nFrames" | "phonemes" | "posteriors">;
+  evidence: Pick<QudRecording, "inventory" | "frameMs" | "nFrames" | "phonemes" | "posteriors" | "cells">;
 }
 
 export interface ClipScore {

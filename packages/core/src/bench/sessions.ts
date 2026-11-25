@@ -377,7 +377,7 @@ export function summarizeSessions(rows: SessionScore[]): SessionSummary[] {
   });
 }
 
-export type SessionEvidence = Pick<QudRecording, "inventory" | "frameMs" | "nFrames" | "phonemes" | "posteriors">;
+export type SessionEvidence = Pick<QudRecording, "inventory" | "frameMs" | "nFrames" | "phonemes" | "posteriors" | "cells">;
 /** Evidence of this session's audio: same inventory, frames covering its duration to 100 ms plus one frame.
  * A conv front end ends short of the audio (the 40 ms student by 65–105 ms); compared in whole ms so float error can't trip it. */
 export function evidenceFits(s: BenchSession, e: SessionEvidence, index: ReferenceIndex): boolean {
