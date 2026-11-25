@@ -40,6 +40,149 @@ def local_aligner():
     return worker
 
 
+class ZaibihassanCacheTests(unittest.TestCase):
+    source='zaibihassan/Quranic-Recitation-Data'
+    revision='38cd909ac07661b122d8ebee99c93b6a3f9b208a'
+    verse='New Reciter/Verses/001/001001.opus'
+
+    def cached_rows(self, root, payload=None):
+        worker=local_aligner()
+        if payload is not None:
+            target=root/self.verse;target.parent.mkdir(parents=True,exist_ok=True)
+            target.write_bytes(payload)
+        real_path=Path
+        def path(value):
+            if str(value).startswith('/cache/zaibihassan-'):
+                return root
+            return real_path(value)
+        with patch.dict(worker.iter_rows.__globals__,Path=path), patch(
+                'huggingface_hub.hf_hub_download',side_effect=AssertionError('cache must avoid network')), patch('time.sleep'):
+            return list(worker.iter_rows(self.source,[self.verse],self.revision))
+
+    def test_local_prefetch_hit_never_calls_hub(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            rows=self.cached_rows(root,b'OggS'+b'\0'*24+b'OpusHead'+b'audio')
+            self.assertEqual(rows[0][1],str(root/self.verse));self.assertIsNone(rows[0][3])
+
+    def test_lfs_pointer_is_rejected_without_network(self):
+        with tempfile.TemporaryDirectory() as d:
+            with self.assertRaisesRegex(RuntimeError,'prefetch'):
+                self.cached_rows(Path(d),b'version https://git-lfs.github.com/spec/v1\noid sha256:abc\nsize 20\n')
+
+    def test_empty_prefetched_audio_is_rejected(self):
+        with tempfile.TemporaryDirectory() as d:
+            with self.assertRaisesRegex(RuntimeError,'prefetch'):
+                self.cached_rows(Path(d),b'')
+
+    def test_blocked_reciter_never_reads_cache_or_hub(self):
+        worker=local_aligner();blocked=BLOCK['namedReciters']['labV1'][0]['nameEn']
+        verse=f'{blocked}/Verses/001/001001.opus'
+        with patch.dict(worker.iter_rows.__globals__,Path=Mock(side_effect=AssertionError('blocked cache read'))), patch(
+                'huggingface_hub.hf_hub_download',side_effect=AssertionError('blocked download')):
+            rows=list(worker.iter_rows(self.source,[verse],self.revision))
+        self.assertEqual(rows[0][1],None);self.assertEqual(rows[0][3],'blocked_reciter')
+
+    def test_absent_verse_in_prefetched_reciter_is_missing_without_network(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d);(root/'New Reciter').mkdir()
+            rows=self.cached_rows(root)
+            self.assertEqual(rows[0][1],None);self.assertEqual(rows[0][3],'missing_audio')
+
+    def prefetch_groups(self, plan, jobs, staging):
+        tree=ast.parse((ROOT/'modal/v2_corpus_ingest.py').read_text())
+        fn=next(n for n in tree.body if isinstance(n,ast.FunctionDef) and n.name=='zaibihassan_prefetch_groups')
+        namespace={}
+        exec(compile(ast.Module(body=[fn],type_ignores=[]),'<prefetch>','exec'),namespace)
+        return namespace['zaibihassan_prefetch_groups'](plan,{'jobs':jobs},staging,ExclusionPolicy(BLOCK))
+
+    def test_blocked_reciters_and_non_verse_paths_excluded_before_prefetch(self):
+        blocked=BLOCK['namedReciters']['labV1'][0]['nameEn']
+        blocked_path=f'{blocked}/Verses/001/001001.opus'
+        files=[self.verse,blocked_path,'New Reciter/Full Surah/001.opus',
+               'New Reciter/Verses/001/001.pb','../Verses/001/001001.opus']
+        jobs=[{'source':self.source,'job_id':'run/source/00000','files':files}]
+        with tempfile.TemporaryDirectory() as d:
+            groups=self.prefetch_groups({'files':files},jobs,Path(d))
+        self.assertEqual(groups,{'New Reciter':[self.verse]})
+
+    def test_only_reciters_with_all_shards_complete_are_skipped(self):
+        second='Second Reciter/Verses/001/001001.opus'
+        files=[self.verse,second]
+        jobs=[{'source':self.source,'job_id':f'run/source/{i:05d}','files':[p]} for i,p in enumerate(files)]
+        with tempfile.TemporaryDirectory() as d:
+            staging=Path(d);receipt=staging/jobs[0]['job_id']/'receipt.json'
+            receipt.parent.mkdir(parents=True);receipt.write_text(json.dumps({'status':'complete'}))
+            self.assertEqual(self.prefetch_groups({'files':files},jobs,staging),{'Second Reciter':[second]})
+            # A shard crossing folders keeps both reciters pending, even if another
+            # shard of the first reciter already completed.
+            jobs.append({'source':self.source,'job_id':'run/source/00002','files':files})
+            self.assertEqual(set(self.prefetch_groups({'files':files},jobs,staging)),{'New Reciter','Second Reciter'})
+
+    def test_unprefetched_reciter_falls_back_to_hub(self):
+        worker=local_aligner()
+        with tempfile.TemporaryDirectory() as d, patch.dict(worker.iter_rows.__globals__,Path=lambda _:Path(d)), patch(
+                'huggingface_hub.hf_hub_download',return_value='/fixture.opus') as fetch:
+            rows=list(worker.iter_rows(self.source,[self.verse],self.revision))
+        self.assertEqual(rows[0][1],'/fixture.opus');self.assertIsNone(rows[0][3])
+        fetch.assert_called_once_with(self.source,self.verse,revision=self.revision,repo_type='dataset',local_files_only=True)
+
+
+    def test_bulk_prefetch_handles_mixed_storage_and_resumes_without_network(self):
+        import hashlib
+        audio=b'OggS'+b'\0'*24+b'OpusHead'+b'audio'
+        second='New Reciter/Verses/001/001002.opus'
+        git_oid=hashlib.sha1(f'blob {len(audio)}\0'.encode()+audio).hexdigest()
+        lfs_oid=hashlib.sha256(audio).hexdigest()
+        tree=[{'type':'file','path':self.verse,'size':len(audio),'oid':git_oid},
+              {'type':'file','path':second,'size':len(audio),'oid':'pointer',
+               'lfs':{'oid':lfs_oid,'size':len(audio)}}]
+        parsed=ast.parse((ROOT/'modal/v2_corpus_ingest.py').read_text())
+        functions=[n for n in parsed.body if isinstance(n,ast.FunctionDef) and
+                   n.name in ('prefetch_zaibihassan','zaibihassan_prefetch_groups')]
+        for fn in functions:fn.decorator_list=[]
+        session=Mock()
+        def request(method,url,**kwargs):
+            response=Mock(status_code=200,ok=True,links={},headers={})
+            response.__enter__=Mock(return_value=response);response.__exit__=Mock(return_value=False)
+            if '/tree/' in url:
+                self.assertEqual(method,'GET');response.json.return_value=tree
+            elif url.endswith('/objects/batch'):
+                self.assertEqual(method,'POST')
+                self.assertEqual(kwargs['json']['objects'],[{'oid':lfs_oid,'size':len(audio)}])
+                response.json.return_value={'objects':[{'oid':lfs_oid,
+                    'actions':{'download':{'href':'https://cdn.example/verse'}}}]}
+            else:
+                self.assertEqual(method,'GET');response.iter_content.return_value=[audio]
+            return response
+        session.request.side_effect=request
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            def path(value):
+                value=str(value)
+                if value=='/repo/tools/bench_v2_blocklist.json':return ROOT/'tools/bench_v2_blocklist.json'
+                return root/value.lstrip('/') if value.startswith(('/data','/cache','/private')) else Path(value)
+            run=path('/data/runs/fixture');run.mkdir(parents=True)
+            (run/'source-plan.json').write_text(json.dumps([{'source':self.source,'revision':self.revision,
+                'status':'eligible','license':'apache-2.0','files':[self.verse,second]}]))
+            (run/'run.json').write_text(json.dumps({'jobs':[{'source':self.source,
+                'job_id':'fixture/source/00000','files':[self.verse,second]}]}))
+            split=path('/private/splits/help-v2-split.json');split.parent.mkdir(parents=True);split.write_text('{}')
+            volume=Mock();namespace={'Path':path,'cache':volume}
+            exec(compile(ast.Module(body=functions,type_ignores=[]),'<prefetch>','exec'),namespace)
+            with patch('requests.Session',return_value=session), patch('v2_corpus_manifest.configure_reciters'):
+                result=namespace['prefetch_zaibihassan']('fixture',1)
+                cached=path('/cache')/f'zaibihassan-{self.revision[:8]}'
+                self.assertEqual((cached/self.verse).read_bytes(),audio)
+                self.assertEqual((cached/second).read_bytes(),audio)
+                self.assertEqual(result['files'],2);self.assertEqual(result['lfs_batches'],1)
+                self.assertEqual(result['http_429'],0);self.assertEqual(result['requests'],4)
+                session.request.reset_mock()
+                resumed=namespace['prefetch_zaibihassan']('fixture',1)
+                self.assertEqual(resumed['files'],0);session.request.assert_not_called()
+            self.assertEqual(volume.commit.call_count,2)
+
+
 class TlogTests(unittest.TestCase):
     def synthetic(self, clean=True, seconds=2, confidence=.95, errors=0):
         worker=local_aligner();entry=REF.by_ayah[(1,1)]

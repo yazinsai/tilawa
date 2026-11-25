@@ -4,6 +4,7 @@
     modal run modal/v2_corpus_ingest.py --stage ingest --limit 1
     modal run --detach modal/v2_corpus_ingest.py --stage ingest --limit 0
     modal run --detach modal/v2_corpus_ingest.py --stage resume --run-id <run_id>
+    modal run modal/v2_corpus_ingest.py --stage prefetch-zaibihassan --limit-reciters 1
 
 Bulk runs must use --detach: a plain `modal run` dies with its local process.
 `resume` re-admits an existing run's unfinished jobs (no complete receipt) under
@@ -54,7 +55,7 @@ def audit():
     return out
 
 @app.local_entrypoint()
-def main(stage: str='audit', limit: int=1, run_id: str='', source: str=''):
+def main(stage: str='audit', limit: int=1, run_id: str='', source: str='', limit_reciters: int=0):
     if stage=='audit':audit.remote()
     elif stage=='discover':print(discover.remote())
     elif stage=='inspect':inspect_sources.remote()
@@ -63,6 +64,8 @@ def main(stage: str='audit', limit: int=1, run_id: str='', source: str=''):
     elif stage=='ingest':print(run_ingest.remote(limit))
     elif stage=='resume':print(resume_ingest.remote(run_id))
     elif stage=='status':print(stage_status.remote(run_id))
+    elif stage=='prefetch-zaibihassan':
+        print(prefetch_zaibihassan.remote(run_id or 'affcf1ab3c9c-limit0',limit_reciters))
     elif stage=='purge-source':print(purge_source.remote(run_id,source))
     elif stage=='smoke-tlog':
         shards=['data/clean-00000-of-00411.parquet','data/unclean-00000-of-00332.parquet']
@@ -70,6 +73,177 @@ def main(stage: str='audit', limit: int=1, run_id: str='', source: str=''):
         print(json.dumps(list(Aligner().smoke_tlog.map(shards)),indent=2))
 
     else:raise ValueError(stage)
+
+# This pinned repository mixes LFS pointers with ordinary Git Opus blobs.
+# Resolve LFS objects in bulk; neither storage path uses per-file Hub HEADs.
+prefetch_image = (modal.Image.debian_slim(python_version='3.12').apt_install('git', 'git-lfs')
+    .pip_install('rapidfuzz==3.14.1','requests==2.32.4')
+    .add_local_dir(ROOT/'tools','/repo/tools',ignore=['__pycache__','*.pyc'])
+    .add_local_file(ROOT/'modal/v2_corpus_ingest.py','/repo/ingest.py'))
+
+
+def zaibihassan_prefetch_groups(plan, run, staging, policy):
+    """Select allowed verse paths before any audio fetch; receipts are read-only."""
+    import json,re
+    source='zaibihassan/Quranic-Recitation-Data'
+    pending=set()
+    for job in run['jobs']:
+        if job['source']!=source:continue
+        folders={p.split('/')[0] for p in job['files']}
+        # Once a reciter has an unfinished shard, further receipt reads cannot
+        # change its eligibility. This saves thousands of remote volume lookups.
+        if folders<=pending:continue
+        try:complete=json.loads((staging/job['job_id']/'receipt.json').read_text()).get('status')=='complete'
+        except (OSError,ValueError):complete=False
+        if not complete:pending.update(folders)
+    allowed_reciters={r for r in pending if not policy.reject(source,{'reciter':r,'folder':r})}
+    groups={}
+    for path in sorted(set(plan['files'])):
+        if not re.fullmatch(r'[^/]+/Verses/\d{3}/\d{6}\.opus',path):continue
+        reciter=path.split('/')[0]
+        if reciter in ('.','..') or reciter not in allowed_reciters:continue
+        groups.setdefault(reciter,[]).append(path)
+    return groups
+
+
+# /private supplies the frozen split policy; prefetch writes exclusively to /cache.
+@app.function(image=prefetch_image, volumes={'/data':data,'/cache':cache,'/private':private},
+              cpu=8, memory=16384, timeout=43200, max_containers=1,
+              secrets=[modal.Secret.from_name('huggingface-v2-bulk')])
+def prefetch_zaibihassan(run_id: str='affcf1ab3c9c-limit0', limit_reciters: int=0):
+    """CPU bulk cache. Never changes staging, run fingerprints or deployed workers."""
+    import json,os,re,sys,time
+    sys.path.insert(0,'/repo/tools')
+    from bench_v2_blocklist import load_blocklist
+    from v2_corpus_manifest import ExclusionPolicy,configure_reciters,license_decision
+    if limit_reciters<0:raise ValueError('limit_reciters must be nonnegative')
+    started=time.monotonic();source='zaibihassan/Quranic-Recitation-Data'
+    run_root=Path('/data/runs')/run_id
+    print(json.dumps({'stage':'prefetch-plan','run_id':run_id}),flush=True)
+    plan=next(p for p in json.loads((run_root/'source-plan.json').read_text()) if p['source']==source)
+    revision=plan['revision']
+    if not re.fullmatch('[0-9a-f]{40}',revision):raise ValueError('prefetch requires an immutable Git SHA')
+    blocklist=load_blocklist(Path('/repo/tools/bench_v2_blocklist.json'))
+    if plan['status']!='eligible' or license_decision(source,plan,blocklist):raise ValueError('ineligible source')
+    split=json.loads(Path('/private/splits/help-v2-split.json').read_text())
+    configure_reciters({p.split('/')[0] for p in plan['files']})
+    groups=zaibihassan_prefetch_groups(plan,json.loads((run_root/'run.json').read_text()),
+                                      Path('/data/staging'),ExclusionPolicy(blocklist,split))
+    root=Path('/cache')/f'zaibihassan-{revision[:8]}'
+    root.mkdir(parents=True,exist_ok=True)
+    marker=root/'.revision'
+    if marker.exists() and marker.read_text()!=revision:raise ValueError('prefetch cache revision mismatch')
+    marker.write_text(revision)
+    selected=[r for r in groups if not (root/r).is_dir()][:limit_reciters or None]
+    print(json.dumps({'stage':'prefetch','revision':revision,'pending_reciters':len(groups),
+                      'selected_reciters':len(selected)}),flush=True)
+    import hashlib,threading
+    from concurrent.futures import ThreadPoolExecutor
+    from urllib.parse import quote,urlparse
+    import requests
+    token=os.environ.get('HF_TOKEN') or os.environ.get('HUGGING_FACE_HUB_TOKEN')
+    auth={'Authorization':'Bearer '+token} if token else {}
+    local=threading.local();lock=threading.Lock();counts={'http_429':0,'requests':0,'lfs_batches':0}
+    def request(method,url,**kwargs):
+        if not hasattr(local,'session'):local.session=requests.Session()
+        for attempt in range(6):
+            with lock:counts['requests']+=1
+            try:response=local.session.request(method,url,timeout=(30,180),**kwargs)
+            except requests.RequestException as error:
+                if attempt<5:time.sleep(min(60,2**attempt));continue
+                raise RuntimeError(f'prefetch {type(error).__name__} from {urlparse(url).netloc}') from None
+            if response.status_code==429:
+                with lock:counts['http_429']+=1
+            if response.status_code in (429,500,502,503,504) and attempt<5:
+                wait=response.headers.get('Retry-After','')
+                response.close();time.sleep(float(wait) if wait.isdigit() else min(60,2**attempt));continue
+            if not response.ok:
+                status=response.status_code;response.close()
+                # Signed CDN URLs and authorization headers never enter logs.
+                raise RuntimeError(f'prefetch HTTP {status} from {urlparse(url).netloc}')
+            return response
+    def digest(entry):
+        lfs=entry.get('lfs')
+        return ('sha256',lfs['oid']) if lfs else ('sha1',entry['oid'])
+    def hasher(entry):
+        kind,_=digest(entry);h=hashlib.new(kind)
+        if kind=='sha1':h.update(f'blob {entry["size"]}\0'.encode())
+        return h
+    def valid(target,entry):
+        if not target.is_file() or target.stat().st_size!=entry['size']:return False
+        h=hasher(entry)
+        with target.open('rb') as stream:
+            head=stream.read(64)
+            if not head.startswith(b'OggS') or b'OpusHead' not in head:return False
+            h.update(head)
+            while chunk:=stream.read(1024*1024):h.update(chunk)
+        return h.hexdigest()==digest(entry)[1]
+    total_files=total_bytes=0;reports=[]
+    for index,reciter in enumerate(selected):
+        begin=time.monotonic();allowed=set(groups[reciter]);entries=[]
+        # This API supplies the pinned tree plus LFS OIDs/sizes in pages of 1000.
+        # It also exposes the ordinary Git blobs among this repo's mixed storage.
+        url=f'https://huggingface.co/api/datasets/{source}/tree/{revision}/'+quote(reciter+'/Verses',safe='/')
+        params={'recursive':'true','limit':1000}
+        while url:
+            with request('GET',url,headers=auth,params=params) as response:
+                entries.extend(e for e in response.json() if e['type']=='file' and e['path'] in allowed)
+                url=response.links.get('next',{}).get('url');params=None
+        dest=root/'.partial'/reciter;dest.mkdir(parents=True,exist_ok=True)
+        def target_for(entry):return dest/Path(entry['path']).relative_to(reciter)
+        def download(item):
+            entry,action=item;target=target_for(entry);target.parent.mkdir(parents=True,exist_ok=True)
+            part=target.with_suffix('.tmp');h=hasher(entry);size=0;head=b''
+            with request('GET',action['href'],headers=action.get('header',{}),stream=True) as response, part.open('wb') as out:
+                for chunk in response.iter_content(1024*1024):
+                    if not chunk:continue
+                    head=(head+chunk)[:64] if len(head)<64 else head
+                    size+=len(chunk);h.update(chunk);out.write(chunk)
+            if (size!=entry['size'] or h.hexdigest()!=digest(entry)[1] or
+                not head.startswith(b'OggS') or b'OpusHead' not in head):
+                part.unlink(missing_ok=True);raise RuntimeError('prefetch audio size/hash/Opus verification failed')
+            part.replace(target)
+        pending=[e for e in entries if not valid(target_for(e),e)]
+        with ThreadPoolExecutor(max_workers=16) as pool:
+            for offset in range(0,len(pending),500):
+                batch=pending[offset:offset+500];lfs=[e for e in batch if e.get('lfs')];actions={}
+                if lfs:
+                    objects={e['lfs']['oid']:{'oid':e['lfs']['oid'],'size':e['size']} for e in lfs}
+                    with request('POST',f'https://huggingface.co/datasets/{source}.git/info/lfs/objects/batch',
+                                 headers={**auth,'Accept':'application/vnd.git-lfs+json'},
+                                 json={'operation':'download','transfers':['basic'],'ref':{'name':revision},
+                                       'objects':list(objects.values())}) as response:
+                        resolved=response.json()['objects'];counts['lfs_batches']+=1
+                    for obj in resolved:
+                        if obj.get('error') or not obj.get('actions',{}).get('download'):
+                            raise RuntimeError('prefetch LFS batch object unavailable')
+                        actions[obj['oid']]=obj['actions']['download']
+                work=[]
+                for entry in batch:
+                    action=(actions[entry['lfs']['oid']] if entry.get('lfs') else
+                            {'href':f'https://huggingface.co/datasets/{source}/raw/{revision}/'+quote(entry['path'],safe='/'),
+                             'header':auth})
+                    work.append((entry,action))
+                list(pool.map(download,work))
+                print(json.dumps({'stage':'prefetch-download','reciter':reciter,
+                                  'files_done':min(offset+500,len(pending)),'files_pending':len(pending)}),flush=True)
+        byte_count=sum(e['size'] for e in entries)
+        summary={'revision':revision,'files':len(entries),'bytes':byte_count,
+                 'lfs_files':sum(bool(e.get('lfs')) for e in entries),'missing_verses':len(allowed)-len(entries)}
+        (dest/'.prefetch.json').write_text(json.dumps(summary))
+        # Only complete, hash-verified reciters become visible to GPU readers.
+        dest.rename(root/reciter)
+        elapsed=time.monotonic()-begin;total_files+=len(entries);total_bytes+=byte_count
+        report={**summary,'reciter':reciter,'elapsed_s':elapsed,'MB_s':byte_count/1e6/max(elapsed,.001)}
+        reports.append(report);print(json.dumps(report),flush=True)
+        if (index+1)%5==0:cache.commit()
+    cache.commit()
+    elapsed=time.monotonic()-started
+    result={'revision':revision,'elapsed_s':elapsed,'files':total_files,'bytes':total_bytes,
+            'MB_s':total_bytes/1e6/max(elapsed,.001),**counts,'reciters':reports,
+            'remaining_reciters':len([r for r in groups if not (root/r).is_dir()])}
+    print(json.dumps(result),flush=True);return result
+
 
 # CPU orchestration is deliberately separate from bounded GPU alignment workers.
 @app.function(image=image, volumes=volumes, timeout=3600, cpu=2, memory=8192,
@@ -525,9 +699,17 @@ class Aligner:
             def download(item):
                 row,path,why=item
                 if why:return row,None,path,why
+                root=Path(f'/cache/zaibihassan-{revision[:8]}')
+                local=root/path
+                if local.is_file():
+                    with local.open('rb') as stream:head=stream.read(64)
+                    if (local.stat().st_size<=0 or not head.startswith(b'OggS') or b'OpusHead' not in head):
+                        raise RuntimeError('invalid prefetch audio: pointer, empty or non-Opus file')
+                    return row,str(local),path,None
+                if (root/row['reciter']).is_dir():return row,None,path,'missing_audio'
                 audio=fetch_optional(path)
                 return row,audio,path,(None if audio else 'missing_audio')
-            with ThreadPoolExecutor(max_workers=8) as pool:
+            with ThreadPoolExecutor(max_workers=2) as pool:
                 yield from pool.map(download,items)
         else:
             for path in files:
