@@ -548,19 +548,34 @@ def crop_word_run(row: dict, samples, first: int, end: int):
     b=min(len(samples),round(cuts[end-1][2]*SR/1000)+SR//5)
     if first:a=max(a,round((cuts[first-1][2]+cuts[first][1])*SR/2000))
     if end<n:b=min(b,round((cuts[end-1][2]+cuts[end][1])*SR/2000))
+    # Never let midpoint rounding step past the kept word/phone span edges.
     starts=[0]+[i+1 for i,t in enumerate(row['ref_v3_ids']) if t==1]
     if len(starts)!=n:raise ValueError('word cut / atomic boundary count mismatch')
     lo=starts[first];hi=starts[end]-1 if end<n else len(row['ref_v3_ids'])
-    out={**row,'uid':sha256(f"{row['uid']}:{first}:{end}".encode()),
-         'ref_v3_ids':row['ref_v3_ids'][lo:hi],
-         'aux':{k:v[lo:hi] for k,v in row['aux'].items()},
-         'word_cuts_ms':[[i-first,s-a*1000/SR,e-a*1000/SR] for i,s,e in cuts[first:end]],
-         'duration_s':(b-a)/SR,'audio_sha256':sha256(samples[a:b].astype('<i2').tobytes()),
-         'waqf_final':row['waqf_final'] and end==n,'is_resegmented':True,'complete_ayah':False}
+    phone_lo=phone_hi=None
     if row.get('phone_cuts_ms') is not None:
         phone_lo=sum(t!=1 for t in row['ref_v3_ids'][:lo])
         phone_hi=sum(t!=1 for t in row['ref_v3_ids'][:hi])
-        out['phone_cuts_ms']=[[s-a*1000/SR,e-a*1000/SR]
+        min_s=min(cuts[first][1], *(s for s,_ in row['phone_cuts_ms'][phone_lo:phone_hi]))
+        max_e=max(cuts[end-1][2], *(e for _,e in row['phone_cuts_ms'][phone_lo:phone_hi]))
+    else:
+        min_s=cuts[first][1];max_e=cuts[end-1][2]
+    a=max(0,min(a,math.floor(min_s*SR/1000)))
+    b=min(len(samples),max(b,math.ceil(max_e*SR/1000)))
+    if b<=a:b=min(len(samples),a+1)
+    offset_ms=a*1000/SR;dur_ms=(b-a)*1000/SR
+    def clamp_span(s,e):
+        ns=max(0.0,min(dur_ms,s-offset_ms))
+        ne=max(ns+1e-3,min(dur_ms+0.5,e-offset_ms))
+        return [ns,ne]
+    out={**row,'uid':sha256(f"{row['uid']}:{first}:{end}".encode()),
+         'ref_v3_ids':row['ref_v3_ids'][lo:hi],
+         'aux':{k:v[lo:hi] for k,v in row['aux'].items()},
+         'word_cuts_ms':[[i-first,*clamp_span(s,e)] for i,s,e in cuts[first:end]],
+         'duration_s':(b-a)/SR,'audio_sha256':sha256(samples[a:b].astype('<i2').tobytes()),
+         'waqf_final':row['waqf_final'] and end==n,'is_resegmented':True,'complete_ayah':False}
+    if row.get('phone_cuts_ms') is not None:
+        out['phone_cuts_ms']=[clamp_span(s,e)
                               for s,e in row['phone_cuts_ms'][phone_lo:phone_hi]]
     if row.get('canonical_words'):
         out['canonical_words']=row['canonical_words'][first:end]
