@@ -45,6 +45,8 @@ for _candidate in (str(_THIS_FILE.parent.parent / "tools"), "/root/tools"):
 
 try:
     import modal
+    if not hasattr(modal, "App"):  # The repo's own `modal/` dir can shadow the package.
+        modal = None  # type: ignore[assignment]
 except ImportError:
     modal = None  # type: ignore[assignment]
 
@@ -598,6 +600,8 @@ if modal is not None:
         limit: int = 0,
         overwrite: bool = False,
         dry_run: bool = False,
+        shards_root: str = "/data/shards",
+        pca_frames: int = DEFAULT_PCA_FRAMES,
     ):
         if dry_run:
             _print_dry_run(hidden_layers, hidden_dim, timing_topk, full_timing_fp16)
@@ -613,6 +617,8 @@ if modal is not None:
                     full_timing_fp16=full_timing_fp16,
                     limit=limit,
                     overwrite=overwrite,
+                    shards_root=shards_root,
+                    pca_frames=pca_frames,
                 ),
                 indent=2,
             )
