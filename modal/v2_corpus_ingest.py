@@ -801,7 +801,9 @@ def finalize(run_id: str):
         if manifest.exists():return json.load(open(manifest))
         raise ValueError('interrupted finalization; preserve generation for investigation')
     generation.mkdir(parents=True)
-    dedup=Deduplicator(generation/'dedup.sqlite')
+    local_dedup=Path('/tmp')/f'dedup-{run_id}.sqlite'
+    if local_dedup.exists():local_dedup.unlink()
+    dedup=Deduplicator(local_dedup,bulk=True)
     # One light JSON line per stored utterance: record fields minus per-token
     # payloads (read lazily from the tar json member) plus byte ranges.
     entries_path=generation/'entries.jsonl';entries=open(entries_path,'w')
@@ -866,7 +868,9 @@ def finalize(run_id: str):
         report['excluded_speaker_count']=len(excluded_speakers)
         if source['status']=='eligible' and not report['processed_jobs']:complete=False
         reports.append(report)
+        print(json.dumps({'finalize_source':source['source'],'jobs':report['processed_jobs'],'utterances':report['utterances'],'hours':round(report['duration_s']/3600,2)}),flush=True)
     dedup.close();entries.close()
+    shutil.copy2(local_dedup,generation/'dedup.sqlite')
     import hashlib
     digest=hashlib.sha256()
     with open(entries_path,'rb') as f:

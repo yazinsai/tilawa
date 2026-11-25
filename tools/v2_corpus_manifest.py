@@ -463,8 +463,15 @@ class Deduplicator:
     Only accepted records claim keys. A low-quality or blocked row can never
     prevent a later valid record from being retained.
     """
-    def __init__(self, path: str | Path):
+    def __init__(self, path: str | Path, *, bulk: bool = False):
+        self.bulk = bulk
+        self._pending_writes = 0
         self.db = sqlite3.connect(path)
+        if bulk:
+            self.db.execute('PRAGMA synchronous = OFF')
+            self.db.execute('PRAGMA journal_mode = MEMORY')
+            self.db.execute('PRAGMA temp_store = MEMORY')
+            self.db.execute('PRAGMA cache_size = -262144')
         self.db.executescript('CREATE TABLE IF NOT EXISTS audio (hash TEXT PRIMARY KEY);'
             'CREATE TABLE IF NOT EXISTS ayah (reciter TEXT, surah INT, ayah INT, PRIMARY KEY(reciter,surah,ayah));'
             'CREATE TABLE IF NOT EXISTS word (reciter TEXT, surah INT, ayah INT, word INT, PRIMARY KEY(reciter,surah,ayah,word));')
@@ -492,9 +499,17 @@ class Deduplicator:
             existing=[bool(self.db.execute('SELECT 1 FROM word WHERE reciter=? AND surah=? AND ayah=? AND word=?',k).fetchone()) for k in word_keys]
             if all(existing):return 'canonical_reciter_surah_ayah'
             if any(existing):raise ValueError('partly duplicated utterance must be cropped to novel word runs')
-            with self.db:
+            if self.bulk:
                 self.db.execute('INSERT INTO audio VALUES (?)',(row['audio_sha256'],))
                 self.db.executemany('INSERT INTO word VALUES (?,?,?,?)',word_keys)
+                self._pending_writes += 1
+                if self._pending_writes >= 10000:
+                    self.db.commit()
+                    self._pending_writes = 0
+            else:
+                with self.db:
+                    self.db.execute('INSERT INTO audio VALUES (?)',(row['audio_sha256'],))
+                    self.db.executemany('INSERT INTO word VALUES (?,?,?,?)',word_keys)
             return None
         # Older fixtures without word coverage retain the complete-ayah guard.
         # Only complete ayahs claim canonical keys; partial segments are deduped
@@ -503,12 +518,22 @@ class Deduplicator:
             keys = [(row['reciter_id'], row['surah'], a) for a in range(row['ayah'], row['ayah_end']+1)]
             if any(self.db.execute('SELECT 1 FROM ayah WHERE reciter=? AND surah=? AND ayah=?', k).fetchone() for k in keys):
                 return 'canonical_reciter_surah_ayah'
-        with self.db:
+        if self.bulk:
             self.db.execute('INSERT INTO audio VALUES (?)', (row['audio_sha256'],))
             self.db.executemany('INSERT INTO ayah VALUES (?,?,?)', keys)
+            self._pending_writes += 1
+            if self._pending_writes >= 10000:
+                self.db.commit()
+                self._pending_writes = 0
+        else:
+            with self.db:
+                self.db.execute('INSERT INTO audio VALUES (?)', (row['audio_sha256'],))
+                self.db.executemany('INSERT INTO ayah VALUES (?,?,?)', keys)
         return None
 
     def close(self):
+        if self.bulk:
+            self.db.commit()
         self.db.close()
 
 
