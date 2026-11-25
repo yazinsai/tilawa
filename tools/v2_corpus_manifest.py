@@ -53,6 +53,21 @@ def source_slug(source: str) -> str:
     return source.replace('/', '--')
 
 
+def qdat_original_ids_sha256(blocklist: dict) -> str:
+    return sha256(json.dumps(sorted(blocklist['qdatBench']['originalIds'])).encode())
+
+
+def normalized_qdat_valid(normalized: dict, blocklist: dict, blocklist_sha: str) -> bool:
+    """A metadata edit cannot invalidate QDAT exclusion provenance; ID edits do."""
+    hashes=normalized.get('pcm_sha256',[])
+    provenance=(normalized.get('qdat_original_ids_sha256')==qdat_original_ids_sha256(blocklist)
+                if 'qdat_original_ids_sha256' in normalized
+                else normalized.get('blocklist_sha256')==blocklist_sha)
+    return (provenance and normalized.get('rows')==len(blocklist['qdatBench']['originalIds']) and
+            len(set(hashes))==len(hashes)==len(set(blocklist['qdatBench']['pcmSha256'])) and
+            all(re.fullmatch('[0-9a-f]{64}',h) for h in hashes))
+
+
 def license_decision(source: str, info: dict, blocklist: dict) -> str | None:
     forbidden = is_forbidden_source(blocklist, source)
     if forbidden:
@@ -212,6 +227,101 @@ class Reference:
         return ids, aux
 
 
+def load_tlog_clean(path: Path) -> dict:
+    """Only human-calibrated clean-match labels may re-enter the short-clip pool."""
+    clean={}
+    with open(path) as f:
+        for line in f:
+            row=json.loads(line)
+            if row['bucket']=='clean-match':
+                key=(row['shard'],int(row['row']))
+                if key in clean:raise ValueError('duplicate tlog clean label')
+                clean[key]={k:row[k] for k in ('per','meanConf','ref','cluster')}
+    return clean
+
+
+class LegacyReferenceSpans:
+    """Reverse student.reference_phonemes exactly, including cross-ayah spans.
+
+    v2 concatenates slices with no separator, so both edges must coincide with
+    canonical word boundaries. Ambiguous repeated text has no invented location.
+    """
+    def __init__(self, legacy: dict, reference: Reference):
+        self.reference=reference
+        self.keys=[];self.offsets=[];pieces=[];offset=0
+        for entry in legacy['ayahs']:
+            canonical=reference.by_ayah[(entry['s'],entry['a'])]
+            if entry['w']!=canonical['w']:raise ValueError('v2/v3 word inventory mismatch')
+            for wi,start in enumerate(entry['o']):
+                self.keys.append((entry['s'],entry['a'],wi));self.offsets.append(offset+start)
+            pieces.append(entry['p']);offset+=len(entry['p'])
+        self.text=''.join(pieces)
+        self.ends={end:i+1 for i,end in enumerate(self.offsets[1:]+[offset])}
+        self.prefix=defaultdict(list)
+        for i,start in enumerate(self.offsets):self.prefix[self.text[start:start+8]].append(i)
+
+    @lru_cache(maxsize=8192)
+    def word_keys(self, text: str) -> tuple | None:
+        if not text:return None
+        candidates=self.prefix.get(text[:8],[]) if len(text)>=8 else range(len(self.keys))
+        matches=[]
+        for i in candidates:
+            start=self.offsets[i];end=self.ends.get(start+len(text))
+            if end is not None and self.text.startswith(text,start):
+                matches.append((i,end))
+                if len(matches)>1:return None
+        if not matches:return None
+        i,end=matches[0]
+        return tuple(self.keys[i:end])
+
+    def resolve(self, text: str, build_entry) -> dict | None:
+        keys=self.word_keys(text)
+        if not keys:return None
+        s,a,_=keys[0];se,ae,_=keys[-1]
+        # Cross-surah labels cannot be represented by the corpus's ayah range.
+        if s!=se:return None
+        first=self.reference.by_ayah[(s,a)]
+        if a==ae and len(keys)==len(first['w']):return first
+        words=[self.reference.by_ayah[(ss,aa)]['w'][wi] for ss,aa,wi in keys]
+        entry=build_entry(s,a,words)
+        if entry is None:return None
+        entry['_word_keys']=list(keys);entry['ayah_end']=ae
+        entry['partial']=keys[0][2]!=0 or keys[-1][2]!=len(self.reference.by_ayah[(s,ae)]['w'])-1
+        return entry
+
+
+def greedy_ctc(logp, vocab) -> tuple[str,float]:
+    """Emitted-token confidence, identical to tlog_pass.greedy (not frame mean)."""
+    import numpy as np
+    tokens=logp.argmax(-1);raw=[];confs=[];prev=-1
+    for frame,token in enumerate(tokens):
+        if token and token!=prev:
+            raw.append(vocab[int(token)]);confs.append(float(np.exp(logp[frame,token])))
+        prev=token
+    return ''.join(raw),sum(confs)/len(confs) if confs else 0.
+
+
+def tlog_rejection(per, ratio, mean_conf, clean_match: bool) -> str | None:
+    reason=None
+    if not math.isfinite(mean_conf) or mean_conf<.80:reason='tlog_low_conf'
+    elif not math.isfinite(per) or not 0<=per<=(.12 if clean_match else .05):reason='tlog_per_above_thresh'
+    elif not math.isfinite(ratio) or not .90<=ratio<=1.10:reason='tlog_length_ratio'
+    return 'tlog_long_unclean' if reason and not clean_match else reason
+
+
+def purge_source_staging(root: Path, run_id: str, source: str) -> dict:
+    """Remove exactly one registered source, without following escaped symlinks."""
+    import shutil
+    if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_-]*',run_id):raise ValueError('invalid run ID')
+    slug=source_slug(source)
+    root=root.resolve();run=root/run_id;dest=run/slug
+    if run.is_symlink() or dest.is_symlink() or not dest.resolve().is_relative_to(root):
+        raise ValueError('staging source escaped root')
+    existed=dest.exists()
+    if existed:shutil.rmtree(dest)
+    return {'run_id':run_id,'source':source,'removed':existed}
+
+
 def validate_record(row: dict) -> None:
     required = {'uid','bucket','source','license','reciter_id','speaker_id','surah',
                 'ayah','ayah_end','duration_s','audio_sha256','ref_v3_ids','aux',
@@ -238,6 +348,14 @@ def validate_record(row: dict) -> None:
         raise ValueError('invalid audio hash')
     if type(row['waqf_final']) is not bool or type(row['is_resegmented']) is not bool:
         raise ValueError('invalid boolean')
+    if row['source']=='tarteel-ai/tlog':
+        if row.get('target_kind')!='aligned_clean_tlog' or row.get('tlog_filter') not in ('clean-match','long-unseen'):
+            raise ValueError('tlog requires verified canonical clean targets')
+        if tlog_rejection(row.get('per_est',float('nan')),row.get('len_ratio',float('nan')),
+                          row.get('mean_conf',float('nan')),row['tlog_filter']=='clean-match'):
+            raise ValueError('tlog clean quality filter')
+        if not row.get('surah') or not row.get('ayah') or not row['word_cuts_ms'] or not row.get('phone_cuts_ms'):
+            raise ValueError('tlog requires canonical alignment')
     prev = -1
     for wi, start, end in row['word_cuts_ms']:
         if type(wi) is not int or wi <= prev or not 0 <= start < end <= row['duration_s'] * 1000 + 1:
