@@ -253,7 +253,7 @@ DEFAULTS: dict[str, Any] = {
     "eval_max_per_split": 0,
     "ckpt_every": 1000,
     "log_every": 25,
-    "num_workers": 8,
+    "num_workers": 4,
     "e1b_dev_pairs": 24,
     "seed": 42,
     "wandb_project": "",
@@ -2184,9 +2184,9 @@ if modal is not None:
         return json.loads(final_eval.read_text(encoding="utf-8")) if final_eval.exists() else {"name": cfg["name"], "status": "done"}
 
     @app.function(
-        gpu="H100:8",
-        cpu=64,
-        memory=262144,
+        gpu=["H100:8", "H200:8", "A100-80GB:8"],
+        cpu=32,
+        memory=196608,
         volumes={"/data": data_vol, "/student": student_vol, "/cache": cache_vol, "/private": private_vol},
         secrets=[hf_secret],
         timeout=24 * 60 * 60,

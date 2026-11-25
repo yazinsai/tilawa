@@ -179,7 +179,7 @@ DEFAULTS: dict[str, Any] = {
     "ckpt_every": 1000,
     "avg_last_k": 3,
     "log_every": 25,
-    "num_workers": 6,
+    "num_workers": 4,
     "dev_manifests": "auto",
     "private_eval_root": "/private",
     "e1b_dev_pairs": 24,
@@ -1457,9 +1457,9 @@ def _launch_torchrun(cfg: dict[str, Any], nproc: int) -> dict[str, Any]:
 
 if modal is not None:
     @app.function(
-        gpu="H100:8",
-        cpu=64,
-        memory=524288,
+        gpu=["H100:8", "H200:8", "A100-80GB:8"],
+        cpu=32,
+        memory=196608,
         volumes={"/data": data_vol, "/teacher": teacher_vol, "/cache": cache_vol, "/private": private_vol,
                  "/student": student_vol},
         secrets=[hf_secret],
