@@ -122,6 +122,26 @@ class FieldEvalSplit(unittest.TestCase):
 
 
 class Models(unittest.TestCase):
+    def test_runtime_contract_rejects_manifest_and_graph_disagreement(self):
+        for mutate in (
+            lambda m: m.update(frameMs=20),
+            lambda m: m.update(shift=16),
+            lambda m: m["heads"]["inter1_log_probs"].update(frameMs=20),
+            lambda m: m["heads"]["gem"].update(kind="log_probs"),
+            lambda m: m["fbank"].update(highFreq=0),
+            lambda m: m["heads"].pop("conf"),
+            lambda m: m["states"][0].update(dtype="int64"),
+            lambda m: m["states"][0].update(name="wrong_cache"),
+        ):
+            with tempfile.TemporaryDirectory() as tmp:
+                d = Path(tmp) / "m"
+                shutil.copytree(TINY, d)
+                manifest = json.loads((d / "manifest.json").read_text())
+                mutate(manifest)
+                (d / "manifest.json").write_text(json.dumps(manifest))
+                with self.assertRaises(ValueError):
+                    ev.validate_model(d, "full-c16", require_int8=False)
+
     def test_parse(self):
         self.assertEqual(ev.parse_models("full-c16=/a, lite-c24=/b"), {"full-c16": "/a", "lite-c24": "/b"})
         for bad in ("", "full=/a", "full-c32=/a", "full-c16=", "full-c16=/a,full-c16=/b"):
@@ -161,6 +181,14 @@ class Metrics(unittest.TestCase):
         self.assertEqual(len(self.keep), 35)
         self.assertNotIn("|", self.keep)
         self.assertNotIn("~", self.keep)
+
+    def test_prepared_sequence_preserves_repeats_and_learner_truth_is_not_prompt(self):
+        jobs = [{"id": "q", "durationS": 1, "refV3": {"canonical": "بa|بa"},
+                 "refSpan": {"surah": 1, "fromAyah": 1, "toAyah": 1}},
+                {"id": "learner", "durationS": 1, "clean": False,
+                 "refSpan": {"surah": 1, "fromAyah": 1, "toAyah": 1}}]
+        metrics = ev.replay_metrics(jobs, {"q": replay("بaبa"), "learner": replay("")}, REF, self.keep, True)
+        self.assertEqual(metrics["per"]["all"], {"edits": 0, "refTokens": 4, "per": 0})
 
     def test_per(self):
         ref = ev.ref_phonemes(REF, {"surah": 1, "fromAyah": 1, "toAyah": 2})
