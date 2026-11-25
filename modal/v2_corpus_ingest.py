@@ -138,11 +138,11 @@ def prefetch_zaibihassan(run_id: str='affcf1ab3c9c-limit0', limit_reciters: int=
         if marker.read_text()!=revision:raise ValueError('prefetch cache revision mismatch')
     elif worker_index==0:
         marker.write_text(revision)
-    all_pending=[r for r in groups if not (root/r).is_dir()]
+    all_pending=[r for r in groups if not (root/r).is_dir() and not ((root/f'{r}.tar').is_file() and (root/f'{r}.idx.json').is_file())]
     selected=[r for i,r in enumerate(all_pending) if i%num_workers==worker_index][:limit_reciters or None]
     print(json.dumps({'stage':'prefetch','revision':revision,'worker':f'{worker_index}/{num_workers}',
                       'pending_reciters':len(all_pending),'selected_reciters':len(selected)}),flush=True)
-    import hashlib,threading
+    import hashlib,io,shutil,tarfile,threading
     from concurrent.futures import ThreadPoolExecutor
     from urllib.parse import quote,urlparse
     import requests
@@ -184,6 +184,7 @@ def prefetch_zaibihassan(run_id: str='affcf1ab3c9c-limit0', limit_reciters: int=
             while chunk:=stream.read(1024*1024):h.update(chunk)
         return h.hexdigest()==digest(entry)[1]
     total_files=total_bytes=0;reports=[]
+    tmp_base=Path(f'/tmp/zaibi-prefetch-{worker_index}')
     for index,reciter in enumerate(selected):
         begin=time.monotonic();allowed=set(groups[reciter]);entries=[]
         # This API supplies the pinned tree plus LFS OIDs/sizes in pages of 1000.
@@ -194,7 +195,10 @@ def prefetch_zaibihassan(run_id: str='affcf1ab3c9c-limit0', limit_reciters: int=
             with request('GET',url,headers=auth,params=params) as response:
                 entries.extend(e for e in response.json() if e['type']=='file' and e['path'] in allowed)
                 url=response.links.get('next',{}).get('url');params=None
-        dest=root/'.partial'/reciter;dest.mkdir(parents=True,exist_ok=True)
+        # Stage loose files on local container /tmp (0 Volume inodes), then pack 1 .tar + .idx.json per reciter.
+        dest=tmp_base/reciter
+        if dest.exists():shutil.rmtree(dest)
+        dest.mkdir(parents=True,exist_ok=True)
         def target_for(entry):return dest/Path(entry['path']).relative_to(reciter)
         def download(item):
             entry,action=item;target=target_for(entry);target.parent.mkdir(parents=True,exist_ok=True)
@@ -230,23 +234,33 @@ def prefetch_zaibihassan(run_id: str='affcf1ab3c9c-limit0', limit_reciters: int=
                              'header':auth})
                     work.append((entry,action))
                 list(pool.map(download,work))
-                print(json.dumps({'stage':'prefetch-download','reciter':reciter,
-                                  'files_done':min(offset+500,len(pending)),'files_pending':len(pending)}),flush=True)
         byte_count=sum(e['size'] for e in entries)
         summary={'revision':revision,'files':len(entries),'bytes':byte_count,
                  'lfs_files':sum(bool(e.get('lfs')) for e in entries),'missing_verses':len(allowed)-len(entries)}
-        (dest/'.prefetch.json').write_text(json.dumps(summary))
-        # Only complete, hash-verified reciters become visible to GPU readers.
-        dest.rename(root/reciter)
+        tar_tmp=root/f'.{reciter}.tar.tmp';tar_final=root/f'{reciter}.tar'
+        idx_tmp=root/f'.{reciter}.idx.json.tmp';idx_final=root/f'{reciter}.idx.json'
+        idx_map={}
+        with tarfile.open(tar_tmp,'w') as archive:
+            for entry in sorted(entries,key=lambda e:e['path']):
+                rel=str(Path(entry['path']).relative_to(reciter))
+                fpath=target_for(entry);data_bytes=fpath.read_bytes()
+                info=tarfile.TarInfo(rel);info.size=len(data_bytes);info.mtime=0
+                archive.addfile(info,io.BytesIO(data_bytes))
+                offset=archive.offset - -(-len(data_bytes)//512)*512
+                idx_map[rel]=[offset,len(data_bytes)]
+        idx_tmp.write_text(json.dumps({'summary':summary,'files':idx_map}))
+        # Publish tar first, then index atomically (2 inodes per reciter total).
+        tar_tmp.replace(tar_final);idx_tmp.replace(idx_final)
+        shutil.rmtree(dest,ignore_errors=True)
         elapsed=time.monotonic()-begin;total_files+=len(entries);total_bytes+=byte_count
-        report={**summary,'reciter':reciter,'elapsed_s':elapsed,'MB_s':byte_count/1e6/max(elapsed,.001)}
+        report={**summary,'reciter':reciter,'worker':worker_index,'elapsed_s':round(elapsed,1),'MB_s':round(byte_count/1e6/max(elapsed,.001),2)}
         reports.append(report);print(json.dumps(report),flush=True)
-        if (index+1)%5==0:cache.commit()
+        if (index+1)%3==0:cache.commit()
     cache.commit()
     elapsed=time.monotonic()-started
-    result={'revision':revision,'elapsed_s':elapsed,'files':total_files,'bytes':total_bytes,
-            'MB_s':total_bytes/1e6/max(elapsed,.001),**counts,'reciters':reports,
-            'remaining_reciters':len([r for r in groups if not (root/r).is_dir()])}
+    result={'revision':revision,'worker':worker_index,'elapsed_s':elapsed,'files':total_files,'bytes':total_bytes,
+            'MB_s':total_bytes/1e6/max(elapsed,.001),**counts,'reciters_done':len(reports),
+            'remaining_reciters':len([r for r in groups if not (root/r).is_dir() and not ((root/f'{r}.tar').is_file() and (root/f'{r}.idx.json').is_file())])}
     print(json.dumps(result),flush=True);return result
 
 
@@ -701,17 +715,32 @@ class Aligner:
                 row={'reciter':reciter,'folder':reciter,'surah':int(m[1]),'ayah':int(m[3])}
                 why=self.policy.reject(source,row)
                 items.append((row,path,why))
+            idx_cache={}
             def download(item):
                 row,path,why=item
                 if why:return row,None,path,why
                 root=Path(f'/cache/zaibihassan-{revision[:8]}')
+                reciter=row['reciter']
+                tar_path=root/f'{reciter}.tar';idx_path=root/f'{reciter}.idx.json'
+                if tar_path.is_file() and idx_path.is_file():
+                    if reciter not in idx_cache:
+                        idx_cache[reciter]=json.loads(idx_path.read_text())['files']
+                    rel=str(Path(path).relative_to(reciter))
+                    loc=idx_cache[reciter].get(rel)
+                    if loc is None:return row,None,path,'missing_audio'
+                    offset,size=int(loc[0]),int(loc[1])
+                    with tar_path.open('rb') as stream:
+                        stream.seek(offset);payload=stream.read(size)
+                    if (len(payload)!=size or size<=0 or not payload[:64].startswith(b'OggS') or b'OpusHead' not in payload[:64]):
+                        raise RuntimeError('invalid tar prefetch audio: truncated, pointer, or non-Opus')
+                    return row,{'bytes':payload},path,None
                 local=root/path
                 if local.is_file():
                     with local.open('rb') as stream:head=stream.read(64)
                     if (local.stat().st_size<=0 or not head.startswith(b'OggS') or b'OpusHead' not in head):
                         raise RuntimeError('invalid prefetch audio: pointer, empty or non-Opus file')
                     return row,str(local),path,None
-                if (root/row['reciter']).is_dir():return row,None,path,'missing_audio'
+                if (root/reciter).is_dir():return row,None,path,'missing_audio'
                 audio=fetch_optional(path)
                 return row,audio,path,(None if audio else 'missing_audio')
             with ThreadPoolExecutor(max_workers=2) as pool:
