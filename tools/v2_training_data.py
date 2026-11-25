@@ -39,10 +39,16 @@ def manifest_entries(manifest: str | Path) -> list[dict]:
     rows = doc.get("entries") or doc.get("clips") or doc.get("items") or []
     if not rows and doc.get("entries_path"):
         index = volume_path(path, doc["entries_path"])
+        tar_cache: dict[str, str] = {}
         with index.open() as stream:
             rows = [json.loads(line) for line in stream if line.strip()]
         for row in rows:
-            row["tar_path"] = str(volume_path(path, row["tar"]))
+            rel = row["tar"]
+            resolved = tar_cache.get(rel)
+            if resolved is None:
+                resolved = str(volume_path(path, rel))
+                tar_cache[rel] = resolved
+            row["tar_path"] = resolved
     return rows
 
 
