@@ -7,6 +7,7 @@ import sys
 import tarfile
 import tempfile
 import unittest
+from unittest import mock
 import wave
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -29,13 +30,14 @@ def fixture(root):
     for suite, field in (("juz-1-13", "recordings"), ("help-v2", "sessions")):
         path = root / suite
         audio(path / "one.wav")
-        entry = {"id": "one", "audio": "one.wav", "durationS": 1, "mode": "free"}
+        entry = {"id": "one", "audio": "one.wav", "durationS": 1, "mode": "free", "sha256": p.digest(path / "one.wav")}
         if suite == "help-v2":
             report = {"schema": "tilawa.report/1", "session": {"mode": "free", "passage": None, "policy": {}},
                       "audio": {"sha256": p.digest(path / 'one.wav'), "startMs": 20000, "truncatedStart": True},
                       "consent": {"send": True}}
             p.write_json(path / "report.json", report)
-            entry.update(report="report.json", passage=None, policy={})
+            entry.update(report="report.json", passage=None, policy={}, split="field-dev-v2",
+                         jsonSha256=p.digest(path / "report.json"))
         p.write_json(path / "manifest.json", {"schema": p.SCHEMA, "suite": suite, field: [entry]})
 
 
@@ -66,6 +68,47 @@ class InventoryTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'hash differs'):
                 p.inventory(root, False)
 
+    def test_help_count_is_a_floor_juz_is_exact(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict(p.EXPECTED, {"juz-1-13": ("recordings", 1, True), "help-v2": ("sessions", 1, False)}):
+            root = Path(d)
+            fixture(root)
+            f = root / 'help-v2/manifest.json'
+            m = json.loads(f.read_text())
+            m['sessions'].append(m['sessions'][0] | {'id': 'two'})
+            p.write_json(f, m)
+            self.assertEqual(len(p.inventory(root)), 3)
+            p.EXPECTED['help-v2'] = ('sessions', 3, False)
+            with self.assertRaisesRegex(ValueError, 'expected >= 3'):
+                p.inventory(root)
+            p.EXPECTED['help-v2'] = ('sessions', 1, False)
+            p.EXPECTED['juz-1-13'] = ('recordings', 2, True)
+            with self.assertRaisesRegex(ValueError, 'expected 2'):
+                p.inventory(root)
+
+    def test_missing_audio_hash_rejected(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            fixture(root)
+            f = root / 'juz-1-13/manifest.json'
+            m = json.loads(f.read_text())
+            del m['recordings'][0]['sha256']
+            p.write_json(f, m)
+            with self.assertRaisesRegex(ValueError, 'hash differs'):
+                p.inventory(root, False)
+
+    def test_corrupt_report_and_split_drift_rejected(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            fixture(root)
+            p.write_json(root / 'splits/help-v2-split.json', {'field-dev-v2': [], 'field-eval-v2': ['one']})
+            with self.assertRaisesRegex(ValueError, 'frozen split'):
+                p.inventory(root, False)
+            p.write_json(root / 'splits/help-v2-split.json', {'field-dev-v2': ['one'], 'field-eval-v2': []})
+            self.assertEqual(p.inventory(root, False)[1]['split'], 'field-dev-v2')
+            (root / 'help-v2/report.json').write_text('{}')
+            with self.assertRaisesRegex(ValueError, 'report hash'):
+                p.inventory(root, False)
+
     def test_paths_cannot_escape(self):
         with tempfile.TemporaryDirectory() as d:
             for name in ('../secret.wav', '/etc/passwd'):
@@ -80,6 +123,10 @@ class InventoryTests(unittest.TestCase):
             r = json.loads(f.read_text())
             r['consent']['send'] = False
             p.write_json(f, r)
+            mf = root / 'help-v2/manifest.json'
+            m = json.loads(mf.read_text())
+            m['sessions'][0]['jsonSha256'] = p.digest(f)
+            p.write_json(mf, m)
             with self.assertRaisesRegex(ValueError, 'unconsented'):
                 p.inventory(root, False)
 
@@ -198,11 +245,47 @@ class TriageTests(unittest.TestCase):
 
     def test_warning_rate_not_mislabeled_as_false_warning_rate(self):
         it = p.analyze_item(item(), {}, {}, {})
-        s = p.summarize([{'suite': 'juz-1-13', 'tier': 'full', 'durationS': 600, 'warnings': [warning()]}], [it], [])
+        s = p.summarize([{'id': 'one', 'suite': 'juz-1-13', 'tier': 'full', 'durationS': 600, 'warnings': [warning()]}], [it], [])
         self.assertEqual(s['metrics'][0]['warningsPer5min'], .5)
         self.assertEqual(s['metrics'][0]['reviewedFalseWarningsPer5min'], 0)
         self.assertFalse(s['metrics'][0]['fwComplete'])
         self.assertIn('provisional', p.pareto_svg(s['pareto']))
+
+    def test_help_metrics_split_and_count_surviving_denied(self):
+        replays = [{'id': s, 'suite': 'help-v2', 'tier': 'lite', 'split': split, 'durationS': 300, 'warnings': [warning(s)]}
+                   for s, split in (('a', 'field-dev-v2'), ('b', 'field-eval-v2'))]
+        denied = [{'suite': 'help-v2', 'tier': 'lite', 'split': 'field-dev-v2', 'status': 'surviving', 'replayWarningIds': ['a']},
+                  {'suite': 'help-v2', 'tier': 'lite', 'split': 'field-eval-v2', 'status': 'not-reproduced', 'replayWarningIds': []}]
+        rows = {r['split']: r for r in p.summarize(replays, [], denied)['metrics']}
+        self.assertEqual(rows[None]['warnings'], 2)
+        self.assertEqual(rows[None]['deniedIncidents'], 2)
+        self.assertEqual(rows['field-dev-v2']['survivingDeniedWarnings'], 1)
+        self.assertEqual(rows['field-eval-v2']['deniedMatching'], {'not-reproduced': 1})
+
+    def test_uncalibrated_opinion_reported_but_still_queued(self):
+        it = item()
+        asr = {k: {'results': {it['id']: {'audioSha256': 'abc', 'transcript': 'كتاب'}}} for k in ('a', 'b')}
+        out = p.analyze_item(it, asr, {}, {})
+        self.assertEqual(out['uncalibratedStatus'], 'suspected-real-slip')
+        self.assertEqual(out['automatedStatus'], 'unresolved')
+        self.assertTrue(out['humanQueue'])
+
+    def test_juz_listening_queue_prioritizes_slips_and_excludes_help(self):
+        slip = p.analyze_item(item() | {'id': 'juz.1', 'session': 'juzu-1'},
+                              {k: {'results': {'juz.1': {'audioSha256': 'abc', 'transcript': 'كتاب'}}} for k in ('a', 'b')}, {}, {})
+        fw = p.analyze_item(item() | {'id': 'juz.2', 'session': 'juzu-2'},
+                            {k: {'results': {'juz.2': {'audioSha256': 'abc', 'transcript': item()['context']['expectedText']}}} for k in ('a', 'b')}, {}, {})
+        hlp = p.analyze_item(item() | {'id': 'help.1', 'suite': 'help-v2', 'session': 'h1'}, {}, {}, {})
+        q = p.juz_listening_queue([fw, hlp, slip])
+        self.assertEqual([x['id'] for x in q['items']], ['juz.1', 'juz.2'])
+        self.assertEqual(q['byUncalibratedStatus'], {'suspected-real-slip': 1, 'suspected-false-warning': 1})
+
+    def test_pack_batches_keeps_long_recordings_standalone_and_groups_short(self):
+        items = [{'id': 'j1', 'durationS': 1800}, {'id': 'j2', 'durationS': 1200},
+                 {'id': 'h1', 'durationS': 250}, {'id': 'h2', 'durationS': 250},
+                 {'id': 'h3', 'durationS': 250}, {'id': 'h4', 'durationS': 100}]
+        batches = p.pack_batches(items, target_audio_s=600, max_items=6)
+        self.assertEqual([[x['id'] for x in b] for b in batches], [['j1'], ['j2'], ['h1', 'h2'], ['h3', 'h4']])
 
     def test_tracker_drift_empties_expected_text(self):
         ref = {'ayahs': [{'s': 1, 'a': 2, 'w': ['الحمد', 'لله', 'رب', 'العالمين']}]}

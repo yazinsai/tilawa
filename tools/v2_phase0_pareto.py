@@ -26,6 +26,9 @@ ROOT = Path(__file__).resolve().parents[1]
 FROZEN = "6510c794add402585a169b284918e9ab0db6cfbc"
 ENGINE = "8cb52cb4af3a6697d600a6f0292c86e17956a246"
 SCHEMA = "tilawa.v2.eval-manifest/1"
+# Juz is a fixed corpus; help-v2 grows with each server snapshot (108 at Phase 0.3
+# design time, 168 at first replay), so it has a floor rather than an exact count.
+EXPECTED = {"juz-1-13": ("recordings", 14, True), "help-v2": ("sessions", 108, False)}
 CATEGORIES = ("waqf/stop", "boundary bleed", "istiadha/basmala", "noise/AGC/phone",
               "madd/shadda", "mutashabihat", "tracker drift", "unresolved")
 
@@ -58,14 +61,19 @@ def within(base: Path, name: str) -> Path:
 def inventory(root: Path, require_complete: bool = True) -> list[dict]:
     root = root.resolve()
     jobs = []
-    for suite, field, count in (("juz-1-13", "recordings", 14), ("help-v2", "sessions", 108)):
+    split_path = root / "splits/help-v2-split.json"
+    splits = {}
+    if split_path.exists():
+        frozen = json.loads(split_path.read_text())
+        splits = {i: name for name in ("field-dev-v2", "field-eval-v2") for i in frozen[name]}
+    for suite, (field, count, exact) in EXPECTED.items():
         base = root / suite
         manifest = json.loads((base / "manifest.json").read_text())
         if manifest.get("schema") != SCHEMA or manifest.get("suite") != suite:
             raise ValueError(f"{suite}: invalid manifest schema/suite")
         entries = manifest[field]
-        if require_complete and len(entries) != count:
-            raise ValueError(f"{suite}: expected {count} entries, got {len(entries)}; ingestion incomplete")
+        if require_complete and (len(entries) != count if exact else len(entries) < count):
+            raise ValueError(f"{suite}: expected {'' if exact else '>= '}{count} entries, got {len(entries)}; ingestion incomplete")
         ids = set()
         for entry in entries:
             e = dict(entry)
@@ -82,12 +90,17 @@ def inventory(root: Path, require_complete: bool = True) -> list[dict]:
             if seconds <= 0 or abs(seconds - e["durationS"]) > 0.1:
                 raise ValueError(f"{audio}: duration differs from manifest")
             sha = digest(audio)
-            if e.get("sha256") and e["sha256"] != sha:
+            if e.get("sha256") != sha:
                 raise ValueError(f"{audio}: hash differs from manifest")
             report = None
             offset = 0
             if suite == "help-v2":
-                report = json.loads(within(base, e["report"]).read_text())
+                raw = within(base, e["report"]).read_bytes()
+                if e.get("jsonSha256") and hashlib.sha256(raw).hexdigest() != e["jsonSha256"]:
+                    raise ValueError(f"{e['id']}: report hash differs from manifest")
+                if splits and splits.get(e["id"]) != e.get("split"):
+                    raise ValueError(f"{e['id']}: manifest split differs from frozen split")
+                report = json.loads(raw)
                 if report.get("schema") != "tilawa.report/1" or not report["consent"]["send"]:
                     raise ValueError(f"{e['id']}: invalid/unconsented report")
                 if report["audio"]["sha256"] != sha:
@@ -104,6 +117,27 @@ def inventory(root: Path, require_complete: bool = True) -> list[dict]:
                              "durationS": seconds, "clockOffsetMs": offset, "originalReport": report,
                              "partialSession": bool(offset or (report and report["audio"].get("truncatedStart")))})
     return jobs
+
+
+def pack_batches(items: list[dict], target_audio_s: float = 600.0, max_items: int = 6) -> list[list[dict]]:
+    """Longest-first batch packing so long Juz recordings run standalone and short sessions group cleanly."""
+    ordered = sorted(items, key=lambda x: (-float(x.get("durationS", 0)), x.get("tier", ""), x.get("suite", ""), x.get("id", "")))
+    batches: list[list[dict]] = []
+    cur: list[dict] = []
+    cur_s = 0.0
+    for item in ordered:
+        dur = float(item.get("durationS", 0))
+        if dur >= target_audio_s:
+            batches.append([item])
+            continue
+        if cur and (cur_s + dur > target_audio_s or len(cur) >= max_items):
+            batches.append(cur)
+            cur, cur_s = [], 0.0
+        cur.append(item)
+        cur_s += dur
+    if cur:
+        batches.append(cur)
+    return batches
 
 
 def confirmed(events: list[dict]) -> list[dict]:
@@ -230,6 +264,9 @@ def analyze_item(item: dict, asr: dict, calibration: dict, reviews: dict) -> dic
     usable = len(opinions) >= 2 and all(o["calibrated"] for o in opinions.values()) and item["context"]["reliable"]
     decisions = [o["comparison"]["decision"] for o in opinions.values()]
     status = "suspected-false-warning" if usable and all(d == "match" for d in decisions) else "suspected-real-slip" if usable and all(d == "mismatch" for d in decisions) else "unresolved"
+    # Same rule without the calibration gate: reported, never used to drop a clip.
+    raw_ok = len(opinions) >= 2 and item["context"]["reliable"]
+    uncalibrated = "suspected-false-warning" if raw_ok and all(d == "match" for d in decisions) else "suspected-real-slip" if raw_ok and all(d == "mismatch" for d in decisions) else "unresolved"
     category, reasons = category_hypothesis(item)
     # Label-blind independent transcripts may identify introductory phrases;
     # this still identifies a hypothesis, never phonetic correctness.
@@ -249,51 +286,118 @@ def analyze_item(item: dict, asr: dict, calibration: dict, reviews: dict) -> dic
     # agreements goes to spot-listening. Fine pronunciation always stays queued.
     spot = int(hashlib.sha256(item["id"].encode()).hexdigest()[:8], 16) % 10 == 0
     human_queue = truth == "unresolved" or (truth is None and (status != "suspected-false-warning" or spot or category == "madd/shadda" or item.get("partialSession", False)))
-    return out | {"opinions": opinions, "automatedStatus": status, "truth": truth, "humanReview": review,
+    return out | {"opinions": opinions, "automatedStatus": status, "uncalibratedStatus": uncalibrated, "truth": truth, "humanReview": review,
                   "category": category, "categoryEvidence": reasons, "categoryStatus": "human-reviewed" if review else "hypothesis",
                   "humanQueue": human_queue, "listeningQuestion": "Read the clip verbatim, then assess the warned word/slip. Is it valid waqf, a real lexical slip, or a tracking/acoustic error?"}
 
 
+def groups(rows: list[dict]) -> list[tuple]:
+    """(suite, split, tier): whole suite (split None) plus each frozen help split."""
+    keys = {(r["suite"], None, r["tier"]) for r in rows} | {(r["suite"], r["split"], r["tier"]) for r in rows if r.get("split")}
+    return sorted(keys, key=lambda k: (k[0], k[1] or "", k[2]))
+
+
+def member(row: dict, key: tuple) -> bool:
+    suite, split, tier = key
+    return row["suite"] == suite and row["tier"] == tier and (split is None or row.get("split") == split)
+
+
 def summarize(replays: list[dict], items: list[dict], denied: list[dict]) -> dict:
-    metrics = []
-    for suite, tier in sorted({(r["suite"], r["tier"]) for r in replays}):
-        runs = [r for r in replays if r["suite"] == suite and r["tier"] == tier]
+    metrics, pareto, top = [], [], {}
+    for key in groups(replays):
+        suite, split, tier = key
+        runs = [r for r in replays if member(r, key)]
         seconds = sum(r["durationS"] for r in runs)
         warns = sum(len(r["warnings"]) for r in runs)
         final_mistakes = sum(len(r.get("finalMistakes", [])) for r in runs)
-        reviewed = [i for i in items if i["suite"] == suite and i["tier"] == tier]
+        reviewed = [i for i in items if member(i, key)]
+        incidents = [d for d in denied if member(d, key)]
         false = sum(i["truth"] == "false-warning" for i in reviewed)
         unresolved = sum(i["truth"] is None or i["truth"] == "unresolved" for i in reviewed)
-        metrics.append({"suite": suite, "tier": tier, "recordings": len(runs), "audioS": seconds, "warnings": warns,
+        metrics.append({"suite": suite, "split": split, "tier": tier, "recordings": len(runs), "audioS": seconds, "warnings": warns,
                         "warningsPer5min": warns * 300 / seconds if seconds else None,
                         "finalMistakes": final_mistakes, "finalMistakesPer5min": final_mistakes * 300 / seconds if seconds else None,
-                        "reviewedFalseWarnings": false, "unresolvedTriage": unresolved,
+                        "triageClips": len(reviewed), "reviewedFalseWarnings": false, "unresolvedTriage": unresolved,
                         "reviewedFalseWarningsPer5min": false * 300 / seconds if seconds else None,
-                        "fwComplete": suite == "juz-1-13" and len(reviewed) == warns and not unresolved})
-    pareto = []
-    for tier in sorted({i["tier"] for i in items}):
-        for suite in ("juz-1-13", "help-v2"):
-            selected = [i for i in items if i["suite"] == suite and i["tier"] == tier]
-            for category in CATEGORIES:
-                group = [i for i in selected if i["category"] == category]
-                if group:
-                    pareto.append({"suite": suite, "tier": tier, "category": category, "count": len(group),
-                                   "humanConfirmedFalse": sum(i["truth"] == "false-warning" for i in group),
-                                   "hypotheses": sum(i["categoryStatus"] == "hypothesis" for i in group)})
-    pareto.sort(key=lambda r: (-r["count"], r["suite"], r["tier"], r["category"]))
-    return {"metrics": metrics, "pareto": pareto, "deniedMatching": dict(Counter(r["status"] for r in denied)),
+                        "fwComplete": suite == "juz-1-13" and len(reviewed) == warns and not unresolved,
+                        "automated": dict(Counter(i["automatedStatus"] for i in reviewed)),
+                        "uncalibratedAsr": dict(Counter(i.get("uncalibratedStatus", "unresolved") for i in reviewed)),
+                        "deniedIncidents": len(incidents), "deniedMatching": dict(Counter(d["status"] for d in incidents)),
+                        "survivingDeniedWarnings": len({w for d in incidents for w in d["replayWarningIds"]})})
+        if suite == "juz-1-13" and split is None:
+            top[tier] = sorted(({"id": r["id"], "warnings": len(r["warnings"]), "minutes": r["durationS"] / 60} for r in runs),
+                               key=lambda r: (-r["warnings"], r["id"]))
+        for category in CATEGORIES:
+            group = [i for i in reviewed if i["category"] == category]
+            if group:
+                pareto.append({"suite": suite, "split": split, "tier": tier, "category": category, "count": len(group),
+                               "humanConfirmedFalse": sum(i["truth"] == "false-warning" for i in group),
+                               "hypotheses": sum(i["categoryStatus"] == "hypothesis" for i in group)})
+    pareto.sort(key=lambda r: (r["suite"], r["split"] or "", r["tier"], -r["count"]))
+    return {"metrics": metrics, "pareto": pareto, "juzFiles": top, "deniedMatching": dict(Counter(r["status"] for r in denied)),
             "automated": dict(Counter(i["automatedStatus"] for i in items)),
             "humanQueue": [i["id"] for i in items if i["humanQueue"]],
-            "notice": "ASR opinions and category hypotheses are not benchmark truth. FW rates are incomplete until human review. Help replay may start after the original session; no prehistory is fabricated."}
+            "notice": "ASR opinions and category hypotheses are not benchmark truth. FW rates are incomplete until human review. "
+                      "uncalibratedAsr applies the triage rule without the calibration gate; it never removes a clip from the queue. "
+                      "Help replay may start after the original session; no prehistory is fabricated."}
+
+
+def juz_listening_queue(items: list[dict]) -> dict:
+    """Prioritized Juz 1-13 human spot-listening queue: suspected real slips first, then unresolved, then spot checks."""
+    rank = {"suspected-real-slip": 0, "unresolved": 1, "suspected-false-warning": 2}
+    juz_items = [i for i in items if i["suite"] == "juz-1-13" and i["humanQueue"]]
+    juz_items.sort(key=lambda i: (
+        rank.get(i.get("uncalibratedStatus", "unresolved"), 1),
+        i["tier"], i.get("session", ""), i["warning"]["timeMs"], i["id"],
+    ))
+    entries = []
+    for i in juz_items:
+        entries.append({
+            "id": i["id"],
+            "tier": i["tier"],
+            "session": i.get("session"),
+            "clip": i.get("clip"),
+            "audioSha256": i["audioSha256"],
+            "clipStartMs": i.get("clipStartMs"),
+            "clipEndMs": i.get("clipEndMs"),
+            "warning": i["warning"],
+            "expectedText": i["context"].get("expectedText", ""),
+            "locationWord": i["context"].get("locationWord", ""),
+            "contextReliable": i["context"].get("reliable", False),
+            "automatedStatus": i["automatedStatus"],
+            "uncalibratedStatus": i.get("uncalibratedStatus", "unresolved"),
+            "category": i["category"],
+            "categoryEvidence": i["categoryEvidence"],
+            "opinions": {k: {"transcript": v.get("transcript", ""), "decision": v.get("comparison", {}).get("decision")}
+                         for k, v in i.get("opinions", {}).items()},
+            "listeningQuestion": i["listeningQuestion"],
+        })
+    return {
+        "suite": "juz-1-13",
+        "totalQueued": len(entries),
+        "byTier": dict(Counter(e["tier"] for e in entries)),
+        "byUncalibratedStatus": dict(Counter(e["uncalibratedStatus"] for e in entries)),
+        "items": entries,
+    }
 
 
 def markdown(summary: dict) -> str:
-    lines = ["# rc.1 baseline replay", "", summary["notice"], "", "| Suite | Tier | Files | Minutes | Warnings | Warnings/5min | Reviewed FW/5min | FW complete |", "|---|---|---:|---:|---:|---:|---:|---|"]
+    def name(r):
+        return r["suite"] + (f" / {r['split']}" if r.get("split") else "")
+    lines = ["# rc.1 baseline replay", "", summary["notice"], "",
+             "| Suite | Tier | Files | Minutes | Warnings | Warnings/5min | Reviewed FW/5min | FW complete | Denied incidents | Surviving denied warnings | Uncalibrated ASR (match/mismatch/unresolved) |",
+             "|---|---|---:|---:|---:|---:|---:|---|---:|---:|---|"]
     for r in summary["metrics"]:
-        lines.append(f"| {r['suite']} | {r['tier']} | {r['recordings']} | {r['audioS']/60:.2f} | {r['warnings']} | {r['warningsPer5min']:.3f} | {r['reviewedFalseWarningsPer5min']:.3f} | {r['fwComplete']} |")
+        u = r["uncalibratedAsr"]
+        asr = f"{u.get('suspected-false-warning', 0)}/{u.get('suspected-real-slip', 0)}/{u.get('unresolved', 0)}"
+        lines.append(f"| {name(r)} | {r['tier']} | {r['recordings']} | {r['audioS']/60:.2f} | {r['warnings']} | {r['warningsPer5min']:.3f} | "
+                     f"{r['reviewedFalseWarningsPer5min']:.3f} | {r['fwComplete']} | {r['deniedIncidents']} | {r['survivingDeniedWarnings']} | {asr} |")
+    lines += ["", "## Juz files by warning count", "", "| Tier | File | Warnings | Minutes |", "|---|---|---:|---:|"]
+    for tier, rows in summary["juzFiles"].items():
+        lines += [f"| {tier} | {r['id']} | {r['warnings']} | {r['minutes']:.1f} |" for r in rows]
     lines += ["", "## Warning Pareto (root-cause hypotheses; counts are exact)", "", "| Suite | Tier | Category | Count | Human-confirmed FW | Hypotheses |", "|---|---|---|---:|---:|---:|"]
     for r in summary["pareto"]:
-        lines.append(f"| {r['suite']} | {r['tier']} | {r['category']} | {r['count']} | {r['humanConfirmedFalse']} | {r['hypotheses']} |")
+        lines.append(f"| {name(r)} | {r['tier']} | {r['category']} | {r['count']} | {r['humanConfirmedFalse']} | {r['hypotheses']} |")
     lines += ["", f"Human listening queue: {len(summary['humanQueue'])} clips. All suspected real slips and residual disagreements are included.", "", "Denied incident matching: `" + json.dumps(summary["deniedMatching"]) + "`", ""]
     return "\n".join(lines)
 
@@ -306,7 +410,7 @@ def pareto_svg(rows: list[dict]) -> str:
     out = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{80+len(rows)*row_h}" role="img" aria-label="Warning root-cause hypotheses">', '<rect width="100%" height="100%" fill="white"/>', '<text x="16" y="28" font-family="sans-serif" font-size="17">Warning Pareto — provisional root-cause categories</text>']
     for n, r in enumerate(rows):
         y = 60 + n * row_h
-        label = html.escape(f"{r['suite']} / {r['tier']} / {r['category']}")
+        label = html.escape(" / ".join(x for x in (r["suite"], r.get("split"), r["tier"], r["category"]) if x))
         out += [f'<text x="16" y="{y+16}" font-family="sans-serif" font-size="12">{label}</text>', f'<rect x="380" y="{y}" width="{max(1,r["count"]/high*450):.1f}" height="22" fill="#315ca8"/>', f'<text x="850" y="{y+16}" font-family="sans-serif" font-size="12">{r["count"]}</text>']
     return "\n".join(out + ["</svg>"])
 
@@ -329,8 +433,9 @@ def analyze_directory(path: Path) -> dict:
     items = [analyze_item(i, asr, calibration, reviews) for i in queue["items"]]
     summary = summarize(replays, items, queue["denied"])
     write_json(path / "triage.json", {"items": items, "calibration": calibration, "summary": summary})
+    write_json(path / "juz-spot-listening-queue.json", juz_listening_queue(items))
     (path / "summary.md").write_text(markdown(summary))
-    (path / "pareto.svg").write_text(pareto_svg(summary["pareto"]))
+    (path / "pareto.svg").write_text(pareto_svg(sorted((r for r in summary["pareto"] if not r["split"]), key=lambda r: -r["count"])))
     return summary
 
 
@@ -369,7 +474,7 @@ def prepare_queue(jobs: list[dict], replays: list[dict], reference: dict, data: 
     for replay in replays:
         job = by[(replay["suite"], replay["id"])]
         matched, incidents = match_denied(job, replay["warnings"])
-        denied += [r | {"session": job["id"], "tier": replay["tier"]} for r in incidents]
+        denied += [r | {"session": job["id"], "suite": job["suite"], "split": job.get("split"), "tier": replay["tier"]} for r in incidents]
         positions = [r["event"] for r in replay["events"] if r["event"]["type"] == "position"]
         for n, warning in enumerate(replay["warnings"]):
             if job["suite"] == "help-v2" and warning["id"] not in matched:
@@ -413,7 +518,7 @@ def main() -> None:
     if args.command == "dry-run":
         arc = frozen_archive()
         print(json.dumps({"sdkCommit": FROZEN, "engineCommit": ENGINE, "archiveBytes": len(arc),
-                          "models": ["full", "lite"], "expectedInputs": {"juz-1-13": 14, "help-v2": 108},
+                          "models": ["full", "lite"], "expectedInputs": {"juz-1-13": 14, "help-v2": ">=108"},
                           "volume": "tilawa-private-eval", "output": "/baseline-rc1/", "gpuStarted": False}, indent=2))
         if args.input_root:
             print(f"Validated {len(inventory(args.input_root))} recordings/sessions")
