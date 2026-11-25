@@ -62,6 +62,7 @@ def main(stage: str='audit', limit: int=1, run_id: str='', source: str=''):
     elif stage=='finalize':print(finalize.remote(run_id))
     elif stage=='ingest':print(run_ingest.remote(limit))
     elif stage=='resume':print(resume_ingest.remote(run_id))
+    elif stage=='status':print(stage_status.remote(run_id))
     elif stage=='purge-source':print(purge_source.remote(run_id,source))
     elif stage=='smoke-tlog':
         shards=['data/clean-00000-of-00411.parquet','data/unclean-00000-of-00332.parquet']
@@ -539,7 +540,7 @@ class Aligner:
                     for row in batch.to_pylist():
                         row['shard']=Path(path).stem;row['row']=idx
                         identity=f'{path}:{idx}';idx+=1
-                        row['text']=row.get('text') or row.get('transcription') or row.get('sentence') or row.get('label') or ''
+                        row['text']=next((v for k in ('text','transcription','sentence','label') if isinstance((v:=row.get(k)),str) and v),'')
                         row['reciter']=row.get('reciter') or row.get('reciter_english_name') or row.get('reciter_arabic_name') or ''
                         if source=='fawazahmed0/quran-audio':row.update(surah=row['chapter'],ayah=row['verse'])
                         if source=='obadx/qdat':row['speaker_id']=row.get('original_id','').split('_')[0]
@@ -739,7 +740,7 @@ def run_ingest(limit: int=1, wall_hours: float=12):
     return drain(run_id,jobs)
 
 
-def drain(run_id,jobs):
+def drain(run_id,jobs,*,auto_finalize: bool=True):
     import json
     receipts=[]
     for res in Aligner().prepare.map(jobs,return_exceptions=True,wrap_returned_exceptions=False):
@@ -752,21 +753,51 @@ def drain(run_id,jobs):
         # Never pack a partial corpus; rerun `--stage resume` for the rest.
         print(json.dumps({'run_id':run_id,'unfinished_jobs':len(failed)}),flush=True)
         return {'run_id':run_id,'unfinished_jobs':len(failed),'jobs':len(receipts)}
+    if not auto_finalize:
+        return {'run_id':run_id,'unfinished_jobs':0,'jobs':len(receipts),'finalized':False}
     return finalize.remote(run_id)
 
 
 @app.function(image=image,volumes=volumes,cpu=2,memory=8192,timeout=86400)
-def resume_ingest(run_id: str, wall_hours: float=12):
+def resume_ingest(run_id: str, wall_hours: float=12, sources: str='', auto_finalize: bool=True):
     import json,time
     data.reload()
     run=json.load(open(Path('/data/runs')/run_id/'run.json'))
+    allow={s.strip() for s in sources.split(',') if s.strip()} if sources else None
     def complete(job):
         try:return json.load(open(Path('/data/staging')/job['job_id']/'receipt.json'))['status']=='complete'
         except (OSError,ValueError):return False
     deadline=time.time()+wall_hours*3600
-    jobs=[{**j,'deadline':deadline} for j in run['jobs'] if not complete(j)]
-    print(json.dumps({'run_id':run_id,'jobs':len(run['jobs']),'pending':len(jobs)}),flush=True)
-    return drain(run_id,jobs)
+    jobs=[{**j,'deadline':deadline} for j in run['jobs']
+          if (allow is None or j['source'] in allow) and not complete(j)]
+    print(json.dumps({'run_id':run_id,'jobs':len(run['jobs']),'pending':len(jobs),'sources':sorted(allow) if allow else 'all'}),flush=True)
+    return drain(run_id,jobs,auto_finalize=(auto_finalize and allow is None))
+
+
+@app.function(image=image,volumes={'/data':data},cpu=2,memory=8192,timeout=600)
+def stage_status(run_id: str):
+    import json
+    from collections import defaultdict
+    data.reload()
+    run=json.load(open(Path('/data/runs')/run_id/'run.json'))
+    stats=defaultdict(lambda:{'total':0,'complete':0,'failed':0,'missing':0,'utterances':0,'hours':0.0})
+    for j in run['jobs']:
+        s=stats[j['source']];s['total']+=1
+        rp=Path('/data/staging')/j['job_id']/'receipt.json'
+        if not rp.exists():s['missing']+=1;continue
+        try:r=json.load(open(rp))
+        except (OSError,ValueError):s['failed']+=1;continue
+        if r.get('status')=='complete':
+            s['complete']+=1;s['utterances']+=int(r.get('utterances',0));s['hours']+=float(r.get('duration_s',0))/3600
+        else:
+            s['failed']+=1
+    out={k:{**v,'hours':round(v['hours'],2)} for k,v in sorted(stats.items())}
+    out['_summary']={'total_hours':round(sum(v['hours'] for v in stats.values()),2),
+                     'total_utterances':sum(v['utterances'] for v in stats.values()),
+                     'complete_jobs':sum(v['complete'] for v in stats.values()),
+                     'pending_jobs':sum(v['missing']+v['failed'] for v in stats.values())}
+    print(json.dumps(out,indent=2),flush=True)
+    return out
 
 
 @app.function(image=image,volumes={'/data':data},timeout=300)

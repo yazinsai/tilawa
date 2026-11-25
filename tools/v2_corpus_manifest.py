@@ -197,6 +197,8 @@ class ExclusionPolicy:
 
 
 def normalize_arabic(text: str) -> str:
+    if not isinstance(text, str):
+        text = '' if text is None else str(text)
     text = unicodedata.normalize('NFKC', text)
     text = ''.join(c for c in text if not unicodedata.combining(c) and c != 'ـ')
     text = text.translate(str.maketrans('ٱأإآى', 'ااااي'))

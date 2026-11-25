@@ -814,7 +814,8 @@ def evaluate_split(
     if not subset:
         return {"clips": 0, "unscored_no_as_said": unscored, "per_full": None, "per_phone": None}
     ds = CorpusV2Dataset(subset, cfg, train=False, synthetic=synthetic)
-    sampler = BucketBalancedBatchSampler(subset, max_batch_s=cfg["max_batch_s_per_gpu"], shuffle=False)
+    eval_max_batch_s = min(24.0, float(cfg["max_batch_s_per_gpu"]))
+    sampler = BucketBalancedBatchSampler(subset, max_batch_s=eval_max_batch_s, shuffle=False)
     loader = torch.utils.data.DataLoader(
         ds,
         batch_sampler=sampler,
@@ -830,16 +831,39 @@ def evaluate_split(
     mp_canonicalized = 0
 
     use_bf16 = device.type == "cuda"
-    with torch.no_grad():
+    if use_bf16:
+        torch.cuda.empty_cache()
+    # Chunk long dev recordings (e.g. >30s lab-practice sessions) to bound O(T^2) attention memory.
+    max_eval_frames = int(cfg.get("eval_chunk_frames", 1400))  # 1400 x 20ms = 28s
+    with torch.inference_mode():
         for batch in loader:
-            feats = batch["input_features"].to(device, non_blocking=True)
-            mask = batch["attention_mask"].to(device, non_blocking=True)
-            with torch.autocast("cuda", dtype=torch.bfloat16, enabled=use_bf16):
-                out = model(feats, mask, return_hidden_states=False, apply_spec_aug=False)
-            pred_ids = out["log_probs"].argmax(dim=-1).cpu()
-            lens_40 = out["lengths_40ms"].cpu().tolist()
-            for b, (t40, ref_ids) in enumerate(zip(lens_40, batch["targets_list"])):
-                hyp = ctc_greedy_decode(pred_ids[b, :t40])
+            feats = batch["input_features"]
+            mask = batch["attention_mask"]
+            if feats.shape[1] <= max_eval_frames:
+                feats_d = feats.to(device, non_blocking=True)
+                mask_d = mask.to(device, non_blocking=True)
+                with torch.autocast("cuda", dtype=torch.bfloat16, enabled=use_bf16):
+                    out = model(feats_d, mask_d, return_hidden_states=False, apply_spec_aug=False)
+                pred_ids = out["log_probs"].argmax(dim=-1).cpu()
+                lens_40 = out["lengths_40ms"].cpu().tolist()
+                hyps = [ctc_greedy_decode(pred_ids[b, :t40]) for b, t40 in enumerate(lens_40)]
+            else:
+                hyps = []
+                for b in range(feats.shape[0]):
+                    valid_t = int(mask[b].sum().item()) if mask is not None else int(feats.shape[1])
+                    chunk_preds: list[int] = []
+                    for s in range(0, max(1, valid_t), max_eval_frames):
+                        e = min(valid_t, s + max_eval_frames)
+                        if e - s < 4:
+                            continue
+                        f_c = feats[b : b + 1, s:e].to(device, non_blocking=True)
+                        m_c = mask[b : b + 1, s:e].to(device, non_blocking=True)
+                        with torch.autocast("cuda", dtype=torch.bfloat16, enabled=use_bf16):
+                            out_c = model(f_c, m_c, return_hidden_states=False, apply_spec_aug=False)
+                        t40 = int(out_c["lengths_40ms"][0].item())
+                        chunk_preds.extend(out_c["log_probs"][0, :t40].argmax(dim=-1).cpu().tolist())
+                    hyps.append(ctc_greedy_decode(chunk_preds))
+            for b, (hyp, ref_ids) in enumerate(zip(hyps, batch["targets_list"])):
                 pairs.append((hyp, ref_ids))
 
                 # Minimal-pair anti-canonicalization check: closer to actual audio (`ref_ids`)
@@ -854,6 +878,8 @@ def evaluate_split(
                     elif d_canon < d_actual:
                         mp_canonicalized += 1
 
+    if use_bf16:
+        torch.cuda.empty_cache()
     if was_training:
         model.train()
 
