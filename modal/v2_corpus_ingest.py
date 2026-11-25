@@ -7,8 +7,8 @@
 
 Bulk runs must use --detach: a plain `modal run` dies with its local process.
 `resume` re-admits an existing run's unfinished jobs (no complete receipt) under
-the run's original fingerprint; use it only for changes that leave record
-content unchanged (orchestration, retries, packing).
+the run's original fingerprint. A source-specific policy change requires purging
+that source's old staging first; all other source receipts stay reusable.
 """
 from pathlib import Path
 import modal
@@ -20,6 +20,7 @@ cache = modal.Volume.from_name('tilawa-hf-cache')
 private = modal.Volume.from_name('tilawa-private-eval')
 help_v1 = modal.Volume.from_name('tilawa-help')
 tlog = modal.Volume.from_name('tilawa-tlog')
+student = modal.Volume.from_name('tilawa-student')
 image = (modal.Image.debian_slim(python_version='3.12').apt_install('ffmpeg', 'libsndfile1')
          .pip_install('huggingface_hub==0.34.4', 'pyarrow==21.0.0', 'soundfile==0.13.1',
                       'soxr==0.5.0.post1', 'numpy==2.2.6', 'rapidfuzz==3.14.1')
@@ -27,7 +28,7 @@ image = (modal.Image.debian_slim(python_version='3.12').apt_install('ffmpeg', 'l
          .add_local_dir(ROOT / 'tools', '/repo/tools', ignore=['__pycache__', '*.pyc'])
          .add_local_file(ROOT / 'modal/v2_corpus_ingest.py', '/repo/ingest.py')
          .add_local_file(ROOT / 'packages/core/assets/ref-v3.json', '/repo/ref-v3.json'))
-volumes = {'/data': data, '/cache': cache, '/private': private, '/help': help_v1, '/tlog': tlog}
+volumes = {'/data': data, '/cache': cache, '/private': private, '/help': help_v1, '/tlog': tlog, '/student': student}
 
 @app.function(image=image, volumes=volumes, timeout=3600, cpu=2, memory=8192)
 def audit():
@@ -53,7 +54,7 @@ def audit():
     return out
 
 @app.local_entrypoint()
-def main(stage: str='audit', limit: int=1, run_id: str=''):
+def main(stage: str='audit', limit: int=1, run_id: str='', source: str=''):
     if stage=='audit':audit.remote()
     elif stage=='discover':print(discover.remote())
     elif stage=='inspect':inspect_sources.remote()
@@ -61,6 +62,11 @@ def main(stage: str='audit', limit: int=1, run_id: str=''):
     elif stage=='finalize':print(finalize.remote(run_id))
     elif stage=='ingest':print(run_ingest.remote(limit))
     elif stage=='resume':print(resume_ingest.remote(run_id))
+    elif stage=='purge-source':print(purge_source.remote(run_id,source))
+    elif stage=='smoke-tlog':
+        shards=['data/clean-00000-of-00411.parquet','data/unclean-00000-of-00332.parquet']
+        import json
+        print(json.dumps(list(Aligner().smoke_tlog.map(shards)),indent=2))
 
     else:raise ValueError(stage)
 
@@ -178,12 +184,13 @@ gpu_image = (modal.Image.debian_slim(python_version='3.12').apt_install('ffmpeg'
     .env({'HF_HOME':'/cache/hf','HF_XET_HIGH_PERFORMANCE':'1','OMP_NUM_THREADS':'2'})
     .add_local_dir(ROOT/'tools','/repo/tools',ignore=['__pycache__','*.pyc'])
     .add_local_file(ROOT/'modal/v2_corpus_ingest.py','/repo/ingest.py')
+    .add_local_file(ROOT/'packages/core/assets/ref-v2.json','/repo/ref-v2.json')
     .add_local_file(ROOT/'packages/core/assets/ref-v3.json','/repo/ref-v3.json'))
 MODEL='obadx/muaalem-model-v3_2'
 MODEL_REVISION='01a1ef9fbe40d144ef845101e89ff924aed3fef5'
 
 @app.cls(image=gpu_image, volumes=volumes, secrets=[modal.Secret.from_name('huggingface')],
-         gpu=['L4','A10G','A100-40GB'], cpu=4, memory=16384, timeout=7200, max_containers=16,
+         gpu=['L4','A10G','A100-40GB'], cpu=4, memory=16384, timeout=7200, max_containers=32,
          scaledown_window=60)
 class Aligner:
     @modal.enter()
@@ -205,6 +212,9 @@ class Aligner:
         self.model=model.model.eval();self.processor=model.processor
         self.vocab=model.multi_level_tokenizer.id_to_vocab['phonemes']
         self.ref=Reference(json.load(open('/repo/ref-v3.json')))
+        from v2_corpus_manifest import LegacyReferenceSpans,load_tlog_clean
+        self.tlog_clean=load_tlog_clean(Path('/student/manifest-s1.jsonl'))
+        self.tlog_spans=LegacyReferenceSpans(json.load(open('/repo/ref-v2.json')),self.ref)
         from quran_transcript import Aya
         from v2_corpus_manifest import normalize_arabic
         for entry in self.ref.by_ayah.values():
@@ -217,8 +227,9 @@ class Aligner:
             self.split['sourceFingerprint']!=field_manifest['sourceFingerprint']):
             raise ValueError('private split is stale or unfrozen')
         self.policy=ExclusionPolicy(self.blocklist,self.split)
+        from v2_corpus_manifest import normalized_qdat_valid,sha256
         normalized=json.load(open('/data/manifests/holdout-normalized-hashes.json'))
-        if normalized['blocklist_sha256']!=__import__('hashlib').sha256(Path('/repo/tools/bench_v2_blocklist.json').read_bytes()).hexdigest():
+        if not normalized_qdat_valid(normalized,self.blocklist,sha256(Path('/repo/tools/bench_v2_blocklist.json').read_bytes())):
             raise ValueError('normalized holdout hash index is stale')
         self.normalized_hashes=normalized['pcm_sha256']
         self.policy.blocked_hashes.update(self.normalized_hashes)
@@ -283,19 +294,36 @@ class Aligner:
         entry['ayah_end']=ae;entry['partial']=len(selected)!=len(words)
         return entry
 
-    def process(self,source,row,wave,identity):
+    def tlog_entry(self,label,row):
+        from build_ref_v3 import build_ayah_entry,PROFILE
+        from quran_transcript import MoshafAttributes
+        def build(s,a,words):
+            try:return build_ayah_entry(s,a,' '.join(words),words,MoshafAttributes(**PROFILE))
+            except ValueError:return None
+        entry=self.tlog_spans.resolve(label['ref'],build) if label else None
+        if entry:return entry,'manifest_ref'
+        return self.canonical_entry(row),'filename'
+
+    def process(self,source,row,wave,identity,diagnostics=None):
         import io
         import numpy as np,soundfile as sf
         from rapidfuzz.distance import Levenshtein
         from v2_corpus_manifest import (SR,AUX,SOURCES,LEGACY_MAP,LEGACY_DROP,
              atomic_hypothesis,ctc_align,pause_segments,pcm_sha256,pcm16,sha256,
-             canonical_reciter,validate_record)
+             canonical_reciter,validate_record,greedy_ctc,tlog_rejection)
         bucket=SOURCES[source]
         if len(wave)<SR*.25: return [],'too_short'
         if len(wave)>SR*1800:return [],'over_30min_safety_limit'
         original_hash=pcm_sha256(wave)
         if why:=self.policy.reject(source,{**row,'audio_sha256':original_hash}):return [],why
-        entry=self.canonical_entry(row) if (bucket=='clean_mushaf' or (source=='tarteel-ai/tlog' and row.get('is_clean') is True)) else None
+        is_tlog=source=='tarteel-ai/tlog'
+        clean_label=self.tlog_clean.get((row.get('shard'),row.get('row'))) if is_tlog else None
+        if is_tlog:
+            if not clean_label and len(wave)<=60*SR:return [],'tlog_not_clean_match'
+            entry,resolved_by=self.tlog_entry(clean_label,row)
+            if diagnostics is not None:diagnostics['resolved_by']=resolved_by if entry else 'unresolved'
+            if not entry:return [],'tlog_clean_unresolved' if clean_label else 'tlog_long_unclean'
+        else:entry=self.canonical_entry(row) if bucket=='clean_mushaf' else None
         if bucket=='clean_mushaf' and not entry:return [],'unresolved_canonical_reference'
         if entry and any(row.get(k) for k in ('has_istiaatha','has_bismillah','has_sadaka')):
             # A first-ayah basmala can be resolved by exact text; other lead-ins
@@ -309,6 +337,7 @@ class Aligner:
             group=parts[start:start+2]
             lps.extend(self.infer([wave[a:b] for a,b in group]))
         def acoustic_records():
+            if is_tlog:raise AssertionError('tlog must never use acoustic pseudo labels')
             records=[]
             for i,((a,b),lp) in enumerate(zip(parts,lps)):
                 raw='';prev=-1
@@ -336,14 +365,15 @@ class Aligner:
         target=[i for i in ids if i!=1]
         if not target:return [],'empty_reference'
         lp=np.concatenate(lps)
-        raw='';prev=-1
-        for token in lp.argmax(-1):
-            if token and token!=prev:raw+=self.vocab[int(token)]
-            prev=token
+        raw,mean_conf=greedy_ctc(lp,self.vocab)
         predicted=atomic_hypothesis(raw,self.ref.char_ids)
         per=Levenshtein.distance(target,predicted)/len(target);ratio=len(predicted)/len(target)
-        if per>.05:return acoustic_records() if bucket=='phone_crowd' else ([], 'studio_per_above_5pct')
-        if not .90<=ratio<=1.10:return acoustic_records() if bucket=='phone_crowd' else ([], 'studio_length_ratio')
+        if diagnostics is not None:diagnostics.update(per=per,len_ratio=ratio,mean_conf=mean_conf)
+        if is_tlog:
+            if why:=tlog_rejection(per,ratio,mean_conf,bool(clean_label)):return [],why
+        else:
+            if per>.05:return [],'studio_per_above_5pct'
+            if not .90<=ratio<=1.10:return [],'studio_length_ratio'
         # Sum legacy phones with the same atomic identity. Boundaries have no
         # legacy acoustic output, so they are recovered between aligned words.
         prob=np.zeros((len(lp),38),dtype=np.float32)
@@ -353,7 +383,7 @@ class Aligner:
             dst=0 if k==0 or c in LEGACY_DROP else self.ref.char_ids.get(c,0)
             prob[:,dst]+=np.exp(lp[:,k])
         spans=ctc_align(np.log(np.maximum(prob,1e-10)),target)
-        if spans is None:return acoustic_records() if bucket=='phone_crowd' else ([], 'ctc_alignment_failed')
+        if spans is None:return [],('tlog_ctc_alignment_failed' if clean_label else 'tlog_long_unclean') if is_tlog else 'ctc_alignment_failed'
         # Each chunk may have a slightly different frame period. Recover sample
         # clocks piecewise rather than assuming the concatenated frame rate.
         clocks=[]
@@ -404,6 +434,9 @@ class Aligner:
                 canonical_words=(entry.get('_word_keys') or [(entry['s'],entry['a'],wi) for wi in range(len(entry['w']))])[first:last+1],
                 aligner=dict(model=MODEL,revision=MODEL_REVISION),original_audio_sha256=original_hash)
             if bucket=='phone_crowd':r['speaker_id']=sha256(f'{source}:{row.get("speaker_id") or identity}'.encode())
+            if is_tlog:
+                if r['audio_sha256'] in self.policy.blocked_hashes:return [],'qdat_eval_hash'
+                r.update(mean_conf=mean_conf,tlog_filter='clean-match' if clean_label else 'long-unseen')
             validate_record(r);buf=io.BytesIO();sf.write(buf,pcm16(x),SR,format='FLAC',subtype='PCM_16')
             records.append((r,buf.getvalue()))
         return records,None
@@ -519,6 +552,64 @@ class Aligner:
                             m=re.search(r'(?:.*/)?(\d+)_(\d+)_([^/.]+)\.\w+$',audio.get('path') or '')
                             if m:row.update(surah=int(m[1]),ayah=int(m[2]),speaker_id=m[3])
                         yield row,audio,identity,None
+
+    @modal.method()
+    def smoke_tlog(self, shard: str):
+        """Read two real shards through process; never write corpus staging."""
+        import json,time
+        from collections import Counter
+        import pyarrow.parquet as pq
+        allowed={'data/clean-00000-of-00411.parquet','data/unclean-00000-of-00332.parquet'}
+        if shard not in allowed:raise ValueError('not a smoke shard')
+        source='tarteel-ai/tlog';name=Path(shard).stem
+        self.plan={r['source']:r for r in json.load(open('/data/manifests/source-plan.json'))}
+        from v2_corpus_manifest import license_decision
+        if why:=license_decision(source,self.plan[source],self.blocklist):raise ValueError(why)
+        pass1=pq.read_table(f'/tlog/pass1/{name}.parquet',columns=['row','status','duration_s']).to_pylist()
+        long_rows={r['row'] for r in pass1 if r['status']=='too_long' or (r['duration_s'] or 0)>60}
+        counts=Counter();excluded=Counter();resolved=Counter()
+        sweeps={f'per<={per},ratio=0.9..1.1':{'rows':0,'records':0,'hours':0.} for per in (.08,.12)}
+        v1_pers=[];v2_pers=[];started=time.time()
+        for row,audio,identity,why in self.iter_rows(source,[shard],self.plan[source]['revision']):
+            counts['total_rows']+=1
+            label=self.tlog_clean.get((name,row['row']))
+            if label:counts['clean_match_hits']+=1
+            if row['row'] in long_rows:counts['over_60s_hits']+=1
+            if not label and row['row'] in long_rows:counts['long_unseen_hits']+=1
+            if why:excluded[why]+=1;continue
+            # pass1 already classified every short non-clean row; avoid even
+            # decoding those bytes in this read-only diagnostic.
+            if not label and row['row'] not in long_rows:
+                excluded['tlog_not_clean_match']+=1;continue
+            diagnostics={}
+            wave=self.wave(audio)
+            records,why=self.process(source,row,wave,identity,diagnostics)
+            if label:
+                resolved[diagnostics.get('resolved_by','excluded_before_resolution')]+=1
+                if 'per' in diagnostics:v1_pers.append(label['per']);v2_pers.append(diagnostics['per'])
+            if why:excluded[why]+=1;continue
+            counts['accepted_rows']+=1
+            for record,_ in records:
+                counts[record['target_kind']]+=1;counts['accepted_duration_s']+=record['duration_s']
+            if label:
+                for per in (.08,.12):
+                    if diagnostics['per']<=per:
+                        item=sweeps[f'per<={per},ratio=0.9..1.1']
+                        item['rows']+=1;item['records']+=len(records)
+                        item['hours']+=sum(r['duration_s'] for r,_ in records)/3600
+            if counts['total_rows']%100==0:print(json.dumps({'shard':name,**counts}),flush=True)
+        if counts['acoustic_pseudo_label']:raise AssertionError('dirty tlog fallback')
+        report={'shard':name,**{k:counts[k] for k in ('total_rows','clean_match_hits','over_60s_hits',
+                    'long_unseen_hits','accepted_rows','aligned_clean_tlog','acoustic_pseudo_label')},
+                'accepted_hours':counts['accepted_duration_s']/3600,'excluded':dict(excluded),
+                'clean_match_resolution':dict(resolved),'accepted_clean_match_sweeps':sweeps,
+                'paired_per':{'rows':len(v1_pers),'v1_mean':sum(v1_pers)/len(v1_pers) if v1_pers else None,
+                              'v2_atomic_mean':sum(v2_pers)/len(v2_pers) if v2_pers else None,
+                              'v1_le_008':sum(p<=.08 for p in v1_pers),'v1_le_012':sum(p<=.12 for p in v1_pers),
+                              'v2_le_008':sum(p<=.08 for p in v2_pers),'v2_le_012':sum(p<=.12 for p in v2_pers)},
+                'elapsed_s':time.time()-started}
+        print(json.dumps(report),flush=True)
+        return report
 
     @modal.method()
     def prepare(self, job: dict):
@@ -640,8 +731,8 @@ def run_ingest(limit: int=1, wall_hours: float=12):
     # First exercise every source, then distribute the remaining shard jobs.
     jobs.sort(key=lambda j:int(j['job_id'].rsplit('/',1)[1]))
     run={'run_id':run_id,'fingerprint':fingerprint,'limit':limit,'jobs':jobs,'started_at':time.time(),
-         'deadline':deadline,'max_gpu_containers':16,'wall_hours':wall_hours,
-         'cost_bound_note':'16 L4/A10G/A100-40GB workers, 12h admission deadline plus <=2h drain; conservative compute bound below $600'  }
+         'deadline':deadline,'max_gpu_containers':32,'wall_hours':wall_hours,
+         'cost_bound_note':'32 L4/A10G/A100-40GB workers, 12h admission deadline plus <=2h drain'  }
     path=Path('/data/runs')/run_id;path.mkdir(exist_ok=True,parents=True)
     (path/'source-plan.json').write_text(json.dumps(plan))
     (path/'run.json').write_text(json.dumps(run));data.commit()
@@ -676,6 +767,18 @@ def resume_ingest(run_id: str, wall_hours: float=12):
     jobs=[{**j,'deadline':deadline} for j in run['jobs'] if not complete(j)]
     print(json.dumps({'run_id':run_id,'jobs':len(run['jobs']),'pending':len(jobs)}),flush=True)
     return drain(run_id,jobs)
+
+
+@app.function(image=image,volumes={'/data':data},timeout=300)
+def purge_source(run_id: str, source: str):
+    """Explicit source-scoped purge; stop this source's workers before using."""
+    import sys
+    sys.path.insert(0,'/repo/tools')
+    from v2_corpus_manifest import purge_source_staging
+    data.reload()
+    result=purge_source_staging(Path('/data/staging'),run_id,source)
+    data.commit()
+    return result
 
 
 @app.function(image=image,volumes={'/data':data},cpu=4,memory=16384,timeout=86400)
@@ -799,14 +902,18 @@ def exclusion_hashes():
     from huggingface_hub import hf_hub_download
     sys.path.insert(0,'/repo/tools')
     from bench_v2_blocklist import load_blocklist
-    from v2_corpus_manifest import sha256,pcm_sha256,license_decision
+    from v2_corpus_manifest import sha256,pcm_sha256,license_decision,normalized_qdat_valid,qdat_original_ids_sha256
     blockfile=Path('/repo/tools/bench_v2_blocklist.json');block=load_blocklist(blockfile)
     digest=sha256(blockfile.read_bytes())
     dest=Path('/data/manifests/holdout-normalized-hashes.json')
     if dest.exists():
         previous=json.load(open(dest))
-        if previous['blocklist_sha256']==digest:return {'rows':previous['rows'],'unique_hashes':len(previous['pcm_sha256'])}
-        raise ValueError('existing holdout hash index uses a different frozen blocklist')
+        if normalized_qdat_valid(previous,block,digest):
+            previous.update(blocklist_sha256=digest,qdat_original_ids_sha256=qdat_original_ids_sha256(block))
+            dest.write_text(json.dumps(previous,indent=2));data.commit()
+            return {'rows':previous['rows'],'unique_hashes':len(previous['pcm_sha256'])}
+        # Legacy caches with stale whole-blocklist provenance are recomputed
+        # from the pinned source, never trusted merely by matching row counts.
     plan={r['source']:r for r in json.load(open('/data/manifests/source-plan.json'))}
     source=plan['obadx/qdat']
     if why:=license_decision('obadx/qdat',source,block):raise ValueError(why)
@@ -827,6 +934,9 @@ def exclusion_hashes():
     if found!=expected:raise ValueError('could not account for all159 frozen qdat holdout originals')
     if len(hashes)!=158:raise ValueError('expected158 unique normalized qdat holdout waveforms')
     dest.parent.mkdir(parents=True,exist_ok=True)
-    dest.write_text(json.dumps({'blocklist_sha256':digest,'source_revision':source['revision'],
-                               'rows':len(found),'pcm_sha256':sorted(hashes)},indent=2));data.commit()
+    payload={'blocklist_sha256':digest,'source_revision':source['revision'],
+             'qdat_original_ids_sha256':qdat_original_ids_sha256(block),
+             'rows':len(found),'pcm_sha256':sorted(hashes)}
+    dest.with_suffix('.json.tmp').write_text(json.dumps(payload,indent=2))
+    dest.with_suffix('.json.tmp').replace(dest);data.commit()
     return {'rows':len(found),'unique_hashes':len(hashes)}
