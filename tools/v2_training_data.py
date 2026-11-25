@@ -135,27 +135,42 @@ def read_wave(entry: dict):
 
 
 E3_MODES = ("random", "consonant", "vowel", "concat", "word", "restart")
+_E3_DUR_MULT = {"random": 1.25, "consonant": 1.0, "vowel": 1.0, "concat": 2.0, "word": 1.4, "restart": 1.5}
 
 
 def online_entries(entries: list[dict], cfg: dict) -> list[dict]:
     """Light proxies only; audio and full metadata are decoded inside workers."""
     if any(e.get("bucket_canonical") == "e3pp" for e in entries):
         return entries
+    max_s = float(cfg.get("max_clip_s", 30))
     eligible = [e for e in entries if e.get("bucket_canonical", e.get("bucket")) == "clean_mushaf"
                 and e.get("reciter_id") and e.get("surah") and e.get("ayah")
                 and e.get("ayah_end", e["ayah"]) == e["ayah"]
                 and e.get("complete_ayah", not e.get("is_resegmented", False))
-                and e["duration_s"] <= float(cfg.get("max_clip_s", 30)) / 2 - 1]
+                and e["duration_s"] <= max_s / 2 - 1]
     if not eligible:
         raise ValueError("Online E3++ requires complete, word-aligned clean_mushaf ayahs")
     proxies = []
     for host in eligible:
+        base_dur = float(host["duration_s"])
+        h_uid = host["uid"]
+        h_rec = host["reciter_id"]
+        h_src = host.get("source", "e3pp")
+        h_s, h_a = host["surah"], host["ayah"]
         for mode in E3_MODES:
+            est_dur = min(max_s, max(3.0, base_dur * _E3_DUR_MULT[mode]))
             for role in range(2 if mode in ("consonant", "vowel") else 1):
-                proxies.append({**host, "uid": f"e3pp:{host['uid']}:{mode}:{role}",
-                                "bucket_canonical": "e3pp", "bucket": "e3pp",
-                                "_e3pp": (host["uid"], mode, role),
-                                "duration_s": float(cfg.get("max_clip_s", 30))})
+                proxies.append({
+                    "uid": f"e3pp:{h_uid}:{mode}:{role}",
+                    "bucket_canonical": "e3pp",
+                    "bucket": "e3pp",
+                    "source": h_src,
+                    "reciter_id": h_rec,
+                    "surah": h_s,
+                    "ayah": h_a,
+                    "_e3pp": (h_uid, mode, role),
+                    "duration_s": est_dur,
+                })
     return entries + proxies
 
 
@@ -180,108 +195,151 @@ def paired_bucket_sample(entries, indices, count, rng):
 
 
 class OnlineE3PP:
-    """Bounded same-reciter pools, recreated per DataLoader epoch/worker."""
+    """Bounded same-reciter pools with lazy FLAC decode, recreated per DataLoader epoch/worker."""
     def __init__(self, entries: list[dict], cfg: dict):
         self.cfg = cfg
         self.groups = defaultdict(list)
+        self.uid_pos: dict[str, dict[str, int]] = defaultdict(dict)
+        self.ayah_pos: dict[str, dict[tuple[int, int], int]] = defaultdict(dict)
         for e in entries:
             if not e.get("_e3pp") and e.get("bucket_canonical", e.get("bucket")) == "clean_mushaf":
-                self.groups[e.get("reciter_id")].append(e)
-        self.pools = OrderedDict()
-        self.support = {}
-        self.pair_donors = {}
+                rec = e.get("reciter_id")
+                idx = len(self.groups[rec])
+                self.groups[rec].append(e)
+                self.uid_pos[rec][e["uid"]] = idx
+                if e.get("surah") and e.get("ayah") and e.get("ayah_end", e["ayah"]) == e["ayah"]:
+                    self.ayah_pos[rec].setdefault((e["surah"], e["ayah"]), idx)
+        self.pools: OrderedDict = OrderedDict()
+        self.support: dict[str, list[int]] = {}
+        self.pair_donors: dict[tuple[str, str], tuple[str, str]] = {}
         self.epoch = 0
 
-    def pool(self, reciter: str, host_uid: str):
-        from v2_e3pp import CFG, Clip, ReciterPool, load_ref, SWAPS
-        # Reuse bounded donor windows across hosts without decoding whole reciters.
+    def _make_clip(self, entry: dict, reciter: str, ayahs: dict):
+        from v2_e3pp import Clip
+        row = full_record(entry)
+        cuts = row.get("word_cuts_ms") or []
+        if isinstance(cuts, str):
+            cuts = json.loads(cuts)
+        ay = ayahs.get((row["surah"], row["ayah"]))
+        if (not ay or len(cuts) != len(ay["w"]) or not row.get("complete_ayah", True) or
+            row["duration_s"] > float(self.cfg.get("max_clip_s", 30)) / 2 - 1):
+            return None
+        # Phase 1.1 uses [word_index,start,end], E3++ uses [start,end].
+        # Decode audio lazily so pool construction touches zero FLAC bytes for unselected clips.
+        wav = row.get("wave")
+        wav_fn = None if wav is not None else (lambda r=row: read_wave(r))
+        return Clip(wav, row["surah"], row["ayah"],
+                    [tuple(c[-2:]) for c in cuts], reciter,
+                    phone_cuts_ms=row.get("phone_cuts_ms"),
+                    pausal_end=row.get("waqf_final", True),
+                    wav_fn=wav_fn)
+
+    def _mini_pool(self, reciter: str, selected_entries: list[dict]):
+        from v2_e3pp import CFG, ReciterPool, load_ref
+        ref = self.cfg["ref_v3_path"]
+        ayahs = load_ref(ref)
+        clips = []
+        for entry in selected_entries:
+            c = self._make_clip(entry, reciter, ayahs)
+            if c is not None:
+                clips.append(c)
+        if not clips:
+            raise ValueError(f"No complete E3++ source ayahs for {reciter}")
+        return ReciterPool(clips, CFG, ref)
+
+    def pool(self, reciter: str, host_uid: str, *, window: int = 32, include_support: bool = True):
+        from v2_e3pp import CFG, ReciterPool, load_ref, SWAPS
+        # Reuse bounded donor windows across hosts; lazy wav_fn avoids decoding untouched FLACs.
         candidates = self.groups[reciter]
-        host = next(i for i, e in enumerate(candidates) if e["uid"] == host_uid)
-        start = host // 128 * 128
-        key = (reciter, start)
+        host = self.uid_pos[reciter][host_uid]
+        start = host // window * window
+        key = (reciter, start, window, include_support)
         if key in self.pools:
             self.pools.move_to_end(key)
             return self.pools[key]
         ref = self.cfg["ref_v3_path"]
         ayahs = load_ref(ref)
-        if reciter not in self.support:
-            # Legacy Phase 1.1 corpora only have word cuts. Include lexical
-            # minimal-pair donors from anywhere in this reciter's inventory,
-            # rather than relying on a random window to contain a word pair.
-            words = defaultdict(list)
-            for i, row in enumerate(candidates):
-                ay = ayahs.get((row.get("surah"), row.get("ayah")))
-                if (ay and row.get("complete_ayah", not row.get("is_resegmented", False)) and
-                    row["duration_s"] <= float(self.cfg.get("max_clip_s", 30))/2-1):
-                    for word in ay["p"].split("|"):
-                        if i not in words[word]:
-                            words[word].append(i)
-            support = set()
-            for swaps in SWAPS.values():
-                found = False
-                for word, hosts in words.items():
-                    if len(hosts) < 2:
-                        continue
-                    for j, char in enumerate(word):
-                        for to in swaps.get(char, ()):
-                            donors = words.get(word[:j]+to+word[j+1:], [])
-                            if donors:
-                                support.update(hosts[:2] + donors[:1])
-                                found = True
+        selected_set = set(range(start, min(start + window, len(candidates))))
+        if include_support:
+            if reciter not in self.support:
+                # Include lexical minimal-pair donors from anywhere in this reciter's inventory,
+                # rather than relying on a local window to contain a word pair.
+                words = defaultdict(list)
+                max_half = float(self.cfg.get("max_clip_s", 30)) / 2 - 1
+                for i, row in enumerate(candidates):
+                    ay = ayahs.get((row.get("surah"), row.get("ayah")))
+                    if (ay and row.get("complete_ayah", not row.get("is_resegmented", False)) and
+                        row["duration_s"] <= max_half):
+                        for word in ay["p"].split("|"):
+                            if i not in words[word]:
+                                words[word].append(i)
+                support = set()
+                for swaps in SWAPS.values():
+                    found = False
+                    for word, hosts in words.items():
+                        if len(hosts) < 2:
+                            continue
+                        for j, char in enumerate(word):
+                            for to in swaps.get(char, ()):
+                                donors = words.get(word[:j] + to + word[j + 1:], [])
+                                if donors:
+                                    support.update(hosts[:2] + donors[:1])
+                                    found = True
+                                    break
+                            if found:
                                 break
                         if found:
                             break
-                    if found:
-                        break
-            self.support[reciter] = sorted(support)
-        selected = sorted(set(range(start, min(start+128, len(candidates)))) | set(self.support[reciter]))
-        candidates = [candidates[i] for i in selected]
-        clips = []
-        for entry in candidates:
-            row = full_record(entry)
-            cuts = row.get("word_cuts_ms") or []
-            if isinstance(cuts, str):
-                cuts = json.loads(cuts)
-            ay = ayahs.get((row["surah"], row["ayah"]))
-            if (not ay or len(cuts) != len(ay["w"]) or not row.get("complete_ayah", True) or
-                row["duration_s"] > float(self.cfg.get("max_clip_s", 30)) / 2 - 1):
-                continue
-            # Phase 1.1 uses [word_index,start,end], E3++ uses [start,end].
-            clips.append(Clip(read_wave(row), row["surah"], row["ayah"],
-                              [tuple(c[-2:]) for c in cuts], reciter,
-                              phone_cuts_ms=row.get("phone_cuts_ms"),
-                              pausal_end=row.get("waqf_final", True)))
-        if not clips:
-            raise ValueError(f"No complete E3++ source ayahs for {reciter}")
-        pool = ReciterPool(clips, CFG, ref)
+                self.support[reciter] = sorted(support)
+            selected_set |= set(self.support[reciter])
+        selected = sorted(selected_set)
+        pool = self._mini_pool(reciter, [candidates[i] for i in selected])
         self.pools[key] = pool
-        while len(self.pools) > 2:
+        while len(self.pools) > 32:
             self.pools.popitem(last=False)
         return pool
 
     def generate(self, entry: dict) -> dict:
         import numpy as np
         uid, mode, role = entry["_e3pp"]
+        reciter = entry["reciter_id"]
         # Shared seed for error/control. Epoch changes the pair and donor draws.
         seed = int.from_bytes(hashlib.sha256(f"{self.cfg.get('seed', 42)}:{self.epoch}:{uid}:{mode}".encode()).digest()[:8], "little")
         rng = np.random.default_rng(seed)
-        pool = self.pool(entry["reciter_id"], uid)
-        host_ci = pool.by_key.get((entry["surah"], entry["ayah"]), 0)
         canonical = None
-        if mode in ("consonant", "vowel"):
+        if mode in ("word", "restart"):
+            candidates = self.groups[reciter]
+            host_idx = self.uid_pos[reciter][uid]
+            pool = self._mini_pool(reciter, [candidates[host_idx]])
+            ex = pool.repeat(0, mode, rng) or pool.repeat(0, "word", rng)
+        elif mode == "concat":
+            candidates = self.groups[reciter]
+            host_idx = self.uid_pos[reciter][uid]
+            sel = [candidates[host_idx]]
+            nxt_idx = self.ayah_pos[reciter].get((entry["surah"], entry["ayah"] + 1))
+            if nxt_idx is not None and nxt_idx != host_idx:
+                sel.append(candidates[nxt_idx])
+            pool = self._mini_pool(reciter, sel)
+            ex = pool.concat(0, 2, rng) or pool.repeat(0, "restart", rng) or pool.repeat(0, "word", rng)
+        elif mode == "random":
+            pool = self.pool(reciter, uid, window=16, include_support=False)
+            ex = pool.random_stream(rng)
+            if len(ex.wav) / 16000 > float(self.cfg.get("max_clip_s", 30)):
+                ex = pool.random_stream(rng, n_words=2)
+        elif mode in ("consonant", "vowel"):
             pair = None
             preferred = self.pair_donors.get((uid, mode))
-            choices = [preferred] if preferred else [(entry["reciter_id"], uid)] + [
-                (reciter, next((r["uid"] for r in rows if r.get("complete_ayah", not r.get("is_resegmented", False))
-                               and r["duration_s"] <= float(self.cfg.get("max_clip_s", 30))/2-1), ""))
-                for reciter, rows in sorted(self.groups.items()) if reciter != entry["reciter_id"]]
-            for reciter, candidate_uid in choices:
+            choices = [preferred] if preferred else [(reciter, uid)] + [
+                (r_id, next((r["uid"] for r in rows if r.get("complete_ayah", not r.get("is_resegmented", False))
+                             and r["duration_s"] <= float(self.cfg.get("max_clip_s", 30)) / 2 - 1), ""))
+                for r_id, rows in sorted(self.groups.items()) if r_id != reciter]
+            for r_id, candidate_uid in choices:
                 if not candidate_uid:
                     continue
-                candidate_pool = self.pool(reciter, candidate_uid)
+                candidate_pool = self.pool(r_id, candidate_uid, window=32, include_support=True)
                 # Error and control can be fetched by different workers with
                 # different caches. Each candidate has its own stable RNG.
-                candidate_seed = int.from_bytes(hashlib.sha256(f"{seed}:{reciter}:{candidate_uid}".encode()).digest()[:8], "little")
+                candidate_seed = int.from_bytes(hashlib.sha256(f"{seed}:{r_id}:{candidate_uid}".encode()).digest()[:8], "little")
                 pair_rng = np.random.default_rng(candidate_seed)
                 for ci in pair_rng.permutation(len(candidate_pool.clips)):
                     pair = candidate_pool.minimal_pair(int(ci), mode, pair_rng)
@@ -289,22 +347,16 @@ class OnlineE3PP:
                         break
                 if pair is not None:
                     pool = candidate_pool
-                    self.pair_donors[(uid, mode)] = (reciter, candidate_uid)
+                    self.pair_donors[(uid, mode)] = (r_id, candidate_uid)
                     break
             if pair is None:
                 # Fail explicitly: silently substituting a clean/random example
                 # would make the advertised minimal-pair ablation meaningless.
-                raise ValueError(f"No {mode} minimal-pair donors for reciter {entry['reciter_id']}")
+                raise ValueError(f"No {mode} minimal-pair donors for reciter {reciter}")
             ex = pair[role]
             canonical = pair[1].tokens.tolist() if role == 0 else None
-        elif mode == "random":
-            ex = pool.random_stream(rng)
-            if len(ex.wav) / 16000 > float(self.cfg.get("max_clip_s", 30)):
-                ex = pool.random_stream(rng, n_words=2)
-        elif mode == "concat":
-            ex = pool.concat(host_ci, 2, rng) or pool.repeat(host_ci, "restart", rng)
         else:
-            ex = pool.repeat(host_ci, mode, rng)
+            raise ValueError(f"Unknown E3++ mode: {mode}")
         if ex is None or len(ex.wav) / 16000 > float(self.cfg.get("max_clip_s", 30)):
             raise ValueError("E3++ example exceeds configured duration; use shorter source ayahs")
         return {**entry, "wave": ex.wav, "duration_s": len(ex.wav) / 16000,
