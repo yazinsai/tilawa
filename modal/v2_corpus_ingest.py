@@ -108,18 +108,20 @@ def zaibihassan_prefetch_groups(plan, run, staging, policy):
 
 # /private supplies the frozen split policy; prefetch writes exclusively to /cache.
 @app.function(image=prefetch_image, volumes={'/data':data,'/cache':cache,'/private':private},
-              cpu=8, memory=16384, timeout=43200, max_containers=1,
+              cpu=8, memory=16384, timeout=43200, max_containers=4,
               secrets=[modal.Secret.from_name('huggingface-v2-bulk')])
-def prefetch_zaibihassan(run_id: str='affcf1ab3c9c-limit0', limit_reciters: int=0):
+def prefetch_zaibihassan(run_id: str='affcf1ab3c9c-limit0', limit_reciters: int=0,
+                         worker_index: int=0, num_workers: int=1):
     """CPU bulk cache. Never changes staging, run fingerprints or deployed workers."""
     import json,os,re,sys,time
     sys.path.insert(0,'/repo/tools')
     from bench_v2_blocklist import load_blocklist
     from v2_corpus_manifest import ExclusionPolicy,configure_reciters,license_decision
     if limit_reciters<0:raise ValueError('limit_reciters must be nonnegative')
+    if num_workers<1 or not 0<=worker_index<num_workers:raise ValueError('invalid worker slice')
     started=time.monotonic();source='zaibihassan/Quranic-Recitation-Data'
     run_root=Path('/data/runs')/run_id
-    print(json.dumps({'stage':'prefetch-plan','run_id':run_id}),flush=True)
+    print(json.dumps({'stage':'prefetch-plan','run_id':run_id,'worker':f'{worker_index}/{num_workers}'}),flush=True)
     plan=next(p for p in json.loads((run_root/'source-plan.json').read_text()) if p['source']==source)
     revision=plan['revision']
     if not re.fullmatch('[0-9a-f]{40}',revision):raise ValueError('prefetch requires an immutable Git SHA')
@@ -132,11 +134,14 @@ def prefetch_zaibihassan(run_id: str='affcf1ab3c9c-limit0', limit_reciters: int=
     root=Path('/cache')/f'zaibihassan-{revision[:8]}'
     root.mkdir(parents=True,exist_ok=True)
     marker=root/'.revision'
-    if marker.exists() and marker.read_text()!=revision:raise ValueError('prefetch cache revision mismatch')
-    marker.write_text(revision)
-    selected=[r for r in groups if not (root/r).is_dir()][:limit_reciters or None]
-    print(json.dumps({'stage':'prefetch','revision':revision,'pending_reciters':len(groups),
-                      'selected_reciters':len(selected)}),flush=True)
+    if marker.exists():
+        if marker.read_text()!=revision:raise ValueError('prefetch cache revision mismatch')
+    elif worker_index==0:
+        marker.write_text(revision)
+    all_pending=[r for r in groups if not (root/r).is_dir()]
+    selected=[r for i,r in enumerate(all_pending) if i%num_workers==worker_index][:limit_reciters or None]
+    print(json.dumps({'stage':'prefetch','revision':revision,'worker':f'{worker_index}/{num_workers}',
+                      'pending_reciters':len(all_pending),'selected_reciters':len(selected)}),flush=True)
     import hashlib,threading
     from concurrent.futures import ThreadPoolExecutor
     from urllib.parse import quote,urlparse
