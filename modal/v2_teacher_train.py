@@ -46,6 +46,8 @@ for _candidate in (str(_THIS_FILE.parent.parent / "tools"), "/root/tools"):
 
 try:
     import modal
+    if not hasattr(modal, "App"):  # The repo's own `modal/` dir can shadow the package.
+        modal = None  # type: ignore[assignment]
 except ImportError:  # Allow local CPU smoke/dry-run even if `modal` is not installed locally.
     modal = None  # type: ignore[assignment]
 
@@ -127,7 +129,7 @@ DEFAULTS: dict[str, Any] = {
     "out_root": "/teacher/runs",
     "blocklist_path": "/root/tools/bench_v2_blocklist.json",
     "ref_v3_path": "/root/ref-v3.json",
-    "aug_bank_dir": "/data/aug",
+    "aug_bank_dir": "/student/aug",  # tilawa-student:/aug/{noise,rir}.npz
     "aug_module": "",  # Optional Phase 1.3 hook module (e.g. 'v2_phone_augment')
     "distill_layers": [12, 24],
     "enable_articulatory_heads": True,
@@ -235,6 +237,8 @@ if modal is not None:
     cache_vol = modal.Volume.from_name("tilawa-hf-cache", create_if_missing=True)
     # Read-only by convention: training never writes or commits this volume.
     private_vol = modal.Volume.from_name("tilawa-private-eval")
+    # Read-only by convention: only the phone aug bank (`/student/aug/{noise,rir}.npz`).
+    student_vol = modal.Volume.from_name("tilawa-student")
     hf_secret = modal.Secret.from_name("huggingface")
 
 
@@ -579,7 +583,7 @@ class TeacherAugmenter:
 
         self.noise_bank = None
         self.rir_bank = None
-        aug_dir = Path(cfg.get("aug_bank_dir", "/data/aug"))
+        aug_dir = Path(cfg.get("aug_bank_dir", "/student/aug"))
         if (aug_dir / "noise.npz").exists():
             self.noise_bank = dict(np.load(aug_dir / "noise.npz"))
         if (aug_dir / "rir.npz").exists():
@@ -803,9 +807,10 @@ def evaluate_split(
         return {"clips": 0, "per_full": None, "per_phone": None}
 
     cap = int(cfg.get("eval_max_per_split", 1500))
-    subset = entries[:cap] if cap > 0 else entries
-    unscored = sum(not e.get("ref_v3_ids") for e in subset)
-    subset = [e for e in subset if e.get("ref_v3_ids")]
+    # Cap scorable rows: unscored rows (planted mistakes, raw field sessions) can fill the head of a split.
+    scorable = [e for e in entries if e.get("ref_v3_ids")]
+    unscored = len(entries) - len(scorable)
+    subset = scorable[:cap] if cap > 0 else scorable
     if not subset:
         return {"clips": 0, "unscored_no_as_said": unscored, "per_full": None, "per_phone": None}
     ds = CorpusV2Dataset(subset, cfg, train=False, synthetic=synthetic)
@@ -1225,6 +1230,9 @@ def run_ddp_worker(cfg: dict[str, Any]) -> dict[str, Any]:
         emit("ckpt", step=state["step"], path=str(latest_ckpt), kept=[p.name for p in rolling_ckpts])
 
     ds = CorpusV2Dataset(train_entries, cfg, train=True, synthetic=use_synthetic)
+    emit("aug", bank_dir=cfg.get("aug_bank_dir"), hook=getattr(ds.augmenter.external_fn, "__module__", None),
+         noise_clips=len(ds.augmenter.noise_bank["offsets"]) - 1 if ds.augmenter.noise_bank else 0,
+         rir_clips=len(ds.augmenter.rir_bank["offsets"]) - 1 if ds.augmenter.rir_bank else 0)
     collate_fn = make_collate_fn(feature_extractor)
     use_bf16 = device.type == "cuda"
     freeze_steps = int(cfg["freeze_backbone_steps"])
@@ -1425,7 +1433,8 @@ if modal is not None:
         gpu="H100:8",
         cpu=64,
         memory=524288,
-        volumes={"/data": data_vol, "/teacher": teacher_vol, "/cache": cache_vol, "/private": private_vol},
+        volumes={"/data": data_vol, "/teacher": teacher_vol, "/cache": cache_vol, "/private": private_vol,
+                 "/student": student_vol},
         secrets=[hf_secret],
         timeout=24 * 60 * 60,
     )
@@ -1437,15 +1446,16 @@ if modal is not None:
         return _launch_torchrun(cfg, nproc=8)
 
     @app.function(
-        gpu="L4",
+        gpu=["L40S", "L4", "A100-80GB"],  # Fallbacks: a single scarce type can queue for minutes.
         cpu=8,
         memory=32768,
-        volumes={"/data": data_vol, "/teacher": teacher_vol, "/cache": cache_vol, "/private": private_vol},
+        volumes={"/data": data_vol, "/teacher": teacher_vol, "/cache": cache_vol, "/private": private_vol,
+                 "/student": student_vol},
         secrets=[hf_secret],
         timeout=60 * 60,
     )
     def train_smoke(args: dict[str, Any]) -> dict[str, Any]:
-        """Fast 1x L4 smoke run verifying full model forward/backward + online Viterbi + ckpt."""
+        """Fast 1-GPU smoke run verifying full model forward/backward + online Viterbi + ckpt."""
         data_vol.reload()
         teacher_vol.reload()
         smoke_overrides = {
@@ -1463,7 +1473,8 @@ if modal is not None:
             "avg_last_k": 2,
             "max_batch_s_per_gpu": 16.0,
         }
-        cfg = {**DEFAULTS, **smoke_overrides, **args}
+        # Smoke bounds win over the entrypoint's full-run defaults (epochs=8, max_steps=0).
+        cfg = {**DEFAULTS, **args, **smoke_overrides}
         return _launch_torchrun(cfg, nproc=1)
 
     @app.local_entrypoint()
@@ -1480,10 +1491,12 @@ if modal is not None:
         aux_warmup_steps: int = 2000,
         wandb_project: str = "",
         dev_manifests: str = "auto",
+        manifest_path: str = DEFAULTS["manifest_path"],
     ):
         cfg = {
             **DEFAULTS,
             "name": name,
+            "manifest_path": manifest_path,
             "smoke": smoke,
             "tiny_backbone": tiny_backbone,
             "max_hours": max_hours,
@@ -1511,7 +1524,7 @@ def _print_dry_run(cfg: dict[str, Any]) -> None:
         "mode": "dry-run",
         "name": cfg["name"],
         "backbone": cfg["pretrained_name"],
-        "gpus": "1x L4 (smoke)" if cfg.get("smoke") else "8x H100 DDP (torchrun)",
+        "gpus": "1x L40S/L4 (smoke)" if cfg.get("smoke") else "8x H100 DDP (torchrun)",
         "precision": "bf16 + gradient_checkpointing",
         "bucket_weights": cfg["bucket_weights"],
         "allowed_dev_splits": sorted(ALLOWED_DEV_SPLITS),
