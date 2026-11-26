@@ -1,17 +1,24 @@
 """Shared Phase 1.1 readers and online synthesis for teacher and student jobs.
 
 The index is deliberately light: token aux and word alignment stay in tar JSON.
-No open handles cross a worker boundary; range reads close immediately, so fork,
-spawn and long runs all have bounded file descriptor usage.
+Tar range reads close immediately. Parquet handles and caches are bounded and
+reset after fork/spawn, so long training runs have bounded descriptor usage.
 """
 from __future__ import annotations
 
 from collections import OrderedDict, defaultdict
+from bisect import bisect_right
+from collections.abc import Mapping
+from contextlib import closing
 import hashlib
 import io
 import json
+import os
 from pathlib import Path
+import shutil
+import sqlite3
 import tarfile
+import tempfile
 
 
 def volume_path(manifest: Path, relative: str) -> Path:
@@ -27,29 +34,37 @@ def volume_path(manifest: Path, relative: str) -> Path:
     raise FileNotFoundError(f"Cannot resolve {relative!r} from {manifest}")
 
 
-def manifest_entries(manifest: str | Path) -> list[dict]:
+def iter_manifest_entries(manifest: str | Path):
     path = Path(manifest)
     text = path.read_text().strip()
     if text.startswith("["):
-        return json.loads(text)
+        yield from json.loads(text)
+        return
     try:
         doc = json.loads(text)
     except json.JSONDecodeError:
-        return [json.loads(line) for line in text.splitlines() if line.strip()]
+        yield from (json.loads(line) for line in text.splitlines() if line.strip())
+        return
     rows = doc.get("entries") or doc.get("clips") or doc.get("items") or []
     if not rows and doc.get("entries_path"):
         index = volume_path(path, doc["entries_path"])
         tar_cache: dict[str, str] = {}
         with index.open() as stream:
-            rows = [json.loads(line) for line in stream if line.strip()]
-        for row in rows:
-            rel = row["tar"]
-            resolved = tar_cache.get(rel)
-            if resolved is None:
-                resolved = str(volume_path(path, rel))
-                tar_cache[rel] = resolved
-            row["tar_path"] = resolved
-    return rows
+            for line in stream:
+                if not line.strip():
+                    continue
+                row = json.loads(line)
+                rel = row["tar"]
+                if rel not in tar_cache:
+                    tar_cache[rel] = str(volume_path(path, rel))
+                row["tar_path"] = tar_cache[rel]
+                yield row
+        return
+    yield from rows
+
+
+def manifest_entries(manifest: str | Path) -> list[dict]:
+    return list(iter_manifest_entries(manifest))
 
 
 def tar_member(entry: dict, kind: str) -> bytes:
@@ -75,14 +90,19 @@ def full_record(entry: dict) -> dict:
     return entry
 
 
-def shard_rows(path: str | Path) -> list[dict]:
+def iter_shard_rows(path: str | Path):
     path = Path(path)
     if path.suffix == ".parquet":
         import pyarrow.parquet as pq
-        return pq.read_table(path).to_pylist()
+        with pq.ParquetFile(path) as pf:
+            for batch in pf.iter_batches(batch_size=64):
+                yield from batch.to_pylist()
+        return
     # Final tar layout is UID.flac followed by UID.json (not staging layout).
-    rows, audio = [], {}
-    with tarfile.open(path) as archive:
+    audio = {}
+    # Seek over FLAC while reading metadata; streaming mode would read/discard
+    # every audio byte. Clear TarInfo history to keep the iterator bounded.
+    with tarfile.open(path, mode="r:") as archive:
         for member in archive:
             uid, suffix = member.name.rsplit(".", 1)
             if suffix == "flac":
@@ -92,22 +112,236 @@ def shard_rows(path: str | Path) -> list[dict]:
                 if row["uid"] != uid or uid not in audio:
                     raise ValueError("Invalid final tar pair")
                 offset, size = audio.pop(uid)
-                rows.append({**row, "tar_path": str(path), "flac_offset": offset, "flac_size": size,
-                             "json_offset": member.offset_data, "json_size": member.size})
+                yield {**row, "tar_path": str(path), "flac_offset": offset, "flac_size": size,
+                       "json_offset": member.offset_data, "json_size": member.size}
+            archive.members.clear()
     if audio:
         raise ValueError("Unpaired tar audio")
-    return rows
+
+
+def shard_rows(path: str | Path) -> list[dict]:
+    return list(iter_shard_rows(path))
+
+
+class ParquetRowReader:
+    """Process-local, bounded readers for immutable shards; safe across fork/spawn."""
+
+    def __init__(self, max_files=8, cache_bytes=64 * 1024**2):
+        self.max_files = max_files
+        self.cache_bytes = cache_bytes
+        self.pid = os.getpid()
+        self.files = OrderedDict()
+        self.groups = OrderedDict()
+        self.bytes = 0
+
+    def close(self):
+        for pf, _ in self.files.values():
+            pf.close()
+        self.files.clear()
+        self.groups.clear()
+        self.bytes = 0
+
+    def __getstate__(self):
+        return {"max_files": self.max_files, "cache_bytes": self.cache_bytes}
+
+    def __setstate__(self, state):
+        self.__init__(**state)
+
+    def get(self, path, index):
+        import pyarrow.parquet as pq
+        if self.pid != os.getpid():
+            self.close()
+            self.pid = os.getpid()
+        path = str(path)
+        if path not in self.files:
+            pf = pq.ParquetFile(path, memory_map=True, pre_buffer=False)
+            ends, count = [], 0
+            for rg in range(pf.num_row_groups):
+                count += pf.metadata.row_group(rg).num_rows
+                ends.append(count)
+            self.files[path] = (pf, ends)
+            while len(self.files) > self.max_files:
+                _, (old, _) = self.files.popitem(last=False)
+                old.close()
+        self.files.move_to_end(path)
+        pf, ends = self.files[path]
+        if index < 0 or not ends or index >= ends[-1]:
+            raise IndexError(index)
+        rg = bisect_right(ends, index)
+        key = (path, rg)
+        table = self.groups.get(key)
+        if table is None:
+            table = pf.read_row_group(rg, use_threads=False)
+            if table.nbytes <= self.cache_bytes:
+                while self.groups and self.bytes + table.nbytes > self.cache_bytes:
+                    _, old = self.groups.popitem(last=False)
+                    self.bytes -= old.nbytes
+                self.groups[key] = table
+                self.bytes += table.nbytes
+        else:
+            self.groups.move_to_end(key)
+        offset = index - (ends[rg - 1] if rg else 0)
+        return table.slice(offset, 1).to_pylist()[0]
+
+
+_PARQUET_ROWS = ParquetRowReader()
 
 
 def parquet_row(path: str | Path, index: int) -> dict:
+    return _PARQUET_ROWS.get(path, index)
+
+
+TEACHER_INDEX = "uid_index.sqlite3"
+
+
+def write_teacher_index(root, paths):
+    """Build once on local disk, then publish one immutable file to the volume."""
     import pyarrow.parquet as pq
-    with pq.ParquetFile(path) as pf:
-        for rg in range(pf.num_row_groups):
-            n = pf.metadata.row_group(rg).num_rows
-            if index < n:
-                return pf.read_row_group(rg).slice(index, 1).to_pylist()[0]
-            index -= n
-    raise IndexError(index)
+    root = Path(root)
+    root.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory() as tmp:
+        local = Path(tmp) / TEACHER_INDEX
+        with closing(sqlite3.connect(local)) as db:
+            db.execute("CREATE TABLE shards (id INTEGER PRIMARY KEY, path TEXT UNIQUE, size_bytes INTEGER)")
+            db.execute("CREATE TABLE targets (uid TEXT PRIMARY KEY, shard INTEGER, row_idx INTEGER) WITHOUT ROWID")
+            for shard, path in enumerate(paths):
+                path = Path(path)
+                relative = str(path.relative_to(root))
+                db.execute("INSERT INTO shards VALUES (?,?,?)", (shard, relative, path.stat().st_size))
+                with pq.ParquetFile(path) as pf:
+                    offset = 0
+                    metadata = pf.metadata.metadata or {}
+                    # Single-row groups otherwise require one small UID page
+                    # read per row over FUSE. New exports include the ordered
+                    # UID list in one footer read; older files keep the fallback.
+                    if b"tilawa_uids" in metadata:
+                        ordered = json.loads(metadata[b"tilawa_uids"])
+                        if len(ordered) != pf.metadata.num_rows:
+                            raise ValueError(f"Teacher UID/footer count mismatch in {path}")
+                        batches = (ordered,)
+                    else:
+                        batches = (batch.column(0).to_pylist() for batch in pf.iter_batches(columns=["uid"], batch_size=8192))
+                    for uids in batches:
+                        try:
+                            db.executemany("INSERT INTO targets VALUES (?,?,?)",
+                                           ((str(uid), shard, offset + i) for i, uid in enumerate(uids)))
+                        except sqlite3.IntegrityError as exc:
+                            raise ValueError(f"Duplicate teacher-target UID in {path}") from exc
+                        offset += len(uids)
+            db.execute("CREATE TABLE counts (rows INTEGER)")
+            db.execute("INSERT INTO counts SELECT COUNT(*) FROM targets")
+            db.commit()
+        published = root / (TEACHER_INDEX + ".tmp")
+        shutil.copyfile(local, published)
+        os.replace(published, root / TEACHER_INDEX)
+
+
+class TeacherTargetIndex(Mapping):
+    """Small on-disk UID lookup shared by ranks; no million-row Python dict."""
+
+    def __init__(self, root):
+        self.root = Path(root)
+        self.db = None
+        self.pid = None
+
+    def _connect(self):
+        if self.pid != os.getpid():
+            if self.db is not None:
+                self.db.close()
+            self.db = sqlite3.connect((self.root / TEACHER_INDEX).resolve().as_uri() + "?mode=ro&immutable=1", uri=True)
+            self.pid = os.getpid()
+        return self.db
+
+    def __getstate__(self):
+        return {"root": self.root, "db": None, "pid": None}
+
+    def __len__(self):
+        return self._connect().execute("SELECT rows FROM counts").fetchone()[0]
+
+    def __getitem__(self, uid):
+        row = self._connect().execute(
+            "SELECT shards.path, targets.row_idx FROM targets JOIN shards ON targets.shard=shards.id WHERE uid=?", (str(uid),)
+        ).fetchone()
+        if row is None:
+            raise KeyError(uid)
+        return str(self.root / row[0]), row[1]
+
+    def __contains__(self, uid):
+        return self._connect().execute("SELECT 1 FROM targets WHERE uid=?", (str(uid),)).fetchone() is not None
+
+    def __iter__(self):
+        return (row[0] for row in self._connect().execute("SELECT uid FROM targets"))
+
+
+def stage_teacher_targets(root, destination):
+    """One sequential volume read per shard per machine, before torchrun forks.
+
+    All ranks and workers then use the same SSD files/page cache. Large shards
+    become 128-row SSD parts: random access parses a small footer, even after
+    LRU eviction. The volume retains hundreds of files, with no per-UID files.
+    """
+    from concurrent.futures import ThreadPoolExecutor
+    root, destination = Path(root), Path(destination)
+    manifest = root / "manifest.json"
+    if manifest.exists() and json.loads(manifest.read_text()).get("shards_failed", 0):
+        raise ValueError("Teacher target manifest contains failed shards")
+    if (root / TEACHER_INDEX).exists():
+        index = TeacherTargetIndex(root)
+        files = [(root / path, size) for path, size in index._connect().execute("SELECT path,size_bytes FROM shards")]
+        index.db.close()
+    else:  # Compatibility with older extractions; build the index once locally.
+        files = [(path, path.stat().st_size) for path in sorted(root.rglob("*.parquet"))]
+    if not files:
+        raise ValueError(f"No teacher target shards in {root}")
+    destination.mkdir(parents=True, exist_ok=True)
+    needed = sum(size for _, size in files)
+    if shutil.disk_usage(destination).free < needed * 1.1 + 1024**3:
+        raise RuntimeError(f"Insufficient local SSD for {needed / 1024**3:.1f} GiB teacher targets")
+    def copy(item):
+        import pyarrow.parquet as pq
+        source, size = item
+        target = destination / source.relative_to(root)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if source.stat().st_size != size:
+            raise ValueError(f"Teacher target size changed during staging: {source}")
+        with pq.ParquetFile(source) as pf:
+            if pf.metadata.num_rows > 128:
+                target.mkdir()
+                parts = []
+                for i, batch in enumerate(pf.iter_batches(batch_size=128)):
+                    part = target / f"part-{i:05d}.parquet"
+                    # Each part has a bounded footer and single-row access.
+                    import pyarrow as pa
+                    table = pa.Table.from_batches([batch]).replace_schema_metadata({
+                        b"tilawa_uids": json.dumps(batch.column(batch.schema.get_field_index("uid")).to_pylist()).encode()})
+                    pq.write_table(table, part, row_group_size=1,
+                                   compression="zstd", write_statistics=False, use_dictionary=False)
+                    parts.append(part)
+                return parts, True
+            if any(pf.metadata.row_group(i).num_rows > 1 for i in range(pf.num_row_groups)):
+                # Older exports used huge groups. Repack once on this machine
+                # instead of expanding those groups on every random lookup.
+                with pq.ParquetWriter(target, pf.schema_arrow, compression="zstd",
+                                      write_statistics=False, use_dictionary=False) as writer:
+                    for batch in pf.iter_batches(batch_size=16):
+                        writer.write_batch(batch, row_group_size=1)
+                    writer.add_key_value_metadata(pf.metadata.metadata or {})
+                return [target], True
+            else:
+                shutil.copyfile(source, target)
+                if target.stat().st_size != size:
+                    raise ValueError(f"Truncated teacher target during staging: {source}")
+                return [target], False
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        copied = list(pool.map(copy, files))
+    repacked = any(changed for _, changed in copied)
+    if (root / TEACHER_INDEX).exists() and not repacked:
+        shutil.copyfile(root / TEACHER_INDEX, destination / TEACHER_INDEX)
+    else:
+        write_teacher_index(destination, [path for paths, _ in copied for path in paths])
+    if manifest.exists():
+        shutil.copyfile(manifest, destination / manifest.name)
+    return {"dir": str(destination), "shards": len(files), "bytes": needed}
 
 
 def read_wave(entry: dict):
