@@ -173,6 +173,8 @@ DEFAULTS: dict[str, Any] = {
     "snr_db_max": 25.0,
     "clip_p": 0.10,
     "rir_p": 0.20,
+    "lead_trail_sil_p": 0.35,
+    "lead_trail_sil_max_s": 1.5,
     # Sampling, eval, checkpointing
     "bucket_weights": dict(DEFAULT_BUCKET_WEIGHTS),
     "eval_every": 1000,
@@ -628,6 +630,21 @@ class TeacherAugmenter:
         snr_db: float | None = None
         clipped_frac = 0.0
         codec_kbps: float | None = None
+
+        # Optional leading/trailing silence or low room-tone padding (matches real phone recordings
+        # with 0.5-2.0s pre-speech silence, preventing frame-0 CTC onset hallucinations).
+        sil_p = float(self.cfg.get("lead_trail_sil_p", 0.35))
+        sil_max_s = float(self.cfg.get("lead_trail_sil_max_s", 1.5))
+        max_samples = int(float(self.cfg.get("max_clip_s", 30.0)) * SR)
+        if sil_p > 0.0 and sil_max_s > 0.0 and len(w) < max_samples - int(0.2 * SR) and rng.random() < sil_p:
+            room_std = float(rng.choice([0.0, 1e-4, 5e-4, 1.5e-3]))
+            headroom = max_samples - len(w)
+            lead_n = min(int(float(rng.uniform(0.15, sil_max_s)) * SR), headroom) if rng.random() < 0.85 else 0
+            trail_n = min(int(float(rng.uniform(0.15, sil_max_s)) * SR), max(0, headroom - lead_n)) if rng.random() < 0.65 else 0
+            if lead_n > 0 or trail_n > 0:
+                lead = (rng.standard_normal(lead_n) * room_std).astype(np.float32) if lead_n > 0 else np.zeros(0, np.float32)
+                trail = (rng.standard_normal(trail_n) * room_std).astype(np.float32) if trail_n > 0 else np.zeros(0, np.float32)
+                w = np.concatenate([lead, w, trail])
 
         # Optional RIR reverb
         if self.rir_bank is not None and rng.random() < self.cfg["rir_p"]:
