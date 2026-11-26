@@ -348,12 +348,13 @@ class PhoneAug:
         q = 1.0
         if rng.random() < self.p_tempo:
             f = float(rng.uniform(*self.tempo_range))
-            if rng.random() < self.p_speed:
-                x, t, f = speed(x, f, t)
-                p["speed"] = f
-            else:
-                x, t, f = tempo(x, f, t)
-                p["tempo"] = f
+            if abs(f - 1.0) >= 1e-4:
+                if rng.random() < self.p_speed:
+                    x, t, f = speed(x, f, t)
+                    p["speed"] = f
+                else:
+                    x, t, f = tempo(x, f, t)
+                    p["tempo"] = f
         if self.rirs and rng.random() < self.p_rir:
             i = int(rng.integers(len(self.rirs)))
             x, c50 = apply_rir(x, self.rirs[i])

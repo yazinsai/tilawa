@@ -913,6 +913,7 @@ class StudentPhoneAugmenter:
                 tempo_range=(float(cfg.get("tempo_min", 0.85)), float(cfg.get("tempo_max", 1.25))),
                 snr_db=(float(cfg.get("snr_db_min", 0.0)), float(cfg.get("snr_db_max", 25.0))),
                 kbps=(16, 64),
+                codec_backend=str(cfg.get("codec_backend", "sim")),
             )
             self.bank_counts = {"noise": len(noises), "rir": len(rirs)}
             return
@@ -1189,7 +1190,12 @@ class BucketBalancedBatchSampler:
         rng = random.Random(self.seed + epoch * 7919 + 17)
         batches: list[list[int]] = []
         for p in range(0, len(indices), self.pool_size):
-            pool = sorted(indices[p : p + self.pool_size], key=lambda i: float(self.entries[i]["duration_s"]))
+            # Group `_e3pp` and non-`_e3pp` entries before length sorting so the
+            # batch-homogeneity split below never fragments pools into 1-clip batches.
+            pool = sorted(
+                indices[p : p + self.pool_size],
+                key=lambda i: (bool(self.entries[i].get("_e3pp")), float(self.entries[i]["duration_s"])),
+            )
             cur: list[int] = []
             longest = 0.0
             for idx in pool:
@@ -2281,20 +2287,36 @@ def run_ddp_worker(cfg: dict[str, Any]) -> dict[str, Any]:
 
 if modal is not None:
     def _launch_torchrun(cfg: dict[str, Any], nproc: int) -> dict[str, Any]:
+        import shutil
         data_vol.reload()
         student_vol.reload()
         cfg = dict(cfg)
-        # Stage once per machine, never once per DDP rank/DataLoader worker.
-        # The context removes the SSD copy when torchrun exits, including failures.
-        with tempfile.TemporaryDirectory(prefix="teacher-targets-") as targets_tmp:
-            if (str(cfg.get("stage", "")).lower() != "pretrain_arabic" and
-                    str(cfg.get("kd_mode", "none")).lower() != "none" and
-                    cfg.get("teacher_targets_dir") and Path(cfg["teacher_targets_dir"]).exists()):
-                from v2_training_data import stage_teacher_targets
-                staged = stage_teacher_targets(cfg["teacher_targets_dir"], targets_tmp)
-                cfg["teacher_targets_dir"] = staged["dir"]
-                print(json.dumps({"event": "teacher_targets_staged", **staged}), flush=True)
-            return _run_torchrun(cfg, nproc)
+        # Stage once per warm container onto local SSD (reused across sequential Phase 2/3 runs).
+        if (str(cfg.get("stage", "")).lower() != "pretrain_arabic" and
+                str(cfg.get("kd_mode", "none")).lower() != "none" and
+                cfg.get("teacher_targets_dir") and Path(cfg["teacher_targets_dir"]).exists()):
+            from v2_training_data import stage_teacher_targets
+            src_dir = Path(cfg["teacher_targets_dir"])
+            man_file = src_dir / "manifest.json"
+            sig_src = man_file.read_bytes() if man_file.exists() else str(src_dir).encode()
+            cache_key = hashlib.sha1(str(src_dir).encode() + b"\0" + sig_src).hexdigest()[:16]
+            cache_root = Path("/tmp/tilawa-teacher-targets-cache")
+            cache_dir = cache_root / cache_key
+            ready_flag = cache_dir / ".READY"
+            if ready_flag.exists():
+                cfg["teacher_targets_dir"] = str(cache_dir)
+                print(json.dumps({"event": "teacher_targets_cache_hit", "dir": str(cache_dir)}), flush=True)
+            else:
+                if cache_root.exists():
+                    shutil.rmtree(cache_root, ignore_errors=True)
+                tmp_dir = cache_root / f"{cache_key}.tmp"
+                tmp_dir.mkdir(parents=True, exist_ok=True)
+                staged = stage_teacher_targets(src_dir, tmp_dir)
+                os.replace(tmp_dir, cache_dir)
+                ready_flag.write_text(cache_key, encoding="utf-8")
+                cfg["teacher_targets_dir"] = str(cache_dir)
+                print(json.dumps({"event": "teacher_targets_staged", **staged, "dir": str(cache_dir)}), flush=True)
+        return _run_torchrun(cfg, nproc)
 
     def _run_torchrun(cfg: dict[str, Any], nproc: int) -> dict[str, Any]:
         cfg_file = Path(f"/tmp/v2_student_cfg_{cfg['name']}.json")
