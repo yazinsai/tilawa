@@ -143,7 +143,7 @@ def test_sparse_reciter_uses_valid_same_reciter_pair_and_worker_stable_seeds(cor
 
 def test_lazy_tar_labels_and_time_warped_seam_mask(corpus):
     import torch
-    cfg = {**config(student.DEFAULTS, corpus), "phone_aug": "off", "spec_aug": False}
+    cfg = {**config(student.DEFAULTS, corpus), "phone_aug": "off", "spec_aug": False, "lead_trail_sil_p": 0.}
     root, manifest = corpus
     index = root / "generations/run/entries.jsonl"
     lines = [json.loads(line) for line in index.read_text().splitlines()]
@@ -160,6 +160,124 @@ def test_lazy_tar_labels_and_time_warped_seam_mask(corpus):
     ds.augmenter = double_tempo
     actual = ds[0]["kd_mask_40ms"]
     assert torch.all(actual[10:20] == 0) and torch.all(actual[:10] == 1) and torch.all(actual[20:] == 1)
+
+
+def test_lead_trail_silence_is_whole_40ms_frames_within_max_clip():
+    cfg = {"lead_trail_sil_p": 1., "lead_trail_sil_max_s": 1.5, "max_clip_s": 3.}
+    wave = np.random.default_rng(0).normal(0, .1, 16123).astype(np.float32)
+    seen = set()
+    for seed in range(200):
+        out, lead, trail = student.pad_lead_trail_silence(wave, np.random.default_rng(seed), cfg)
+        assert len(out) - len(wave) == (lead + trail) * 640 and len(out) <= 3 * 16000
+        assert lead == 0 or 4 <= lead <= 37
+        np.testing.assert_array_equal(out[lead*640:lead*640+len(wave)], wave)
+        seen.add((lead > 0, trail > 0))
+    assert {(True, True), (True, False), (False, True)} <= seen
+    full = np.zeros(3 * 16000 - 640 * 3, np.float32)  # < 4 frames of headroom
+    assert student.pad_lead_trail_silence(full, np.random.default_rng(0), cfg)[1:] == (0, 0)
+    assert student.pad_lead_trail_silence(wave, np.random.default_rng(0), {**cfg, "lead_trail_sil_p": 0.})[1:] == (0, 0)
+
+
+def _padded_item(ds, monkeypatch):
+    """Draw until both edges were padded; return (item, lead_40, trail_40)."""
+    real, seen = student.pad_lead_trail_silence, []
+    monkeypatch.setattr(student, "pad_lead_trail_silence", lambda *a: seen.append(real(*a)) or seen[-1])
+    for _ in range(100):
+        item = ds[0]
+        if seen[-1][1] and seen[-1][2]:
+            return item, seen[-1][1], seen[-1][2]
+    raise AssertionError("padding never hit both edges")
+
+
+def _frames(n_samples):
+    t10 = student.compute_kaldi_fbank(np.zeros(n_samples, np.float32)).shape[0]
+    t20 = (t10 - 7) // 2
+    return (t20 + 1) // 2, t20
+
+
+def _seam_row(corpus):
+    cfg = {**config(student.DEFAULTS, corpus), "phone_aug": "off", "spec_aug": False, "lead_trail_sil_p": 1.}
+    entries, _, _ = student.load_corpus_entries(cfg)
+    row = full_record(entries[0])
+    row["wave"] = np.zeros(16000, dtype=np.float32)
+    row["kd_mask_40ms"] = np.r_[np.ones(5), np.zeros(5), np.ones(13)]
+    return cfg, row
+
+
+def test_silence_padding_shifts_seams_and_masks_padded_edges(corpus, monkeypatch):
+    import torch
+    cfg, row = _seam_row(corpus)
+    item, lead, trail = _padded_item(student.StudentV2Dataset([row], cfg, train=True), monkeypatch)
+    t40 = _frames(16000)[0] + lead + trail
+    mask = item["kd_mask_40ms"]
+    assert mask.shape[0] == t40
+    assert torch.all(mask[:lead] == 0) and torch.all(mask[t40-trail:] == 0)
+    assert torch.all(mask[lead+5:lead+10] == 0)  # E3++ seam moved with the lead
+    assert torch.all(mask[lead:lead+5] == 1) and torch.all(mask[lead+10:t40-trail] == 1)
+
+
+def test_silence_padding_keeps_teacher_targets_frame_exact(corpus, monkeypatch):
+    import torch
+    cfg, row = _seam_row(corpus)
+    row.pop("kd_mask_40ms")
+    T40, T20 = _frames(16000)
+    rng = np.random.default_rng(1)
+    rec = {"n_frames_40ms": T40, "n_frames_20ms": T20,
+           "log_probs_40ms": np.log(rng.dirichlet(np.ones(38), T40)).astype(np.float16),
+           "hidden_40ms": {12: rng.normal(size=(T40, 8)).astype(np.float16)},
+           "timing_ids_20ms": rng.integers(1, 38, T20).astype(np.uint8),
+           "timing_topk_ids_20ms": rng.integers(1, 38, (T20, 4)).astype(np.uint8),
+           "timing_topk_p_20ms": np.full((T20, 4), .25, np.float16),
+           "gem_p1_20ms": np.full(T20, .5, np.float16), "boundary_p_20ms": np.full(T20, .5, np.float16),
+           "conf_p_20ms": np.full(T20, .7, np.float16), "tafkheem_p_20ms": np.full((T20, 3), 1/3, np.float32)}
+    snapshot = {k: (v.copy() if isinstance(v, np.ndarray) else v) for k, v in rec.items()}
+
+    class Store:
+        def get(self, uid):
+            return rec  # shared cached record
+
+    ds = student.StudentV2Dataset([row], cfg, train=True, teacher_store=Store())
+    item, lead, trail = _padded_item(ds, monkeypatch)
+    t, n = item["teacher"], lead + trail
+    t40 = (item["feats"].shape[0] - 7) // 2
+    assert (t["n_frames_40ms"], t["n_frames_20ms"]) == (T40 + n, T20 + 2*n) == ((t40 + 1) // 2, t40)
+    assert item["kd_mask_40ms"].shape[0] == T40 + n
+    assert t["log_probs_40ms"].shape == (T40 + n, 38) and t["hidden_40ms"][12].shape == (T40 + n, 8)
+    for k in ("timing_ids_20ms", "timing_topk_ids_20ms", "timing_topk_p_20ms", "gem_p1_20ms",
+              "boundary_p_20ms", "conf_p_20ms", "tafkheem_p_20ms"):
+        assert t[k].shape[0] == T20 + 2*n and t[k].dtype == rec[k].dtype, k
+    assert (t["log_probs_40ms"][:lead].argmax(-1) == 0).all() and (t["log_probs_40ms"][-trail:].argmax(-1) == 0).all()
+    np.testing.assert_array_equal(t["log_probs_40ms"][lead:lead+T40], rec["log_probs_40ms"])
+    np.testing.assert_array_equal(t["timing_ids_20ms"][2*lead:2*lead+T20], rec["timing_ids_20ms"])
+    assert (t["timing_ids_20ms"][:2*lead] == 0).all() and (t["conf_p_20ms"][:2*lead] == np.float16(.7)).all()
+    mask = item["kd_mask_40ms"]
+    assert torch.all(mask[:lead] == 0) and torch.all(mask[-trail:] == 0) and torch.all(mask[lead:-trail] == 1)
+    for k, v in snapshot.items():  # cached record untouched
+        if isinstance(v, np.ndarray):
+            np.testing.assert_array_equal(rec[k], v)
+        else:
+            assert rec[k] == v
+    tb = student.collate_student_batch([item])["teacher_batch"]
+    assert tb["lengths_40ms"].tolist() == [T40 + n] and tb["hidden_40ms"][12].shape[1] == T40 + n
+
+
+def test_pretrain_arabic_with_all_broad_arabic_pseudo_labels_falls_back_to_clean(corpus):
+    root, _ = corpus
+    index = root / "generations/run/entries.jsonl"
+    lines = [json.loads(line) for line in index.read_text().splitlines()]
+    for row in lines:
+        if row["bucket"] == "broad_arabic":
+            row["target_kind"] = "acoustic_pseudo_label"
+    index.write_text("".join(json.dumps(row)+"\n" for row in lines))
+    cfg = {**config(student.DEFAULTS, corpus), "stage": "pretrain_arabic"}
+    assert cfg["exclude_pseudo_labels"] is True
+    train, _, stats = student.load_corpus_entries(cfg)
+    assert stats["skipped_pseudo_label"] == 7
+    assert {e["bucket_canonical"] for e in train} == {"clean_mushaf"}
+    sampler = student.BucketBalancedBatchSampler(
+        train, bucket_weights=student.resolve_stage_bucket_weights(cfg), epoch_size=100, max_batch_s=30.)
+    sampled = [train[i] for batch in sampler for i in batch]
+    assert len(sampled) == 100 and all(e["bucket_canonical"] == "clean_mushaf" for e in sampled)
 
 
 def write_gold_dev(corpus):

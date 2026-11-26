@@ -203,6 +203,11 @@ DEFAULTS: dict[str, Any] = {
     "tempo_min": 0.85,
     "tempo_max": 1.25,
     "spec_aug": True,
+    # Leading/trailing silence + room-tone padding (matches the teacher fix e49ffdb7). Applied on
+    # every train row before phone aug, independent of `phone_aug`, so Stage 0 also learns
+    # silence=blank and abl4's aug on/off contrast stays a pure phone-aug comparison.
+    "lead_trail_sil_p": 0.35,
+    "lead_trail_sil_max_s": 1.5,
     # Ablation 5: Dynamic Multi-Chunk Streaming
     "dynamic_chunks": "8,16,24,32,-1",
     "dynamic_left": "64,128,256",
@@ -1214,6 +1219,73 @@ class BucketBalancedBatchSampler:
 # Dataset & Collation (Audio + Fbank + E3++ KD Mask + Extracted Teacher Targets)
 # ---------------------------------------------------------------------------
 
+PAD_40MS_SAMPLES = 640  # one 40 ms student/teacher frame; padding in these units keeps T40/T20 exact
+
+
+def pad_lead_trail_silence(wave, rng, cfg: dict[str, Any]):
+    """Randomly pad leading/trailing silence or low room tone in whole 40 ms frames.
+
+    Returns `(wave, lead_40, trail_40)`. Since Kaldi fbank frame counts are affine in the
+    sample count, adding `k * 640` samples adds exactly `k` 40 ms and `2k` 20 ms frames.
+    """
+    import numpy as np
+
+    p = float(cfg.get("lead_trail_sil_p", 0.35))
+    max_s = float(cfg.get("lead_trail_sil_max_s", 1.5))
+    headroom = (int(float(cfg.get("max_clip_s", 30.0)) * SR) - len(wave)) // PAD_40MS_SAMPLES
+    if p <= 0.0 or max_s <= 0.0 or headroom < 4 or rng.random() >= p:
+        return wave, 0, 0
+    room_std = float(rng.choice([0.0, 1e-4, 5e-4, 1.5e-3]))
+    hi = max(4, int(max_s * 25))
+    lead_40 = min(int(rng.integers(4, hi + 1)), headroom) if rng.random() < 0.85 else 0
+    trail_40 = min(int(rng.integers(4, hi + 1)), headroom - lead_40) if rng.random() < 0.65 else 0
+    if not (lead_40 or trail_40):
+        return wave, 0, 0
+    tone = lambda n: (rng.standard_normal(n * PAD_40MS_SAMPLES) * room_std).astype(np.float32)
+    return np.concatenate([tone(lead_40), np.asarray(wave, dtype=np.float32), tone(trail_40)]), lead_40, trail_40
+
+
+def pad_teacher_targets(t: dict[str, Any], lead_40: int, trail_40: int) -> dict[str, Any]:
+    """Return a padded copy of cached Super-Teacher targets (never mutates `t`).
+
+    Padded frames sit under a zeroed `kd_mask_40ms`, so their values only need exact shapes;
+    they still carry silence-like targets (blank, no boundary/GEM, edge confidence).
+    """
+    import numpy as np
+
+    from v2_teacher_model import BLANK_ID
+
+    def pad(a, k, fill=0.0):
+        a = np.asarray(a)
+        if isinstance(fill, str):  # "edge"
+            return np.pad(a, [(k * lead_40, k * trail_40)] + [(0, 0)] * (a.ndim - 1), mode="edge")
+        f = lambda n: np.broadcast_to(np.asarray(fill, a.dtype), (n, *a.shape[1:]))
+        return np.concatenate([f(k * lead_40), a, f(k * trail_40)])
+
+    def blank_row(n_classes):
+        row = np.full(n_classes, -20.0, dtype=np.float32)
+        row[BLANK_ID] = 0.0
+        return row
+
+    out = dict(t)
+    out["n_frames_40ms"] = int(t["n_frames_40ms"]) + lead_40 + trail_40
+    out["n_frames_20ms"] = int(t["n_frames_20ms"]) + 2 * (lead_40 + trail_40)
+    out["log_probs_40ms"] = pad(t["log_probs_40ms"], 1, blank_row(t["log_probs_40ms"].shape[-1]))
+    out["hidden_40ms"] = {layer: pad(h, 1) for layer, h in (t.get("hidden_40ms") or {}).items()}
+    for key in ("timing_ids_20ms", "gem_p1_20ms", "boundary_p_20ms", "tafkheem_p_20ms",
+                "ghunna_p_20ms", "qalqalah_p_20ms"):
+        if key in t:
+            out[key] = pad(t[key], 2)
+    out["conf_p_20ms"] = pad(t["conf_p_20ms"], 2, "edge")
+    if "timing_log_probs_20ms" in t:
+        out["timing_log_probs_20ms"] = pad(t["timing_log_probs_20ms"], 2, blank_row(t["timing_log_probs_20ms"].shape[-1]))
+    if "timing_topk_ids_20ms" in t:
+        k = t["timing_topk_p_20ms"].shape[-1]
+        out["timing_topk_ids_20ms"] = pad(t["timing_topk_ids_20ms"], 2, BLANK_ID)
+        out["timing_topk_p_20ms"] = pad(t["timing_topk_p_20ms"], 2, np.eye(k, dtype=np.float32)[0])
+    return out
+
+
 class StudentV2Dataset:
     """Dataset returning Kaldi 80-dim fbank, targets, E3++ `kd_mask_40ms`, and teacher soft targets."""
 
@@ -1290,12 +1362,26 @@ class StudentV2Dataset:
         flat_times = [float(t) for span in seam_spans for t in span[:2]]
 
         t_rec = self.teacher_store.get(entry.get("uid", "")) if (self.teacher_store and self.train and not entry.get("_online_generated")) else None
+        pad_edges_ms: list[float] = []  # speech start/end on the padded clock, warped with the seams
         if self.train and self.augmenter is not None:
             rng = np.random.default_rng()
+            # Pad before phone aug so room tone gets the same RIR/noise/EQ/AGC/clipping as speech.
+            n_orig = len(wave)
+            wave, lead_40, trail_40 = pad_lead_trail_silence(wave, rng, self.cfg)
+            if lead_40 or trail_40:
+                shift = lead_40 * 40.0
+                flat_times = [t + shift for t in flat_times]
+                pad_edges_ms = [shift, shift + n_orig * 1000.0 / SR]
+                if t_rec is not None:
+                    t_rec = pad_teacher_targets(t_rec, lead_40, trail_40)
             augmenter = self.kd_augmenter if t_rec is not None else self.augmenter
-            wave, warped_times, conf_val, _ = augmenter(wave, rng, bucket=bucket, times_ms=flat_times)
-            if warped_times and len(warped_times) == len(flat_times):
-                seam_spans = [(warped_times[i], warped_times[i + 1]) for i in range(0, len(warped_times), 2)]
+            wave, warped_times, conf_val, _ = augmenter(wave, rng, bucket=bucket, times_ms=flat_times + pad_edges_ms)
+            if len(warped_times) != len(flat_times) + len(pad_edges_ms):
+                warped_times = flat_times + pad_edges_ms
+            if pad_edges_ms:
+                pad_edges_ms = warped_times[-2:]
+                warped_times = warped_times[:-2]
+            seam_spans = [(warped_times[i], warped_times[i + 1]) for i in range(0, len(warped_times), 2)]
         else:
             conf_val = snr_to_conf_target(None, is_clean_source=(bucket in ("clean_mushaf", "e3pp")))
 
@@ -1309,6 +1395,11 @@ class StudentV2Dataset:
 
         # Respect E3++ `kd_mask` (either explicit frame array or seam spans)
         kd_mask = build_kd_mask_from_seam_spans_ms(T40, seam_spans, margin_ms=mask_margin)
+        if pad_edges_ms:  # no KD on synthetic padding; CTC alone teaches silence=blank there
+            lead_f = int(pad_edges_ms[0] // 40.0)
+            trail_f = int((len(wave) * 1000.0 / SR - pad_edges_ms[1]) // 40.0)
+            kd_mask[:lead_f] = 0.0
+            kd_mask[max(0, T40 - trail_f):] = 0.0
 
         # Normalize scalar vs per-20ms-frame conf from PhoneAug
         if isinstance(conf_val, (float, int)):
