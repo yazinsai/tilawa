@@ -2068,6 +2068,13 @@ def run_ddp_worker(cfg: dict[str, Any]) -> dict[str, Any]:
         rolling_ckpts = [Path(p) for p in ck.get("rolling_ckpts", []) if Path(p).exists()]
         emit("resume", **state)
 
+    def commit_student_vol() -> None:
+        if modal is not None and not modal.is_local():
+            try:
+                student_vol.commit()
+            except Exception:
+                pass
+
     def save_checkpoint(tag: str | None = None) -> Path | None:
         if not is_main:
             return None
@@ -2090,6 +2097,7 @@ def run_ddp_worker(cfg: dict[str, Any]) -> dict[str, Any]:
             tmp2 = tagged_path.with_suffix(".pt.tmp")
             torch.save(payload, tmp2)
             os.replace(tmp2, tagged_path)
+        commit_student_vol()
         return tagged_path
 
     def run_dev_eval(eval_tag: str) -> dict[str, Any]:
@@ -2107,6 +2115,7 @@ def run_ddp_worker(cfg: dict[str, Any]) -> dict[str, Any]:
                 summary["splits"][split_name][f"c{ch}_l{eval_left}"] = res
         (run_dir / f"eval-{eval_tag}.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
         emit("eval", tag=eval_tag, **summary)
+        commit_student_vol()
         return summary
 
     ds = StudentV2Dataset(train_entries, cfg, train=True, teacher_store=teacher_store, synthetic=use_synthetic)
