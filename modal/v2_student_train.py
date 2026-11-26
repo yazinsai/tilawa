@@ -237,6 +237,7 @@ DEFAULTS: dict[str, Any] = {
     "ref_v2_path": "/root/ref-v2.json",
     "aug_bank_dir": "/student/aug",    # tilawa-student:/aug/{noise,rir}.npz
     "max_hours": 0.0,                  # 1500.0 for Phase 2 ablations; 0.0 (all ~5000h) for Phase 3
+    "exclude_pseudo_labels": True,
     "min_clip_s": 0.4,
     "max_clip_s": 30.0,
     "epochs": 15,
@@ -739,6 +740,7 @@ def load_corpus_entries(
         "skipped_holdout_split": 0,
         "skipped_duration": 0,
         "skipped_empty_target": 0,
+        "skipped_pseudo_label": 0,
         "train_by_bucket": defaultdict(int),
         "train_hours_by_bucket": defaultdict(float),
     }
@@ -787,6 +789,10 @@ def load_corpus_entries(
 
         if is_blocked_entry(norm, blocklist):
             stats["blocked"] += 1
+            continue
+
+        if bool(cfg.get("exclude_pseudo_labels", True)) and norm.get("target_kind") == "acoustic_pseudo_label":
+            stats["skipped_pseudo_label"] += 1
             continue
 
         if stage == "pretrain_arabic" and b_canon not in PRETRAIN_ARABIC_BUCKET_WEIGHTS:

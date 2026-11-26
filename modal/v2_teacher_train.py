@@ -137,6 +137,7 @@ DEFAULTS: dict[str, Any] = {
     "max_clip_s": 30.0,
     "min_clip_s": 0.4,
     "max_hours": 0.0,
+    "exclude_pseudo_labels": True,
     "epochs": 8,
     "max_steps": 0,
     "max_batch_s_per_gpu": 160.0,  # ~1,280 s global batch across 8x H100
@@ -335,6 +336,7 @@ def load_corpus_manifest(
     min_clip_s: float = 0.4,
     max_clip_s: float = 30.0,
     max_hours: float = 0.0,
+    exclude_pseudo_labels: bool = True,
     seed: int = 42,
 ) -> tuple[list[dict[str, Any]], dict[str, list[dict[str, Any]]], dict[str, Any]]:
     """Load Phase 1.1 `corpus-v2.json` (or shard scan fallback), enforcing holdout firewall.
@@ -376,6 +378,7 @@ def load_corpus_manifest(
         "skipped_duration": 0,
         "skipped_holdout_split": 0,
         "skipped_empty_target": 0,
+        "skipped_pseudo_label": 0,
         "train_by_bucket": defaultdict(int),
         "train_hours_by_bucket": defaultdict(float),
     }
@@ -408,6 +411,10 @@ def load_corpus_manifest(
 
         if is_blocked_entry(norm, blocklist):
             stats["blocked"] += 1
+            continue
+
+        if exclude_pseudo_labels and norm.get("target_kind") == "acoustic_pseudo_label":
+            stats["skipped_pseudo_label"] += 1
             continue
 
         train_entries.append(norm)
@@ -1113,6 +1120,7 @@ def run_ddp_worker(cfg: dict[str, Any]) -> dict[str, Any]:
             min_clip_s=float(cfg["min_clip_s"]),
             max_clip_s=float(cfg["max_clip_s"]),
             max_hours=float(cfg["max_hours"]),
+            exclude_pseudo_labels=bool(cfg.get("exclude_pseudo_labels", True)),
             seed=int(cfg["seed"]),
         )
     if not train_entries:
