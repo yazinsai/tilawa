@@ -57,7 +57,7 @@ import time
 from collections import defaultdict
 from functools import lru_cache
 from pathlib import Path
-from typing import Any
+from typing import Any, Mapping
 
 _THIS_FILE = Path(__file__).resolve()
 for _candidate in (str(_THIS_FILE.parent.parent / "tools"), "/root/tools"):
@@ -835,16 +835,25 @@ class TeacherTargetStore:
 
     def __init__(self, targets_dir: str | Path | None):
         self.root = Path(targets_dir) if targets_dir else None
-        self.index: dict[str, tuple[str, int]] = {}
+        self.index: Mapping[str, tuple[str, int]] = {}
         if self.root is not None and self.root.exists():
+            from v2_training_data import TEACHER_INDEX, TeacherTargetIndex
+            manifest = self.root / "manifest.json"
+            if manifest.exists() and json.loads(manifest.read_text()).get("shards_failed", 0):
+                raise ValueError("Teacher target manifest contains failed shards")
+            if (self.root / TEACHER_INDEX).exists():
+                self.index = TeacherTargetIndex(self.root)
+                return
             import pyarrow.parquet as pq
 
+            index = {}
             for pq_file in sorted(self.root.rglob("*.parquet")):
                 tbl = pq.read_table(pq_file, columns=["uid"])
                 for r_idx, uid in enumerate(tbl.column("uid").to_pylist()):
-                    if str(uid) in self.index:
+                    if str(uid) in index:
                         raise ValueError(f"Duplicate teacher-target UID: {uid}")
-                    self.index[str(uid)] = (str(pq_file), r_idx)
+                    index[str(uid)] = (str(pq_file), r_idx)
+            self.index = index
 
     def __len__(self) -> int:
         return len(self.index)
@@ -2174,6 +2183,20 @@ if modal is not None:
     def _launch_torchrun(cfg: dict[str, Any], nproc: int) -> dict[str, Any]:
         data_vol.reload()
         student_vol.reload()
+        cfg = dict(cfg)
+        # Stage once per machine, never once per DDP rank/DataLoader worker.
+        # The context removes the SSD copy when torchrun exits, including failures.
+        with tempfile.TemporaryDirectory(prefix="teacher-targets-") as targets_tmp:
+            if (str(cfg.get("stage", "")).lower() != "pretrain_arabic" and
+                    str(cfg.get("kd_mode", "none")).lower() != "none" and
+                    cfg.get("teacher_targets_dir") and Path(cfg["teacher_targets_dir"]).exists()):
+                from v2_training_data import stage_teacher_targets
+                staged = stage_teacher_targets(cfg["teacher_targets_dir"], targets_tmp)
+                cfg["teacher_targets_dir"] = staged["dir"]
+                print(json.dumps({"event": "teacher_targets_staged", **staged}), flush=True)
+            return _run_torchrun(cfg, nproc)
+
+    def _run_torchrun(cfg: dict[str, Any], nproc: int) -> dict[str, Any]:
         cfg_file = Path(f"/tmp/v2_student_cfg_{cfg['name']}.json")
         cfg_file.write_text(json.dumps(cfg), encoding="utf-8")
         cmd = [
@@ -2193,6 +2216,7 @@ if modal is not None:
         gpu=["H100:8", "H200:8", "A100-80GB:8"],
         cpu=32,
         memory=196608,
+        ephemeral_disk=1024 * 1024,
         volumes={"/data": data_vol, "/student": student_vol, "/cache": cache_vol, "/private": private_vol},
         secrets=[hf_secret],
         timeout=24 * 60 * 60,
@@ -2205,6 +2229,7 @@ if modal is not None:
         gpu="H100:1",
         cpu=16,
         memory=131072,
+        ephemeral_disk=1024 * 1024,
         volumes={"/data": data_vol, "/student": student_vol, "/cache": cache_vol, "/private": private_vol},
         secrets=[hf_secret],
         timeout=24 * 60 * 60,
