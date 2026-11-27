@@ -61,7 +61,7 @@ export default defineConfig({
       input:
         process.env.BUILD_ONLY === "help"
           ? { help: path.join(root, "help/index.html") }
-          : { main: path.join(root, "index.html"), help: path.join(root, "help/index.html") },
+          : { main: path.join(root, "index.html"), ar: path.join(root, "ar/index.html"), help: path.join(root, "help/index.html") },
     },
   },
 });
