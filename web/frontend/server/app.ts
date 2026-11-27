@@ -39,7 +39,7 @@ export function createApp(env = process.env) {
     // COOP/COEP for SharedArrayBuffer on the demo.
     c.header("Cross-Origin-Opener-Policy", "same-origin");
     c.header("Cross-Origin-Embedder-Policy", "require-corp");
-    if (path === "/sw.js" || path === "/index.html" || path === "/") {
+    if (path === "/sw.js" || path === "/index.html" || path === "/" || path === "/ar/") {
       c.header("Cache-Control", "no-cache, no-store, must-revalidate");
     } else if (path.startsWith("/assets/")) {
       c.header("Cache-Control", "public, max-age=31536000, immutable");
@@ -64,6 +64,10 @@ export function createApp(env = process.env) {
   // Mistake-recording site: static page in dist/help, API here. v2 first.
   app.route("/help/api/v2", helpV2.app);
   app.route("/help/api", helpApi);
+  // The Arabic home page.
+  app.get("/ar", (c) => c.redirect("/ar/", 301));
+  app.get("/ar/", serveStatic({ root: "./dist", path: "ar/index.html" }));
+
   app.get("/help", (c) => c.redirect("/help/", 301));
   app.get("/help/", serveStatic({ root: "./dist", path: "help/index.html" }));
 

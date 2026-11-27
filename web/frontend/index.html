@@ -2,14 +2,16 @@
 <html lang="en" dir="ltr">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <title>Tilawa — Recite the Quran. See the verse.</title>
     <meta name="title" content="Tilawa — Recite the Quran. See the verse." />
     <meta name="description" content="Recite from anywhere in the Quran and Tilawa follows you word by word, noting missed, extra and different words. It runs on your device; your audio is never uploaded." />
     <meta name="robots" content="index, follow" />
     <meta name="application-name" content="Tilawa" />
-    <meta name="theme-color" content="#FFFFFF" />
+    <meta name="theme-color" content="#1B29E0" />
     <link rel="canonical" href="https://tilawa.dev" />
+    <link rel="alternate" hreflang="en" href="https://tilawa.dev/" />
+    <link rel="alternate" hreflang="ar" href="https://tilawa.dev/ar/" />
     <link rel="icon" href="/icon-192.png" />
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="Tilawa" />
@@ -27,52 +29,75 @@
     <meta name="twitter:image" content="https://tilawa.dev/meta-image.png" />
   </head>
   <body data-view="idle">
+    <a class="release" href="/blog">
+      <span>Tilawa V2 is out. State of the art, on your device.</span>
+      <span class="release-more">Read the release</span>
+    </a>
     <div id="app">
-      <header class="nav-edge">
-        <a class="wordmark" href="/" aria-label="Tilawa"><span>tilawa</span><span lang="ar">تلاوة</span></a>
-        <nav aria-label="Main navigation">
-          <a href="#developers">Developers</a>
-          <a href="https://github.com/yazinsai/tilawa" target="_blank" rel="noopener">GitHub ↗</a>
-        </nav>
-      </header>
       <main>
-        <div class="page-split">
-          <section class="intro" aria-labelledby="intro-title">
-            <p class="eyebrow">PREVIEW · RECITE. BE FOLLOWED. STAY OFFLINE.</p>
-            <h1 id="intro-title">Recite the Quran.<br />See the verse.</h1>
-            <p class="lede-copy">Start anywhere. Tilawa finds your place, follows you word by word, and gently notes words that were missed, added or different.</p>
-            <p class="facts"><span>Runs on your device</span><span aria-hidden="true">/</span><span>No audio uploads</span></p>
-            <p class="preview-note">Preview: it can miss mistakes and sometimes warns when you recited correctly. Pronunciation and tajweed are not checked yet.</p>
+        <div class="hero">
+          <header class="top">
+            <a class="wordmark" href="/" aria-label="Tilawa"><span>tilawa</span><span lang="ar">تلاوة</span></a>
+            <nav aria-label="Main navigation">
+              <a class="wide-only" href="#developers">Developers</a>
+              <a href="/blog">Blog</a>
+              <a href="https://github.com/yazinsai/tilawa" target="_blank" rel="noopener">GitHub</a>
+              <a href="/ar/" lang="ar" hreflang="ar">العربية</a>
+            </nav>
+          </header>
+
+          <h1 id="intro-title">Recite from anywhere in the Quran. Tilawa finds you.</h1>
+
+          <section id="stage" class="stage" aria-labelledby="demo-title">
+            <h2 id="demo-title" class="sr">Try Tilawa</h2>
+            <canvas id="field" aria-hidden="true"></canvas>
+            <p id="field-tip" class="tip" hidden></p>
+
+            <div id="example" class="layer">
+              <div class="place-row">
+                <span class="tag">Example</span>
+                <span id="example-status" class="place"></span>
+                <span id="example-note" class="chip" hidden></span>
+              </div>
+              <p id="example-verse" class="verse" dir="rtl" lang="ar" aria-hidden="true"></p>
+            </div>
+
+            <div id="recitation" class="layer recitation" hidden>
+              <div class="place-row">
+                <p id="place" class="place">Listening</p>
+                <span id="level" class="level" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span></span>
+              </div>
+              <div class="verse-wrap">
+                <p id="ayah" class="verse ayah" dir="rtl" lang="ar" aria-live="off"></p>
+                <p id="hint" class="hint">Recite a few words. Tilawa will find your place.</p>
+              </div>
+            </div>
+            <span id="status">On-device</span>
           </section>
 
-          <section class="bench" aria-labelledby="demo-title">
-            <header class="bench-heading">
-              <h2 id="demo-title">Try Tilawa</h2>
-              <span id="status" role="status">On-device</span>
-            </header>
+          <div id="notes-wrap" class="notes-wrap" hidden>
+            <h3 class="notes-title">Worth a second look</h3>
+            <ol id="notes" class="notes" aria-live="polite"></ol>
+          </div>
 
+          <div class="dock">
             <div id="view-idle" class="view">
-              <div class="demo-intro">
-                <p class="example-label">EXAMPLE · AL-IKHLAS, 112:1</p>
-                <p class="example-verse" dir="rtl" lang="ar"><span class="said">قُلْ</span> <span class="current">هُوَ</span> <span>ٱللَّهُ</span> <span>أَحَدٌ</span></p>
-                <hr />
-                <h3>Start anywhere<br />in the Quran.</h3>
-                <p class="demo-copy">Press start, allow the microphone, and recite. There's nothing to set up.</p>
-              </div>
               <button id="btn-start" class="primary-btn" type="button">
-                <svg width="18" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3" /><path d="M5 10v2a7 7 0 0014 0v-2M12 19v3M8 22h8" /></svg>
+                <svg width="18" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3" /><path d="M5 10v2a7 7 0 0014 0v-2M12 19v3M8 22h8" /></svg>
                 <span>Start reciting</span>
               </button>
-              <p class="demo-note">The first start downloads up to 70 MB, once.<br />Your audio stays on this device.</p>
+              <p class="demo-note">Free and open source. Up to 70 MB to download, once. Your audio stays on this device.</p>
             </div>
 
             <div id="view-loading" class="view" hidden>
               <div class="state-content">
                 <h3>Getting ready…</h3>
                 <p id="loading-detail" class="demo-copy">Downloading once. Next time Tilawa starts straight away, even offline.</p>
+                <div class="progress-row">
+                  <div class="progress-track" id="progress-track" role="progressbar" aria-label="Getting ready" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div id="progress"></div></div>
+                  <p id="progress-label">0%</p>
+                </div>
               </div>
-              <div class="progress-track" id="progress-track" role="progressbar" aria-label="Getting ready" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div id="progress"></div></div>
-              <p id="progress-label" class="demo-note">0%</p>
               <button id="btn-cancel" class="secondary-btn" type="button">Cancel</button>
             </div>
 
@@ -87,7 +112,6 @@
 
             <div id="view-mic-pending" class="view" role="status" hidden>
               <div class="state-content">
-                <div class="device-icon" aria-hidden="true"><svg width="24" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="9" y="2" width="6" height="12" rx="3" /><path d="M5 10v2a7 7 0 0014 0v-2M12 19v3M8 22h8" /></svg></div>
                 <h3>Allow microphone access</h3>
                 <p class="demo-copy">Choose Allow in your browser's prompt. If you don't see one, check the icon beside the address bar.</p>
               </div>
@@ -101,83 +125,153 @@
               <button id="btn-retry-mic" class="primary-btn" type="button">Try again</button>
             </div>
 
-            <div id="recitation" class="recitation" hidden>
-              <div class="place-row">
-                <p id="place" class="place">Listening</p>
-                <span id="level" class="level" aria-hidden="true"><span></span></span>
-              </div>
-              <p id="ayah" class="ayah" dir="rtl" lang="ar" aria-live="off"></p>
-              <p id="hint" class="hint">Recite a few words. Tilawa will find your place.</p>
-              <div id="notes-wrap" class="notes-wrap" hidden>
-                <h3 class="notes-title">Worth a second look</h3>
-                <ol id="notes" class="notes" aria-live="polite"></ol>
-              </div>
-            </div>
-
             <div id="view-listening" class="view" hidden>
               <button id="btn-stop" class="secondary-btn" type="button"><span class="stop-icon" aria-hidden="true"></span><span>Stop</span></button>
-              <p class="demo-note muted">Microphone on · audio stays on this device</p>
+              <p class="demo-note">Microphone on. Audio stays on this device.</p>
             </div>
 
             <div id="view-stopped" class="view" hidden>
               <p id="summary" class="summary"></p>
               <button id="btn-again" class="primary-btn" type="button">Recite again</button>
             </div>
-
-            <details id="passage" class="disclosure">
-              <summary>Practise a passage</summary>
-              <form id="passage-form" class="passage-form">
-                <p class="muted">Pick what you're about to recite. Tilawa stays inside it and points out anything missed, added or different.</p>
-                <label>Surah <select id="passage-surah" required><option value="">Loading…</option></select></label>
-                <div class="passage-range">
-                  <label>From ayah <input id="passage-from" type="number" min="1" value="1" required inputmode="numeric" /></label>
-                  <label>To ayah <input id="passage-to" type="number" min="1" value="7" required inputmode="numeric" /></label>
-                </div>
-                <button id="btn-passage" class="secondary-btn" type="submit">Start this passage</button>
-              </form>
-            </details>
-
-            <p class="scope-note">Tilawa notes wrong, missed and extra words, and skipped passages. It doesn't check pronunciation or tajweed yet.</p>
-
-            <details id="tech" class="disclosure tech">
-              <summary>Details</summary>
-              <dl id="tech-list">
-                <dt>Runs on</dt><dd id="tech-backend">Not loaded yet. Tilawa uses WebGPU where it can and falls back to WebAssembly (WASM).</dd>
-              </dl>
-            </details>
-          </section>
+          </div>
         </div>
+
+        <div class="strip">
+          <details id="passage" class="disclosure">
+            <summary>Practise a passage</summary>
+            <form id="passage-form" class="passage-form">
+              <p>Pick what you're about to recite. Tilawa stays inside it and points out anything missed, added or different.</p>
+              <label>Surah <select id="passage-surah" required><option value="">Loading…</option></select></label>
+              <div class="passage-range">
+                <label>From ayah <input id="passage-from" type="number" min="1" value="1" required inputmode="numeric" /></label>
+                <label>To ayah <input id="passage-to" type="number" min="1" value="7" required inputmode="numeric" /></label>
+              </div>
+              <button id="btn-passage" class="secondary-btn" type="submit">Start this passage</button>
+            </form>
+          </details>
+          <details id="tech" class="disclosure tech">
+            <summary>Details</summary>
+            <dl id="tech-list">
+              <dt>Runs on</dt><dd id="tech-backend">Not loaded yet. Tilawa uses WebGPU where it can and falls back to WebAssembly (WASM).</dd>
+            </dl>
+          </details>
+          <p class="scope-note">Tilawa notes wrong, missed and extra words, and skipped passages. It doesn't check pronunciation or tajweed yet.</p>
+        </div>
+
+        <section class="paper about" aria-labelledby="about-title">
+          <h2 id="about-title">You recite from memory. It keeps your place and notices the slips.</h2>
+          <p class="lede">Tilawa is an offline recitation engine for the Quran. It works out where you are from the sound of your voice, follows each word as you say it, and notes any word that was missed, added or different.</p>
+          <div class="does">
+            <article>
+              <div id="sample-follow" class="sample" aria-hidden="true"><p class="verse" dir="rtl" lang="ar"><span class="word said">إِنَّ</span><span class="word said">مَعَ</span><span class="word current">ٱلْعُسْرِ</span><span class="word">يُسْرًۭا</span></p></div>
+              <h3>Follows you word by word</h3>
+              <p>The word you're on is highlighted as you say it, at your own pace.</p>
+            </article>
+            <article>
+              <div class="sample mini"><canvas id="mini-field" aria-hidden="true"></canvas></div>
+              <h3>Finds your place from the sound alone</h3>
+              <p>There's no surah to pick. Start at any of the 6,236 ayahs and it locks on within a few words.</p>
+            </article>
+            <article>
+              <div id="sample-catch" class="sample" aria-hidden="true"><p class="verse" dir="rtl" lang="ar"><span class="word said">وَٱحْلُلْ</span><span class="word mark">عُقْدَةًۭ</span><span class="word said">مِّن</span><span class="word current">لِّسَانِى</span></p><span class="chip">Missed word</span></div>
+              <h3>Catches memorization mistakes</h3>
+              <p>A missed word, an extra word, a different word or a skipped passage is noted once it's confirmed. Correct yourself and the note is taken back.</p>
+            </article>
+            <article>
+              <div class="sample device" aria-hidden="true">
+                <svg viewBox="0 0 320 160" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+                  <rect x="52" y="14" width="76" height="132" rx="14" />
+                  <path d="M82 26h16" stroke-width="2" />
+                  <g class="bars" fill="currentColor" stroke="none"><rect x="65.5" y="52" width="5" height="56" rx="2.5" /><rect x="76.5" y="52" width="5" height="56" rx="2.5" /><rect x="87.5" y="52" width="5" height="56" rx="2.5" /><rect x="98.5" y="52" width="5" height="56" rx="2.5" /><rect x="109.5" y="52" width="5" height="56" rx="2.5" /></g>
+                  <path class="wire" d="M138 80h60" stroke-dasharray="2 9" />
+                  <circle class="packet" cx="140" cy="80" r="4" fill="currentColor" stroke="none" />
+                  <path d="M196 70l14 20M210 70l-14 20" stroke-width="3" />
+                  <path class="cloud" d="M236 104h40a17 17 0 0 0 3-33.7 24 24 0 0 0-46-3.3A18.5 18.5 0 0 0 236 104z" />
+                </svg>
+              </div>
+              <h3>Runs on your device</h3>
+              <p>After one download of about 70 MB it works with no connection. Your audio is never uploaded.</p>
+            </article>
+          </div>
+          <div class="free">
+            <strong>Free and open source.</strong>
+            <p>No account, no subscription, no limits. The code is MIT licensed and the model weights are CC BY 4.0, so you can read every line, run it yourself or build it into your own app. <a href="https://github.com/yazinsai/tilawa" target="_blank" rel="noopener">See the source on GitHub</a></p>
+          </div>
+        </section>
+
+        <section class="paper compare" aria-labelledby="compare-title">
+          <!-- TODO(v2): add the V2 benchmark figures here once the V2 thread has them. -->
+          <div class="compare-head">
+            <div>
+              <h2 id="compare-title">State of the art, and the only one that runs on your device.</h2>
+              <p class="lede">Tilawa V2 is the most accurate model we know of for following Quran recitation and catching memorization mistakes. <a href="/blog">Read the V2 release</a></p>
+            </div>
+            <figure id="sizes" class="sizes">
+              <div class="size-big"><span>A large speech model, about 3 GB</span><div class="size-small"></div></div>
+              <figcaption>Tilawa is the solid square: about 70 MB, drawn to scale.</figcaption>
+            </figure>
+          </div>
+          <table>
+            <thead>
+              <tr><td></td><th scope="col">Tilawa V2</th><th scope="col">Cloud recitation apps</th><th scope="col">General speech models</th></tr>
+            </thead>
+            <tbody>
+              <tr><th scope="row">Works with no connection</th><td>Yes, after one download</td><td data-label="Cloud apps">No</td><td data-label="Speech models">Only the small, less accurate ones on a phone</td></tr>
+              <tr><th scope="row">Where your audio goes</th><td>Stays on your device</td><td data-label="Cloud apps">To their servers</td><td data-label="Speech models">Depends on who runs it</td></tr>
+              <tr><th scope="row">Follows each word as you say it</th><td>Yes</td><td data-label="Cloud apps">Yes</td><td data-label="Speech models">No. They transcribe a few seconds at a time</td></tr>
+              <tr><th scope="row">Catches missed, added and different words</th><td>Yes</td><td data-label="Cloud apps">Yes</td><td data-label="Speech models">No. They tend to write what you meant to say</td></tr>
+              <tr><th scope="row">Download</th><td>About 70 MB</td><td data-label="Cloud apps">An app and a connection</td><td data-label="Speech models">Up to 3 GB for the accurate ones</td></tr>
+              <tr><th scope="row">Price</th><td>Free</td><td data-label="Cloud apps">Free to start, paid plans</td><td data-label="Speech models">Free to pay per minute</td></tr>
+              <tr><th scope="row">Open source</th><td>Yes</td><td data-label="Cloud apps">No</td><td data-label="Speech models">Some</td></tr>
+            </tbody>
+          </table>
+          <p class="footnote">Typical of each category. Individual products differ.</p>
+        </section>
 
         <section id="developers" class="developers" aria-labelledby="developers-title">
           <div class="developer-copy">
-            <p class="eyebrow muted">FOR DEVELOPERS</p>
-            <h2 id="developers-title">The same engine. In your app.</h2>
-            <p class="muted">This page is <code>@tilawa/core</code> with no options. TypeScript for the browser and Node, MIT licensed, with no network calls of its own beyond fetching its model.</p>
+            <h2 id="developers-title">The same engine, in your app.</h2>
+            <p>Five lines get you live, word-by-word tracking. This page is the same package with no options. Free, MIT licensed code, for the browser and Node.</p>
+            <div class="install">
+              <code id="install-cmd">npm i @tilawa/core@next onnxruntime-web</code>
+              <button id="btn-copy" type="button">Copy</button>
+            </div>
             <div class="developer-links">
-              <a href="https://github.com/yazinsai/tilawa#readme" target="_blank" rel="noopener"><span>Docs</span><span aria-hidden="true">↗</span></a>
-              <a href="https://www.npmjs.com/package/@tilawa/core" target="_blank" rel="noopener"><span>npm</span><span aria-hidden="true">↗</span></a>
-              <a href="https://github.com/yazinsai/tilawa" target="_blank" rel="noopener"><span>GitHub</span><span aria-hidden="true">↗</span></a>
+              <a href="https://github.com/yazinsai/tilawa#readme" target="_blank" rel="noopener">Docs</a>
+              <a href="https://www.npmjs.com/package/@tilawa/core" target="_blank" rel="noopener">npm</a>
+              <a href="https://github.com/yazinsai/tilawa" target="_blank" rel="noopener">GitHub</a>
             </div>
           </div>
-          <div class="quickstart">
-            <pre><code><span class="c">// npm i @tilawa/core@next onnxruntime-web</span>
-import { createTilawa } from "@tilawa/core/web";
-const tilawa = await createTilawa();
-const session = tilawa.startFreeRecitation();
-session.subscribe((e) =&gt; {
-  if (e.type === "position") show(e.observed[0]?.word);
-  if (e.type === "checker" &amp;&amp; e.state === "confirmed")
-    mark(e.location, e.errorClass);
-});
-const mic = await tilawa.listen(session);
-<span class="c">// later: await mic.stop(); session.mistakes()</span></code></pre>
+          <figure class="quickstart">
+            <pre><code><span class="k">import</span> { createTilawa } <span class="k">from</span> "@tilawa/core/web";
+
+<span class="k">const</span> tilawa = <span class="k">await</span> createTilawa();
+<span class="k">const</span> session = tilawa.startFreeRecitation();
+
+session.subscribe((e) =&gt; console.log(e));
+<span class="k">await</span> tilawa.listen(session);</code></pre>
+            <figcaption>Each event says where the reciter is, or which word was missed, added or different.</figcaption>
+          </figure>
+        </section>
+
+        <section id="blog" class="paper blog" aria-labelledby="blog-title" hidden>
+          <div class="blog-head">
+            <h2 id="blog-title">From the blog</h2>
+            <a href="/blog">All posts</a>
           </div>
+          <ol id="blog-list" class="blog-list"></ol>
         </section>
       </main>
       <footer class="colophon">
-        <span>Tilawa · تلاوة</span>
-        <span class="footer-note">Runs on your device. Your audio is never uploaded.</span>
-        <a href="https://github.com/yazinsai/tilawa" target="_blank" rel="noopener">Source ↗</a>
+        <a class="wordmark" href="/" aria-label="Tilawa"><span>tilawa</span><span lang="ar">تلاوة</span></a>
+        <p>Free and open source. Runs on your device; your audio is never uploaded.</p>
+        <nav aria-label="Footer">
+          <a href="/help/">Help improve Tilawa</a>
+          <a href="/blog">Blog</a>
+          <a href="https://www.npmjs.com/package/@tilawa/core" target="_blank" rel="noopener">npm</a>
+          <a href="https://github.com/yazinsai/tilawa" target="_blank" rel="noopener">GitHub</a>
+        </nav>
       </footer>
     </div>
     <script type="module" src="/src/main.ts"></script>
