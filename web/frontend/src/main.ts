@@ -296,9 +296,9 @@ function showMicError(e: unknown) {
   show("mic-error");
 }
 
-const levelBar = $("level");
+// The voice level, 0 to 1, on the page: the bars by the place and the live microphone both follow it.
 function meter(db: number) {
-  levelBar.style.setProperty("--level", String(Math.max(0, Math.min(1, (db + 60) / 50))));
+  document.documentElement.style.setProperty("--level", String(Math.max(0, Math.min(1, (db + 60) / 50))));
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -321,6 +321,7 @@ class RecitationView {
     $("place").textContent = passage ? `${this.surahName(passage.surah)} ${passage.surah}:${passage.fromAyah}–${passage.toAyah}` : t("Listening", "جارٍ الاستماع");
     $("hint").textContent = passage ? t("Begin the passage when you're ready.", "ابدأ المقطع متى شئت.") : t("Recite a few words. Tilawa will find your place.", "اقرأ بضع كلمات، وسيعرف تلاوة موضعك.");
     $("hint").hidden = false;
+    $("live-title").textContent = t("Listening", "جارٍ الاستماع");
   }
 
   handle(e: EngineEvent) {
@@ -343,6 +344,9 @@ class RecitationView {
     // Only a locked position moves the display: ambiguous candidates would flicker between ayahs.
     // The field shows them instead: every candidate flashes where it is in the Quran.
     const locked = !!top && e.state === "locked";
+    // Said only when it changes: the badge is a live region.
+    const live = locked ? t("Following you", "يتابعك") : t("Listening", "جارٍ الاستماع");
+    if ($("live-title").textContent !== live) $("live-title").textContent = live;
     // Coming out of a search, the words appear as marks first, then resolve into text (as the field fades).
     if (locked && (!this.shown || this.ayah.classList.contains("adrift"))) {
       this.ayah.classList.add("forming");

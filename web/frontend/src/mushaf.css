@@ -29,7 +29,8 @@
   .hero-mushaf .notes-wrap { grid-column: 1; grid-row: 3; }
   .hero-mushaf .dock { grid-column: 1; grid-row: 4; padding-bottom: 8px; }
   .hero-mushaf .view { flex-direction: column; align-items: flex-start; gap: 14px; }
-  .hero-mushaf #view-idle .demo-note, .hero-mushaf #view-listening .demo-note { margin: 0; text-align: start; max-width: 26em; }
+  .hero-mushaf #view-idle .demo-note { margin: 0; text-align: start; max-width: 26em; }
+  .hero-mushaf #view-listening .live { order: 0; margin: 0; }
   .hero-mushaf .layer { padding-inline: 12px; }
   .hero-mushaf #status { inset-inline-end: var(--pad); }
 }
@@ -41,7 +42,7 @@
   body.hero-mushaf:not([data-view="idle"]) .notes-wrap { grid-column: 1; grid-row: 3; }
   body.hero-mushaf:not([data-view="idle"]) .dock { grid-column: 1; grid-row: 4; }
   body.hero-mushaf:not([data-view="idle"]) .view { flex-direction: row; align-items: center; gap: 24px; }
-  body.hero-mushaf:not([data-view="idle"]) #view-listening .demo-note { margin-inline-start: auto; }
+  body.hero-mushaf:not([data-view="idle"]) #view-listening .live { order: 2; }
 }
 
 /* Phones: a smaller headline, so the page can take the width of the screen. */
