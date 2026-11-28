@@ -1,16 +1,20 @@
 /**
- * The mushaf hero (?hero=mushaf): an open Madani mushaf. While Tilawa searches it riffles through the pages toward
- * the engine's best guess, a lock settles on the page, and following lights each word on the page itself. Two pages
- * side by side on a wide stage, one on a phone. Readers can turn the pages themselves: drag, tap or arrow keys.
+ * The mushaf hero (?hero=mushaf): an open Madani mushaf, drawn in WebGL (mushaf/gl.ts) with pages set on canvases
+ * (mushaf/page.ts). While Tilawa searches it riffles toward the engine's best guess; a lock settles on the page and
+ * lights the ayah; following lights each word on the page itself. A wide stage shows the spread; a phone frames one
+ * page of it, pulling back to watch the search and diving in on the page it finds. Readers can turn the pages
+ * themselves: drag, tap or the arrow keys.
  *
- * Each page holds the ayahs of the printed Madani page (page starts from Tanzil, public/mushaf.json); the line
- * breaks are the browser's, set to fit. Until the full text loads (Start, or the reader turning pages), only the
- * pages the example visits have text; the rest are drawn as lines of text, which is all a riffled page shows anyway.
+ * Each page holds the ayahs of the printed Madani page (page starts from Tanzil, public/mushaf.json), set in fifteen
+ * lines of our own breaking. The full text (public/quran-text.txt) loads when the page is idle; until then pages
+ * outside the example's are drawn as lines of text.
  */
 
 import "./mushaf.css";
 import { AR } from "./i18n";
 import { ayahKey, splitDisplayWords, type QuranText } from "./lib/quran-words";
+import { BookGL, gutter, sheet, FLAT, NX, NY, type Pose, type SheetDraw } from "./mushaf/gl";
+import { arabicDigits, blank as paper, FONT, layoutPage, measureWords, PageArt, PH, PW, type Ayah, type Lights } from "./mushaf/page";
 
 type Data = { pages: number[]; juz: number[]; verses: Record<string, string> };
 type Meta = { names: string[]; namesAr: string[]; ayahs: number[] };
@@ -28,7 +32,7 @@ export interface Mushaf {
   search(candidates: number[]): void;
   /** Found: turns to this ayah's page and lights it. Resolves on arrival. */
   lock(index: number): Promise<void>;
-  /** Loading: the ribbon lengthens. */
+  /** Loading the engine. */
   progress(fraction: number): void;
   /** After a take: these ayahs stay lit. */
   lit(indexes: number[]): void;
@@ -36,7 +40,7 @@ export interface Mushaf {
   follow(surah: number, ayah: number, word: number): void;
   /** A confirmed mistake on this word, or (on = false) one taken back. */
   mark(surah: number, ayah: number, word: number, on: boolean): void;
-  /** The whole text: every page can be set. */
+  /** The whole text, from the engine's display text. */
   setText(text: QuranText): void;
   /** Called with the page each turn lands on. */
   onTurn: ((page: number) => void) | null;
@@ -45,421 +49,567 @@ export interface Mushaf {
 }
 
 const PAGES = 604;
-const RATIO = 0.66; // page width / height
-const BASMALA = "بِسْمِ ٱللَّهِ ٱلرَّحْمَٰنِ ٱلرَّحِيمِ";
-const digits = (n: number) => String(n).replace(/\d/g, (d) => "٠١٢٣٤٥٦٧٨٩"[+d]);
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const RATIO = PW / PH;
+const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
 const lerp = (a: number, b: number, q: number) => a + (b - a) * q;
-const EASE = "cubic-bezier(0.42, 0.06, 0.2, 1)";
+const easeOut = (t: number) => 1 - (1 - t) ** 3;
 
-function el(tag: string, cls: string, text?: string): HTMLElement {
-  const e = document.createElement(tag);
-  e.className = cls;
-  if (text !== undefined) e.textContent = text;
-  return e;
+/** cubic-bezier(x1, y1, x2, y2) as a function of time. */
+function bezier(x1: number, y1: number, x2: number, y2: number) {
+  const f = (a: number, b: number, t: number) => 3 * a * t * (1 - t) ** 2 + 3 * b * t * t * (1 - t) + t ** 3;
+  return (x: number) => {
+    let lo = 0, hi = 1;
+    for (let i = 0; i < 22; i++) { const m = (lo + hi) / 2; f(x1, x2, m) < x ? (lo = m) : (hi = m); }
+    return f(y1, y2, (lo + hi) / 2);
+  };
 }
+/** A page turning on its own: it lifts slowly, crosses the spine fast and settles softly. */
+const TURN = bezier(0.38, 0.0, 0.24, 1);
+
+// A turning page's curl: the bottom corner leads as it lifts, the edge trails as it falls.
+const LEADS = (yn: number) => 0.62 + 0.76 * yn;
+
+type Leaf = {
+  front: number; back: number; mirror: boolean; lo: boolean;
+  start: number; dur: number; whip: number; lift: number;
+  /** Set while a hand holds it, or while it settles after the hand lets go. */
+  held?: { u: number; bend: number; weight: (yn: number) => number };
+  settle?: { u0: number; u1: number; b0: number; start: number; dur: number; weight: (yn: number) => number };
+  launch: () => void;
+  land: () => void;
+  done: () => void;
+  launched: boolean;
+};
 
 export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
+  const root = document.createElement("div");
+  root.className = "mushaf";
+  root.tabIndex = 0;
+  root.setAttribute("role", "img");
+  const canvas = document.createElement("canvas");
+  root.append(canvas);
+  const book = new BookGL(canvas); // throws without WebGL2: the caller shows the field instead
   const [data, meta] = await Promise.all([
     fetch("/mushaf.json").then((r) => r.json() as Promise<Data>),
     fetch("/field.json").then((r) => r.json() as Promise<Meta>),
+    document.fonts.load(`100px ${FONT}`, "بسم").catch(() => {}),
   ]);
-  await document.fonts.load('24px "Amiri Quran"', "بسم").catch(() => {});
+  stage.append(root);
   const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
   const names = AR ? meta.namesAr : meta.names;
 
+  // ------------------------------------------------------------------------------------------- The text
   const surahStart: number[] = [], surahOf: number[] = [];
-  meta.ayahs.forEach((n, s) => {
-    surahStart.push(surahOf.length);
-    for (let a = 0; a < n; a++) surahOf.push(s);
-  });
+  meta.ayahs.forEach((n, s) => { surahStart.push(surahOf.length); for (let a = 0; a < n; a++) surahOf.push(s); });
   const total = surahOf.length;
   const pageStart = [...data.pages, total];
-  const last = <T,>(xs: T[], ok: (x: T) => boolean) => { let i = xs.length - 1; while (i > 0 && !ok(xs[i])) i--; return i; };
-  const pageOf = (i: number) => last(data.pages, (p) => p <= i) + 1;
-  const juzOf = (i: number) => last(data.juz, (p) => p <= i) + 1;
+  const lastAtOrBefore = (xs: number[], i: number) => { let lo = 0, hi = xs.length - 1; while (lo < hi) { const m = (lo + hi + 1) >> 1; xs[m] <= i ? (lo = m) : (hi = m - 1); } return lo; };
+  const pageOf = (i: number) => lastAtOrBefore(data.pages, i) + 1;
   const index = (s: number, a: number) => Math.min(total - 1, (surahStart[s - 1] ?? 0) + a - 1);
+  const ref = (i: number) => [surahOf[i] + 1, i - surahStart[surahOf[i]] + 1] as const;
   let full: QuranText | null = null;
+  let lines: string[] | null = null;
+  const split: (string[] | undefined)[] = [];
   const wordsOf = (i: number): string[] | null => {
-    const s = surahOf[i] + 1, a = i - surahStart[s - 1] + 1;
+    const [s, a] = ref(i);
     if (full) return full.get(ayahKey(s, a))?.words ?? null;
-    const text = data.verses[`${s}:${a}`];
-    return text ? splitDisplayWords(text, s, a) : null;
+    if (split[i]) return split[i];
+    const text = lines?.[i] ?? data.verses[`${s}:${a}`];
+    return text ? (split[i] = splitDisplayWords(text, s, a)) : null;
+  };
+  const ayahsOf = (p: number): Ayah[] | null => {
+    const out: Ayah[] = [];
+    for (let i = pageStart[p - 1]; i < pageStart[p]; i++) {
+      const words = wordsOf(i);
+      if (!words) return null;
+      const [surah, ayah] = ref(i);
+      out.push({ surah, ayah, words, name: meta.namesAr[surah - 1] });
+    }
+    return out;
+  };
+  const headOf = (p: number): [string, string] => {
+    const i = pageStart[p - 1];
+    return [`سورة ${meta.namesAr[surahOf[i]]}`, `الجزء ${arabicDigits(lastAtOrBefore(data.juz, i) + 1)}`];
   };
 
-  // ------------------------------------------------------------------------------------------- The book
-  const root = el("div", "mushaf");
-  root.tabIndex = 0;
-  const book = el("div", "book");
-  const [stackR, stackL] = [el("div", "stack r"), el("div", "stack l")];
-  const [baseR, baseL] = [el("div", "base r"), el("div", "base l")];
-  const ribbon = el("div", "ribbon");
-  book.append(stackR, stackL, baseR, baseL, ribbon);
-  root.append(book);
-  stage.append(root);
+  // ------------------------------------------------------------------------------------------- Pages as textures
+  const lights: Lights = { said: new Set(), marks: new Set(), lits: new Set(), current: null, from: null, since: 0, glows: new Map(), hover: null };
+  let version = 0; // bumps whenever the lights change
+  type Art = { art: PageArt; tex: WebGLTexture | null; drawn: number; moving: boolean; used: number };
+  const arts = new Map<string, Art>();
+  let scale = 1;
+  let now = performance.now();
 
-  let spread = true, pw = 0;
-  let at = 1; // the page in view (the right-hand, odd page of a spread)
-  let goal = 1, running = false, dragging = false;
+  function art(p: number, lo: boolean): Art {
+    const key = `${p}:${lo ? "lo" : "hi"}`;
+    let a = arts.get(key);
+    if (!a) {
+      a = { art: new PageArt(layoutPage(p, ayahsOf(p), headOf(p)), lo ? scale * 0.42 : scale), tex: null, drawn: -1, moving: false, used: now };
+      arts.set(key, a);
+      if (arts.size > 18) {
+        const old = [...arts.entries()].filter(([, v]) => v.used < now).sort((x, y) => x[1].used - y[1].used);
+        for (const [k, v] of old.slice(0, arts.size - 18)) { if (v.tex) book.drop(v.tex); arts.delete(k); }
+      }
+    }
+    return a;
+  }
+  /** The texture of page p, drawn with this take's lights. */
+  function texture(p: number, lo = false): WebGLTexture | null {
+    if (p < 1 || p > PAGES) return null;
+    const a = art(p, lo);
+    a.used = now;
+    if (a.drawn !== version || a.moving || !a.tex) {
+      const { moving, dirty } = a.art.draw(lights, now);
+      a.moving = moving;
+      if (!a.tex) a.tex = book.texture(a.art.canvas, lo);
+      else if (dirty) book.patch(a.tex, a.art.canvas, dirty);
+      a.drawn = version;
+    }
+    return a.tex;
+  }
+  /** A resting page: sharp if it's ready, else whatever is (the sharp one is set a few frames later). */
+  function best(p: number): WebGLTexture | null {
+    if (arts.has(`${p}:hi`) || !arts.has(`${p}:lo`)) return texture(p, !arts.has(`${p}:hi`) && leaves.length > 0);
+    if (!leaves.length) prepare(p, false);
+    return texture(p, true);
+  }
+  const ready = (p: number, lo: boolean) => p < 1 || p > PAGES || arts.has(`${p}:${lo ? "lo" : "hi"}`);
+  function prepare(p: number, lo: boolean) { if (!ready(p, lo) && !queue.some(([q, l]) => q === p && l === lo)) queue.push([p, lo]); }
+  function forget(ghostsOnly: boolean) {
+    for (const [k, v] of arts) if (!ghostsOnly || v.art.lay.lines.some((l) => l.kind === "ghost")) { if (v.tex) book.drop(v.tex); arts.delete(k); }
+  }
+  /** Pages a riffle will show, set ahead of time a couple a frame. */
+  const queue: [number, boolean][] = [];
+
+  // The full text, when the page has a moment.
+  const idle = (cb: () => void) => ("requestIdleCallback" in window ? requestIdleCallback(cb, { timeout: 2500 }) : setTimeout(cb, 1200));
+  idle(() => void fetch("/quran-text.txt").then((r) => (r.ok ? r.text() : Promise.reject(r.status))).then((t) => {
+    if (full) return;
+    lines = t.split("\n");
+    forget(true);
+    wake();
+    // Measure every word ahead of time, in idle moments, so setting a page mid-riffle is quick.
+    let i = 0;
+    const warm = (d?: IdleDeadline) => {
+      for (const end = performance.now() + (d ? Math.min(8, d.timeRemaining()) : 6); i < total && performance.now() < end; i++) measureWords(wordsOf(i) ?? []);
+      if (i < total) idle(warm as () => void);
+    };
+    idle(warm as () => void);
+  }, () => {}));
+
+  // ------------------------------------------------------------------------------------------- The book's state
+  let wide = true; // the spread fits: show both pages
+  let pw = 400, ph = 600, W = 0, H = 0;
+  let at = 1; // the spread in view, by its right-hand (odd) page
+  let baseR = 1, baseL = 2; // what the two resting pages show (they change under turning leaves)
+  let focus: "r" | "l" = "r"; // on a phone, the page the camera frames
+  let overview = false; // pulled back to watch a search
+  let goal = 1, running = false;
   let waiters: (() => void)[] = [];
-  const fits = new Map<number, number>();
-  const step = () => (spread ? 2 : 1);
-  const norm = (p: number) => { p = Math.max(1, Math.min(PAGES, p)); return spread ? p - ((p + 1) % 2) : p; };
+  const leaves: Leaf[] = [];
+  let mode: "rest" | "search" | "lock" = "rest";
+  let TL = 0, TR = 0; // displayed block thickness
+  const cam = { x: 0, y: 0, zoom: 1, tilt: 0.14, yaw: 0 };
+  let pan: { base: number; dx: number } | null = null;
+  let pointer: { x: number; y: number } | null = null;
 
-  // What a take has lit: word keys "s:a:w" → said / current; mistakes; ayahs "s:a" lit after a take.
-  const state = new Map<string, "said" | "current">();
-  const marks = new Set<string>();
-  const lits = new Set<string>();
-  let current: string | null = null;
+  const norm = (p: number) => { p = clamp(p, 1, PAGES); return p - ((p + 1) % 2); };
+  const thickness = (pagesOnSide: number) => Math.max(1.5, (pagesOnSide / PAGES) * pw * 0.065);
 
-  function wordClass(span: HTMLElement) {
-    const k = span.dataset.k!;
-    span.className = `w${state.has(k) ? ` ${state.get(k)}` : ""}${marks.has(k) ? " mark" : ""}${lits.has(span.dataset.a!) ? " lit" : ""}`;
-  }
-
-  // ------------------------------------------------------------------------------------------- A page
-  function pageEl(p: number, ghost = false): HTMLElement {
-    const pg = el("div", `pg ${p % 2 ? "odd" : "even"}`);
-    pg.dataset.page = String(p);
-    if (p < 1 || p > PAGES) return pg; // the inside of a cover
-    const first = pageStart[p - 1], end = pageStart[p];
-    const ayahs: [number, string[]][] = [];
-    for (let i = first; i < end && !ghost; i++) {
-      const w = wordsOf(i);
-      if (w) ayahs.push([i, w]);
-      else ghost = true;
-    }
-    const s0 = surahOf[first];
-    const head = el("div", "pg-head");
-    head.append(el("span", "", `سورة ${meta.namesAr[s0]}`), el("span", "", `الجزء ${digits(juzOf(first))}`));
-    const frame = el("div", `pg-frame${p <= 2 ? " opening" : ""}`);
-    for (const c of ["tl", "tr", "bl", "br"]) frame.append(el("span", `star ${c}`, "۞"));
-    const body = el("div", `pg-body${ghost ? " ghost" : ""}`);
-    frame.append(body);
-    const num = el("div", "pg-num", digits(p));
-    pg.append(head, frame, num);
-    if (ghost) {
-      for (let n = 0; n < 15; n++) body.appendChild(el("i", "")).style.setProperty("--o", `${(p * 37 + n * 61) % 100}%`);
-      return pg;
-    }
-    let run: HTMLElement | null = null;
-    for (const [i, words] of ayahs) {
-      const s = surahOf[i] + 1, a = i - surahStart[s - 1] + 1;
-      if (a === 1) {
-        const banner = el("div", "sura");
-        banner.append(el("span", "", `سورة ${meta.namesAr[s - 1]}`));
-        body.append(banner);
-        if (s !== 1 && s !== 9) body.append(el("p", "basmala", BASMALA));
-        run = null;
-      }
-      run ??= body.appendChild(el("p", "run"));
-      words.forEach((text, w) => {
-        const span = el("span", "w", text);
-        span.dataset.k = `${s}:${a}:${w}`;
-        span.dataset.a = `${s}:${a}`;
-        span.style.setProperty("--j", String(w));
-        wordClass(span);
-        run!.append(span, " ");
-      });
-      run.append(el("span", "end", `۝${digits(a)}`), " ");
-    }
-    return pg;
-  }
-
-  /** Shrinks a page's text until it fits (once per page per size). The page must be in the document. */
-  function fit(pg: HTMLElement) {
-    const body = pg.querySelector<HTMLElement>(".pg-body:not(.ghost)");
-    if (!body) return;
-    const p = Number(pg.dataset.page);
-    let f = fits.get(p);
-    if (f === undefined) {
-      const over = (k: number) => (body.style.setProperty("--fit", String(k)), body.scrollHeight > body.clientHeight + 1);
-      f = 1;
-      if (over(1)) {
-        let lo = 0.5, hi = 1;
-        for (let n = 0; n < 7; n++) { const mid = (lo + hi) / 2; over(mid) ? (hi = mid) : (lo = mid); }
-        f = lo;
-      }
-      fits.set(p, f);
-    }
-    body.style.setProperty("--fit", String(f));
-  }
-
-  function put(base: HTMLElement, pg: HTMLElement) {
-    base.replaceChildren(pg);
-    fit(pg);
-  }
-
-  function paint() {
-    put(baseR, pageEl(at));
-    if (spread) put(baseL, pageEl(at + 1));
-    edges();
-  }
-
-  /** The page block on either side thickens and thins as the reader moves through the book. */
   function edges() {
-    const k = (at - 1) / (PAGES - 1);
-    stackR.style.setProperty("--n", String(k));
-    stackL.style.setProperty("--n", String(1 - k));
-    root.setAttribute("aria-label", AR ? `مصحف، صفحة ${digits(at)}. استخدم الأسهم لتقليب الصفحات.` : `Mushaf, page ${at}. Use the arrow keys to turn the pages.`);
+    root.setAttribute("aria-label", AR ? `مصحف مفتوح على الصفحتين ${arabicDigits(at)} و${arabicDigits(at + 1)}. استخدم الأسهم لتقليب الصفحات.` : `A mushaf open at pages ${at} and ${at + 1}. Use the arrow keys to turn the pages.`);
   }
 
   // ------------------------------------------------------------------------------------------- Turning
-  /**
-   * One leaf turning from the spread (or page) `from` to `to`. Forward in an Arabic mushaf the left page turns over
-   * to the right. The page it uncovers is set at once; the page it lands as is set when it lands.
-   */
-  function leaf(from: number, to: number, dir: 1 | -1, ghost: boolean, z: number) {
-    const lf = el("div", `leaf ${dir > 0 ? "f" : "b"}`);
-    lf.style.setProperty("--z", `${1 + z * 0.4}px`);
-    const front = el("div", "face front"), back = el("div", "face back");
-    lf.append(front, back);
-    let land: () => void, undo: () => void;
-    if (spread) {
-      // Forward: the left page of `from` lifts; its back is the right page of `to`; under it, the left page of `to`.
-      const [lifted, under, base, over] = dir > 0 ? [from + 1, to + 1, baseL, baseR] : [from, to, baseR, baseL];
-      const old = base.firstElementChild as HTMLElement | null;
-      front.append(pageEl(lifted, ghost));
-      back.append(pageEl(dir > 0 ? to : to + 1, ghost));
-      put(base, pageEl(under, ghost));
-      land = () => { over.replaceChildren(back.firstElementChild!); };
-      undo = () => { if (old) base.replaceChildren(old); };
-    } else {
-      // One page: forward, the page lifts away to the right; back, the earlier page swings in from the right.
-      const old = baseR.firstElementChild as HTMLElement | null;
-      back.append(el("div", "pg verso"));
-      if (dir > 0) { front.append(pageEl(from, ghost)); put(baseR, pageEl(to, ghost)); }
-      else front.append(pageEl(to, ghost));
-      land = () => { if (dir < 0) baseR.replaceChildren(front.firstElementChild!); };
-      undo = () => { if (old && dir > 0) baseR.replaceChildren(old); };
-    }
-    book.append(lf);
-    for (const pg of lf.querySelectorAll<HTMLElement>(".pg")) fit(pg);
-    // Back, on one page, the leaf starts turned away and comes in.
-    const [t0, t1] = !spread && dir < 0 ? [1, 0] : [0, 1];
-    lf.style.setProperty("--t", String(t0));
-    return {
-      lf,
-      t0, t1,
-      async turn(duration: number, fromT = t0) {
-        await lf.animate([{ "--t": fromT }, { "--t": t1 }], { duration, easing: EASE, fill: "forwards" }).finished;
-        land();
-        lf.remove();
+  /** One leaf turning from spread `from` to spread `to`. Forward, the left page turns over to the right. */
+  let stacked = 0; // leaves in the air stack upward in the order they lift
+  function leaf(from: number, to: number, dir: 1 | -1, lo: boolean, start: number, dur: number, whip: number): Leaf {
+    if (!leaves.length) stacked = 0;
+    const l: Leaf = {
+      front: dir > 0 ? from + 1 : from, back: dir > 0 ? to : to + 1, mirror: dir < 0, lo,
+      start, dur, whip, lift: 0.5 + stacked++ * 0.22, launched: false,
+      launch() { head = to; if (dir > 0) baseL = to + 1; else baseR = to; },
+      land() {
+        if (dir > 0) baseR = to; else baseL = to + 1;
         at = to;
         edges();
         api.onTurn?.(to);
       },
-      async back(duration: number, fromT: number) {
-        await lf.animate([{ "--t": fromT }, { "--t": t0 }], { duration, easing: "cubic-bezier(.3,.6,.3,1)", fill: "forwards" }).finished;
-        undo();
-        lf.remove();
-      },
+      done() {},
     };
+    leaves.push(l);
+    for (const p of [l.front, l.back, dir > 0 ? to + 1 : to]) prepare(p, lo);
+    wake();
+    return l;
   }
 
-  /** Turns to page p: one turn to the next spread, a riffle (fast, then slowing onto the page) to a far one. */
   function seek(p: number): Promise<void> {
     goal = norm(p);
     const arrived = new Promise<void>((r) => waiters.push(r));
-    if (!running && !dragging) void drive();
+    if (!running) void drive();
     return arrived;
   }
 
+  const frameDone = () => new Promise(requestAnimationFrame);
+  let head = 1; // the spread the book will show once the leaves already in the air have landed
   async function drive() {
     running = true;
-    root.classList.add("turning");
-    while (goal !== at && !dragging) {
-      const d = Math.abs(goal - at) / step(), dir = goal > at ? 1 : -1, origin = at;
-      if (reduced) { at = goal; paint(); api.onTurn?.(at); break; }
-      // n leaves; leaf k lands k/n of the way along an ease-out, so the far pages fly past and the last few settle.
+    while (goal !== head && !leaves.some((l) => l.held || l.settle)) {
+      const target = goal, origin = head, d = Math.abs(target - origin) / 2, dir = target > origin ? 1 : -1;
+      if (reduced) { at = head = baseR = target; baseL = target + 1; edges(); api.onTurn?.(at); break; }
+      // n leaves; leaf k lands k/n of the way along an ease-out: the far pages fly past, the last few settle.
       const n = d === 1 ? 1 : Math.min(d, Math.round(3 + Math.log2(d) * 1.8));
+      if (n > 2) overview = true;
       const stops: number[] = [];
       for (let k = 1, prev = 0; k <= n; k++) {
-        const x = Math.max(prev + 1, Math.min(Math.round(d * (1 - (1 - k / n) ** 2.4)), d - (n - k)));
-        stops.push(origin + dir * step() * x);
+        const x = Math.max(prev + 1, Math.min(Math.round(d * (1 - (1 - k / n) ** 2.3)), d - (n - k)));
+        stops.push(origin + dir * 2 * x);
         prev = x;
       }
-      const flights: Promise<void>[] = [];
-      let from = origin;
+      // The first few leaves' pages are set before the thumb lets go; the rest are set while they fly.
+      const pages = (k: number, f: number) => (dir > 0 ? [f + 1, stops[k], stops[k] + 1] : [f, stops[k] + 1, stops[k]]);
+      for (let k = 0, f = origin; k < Math.min(n, 3); f = stops[k++]) for (const p of pages(k, f)) prepare(p, k < n - 2);
+      // Then where it lands, sharp, well before it gets there.
+      for (let k = Math.max(0, n - 2); k < n; k++) for (const p of pages(k, k ? stops[k - 1] : origin)) prepare(p, false);
+      while (queue.length && queue.some(([p]) => pages(0, origin).includes(p))) await frameDone();
+      const mine: Leaf[] = [];
+      let from = origin, t = performance.now() + 30;
       for (let k = 0; k < n; k++) {
         const q = n === 1 ? 1 : k / (n - 1);
-        const real = k >= n - 2;
-        flights.push(leaf(from, stops[k], dir as 1 | -1, !real, k).turn(n === 1 ? 1050 : lerp(520, 1050, q ** 1.4)));
+        const dur = n === 1 ? 1000 : lerp(520, 950, q ** 1.3);
+        mine.push(leaf(from, stops[k], dir as 1 | -1, k < n - 2, t, dur, n === 1 ? 0.95 : lerp(1.35, 1.0, q)));
         from = stops[k];
-        if (k < n - 1) await sleep(lerp(45, 290, q ** 1.7));
+        t += lerp(45, 270, q ** 1.6);
       }
-      await Promise.all(flights);
-      at = from;
+      // Until they land, unless the place moves: then the leaves still waiting are dropped, and the riffle is planned
+      // again from where the ones in the air will leave the book.
+      while (mine.some((l) => leaves.includes(l))) {
+        await frameDone();
+        if (goal !== target) {
+          for (const l of mine) if (!l.launched && leaves.includes(l)) leaves.splice(leaves.indexOf(l), 1);
+          break;
+        }
+      }
     }
-    root.classList.remove("turning");
+    while (leaves.some((l) => !l.held && !l.settle)) await frameDone();
     running = false;
-    if (at === goal) { const w = waiters; waiters = []; w.forEach((r) => r()); }
+    if (at === goal) {
+      if (mode !== "search") overview = false;
+      const w = waiters; waiters = []; w.forEach((r) => r());
+    }
+    wake();
+  }
+
+  /** A step as the reader means it: on a phone, to the facing page first, then over the leaf. */
+  function step(dir: 1 | -1) {
+    api.onUser?.();
+    if (!wide) {
+      if (dir > 0 && focus === "r") return void ((focus = "l"), wake());
+      if (dir < 0 && focus === "l") return void ((focus = "r"), wake());
+      const to = at + dir * 2;
+      if (to < 1 || to > PAGES) return;
+      focus = dir > 0 ? "r" : "l";
+      return void seek(to);
+    }
+    void seek((running ? goal : at) + dir * 2);
   }
 
   // ------------------------------------------------------------------------------------------- The reader's hands
-  let press: { x: number; y: number; id: number; t: number } | null = null;
-  let held: ReturnType<typeof leaf> | null = null;
-  let heldT = 0, lastX = 0, lastTime = 0, speed = 0;
+  let press: { x: number; y: number; id: number; t: number; world: [number, number] } | null = null;
+  let held: Leaf | null = null, heldDir: 1 | -1 = 1, grab = { s: 0.8, yn: 0.8 };
+  let lastX = 0, lastT = 0, speed = 0;
 
-  root.addEventListener("pointerdown", (e) => {
-    if (running || e.button > 0) return;
-    press = { x: e.clientX, y: e.clientY, id: e.pointerId, t: performance.now() };
-    lastX = e.clientX; lastTime = press.t; speed = 0;
+  const local = (e: PointerEvent) => { const r = canvas.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top] as const; };
+  const pageZ = () => Math.max(TL, TR);
+
+  /** Where a held leaf's grabbed point is, across the page, for a turn of u. */
+  function grabbedX(u: number, bend: number, weight: (yn: number) => number, mirror: boolean): number {
+    const ds = pw / NX, w = weight(grab.yn), g = (s: number, T: number) => gutter(s, T, pw);
+    const [t0, t1] = mirror ? [TR, TL] : [TL, TR];
+    let x = 0;
+    for (let s = ds / 2; s < grab.s * pw; s += ds) x += Math.cos((1 - u) * g(s, t0) + u * (Math.PI - g(s, t1)) + bend * w * (s / pw) ** 1.6) * ds;
+    return mirror ? x : -x;
+  }
+
+  canvas.addEventListener("pointerdown", (e) => {
+    if (e.button > 0 || leaves.length) return;
+    const [x, y] = local(e);
+    press = { x: e.clientX, y: e.clientY, id: e.pointerId, t: performance.now(), world: book.unproject(x, y, pageZ()) };
+    lastX = e.clientX; lastT = press.t; speed = 0;
   });
-  root.addEventListener("pointermove", (e) => {
-    if (!press) return tilt(e);
-    const dx = e.clientX - press.x;
-    if (!held) {
+  canvas.addEventListener("pointermove", (e) => {
+    const [x, y] = local(e);
+    if (!press) return hover(e, x, y);
+    const dx = e.clientX - press.x, nowT = performance.now();
+    speed = (e.clientX - lastX) / Math.max(1, nowT - lastT); lastX = e.clientX; lastT = nowT;
+    if (!held && !pan) {
       if (Math.abs(dx) < 8 || Math.abs(dx) < Math.abs(e.clientY - press.y)) return;
-      const dir = dx > 0 ? 1 : -1, to = at + dir * step();
-      if (to < 1 || to > PAGES) return;
-      root.setPointerCapture(press.id);
-      dragging = true;
+      const dir: 1 | -1 = dx > 0 ? 1 : -1;
+      canvas.setPointerCapture(press.id);
       api.onUser?.();
-      held = leaf(at, to, dir, false, 0);
+      if (!wide && ((dir > 0 && focus === "r") || (dir < 0 && focus === "l"))) { pan = { base: cam.x, dx: 0 }; return; }
+      const to = at + dir * 2;
+      if (to < 1 || to > PAGES) return;
+      heldDir = dir;
+      const [wx, wy] = press.world;
+      grab = { s: clamp((dir > 0 ? -wx : wx) / pw, 0.35, 1), yn: clamp((ph / 2 - wy) / ph, 0.05, 0.95) };
+      held = leaf(at, to, dir, false, performance.now(), 1, 0);
+      held.held = { u: 0, bend: 0, weight: (yn) => 0.5 + 0.9 * Math.exp(-((yn - grab.yn) ** 2) / 0.09) };
+      held.launch(); held.launched = true;
     }
-    const now = performance.now();
-    speed = (e.clientX - lastX) / Math.max(1, now - lastTime);
-    lastX = e.clientX; lastTime = now;
-    const q = Math.max(0, Math.min(1, Math.abs(dx) / (spread ? 2 * pw : 1.5 * pw)));
-    heldT = held.t0 === 0 ? q : 1 - q;
-    held.lf.style.setProperty("--t", String(heldT));
+    if (pan) { pan.dx = dx; wake(); return; }
+    if (held?.held) {
+      // The grabbed point stays under the finger: solve the turn for it.
+      const [wx] = book.unproject(x, y, pageZ());
+      const h = held.held, mirror = heldDir < 0;
+      let lo = 0, hi = 1;
+      for (let i = 0; i < 18; i++) {
+        const u = (lo + hi) / 2, bend = 0.75 * (1 - u) ** 1.3;
+        const gx = grabbedX(u, bend, h.weight, mirror);
+        (mirror ? gx > wx : gx < wx) ? (lo = u) : (hi = u);
+      }
+      h.u = (lo + hi) / 2; h.bend = 0.75 * (1 - h.u) ** 1.3;
+      wake();
+    }
   });
-  const release = async (e: PointerEvent) => {
+  const release = (e: PointerEvent) => {
     const p = press;
     press = null;
     if (!p) return;
-    if (!held) {
-      // A tap: the left side turns forward, the right side back.
-      if (Math.hypot(e.clientX - p.x, e.clientY - p.y) > 8 || e.type === "pointercancel") return;
-      const r = book.getBoundingClientRect();
-      const x = (e.clientX - r.left) / r.width;
-      if (!spread && x > 0.35 && x < 0.65) return;
-      api.onUser?.();
-      return void seek(at + (x < 0.5 ? 1 : -1) * step());
+    if (pan) {
+      const moved = pan.dx / (pw * cam.zoom), flick = Math.abs(speed) > 0.45;
+      if (Math.abs(moved) > 0.22 || flick) focus = focus === "r" ? "l" : "r";
+      pan = null;
+      return wake();
     }
-    const h = held, done = Math.abs(h.t0 - heldT), flick = Math.abs(speed) > 0.5 && Math.sign(speed) === Math.sign(e.clientX - p.x);
-    held = null;
-    if (done > 0.33 || flick) await h.turn(Math.max(260, 700 * (1 - done)), heldT);
-    else await h.back(380, heldT);
-    dragging = false;
-    goal = at;
+    if (held?.held) {
+      const l = held, h = l.held!, flick = Math.abs(speed) > 0.45 && Math.sign(speed) === heldDir;
+      held = null;
+      const complete = h.u > 0.5 || flick;
+      l.held = undefined;
+      l.settle = { u0: h.u, u1: complete ? 1 : 0, b0: h.bend, start: performance.now(), dur: complete ? 280 + 420 * (1 - h.u) : 260 + 300 * h.u, weight: h.weight };
+      if (!complete) {
+        // Put back: the page under it shows again when it lands back.
+        const back = heldDir > 0 ? at + 1 : at;
+        l.land = () => { if (heldDir > 0) baseL = back; else baseR = back; head = at; };
+      } else if (!wide) focus = heldDir > 0 ? "r" : "l";
+      return wake();
+    }
+    // A tap: on a wide stage the left page turns forward and the right back; on a phone, the side of the screen.
+    if (Math.hypot(e.clientX - p.x, e.clientY - p.y) > 8 || e.type === "pointercancel") return;
+    const [x] = local(e);
+    step(wide ? (p.world[0] < 0 ? 1 : -1) : x < W / 2 ? 1 : -1);
   };
-  root.addEventListener("pointerup", release);
-  root.addEventListener("pointercancel", release);
+  canvas.addEventListener("pointerup", release);
+  canvas.addEventListener("pointercancel", release);
   root.addEventListener("keydown", (e) => {
     if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
     e.preventDefault();
-    api.onUser?.();
-    // Arabic reads right to left: the next page is to the left.
-    void seek((running ? goal : at) + (e.key === "ArrowLeft" ? 1 : -1) * step());
+    step(e.key === "ArrowLeft" ? 1 : -1); // Arabic reads right to left: the next page is to the left
   });
 
-  // The book leans a little toward the pointer.
-  function tilt(e: PointerEvent) {
-    if (reduced || e.pointerType !== "mouse") return;
-    const r = root.getBoundingClientRect();
-    root.style.setProperty("--rx", `${((e.clientY - r.top) / r.height - 0.5) * -3}deg`);
-    root.style.setProperty("--ry", `${((e.clientX - r.left) / r.width - 0.5) * 4}deg`);
+  // Hovering a word lights it faintly, and the book leans a little toward the pointer.
+  function hover(e: PointerEvent, x: number, y: number) {
+    if (e.pointerType !== "mouse" || reduced) return;
+    pointer = { x: x / W - 0.5, y: y / H - 0.5 };
+    let found: string | null = null;
+    if (!leaves.length) {
+      const [wx, wy] = book.unproject(x, y, pageZ() * 0.7);
+      const p = wx < 0 ? baseL : baseR, ux = (wx < 0 ? 1 + wx / pw : wx / pw) * PW, uy = ((ph / 2 - wy) / ph) * PH;
+      const a = arts.get(`${p}:hi`);
+      if (a && Math.abs(wx) <= pw) for (const w of a.art.lay.words.values()) if (!w.end && ux >= w.x0 && ux <= w.x1 && Math.abs(uy - (w.y - a.art.lay.f * 0.2)) < a.art.lay.f * 0.75) { found = w.k; break; }
+    }
+    canvas.style.cursor = found ? "pointer" : "grab";
+    if (found !== lights.hover) { lights.hover = found; version++; }
+    wake();
   }
-  root.addEventListener("pointerleave", () => { root.style.removeProperty("--rx"); root.style.removeProperty("--ry"); });
+  canvas.addEventListener("pointerleave", () => { pointer = null; if (lights.hover) { lights.hover = null; version++; } wake(); });
 
   // ------------------------------------------------------------------------------------------- Size
   function layout() {
-    const W = root.clientWidth, H = root.clientHeight;
+    const r = root.getBoundingClientRect();
+    W = r.width; H = r.height;
     if (!W || !H) return;
-    const two = W >= 620 && W > H * 0.95;
-    pw = Math.floor(two ? Math.min((W - 56) / 2, (H - 36) * RATIO) : Math.min(W - 36, (H - 28) * RATIO));
-    root.style.setProperty("--pw", `${pw}px`);
-    root.style.setProperty("--ph", `${Math.floor(pw / RATIO)}px`);
-    root.classList.toggle("single", !two);
-    fits.clear();
-    if (two !== spread) { spread = two; at = goal = norm(at); }
-    if (!running && !dragging) paint();
+    wide = W >= 620 && W > H * 0.9;
+    pw = Math.floor(wide ? Math.min((W - 90) / 2, (H - 90) * RATIO) : Math.min(W - 34, (H - 50) * RATIO));
+    ph = Math.round(pw / RATIO);
+    book.pw = pw; book.ph = ph;
+    const dpr = Math.min(devicePixelRatio || 1, 2);
+    book.resize(W, H, dpr);
+    const next = clamp((pw * dpr * 1.12) / PW, 0.45, 1.39);
+    if (Math.abs(next - scale) > 0.02) { scale = next; forget(false); }
+    // The bare paper at both sizes, before a riffle needs it.
+    idle(() => { paper(scale, false); paper(scale * 0.42, false); });
+    TL = thickness(PAGES - at); TR = thickness(at);
+    wake();
   }
   let resizeTimer = 0;
-  new ResizeObserver(() => { clearTimeout(resizeTimer); resizeTimer = window.setTimeout(layout, 60); }).observe(root);
-  layout();
+  new ResizeObserver(() => { clearTimeout(resizeTimer); resizeTimer = window.setTimeout(layout, 50); }).observe(root);
+  let visible = true;
+  new IntersectionObserver(([e]) => { visible = e.isIntersecting; wake(); }).observe(root);
 
-  // ------------------------------------------------------------------------------------------- Highlighting
-  const spans = (sel: string) => root.querySelectorAll<HTMLElement>(sel);
-  const refresh = (k: string) => spans(`[data-k="${k}"]`).forEach(wordClass);
-  const inView = (p: number) => (spread ? norm(p) === at : p === at);
-  let mode: "rest" | "search" | "lock" = "rest";
+  // ------------------------------------------------------------------------------------------- Frames
+  let raf = 0, last = performance.now();
+  const buffers: Float32Array[] = [];
+  function wake() { if (!raf && visible) raf = requestAnimationFrame(frame); }
 
-  /** The ayah lights up, word after word, on arrival. */
-  function glow(i: number) {
-    const s = surahOf[i] + 1, a = i - surahStart[s - 1] + 1;
-    for (const span of spans(`[data-a="${s}:${a}"]`)) {
-      span.classList.remove("glow");
-      void span.offsetWidth;
-      span.classList.add("glow");
-      setTimeout(() => span.classList.remove("glow"), 2400);
+  function frame(t: number) {
+    raf = 0;
+    now = t;
+    const dt = Math.min(64, t - last); last = t;
+    let busy = false;
+
+    // Leaves: launch the due ones, pose them, land the finished ones.
+    const poses: { pose: Pose; leaf: Leaf }[] = [];
+    for (const l of [...leaves]) {
+      if (!l.launched) { if (t < l.start) { busy = true; continue; } l.launched = true; l.launch(); }
+      let u: number, bend: number, weight = LEADS;
+      if (l.held) ({ u, bend, weight } = l.held);
+      else if (l.settle) {
+        const s = l.settle, q = clamp((t - s.start) / s.dur, 0, 1), e = easeOut(q);
+        u = s.u0 + (s.u1 - s.u0) * e;
+        bend = s.b0 * (1 - q) ** 2 - (s.u1 > s.u0 ? 0.28 * Math.sin(Math.PI * q) * (1 - s.u0) : 0);
+        weight = s.weight;
+        if (q >= 1) { l.land(); leaves.splice(leaves.indexOf(l), 1); l.done(); if (!running && goal !== at) goal = at; continue; }
+      } else {
+        const q = clamp((t - l.start) / l.dur, 0, 1);
+        u = TURN(q);
+        bend = l.whip * Math.sin(2 * Math.PI * q ** 0.85) * (1 - q * 0.2);
+        if (q >= 1) { l.land(); leaves.splice(leaves.indexOf(l), 1); l.done(); continue; }
+      }
+      const [t0, t1] = l.mirror ? [TR, TL] : [TL, TR];
+      poses.push({ leaf: l, pose: { u, bend, weight, p: 1.6, t0, t1, lift: l.lift, mirror: l.mirror } });
+      busy = true;
     }
+
+    // The blocks thicken and thin as pages cross the spine.
+    const tl = thickness(PAGES - baseL + 1), tr = thickness(baseR);
+    const kT = 1 - Math.exp(-dt / 140);
+    TL += (tl - TL) * kT; TR += (tr - TR) * kT;
+    if (Math.abs(tl - TL) + Math.abs(tr - TR) > 0.02) busy = true;
+
+    // Pages a riffle is about to show, a few milliseconds' worth a frame.
+    for (let t0 = performance.now(), spent = 0; queue.length && spent < 4; ) {
+      const [p, lo] = queue.shift()!;
+      texture(p, lo);
+      const took = performance.now() - t0 - spent;
+      spent += took;
+      if (spent + took > 6) break; // the next one would run the frame long
+    }
+    if (queue.length) busy = true;
+
+    // The camera: frames the spread (or, on a phone, one page of it); pulls back to watch a search.
+    const searching = mode === "search" || overview;
+    let tx = 0, zoom = 1;
+    if (!wide) {
+      if (searching) zoom = Math.min(1, (W - 20) / (2 * pw + pw * 0.08));
+      else tx = focus === "r" ? pw / 2 : -pw / 2;
+      if (held?.held) tx = (heldDir > 0 ? -1 : 1) * (pw / 2) * (1 - 2 * held.held.u);
+    } else if (searching) zoom = 0.93;
+    const tilt = (wide ? 0.22 : 0.12) + (searching ? 0.09 : 0) + (pointer ? pointer.y * 0.04 : 0);
+    const yaw = pointer ? pointer.x * -0.05 : 0;
+    const kc = reduced ? 1 : 1 - Math.exp(-dt / (searching ? 420 : 300));
+    if (pan) cam.x = clamp(pan.base - pan.dx / cam.zoom, -pw / 2, pw / 2);
+    else cam.x += (tx - cam.x) * kc;
+    cam.zoom += (zoom - cam.zoom) * kc;
+    cam.tilt += (tilt - cam.tilt) * kc;
+    cam.yaw += (yaw - cam.yaw) * kc;
+    if (Math.abs(tx - cam.x) > 0.3 || Math.abs(zoom - cam.zoom) > 0.001 || Math.abs(tilt - cam.tilt) > 0.0005 || Math.abs(yaw - cam.yaw) > 0.0005) busy = true;
+
+    // While Tilawa listens for a place, the next page's corner lifts, ready to turn.
+    const peel = mode === "search" && !leaves.length && !reduced ? 0.16 + 0.1 * Math.sin(t / 480) : 0;
+    if (peel) busy = true;
+
+    const sheets: SheetDraw[] = [];
+    let b = 0;
+    const geom = (pose: Pose) => sheet((buffers[b] = buffers[b] ?? new Float32Array((NX + 1) * (NY + 1) * 8), buffers[b++]), pose, pw, ph);
+    const blank = (tex: WebGLTexture | null) => tex as WebGLTexture;
+    const rest = (mirror: boolean, page: number, T: number, bend = 0) => sheets.push({
+      data: geom({ u: 0, bend, weight: bend ? (yn) => yn ** 6 : FLAT, p: 5, t0: T, t1: T, lift: 0, mirror }),
+      mirror, front: blank(best(page)), back: null,
+    });
+    rest(false, baseL, TL, peel);
+    rest(true, baseR, TR);
+    if (!leaves.length) { prepare(baseL, false); prepare(baseR, false); }
+    for (const { leaf: l, pose } of poses) sheets.push({ data: geom(pose), mirror: l.mirror, front: blank(texture(l.front, l.lo)), back: texture(l.back, l.lo) });
+    for (const a of arts.values()) if (a.moving && a.used === t) busy = true;
+
+    book.render({ ...cam, y: 0 }, sheets, TL, TR);
+    if (busy || pan) wake();
   }
 
+  // ------------------------------------------------------------------------------------------- The take's lights
+  const bump = () => { version++; wake(); };
   function clear() {
-    state.clear(); marks.clear(); lits.clear(); current = null;
-    spans(".w").forEach(wordClass);
+    lights.said.clear(); lights.marks.clear(); lights.lits.clear(); lights.glows.clear();
+    lights.current = lights.from = null;
+    bump();
+  }
+  /** Frames the page an ayah is on (on a phone), turning to it first if it's elsewhere. */
+  function show(i: number): Promise<void> {
+    const p = pageOf(i);
+    if (!wide) focus = p % 2 ? "r" : "l";
+    if (norm(p) === at && !running) { overview = mode === "search"; wake(); return Promise.resolve(); }
+    return seek(p);
   }
 
   const api: Mushaf = {
     total,
     names,
     index,
-    survey() { mode = "rest"; root.classList.remove("searching", "loading"); clear(); },
+    survey() { mode = "rest"; overview = false; clear(); },
     search(candidates) {
       if (mode === "lock") clear();
       mode = "search";
-      root.classList.add("searching");
+      wake();
       if (candidates.length) void seek(pageOf(candidates[0]));
     },
     lock(i) {
       const first = mode !== "lock";
       mode = "lock";
-      root.classList.remove("searching", "loading");
-      const arrived = seek(pageOf(i));
-      if (first) void arrived.then(() => mode === "lock" && glow(i));
+      const arrived = show(i);
+      if (first) void arrived.then(() => {
+        if (mode !== "lock") return;
+        overview = false;
+        const [s, a] = ref(i);
+        lights.glows.set(`${s}:${a}`, performance.now() + 250);
+        bump();
+      });
       return arrived;
     },
-    progress(f) {
-      root.classList.add("loading");
-      ribbon.style.setProperty("--progress", String(f));
-    },
+    progress() { wake(); },
     lit(indexes) {
-      mode = "rest";
-      root.classList.remove("searching");
-      state.clear(); current = null;
-      for (const i of indexes) lits.add(`${surahOf[i] + 1}:${i - surahStart[surahOf[i]] + 1}`);
-      spans(".w").forEach(wordClass);
-      if (indexes.length) void seek(pageOf(indexes[0]));
+      mode = "rest"; overview = false;
+      lights.said.clear(); lights.current = lights.from = null;
+      for (const i of indexes) { const [s, a] = ref(i); lights.lits.add(`${s}:${a}`); }
+      bump();
+      if (indexes.length) void show(indexes[0]);
     },
     follow(s, a, w) {
-      const p = pageOf(index(s, a));
-      if (!inView(p)) void seek(p);
-      const changed: string[] = [];
-      if (current) { state.set(current, "said"); changed.push(current); }
-      for (let j = 0; j < w; j++) {
-        const k = `${s}:${a}:${j}`;
-        if (state.get(k) !== "said") { state.set(k, "said"); changed.push(k); }
-      }
-      current = `${s}:${a}:${w}`;
-      state.set(current, "current");
-      changed.push(current);
-      changed.forEach(refresh);
+      const i = index(s, a), p = pageOf(i);
+      if (norm(p) !== at || (!wide && focus !== (p % 2 ? "r" : "l"))) void show(i);
+      if (lights.current) lights.said.add(lights.current);
+      for (let j = 0; j < w; j++) lights.said.add(`${s}:${a}:${j}`);
+      const k = `${s}:${a}:${w}`;
+      if (k !== lights.current) { lights.from = lights.current; lights.current = k; lights.since = performance.now(); }
+      bump();
     },
     mark(s, a, w, on) {
       const k = `${s}:${a}:${w}`;
-      on ? marks.add(k) : marks.delete(k);
-      refresh(k);
+      on ? lights.marks.add(k) : lights.marks.delete(k);
+      bump();
     },
     setText(text) {
       if (full) return;
       full = text;
-      if (!running && !dragging) paint();
+      forget(true);
+      wake();
     },
     onTurn: null,
     onUser: null,
   };
+
+  edges();
+  layout();
   return api;
 }

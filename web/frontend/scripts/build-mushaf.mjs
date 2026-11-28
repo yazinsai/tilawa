@@ -1,6 +1,7 @@
-// Builds public/mushaf.json for the mushaf hero (?hero=mushaf): where each of the 604 Madani pages and 30 juz
-// start (Tanzil's metadata), and the text of the pages the idle example turns to, so the page needs no 3 MB
-// quran.json before Start. Run: node scripts/build-mushaf.mjs
+// Builds the mushaf hero's data (?hero=mushaf). public/mushaf.json: where each of the 604 Madani pages and 30 juz
+// start (Tanzil's metadata) and the text of the pages the idle example turns to, for the first paint.
+// public/quran-text.txt: every ayah's Uthmani text, one a line in mushaf order, loaded when the page is idle (the
+// 3 MB quran.json carries much more than the pages need). Run: node scripts/build-mushaf.mjs
 import { readFileSync, writeFileSync } from "node:fs";
 
 const SOURCE = "https://tanzil.net/res/text/metadata/quran-data.js";
@@ -24,8 +25,9 @@ for (const v of VISITS) {
   const p = pageOf(index(v)), first = p - ((p + 1) % 2); // a spread is an odd page and the even one after it
   for (let q = first - 4; q <= first + 5; q++) if (q >= 1 && q <= 604) keep.add(q);
 }
-const verses = {};
-for (const v of JSON.parse(readFileSync("public/quran.json", "utf8")))
+const verses = {}, quran = JSON.parse(readFileSync("public/quran.json", "utf8"));
+writeFileSync("public/quran-text.txt", quran.map((v) => v.text_uthmani.replace(/\uFEFF/g, "")).join("\n"));
+for (const v of quran)
   if (keep.has(pageOf(index([v.surah, v.ayah])))) verses[`${v.surah}:${v.ayah}`] = v.text_uthmani;
 
 writeFileSync("public/mushaf.json", JSON.stringify({ source: SOURCE, pages, juz, verses }));
