@@ -5,8 +5,9 @@ import "./site.css";
 import { ayahsRecited, type CheckerEvent, type EngineEvent, type MemorizationPassage, type PositionEvent, type TilawaSession, type WordRef } from "@tilawa/core";
 // The engine (and onnxruntime-web, most of the JavaScript) loads when the user presses Start.
 import type { LoadProgress, Microphone, Tilawa } from "@tilawa/core/web";
-import { createExample } from "./example";
+import { createExample, createMushafExample } from "./example";
 import { createField, type Field } from "./field";
+import { createMushaf, type Mushaf } from "./mushaf";
 import { startIllustrations } from "./illustrations";
 import { AR, t } from "./i18n";
 import { EXPLAIN, isShown } from "./lib/explain";
@@ -33,14 +34,30 @@ void cleanupOldClient().then((r) => {
 type View = "idle" | "loading" | "load-error" | "mic-pending" | "mic-error" | "listening" | "stopped";
 const VIEWS: View[] = ["idle", "loading", "load-error", "mic-pending", "mic-error", "listening", "stopped"];
 
-// The field behind the demo, and the example recitation that plays on it until a take starts.
-let field: Field | null = null;
-let example: ReturnType<typeof createExample> | null = null;
-void createField($<HTMLCanvasElement>("field"), $("field-tip")).then((f) => {
-  field = f;
-  example = createExample(f, { layer: $("example"), verse: $("example-verse"), status: $("example-status"), note: $("example-note") });
-  syncStage((document.body.dataset.view as View | undefined) ?? "idle");
-}, console.error);
+// The stage behind the demo (the field, or with ?hero=mushaf an open mushaf), and the example recitation that
+// plays on it until a take starts.
+let field: Pick<Field, "index" | "survey" | "search" | "lock" | "progress" | "lit"> | null = null;
+let mushaf: Mushaf | null = null;
+let example: { start(): void; stop(): void } | null = null;
+if (params.get("hero") === "mushaf") {
+  document.body.classList.add("hero-mushaf");
+  void createMushaf($("stage")).then((m) => {
+    field = mushaf = m;
+    const ex = (example = createMushafExample(m, { status: $("example-status"), note: $("example-note") }));
+    // Turning pages by hand: the example steps aside, and every page gets its text.
+    m.onUser = () => {
+      if (document.body.dataset.view === "idle") ex.pause();
+      void loadQuran().then((q) => m.setText(q), () => {});
+    };
+    syncStage((document.body.dataset.view as View | undefined) ?? "idle");
+  }, console.error);
+} else {
+  void createField($<HTMLCanvasElement>("field"), $("field-tip")).then((f) => {
+    field = f;
+    example = createExample(f, { layer: $("example"), verse: $("example-verse"), status: $("example-status"), note: $("example-note") });
+    syncStage((document.body.dataset.view as View | undefined) ?? "idle");
+  }, console.error);
+}
 
 function syncStage(view: View) {
   if (view === "idle") return example?.start();
@@ -164,6 +181,7 @@ async function start(passage?: MemorizationPassage) {
   try {
     show("loading");
     const [tilawa, quran] = await Promise.all([loadTilawa(), loadQuran()]);
+    mushaf?.setText(quran);
     show("mic-pending");
     const session = passage
       ? tilawa.startMemorization(passage, { confirm: { after: "next-word" } })
@@ -365,6 +383,7 @@ class RecitationView {
       s.classList.toggle("current", i === at);
     });
     this.ayah.dataset.word = String(w.word);
+    mushaf?.follow(w.surah, w.ayah, at);
   }
 
   private checker(e: CheckerEvent) {
@@ -377,6 +396,7 @@ class RecitationView {
       // A self-correction: take the note back.
       document.querySelector(`[data-note="${CSS.escape(e.id)}"]`)?.remove();
       this.spanFor(e.location)?.classList.remove("mark");
+      mushaf?.mark(e.location.surah, e.location.ayah, displayIndex(e.location.surah, e.location.ayah, e.location.word), false);
       $("notes-wrap").hidden = !$("notes").childElementCount;
     }
   }
@@ -387,6 +407,8 @@ class RecitationView {
   }
 
   private applyMark(e: CheckerEvent) {
+    const { surah, ayah, word } = e.location;
+    if (isShown(e)) mushaf?.mark(surah, ayah, displayIndex(surah, ayah, word), true);
     const span = this.spanFor(e.location);
     if (!span || !isShown(e)) return;
     span.classList.add("mark");
