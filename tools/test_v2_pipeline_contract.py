@@ -261,6 +261,60 @@ def test_silence_padding_keeps_teacher_targets_frame_exact(corpus, monkeypatch):
     assert tb["lengths_40ms"].tolist() == [T40 + n] and tb["hidden_40ms"][12].shape[1] == T40 + n
 
 
+@pytest.mark.parametrize("factor", [1.25, 0.85])
+def test_kd_rows_get_tempo_with_teacher_targets_warped_frame_exact(corpus, monkeypatch, factor):
+    import torch
+    cfg, row = _seam_row(corpus)
+    cfg = {**cfg, "phone_aug": "on", "kd_warp_tempo": True, "aug_bank_dir": str(corpus[0] / "no-bank")}
+    T40, T20 = _frames(16000)
+    rng = np.random.default_rng(2)
+    rec = {"n_frames_40ms": T40, "n_frames_20ms": T20,
+           "log_probs_40ms": np.log(rng.dirichlet(np.ones(38), T40)).astype(np.float16),
+           "hidden_40ms": {12: rng.normal(size=(T40, 8)).astype(np.float16)},
+           "timing_ids_20ms": rng.integers(1, 38, T20).astype(np.uint8),
+           "timing_log_probs_20ms": np.log(rng.dirichlet(np.ones(38), T20)).astype(np.float16),
+           "gem_p1_20ms": np.full(T20, .5, np.float16), "boundary_p_20ms": np.full(T20, .5, np.float16),
+           "conf_p_20ms": np.full(T20, .7, np.float16)}
+    snapshot = {k: v.copy() for k, v in rec.items() if isinstance(v, np.ndarray)}
+
+    class Store:
+        def get(self, uid):
+            return rec
+
+    ds = student.StudentV2Dataset([row], cfg, train=True, teacher_store=Store())
+    assert ds.kd_augmenter is None
+    aug = ds.augmenter.v2_phone_aug
+    aug.p_tempo, aug.p_speed, aug.tempo_range = 1., 1., (factor, factor)  # exact-warp speed change
+    item, lead, trail = _padded_item(ds, monkeypatch)
+    t10 = item["feats"].shape[0]
+    t20 = (t10 - 7) // 2
+    t40 = (t20 + 1) // 2
+    padded = T40 + lead + trail
+    assert abs(t40 - padded / factor) <= 2  # the clip really was re-timed
+    t = item["teacher"]
+    assert (t["n_frames_40ms"], t["n_frames_20ms"]) == (t40, t20)
+    assert item["kd_mask_40ms"].shape == (t40,)
+    assert t["log_probs_40ms"].shape == (t40, 38) and t["hidden_40ms"][12].shape == (t40, 8)
+    for k in ("timing_ids_20ms", "timing_log_probs_20ms", "gem_p1_20ms", "boundary_p_20ms", "conf_p_20ms"):
+        assert t[k].shape[0] == t20, k
+    mask = item["kd_mask_40ms"]
+    lead_w, trail_w = int(lead / factor), int(trail / factor)
+    assert torch.all(mask[:lead_w - 1] == 0) and torch.all(mask[t40 - trail_w + 1:] == 0)
+    assert mask[int((lead + T40 / 2) / factor)] == 1  # warped speech keeps KD
+    for k, v in snapshot.items():
+        np.testing.assert_array_equal(rec[k], v)
+    tb = student.collate_student_batch([item])["teacher_batch"]
+    assert tb["lengths_40ms"].tolist() == [t40] and tb["log_probs_40ms"].shape[1] == t40
+
+
+def test_kd_warp_tempo_off_keeps_tempo_free_kd_augmenter(corpus):
+    cfg, row = _seam_row(corpus)
+    cfg = {**cfg, "phone_aug": "on", "kd_warp_tempo": False}
+    ds = student.StudentV2Dataset([row], cfg, train=True, teacher_store=object())
+    assert ds.kd_augmenter.v2_phone_aug.tempo_range == (1., 1.)
+    assert ds.augmenter.v2_phone_aug.tempo_range == (.85, 1.25)
+
+
 def test_pretrain_arabic_with_all_broad_arabic_pseudo_labels_falls_back_to_clean(corpus):
     root, _ = corpus
     index = root / "generations/run/entries.jsonl"

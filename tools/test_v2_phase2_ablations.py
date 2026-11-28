@@ -299,3 +299,11 @@ def test_signed_cpu_overhead_and_incompatible_winning_factors():
     summary = summarize_ablation_results(results)
     assert summary['winners']['abl2'] == 'abl2-legacy43-ctc'
     assert 'incompatible' in summary['phase3_recipe']['full']['status']
+
+
+def test_phase3_defaults_do_not_leak_into_frozen_phase2_matrix():
+    assert train.DEFAULTS['e1b_dev_pairs'] == 64 and train.DEFAULTS['kd_warp_tempo'] is True
+    for arm in build_ablation_matrix()['arms']:
+        cfg = validate_arm(arm)
+        assert cfg['eval_left'] == 128 and cfg['eval_lefts'] == '' and cfg['kd_warp_tempo'] is False
+        assert cfg['e1b_dev_pairs'] == (0 if arm['group'] == 'abl2' else 4)
