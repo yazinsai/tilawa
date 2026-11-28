@@ -1,4 +1,4 @@
-/* The mushaf hero (?hero=mushaf, src/mushaf.ts). The book is a WebGL canvas; this is only where it sits. */
+/* The mushaf hero (src/mushaf.ts). The book is a WebGL canvas; this is only where it sits. */
 .hero-mushaf :is(#field, #field-tip, #example-verse, #ayah) { display: none; }
 .hero-mushaf .layer { z-index: 3; }
 .hero-mushaf .verse-wrap { pointer-events: none; align-content: end; mask-image: none; padding-block: 0 18px; }

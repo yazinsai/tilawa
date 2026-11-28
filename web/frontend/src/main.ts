@@ -34,12 +34,12 @@ void cleanupOldClient().then((r) => {
 type View = "idle" | "loading" | "load-error" | "mic-pending" | "mic-error" | "listening" | "stopped";
 const VIEWS: View[] = ["idle", "loading", "load-error", "mic-pending", "mic-error", "listening", "stopped"];
 
-// The stage behind the demo (the field, or with ?hero=mushaf an open mushaf), and the example recitation that
+// The stage behind the demo (an open mushaf; the field with ?hero=field or without WebGL2), and the example recitation that
 // plays on it until a take starts.
 let field: Pick<Field, "index" | "survey" | "search" | "lock" | "progress" | "lit"> | null = null;
 let mushaf: Mushaf | null = null;
 let example: { start(): void; stop(): void } | null = null;
-if (params.get("hero") === "mushaf") {
+if (params.get("hero") !== "field") {
   document.body.classList.add("hero-mushaf");
   void createMushaf($("stage")).then((m) => {
     field = mushaf = m;

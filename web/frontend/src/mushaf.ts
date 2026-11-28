@@ -1,5 +1,5 @@
 /**
- * The mushaf hero (?hero=mushaf): an open Madani mushaf, drawn in WebGL (mushaf/gl.ts) with pages set on canvases
+ * The mushaf hero: an open Madani mushaf, drawn in WebGL (mushaf/gl.ts) with pages set on canvases
  * (mushaf/page.ts). While Tilawa searches it riffles toward the engine's best guess; a lock settles on the page and
  * lights the ayah; following lights each word on the page itself. A wide stage shows the spread; a phone frames one
  * page of it, pulling back to watch the search and diving in on the page it finds. Readers can turn the pages
