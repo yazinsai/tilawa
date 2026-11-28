@@ -6,9 +6,10 @@
 .hero-mushaf .stage { min-height: 58svh; }
 .hero-mushaf .dock, .hero-mushaf .notes-wrap { position: relative; z-index: 4; }
 
-.mushaf { position: absolute; inset: 40px 0 0; outline: none; }
-.mushaf canvas { display: block; width: 100%; height: 100%; touch-action: pan-y; cursor: grab; -webkit-tap-highlight-color: transparent; }
-.mushaf canvas:active { cursor: grabbing; }
+.mushaf { position: absolute; inset: 40px 0 0; outline: none; touch-action: pan-y; cursor: grab; -webkit-tap-highlight-color: transparent; }
+.mushaf:active { cursor: grabbing; }
+/* Headroom above the box (--lift): a page standing up mid-turn rises over what's above, instead of being cut off. */
+.mushaf canvas { position: absolute; left: 0; top: calc(var(--lift, 0px) * -1); width: 100%; height: calc(100% + var(--lift, 0px)); pointer-events: none; }
 .mushaf:focus-visible { outline: 2px solid var(--white); outline-offset: -4px; border-radius: 12px; }
 
 /* Wide screens: the words on the left, the mushaf as large as the hero allows on the right. */

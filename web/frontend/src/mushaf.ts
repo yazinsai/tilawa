@@ -17,7 +17,7 @@ import { BookGL, gutter, sheet, FLAT, NX, NY, type Pose, type SheetDraw } from "
 import { arabicDigits, blank as paper, FONT, inkPage, layoutPage, measureWords, PageArt, PH, PW, type Ayah, type Lights } from "./mushaf/page";
 import type { PageRequest } from "./mushaf/pages.worker";
 
-type Data = { pages: number[]; juz: number[]; verses: Record<string, string> };
+type Data = { pages: number[]; juz: number[]; lines?: number[][]; verses: Record<string, string> };
 type Meta = { names: string[]; namesAr: string[]; ayahs: number[] };
 
 export interface Mushaf {
@@ -124,10 +124,12 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
       const words = wordsOf(i);
       if (!words) return null;
       const [surah, ayah] = ref(i);
-      out.push({ surah, ayah, words, name: meta.namesAr[surah - 1] });
+      out.push({ surah, ayah, index: i, words, name: meta.namesAr[surah - 1] });
     }
     return out;
   };
+  // The surah after the page's last ayah: its title can close the page.
+  const nextOf = (p: number) => meta.namesAr[surahOf[pageStart[p] - 1] + 1] ?? "";
   const headOf = (p: number): [string, string] => {
     const i = pageStart[p - 1];
     return [`سورة ${meta.namesAr[surahOf[i]]}`, `الجزء ${arabicDigits(lastAtOrBefore(data.juz, i) + 1)}`];
@@ -160,7 +162,7 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
     const key = keyOf(p, lo);
     const a = arts.get(key);
     if (a) return a;
-    const lay = layoutPage(p, ayahsOf(p), headOf(p)), { base, inked } = inkPage(lay, scaleOf(lo));
+    const lay = layoutPage(p, ayahsOf(p), headOf(p), data.lines?.[p - 1], nextOf(p)), { base, inked } = inkPage(lay, scaleOf(lo));
     return keep(key, new PageArt(lay, scaleOf(lo), base, inked));
   }
   /** The texture of page p, drawn with this take's lights. */
@@ -190,7 +192,7 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
     if (ready(p, lo) || asked.has(key)) return;
     if (!worker) return void (queue.some(([q, l]) => q === p && l === lo) || queue.push([p, lo]));
     asked.add(key);
-    const req: PageRequest = { id: generation, page: p, ayahs: ayahsOf(p), head: headOf(p), scale: scaleOf(lo), bare: !lo };
+    const req: PageRequest = { id: generation, page: p, ayahs: ayahsOf(p), head: headOf(p), printed: data.lines?.[p - 1] ?? null, next: nextOf(p), scale: scaleOf(lo), bare: !lo };
     worker.postMessage(req);
   }
   function forget(ghostsOnly: boolean) {
@@ -239,7 +241,7 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
 
   // ------------------------------------------------------------------------------------------- The book's state
   let wide = true; // the spread fits: show both pages
-  let pw = 400, ph = 600, W = 0, H = 0;
+  let pw = 400, ph = 600, W = 0, H = 0, lift = 0;
   let at = 1; // the spread in view, by its right-hand (odd) page
   let baseR = 1, baseL = 2; // what the two resting pages show (they change under turning leaves)
   let focus: "r" | "l" = "r"; // on a phone, the page the camera frames
@@ -393,13 +395,13 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
     return mirror ? x : -x;
   }
 
-  canvas.addEventListener("pointerdown", (e) => {
+  root.addEventListener("pointerdown", (e) => {
     if (e.button > 0 || leaves.length || running || press) return;
     const [x, y] = local(e);
     press = { x: e.clientX, y: e.clientY, id: e.pointerId, t: performance.now(), world: book.unproject(x, y, pageZ()) };
     lastX = e.clientX; lastT = press.t; speed = 0;
   });
-  canvas.addEventListener("pointermove", (e) => {
+  root.addEventListener("pointermove", (e) => {
     const [x, y] = local(e);
     // A press let go off the canvas (no pointerup here) is over.
     if (press && press.id === e.pointerId && e.pointerType === "mouse" && !e.buttons && !held && !pan) press = null;
@@ -411,7 +413,7 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
       if (Math.abs(dx) < 8 || Math.abs(dx) < Math.abs(e.clientY - press.y)) return;
       if (running || leaves.length) return void (press = null); // the book is turning on its own
       const dir: 1 | -1 = dx > 0 ? 1 : -1;
-      canvas.setPointerCapture(press.id);
+      root.setPointerCapture(press.id);
       api.onUser?.();
       if (!wide && ((dir > 0 && focus === "r") || (dir < 0 && focus === "l"))) { pan = { base: cam.x, dx: 0 }; return; }
       const to = at + dir * 2;
@@ -466,8 +468,8 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
     const [x] = local(e);
     step(wide ? (p.world[0] < 0 ? 1 : -1) : x < W / 2 ? 1 : -1);
   };
-  canvas.addEventListener("pointerup", release);
-  canvas.addEventListener("pointercancel", release);
+  root.addEventListener("pointerup", release);
+  root.addEventListener("pointercancel", release);
   root.addEventListener("keydown", (e) => {
     if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
     e.preventDefault();
@@ -477,7 +479,7 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
   // Hovering a word lights it faintly, and the book leans a little toward the pointer.
   function hover(e: PointerEvent, x: number, y: number) {
     if (e.pointerType !== "mouse" || reduced) return;
-    pointer = { x: x / W - 0.5, y: y / H - 0.5 };
+    pointer = { x: x / W - 0.5, y: (y - lift) / H - 0.5 };
     let found: string | null = null;
     if (!leaves.length) {
       const [wx, wy] = book.unproject(x, y, pageZ() * 0.7);
@@ -485,23 +487,26 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
       const a = arts.get(`${p}:hi`);
       if (a && Math.abs(wx) <= pw) for (const w of a.art.lay.words.values()) if (!w.end && ux >= w.x0 && ux <= w.x1 && Math.abs(uy - (w.y - a.art.lay.f * 0.2)) < a.art.lay.f * 0.75) { found = w.k; break; }
     }
-    canvas.style.cursor = found ? "pointer" : "grab";
+    root.style.cursor = found ? "pointer" : "";
     if (found !== lights.hover) { lights.hover = found; version++; }
     wake();
   }
-  canvas.addEventListener("pointerleave", () => { pointer = null; if (lights.hover) { lights.hover = null; version++; } wake(); });
+  root.addEventListener("pointerleave", () => { pointer = null; if (lights.hover) { lights.hover = null; version++; } wake(); });
 
   // ------------------------------------------------------------------------------------------- Size
   function layout() {
     const r = root.getBoundingClientRect();
-    W = r.width; H = r.height;
+    W = r.width; H = r.height; // the stage's box: the book sits in it
     if (!W || !H) return;
     wide = W >= 620 && W > H * 0.9;
     pw = Math.floor(wide ? Math.min((W - 90) / 2, (H - 90) * RATIO) : Math.min(W - 34, (H - 50) * RATIO));
     ph = Math.round(pw / RATIO);
     book.pw = pw; book.ph = ph;
     const dpr = Math.min(devicePixelRatio || 1, 2);
-    book.resize(W, H, dpr);
+    // The canvas reaches above the box, so a page standing up as it turns isn't cut off at the top.
+    lift = Math.round(Math.min(pw * 0.6, 300));
+    root.style.setProperty("--lift", `${lift}px`);
+    book.resize(W, H + lift, dpr);
     const next = clamp((pw * dpr * 1.12) / PW, 0.45, 1.39);
     if (Math.abs(next - scale) > 0.02) { scale = next; forget(false); }
     // The bare paper at both sizes, before a riffle needs it.
@@ -607,7 +612,8 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
     for (const { leaf: l, pose } of poses) sheets.push({ data: geom(pose), mirror: l.mirror, front: blank(texture(l.front, l.lo)), back: texture(l.back, l.lo) });
     for (const a of arts.values()) if (a.moving && a.used === t) busy = true;
 
-    book.render({ ...cam, y: 0 }, sheets, TL, TR);
+    // The book stays centred in the box, below the headroom.
+    book.render({ ...cam, y: lift / 2 / cam.zoom }, sheets, TL, TR);
     trim();
     if (busy || pan) wake();
   }

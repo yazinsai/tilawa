@@ -1,5 +1,6 @@
 // Builds the mushaf hero's data (?hero=mushaf). public/mushaf.json: where each of the 604 Madani pages and 30 juz
-// start (Tanzil's metadata) and the text of the pages the idle example turns to, for the first paint.
+// start (Tanzil's metadata), how each page's 15 lines are set in the printed Madani mushaf (Quran.com's word
+// positions for the King Fahd 1405 mushaf), and the text of the pages the idle example turns to, for the first paint.
 // public/quran-text.txt: every ayah's Uthmani text, one a line in mushaf order, loaded when the page is idle (the
 // 3 MB quran.json carries much more than the pages need). Run: node scripts/build-mushaf.mjs
 import { readFileSync, writeFileSync } from "node:fs";
@@ -19,6 +20,28 @@ const pages = table("Page").filter((r) => r.length && r[0] <= 114).map(index);
 const juz = table("Juz").filter((r) => r.length && r[0] <= 114).map(index);
 if (pages.length !== 604 || juz.length !== 30) throw new Error(`unexpected table sizes ${pages.length} ${juz.length}`);
 
+// Each page's lines: the code of the line's first token (ayah index × 256 + the word's position, or + 255 for the
+// ayah's end marker), or 0 for a line without words (a surah's title, the basmala). See src/mushaf/page.ts.
+const LINES = "https://api.quran.com/api/v4/verses/by_page/{page}?words=true&word_fields=line_number&per_page=50&mushaf=2";
+async function printed(page) {
+  const verses = [];
+  for (let n = 1; ; n++) {
+    const r = await fetch(`${LINES.replace("{page}", page)}&page=${n}`);
+    if (!r.ok) throw new Error(`page ${page}: ${r.status}`);
+    const d = await r.json();
+    verses.push(...d.verses);
+    if (!d.pagination.next_page) break;
+  }
+  const lines = Array(page <= 2 ? 8 : 15).fill(0);
+  for (const v of verses) {
+    const i = index(v.verse_key.split(":").map(Number));
+    for (const w of v.words) if (!lines[w.line_number - 1]) lines[w.line_number - 1] = i * 256 + (w.char_type_name === "end" ? 255 : w.position);
+  }
+  return lines;
+}
+const lines = [];
+for (let p = 1; p <= 604; p += 6) lines.push(...(await Promise.all([0, 1, 2, 3, 4, 5].filter((k) => p + k <= 604).map((k) => printed(p + k)))));
+
 const pageOf = (i) => pages.findLastIndex((p) => p <= i) + 1;
 const keep = new Set();
 for (const v of VISITS) {
@@ -30,5 +53,5 @@ writeFileSync("public/quran-text.txt", quran.map((v) => v.text_uthmani.replace(/
 for (const v of quran)
   if (keep.has(pageOf(index([v.surah, v.ayah])))) verses[`${v.surah}:${v.ayah}`] = v.text_uthmani;
 
-writeFileSync("public/mushaf.json", JSON.stringify({ source: SOURCE, pages, juz, verses }));
+writeFileSync("public/mushaf.json", JSON.stringify({ source: SOURCE, lineSource: LINES, pages, juz, lines, verses }));
 console.log(`${keep.size} pages, ${Object.keys(verses).length} ayahs`);
