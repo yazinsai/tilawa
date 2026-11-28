@@ -67,6 +67,7 @@ function showField() {
 }
 
 function syncStage(view: View) {
+  mushaf?.reading(view === "listening");
   if (view === "idle") return example?.start();
   example?.stop();
   if (view === "loading") field?.progress(0);

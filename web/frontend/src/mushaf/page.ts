@@ -61,6 +61,56 @@ function width(text: string): number {
 /** Measures words ahead of time (widths are cached). */
 export function measureWords(words: string[]) { for (const w of words) width(w); }
 
+// ----------------------------------------------------------------------------------------------- Kashida
+// A justified line is filled as a scribe fills it: by drawing out letters with tatweel, then (what's left) between
+// words. A letter can be drawn out toward the next only if it joins it.
+const TATWEEL = "\u0640";
+const NO_JOIN_AFTER = new Set([..."اأإآٱٲٳٵدذرزژوؤةۀء"]); // letters that don't join the letter after them
+const LETTER = /[\u0620-\u064A\u066E\u066F\u0671-\u06D3\u06FA-\u06FC]/;
+
+/** Where a word can be drawn out (string indexes, before a letter joined to the one before it), last first. */
+export function kashidaSlots(text: string): number[] {
+  const out: number[] = [];
+  let prev = "";
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (c === " ") break; // a pause mark follows the word: it isn't drawn out
+    if (c === TATWEEL) { prev = c; continue; }
+    if (!LETTER.test(c)) continue; // a mark sits on the letter before it
+    // Not after a letter that doesn't join, not before hamza, and never between lam and alif (their ligature).
+    if (prev && !NO_JOIN_AFTER.has(prev) && c !== "ء" && !(prev === "ل" && "اأإآٱ".includes(c))) out.push(i);
+    prev = c;
+  }
+  return out.reverse();
+}
+
+/**
+ * Widths (in f units) of a line's words drawn out to fill W: up to about 80% of the slack goes to tatweel, on the
+ * longer half of the words that can take it (a few at most each), the rest to the spaces. Returns the new texts.
+ */
+function drawOut(toks: Token[], f: number, W: number, minGap: number): string[] {
+  const texts = toks.map((t) => t.text);
+  const total = () => texts.reduce((n, t) => n + width(t) * f, 0) + minGap * (texts.length - 1);
+  const unit = width(TATWEEL) * f;
+  let budget = Math.floor(((W - total()) * 0.8) / unit);
+  if (budget <= 0) return texts;
+  const cands = toks.map((t, i) => ({ i, slot: t.end ? undefined : kashidaSlots(t.text)[0] })).filter((c) => c.slot !== undefined);
+  cands.sort((a, b) => toks[b.i].text.length - toks[a.i].text.length);
+  const chosen = cands.slice(0, Math.max(1, Math.ceil(cands.length / 2))).sort((a, b) => a.i - b.i);
+  const count = new Map<number, number>();
+  for (let round = 0; round < 5 && budget > 0; round++) for (const c of chosen) if (budget > 0) { count.set(c.i, (count.get(c.i) ?? 0) + 1); budget--; }
+  const apply = () => chosen.forEach((c) => { const n = count.get(c.i) ?? 0, t = toks[c.i].text; texts[c.i] = t.slice(0, c.slot) + TATWEEL.repeat(n) + t.slice(c.slot); });
+  apply();
+  // Joined letters measure a little differently: draw back in if the line overshoots.
+  while (total() > W) {
+    const c = [...chosen].reverse().find((x) => (count.get(x.i) ?? 0) > 0);
+    if (!c) break;
+    count.set(c.i, count.get(c.i)! - 1);
+    apply();
+  }
+  return texts;
+}
+
 type Token = { text: string; k: string; a: string; end: boolean; w: number; code: number };
 type Block = { kind: "sura"; surah: string } | { kind: "basmala" } | { kind: "run"; tokens: Token[] };
 
@@ -188,13 +238,15 @@ export function layoutPage(page: number, ayahs: Ayah[] | null, head: [string, st
       const minGap = 0.24 * f;
       // Every line runs edge to edge, except a surah's short last line, which is centred.
       const justify = toks.length > 1 && !opening && (!line.last || sum + minGap * (toks.length - 1) > W * 0.82);
-      const gap = justify ? (W - sum) / (toks.length - 1) : minGap;
+      const texts = justify ? drawOut(toks, f, W, minGap) : toks.map((t) => t.text);
+      const ws = texts.map((t) => width(t) * f), drawn = ws.reduce((n, w) => n + w, 0);
+      const gap = justify ? (W - drawn) / (toks.length - 1) : minGap;
       let x = justify ? R : R - (W - sum - gap * (toks.length - 1)) / 2;
-      for (const t of toks) {
-        const word: Word = { k: t.k, a: t.a, text: t.text, x0: x - t.w * f, x1: x, y: line.y, end: t.end };
+      for (const [j, t] of toks.entries()) {
+        const word: Word = { k: t.k, a: t.a, text: texts[j], x0: x - ws[j], x1: x, y: line.y, end: t.end };
         line.words.push(word);
         words.set(t.k, word);
-        x -= t.w * f + gap;
+        x -= ws[j] + gap;
       }
     }
     lines.push(line);

@@ -10,6 +10,10 @@
 .mushaf:active { cursor: grabbing; }
 /* Headroom above the box (--lift): a page standing up mid-turn rises over what's above, instead of being cut off. */
 .mushaf canvas { position: absolute; left: 0; top: calc(var(--lift, 0px) * -1); width: 100%; height: calc(100% + var(--lift, 0px)); pointer-events: none; }
+/* Reading in close, the page is taller than the stage: it fades out under the place above and the controls below. */
+.mushaf.leaning canvas {
+  mask-image: linear-gradient(transparent calc(var(--lift, 0px) - 30px), #000 calc(var(--lift, 0px) + 14px), #000 calc(100% - 46px), transparent);
+}
 .mushaf:focus-visible { outline: 2px solid var(--white); outline-offset: -4px; border-radius: 12px; }
 
 /* Wide screens: the words on the left, the mushaf as large as the hero allows on the right. */
@@ -28,6 +32,16 @@
   .hero-mushaf #view-idle .demo-note, .hero-mushaf #view-listening .demo-note { margin: 0; text-align: start; max-width: 26em; }
   .hero-mushaf .layer { padding-inline: 12px; }
   .hero-mushaf #status { inset-inline-end: var(--pad); }
+}
+
+/* Wide screens, during a take: the mushaf takes the whole width, centred, and the camera comes in on the page. */
+@media (min-width: 1100px) {
+  body.hero-mushaf:not([data-view="idle"]) .hero { grid-template-columns: minmax(0, 1fr); }
+  body.hero-mushaf:not([data-view="idle"]) .stage { grid-column: 1; grid-row: 2; margin-inline: calc(var(--pad) * -1); }
+  body.hero-mushaf:not([data-view="idle"]) .notes-wrap { grid-column: 1; grid-row: 3; }
+  body.hero-mushaf:not([data-view="idle"]) .dock { grid-column: 1; grid-row: 4; }
+  body.hero-mushaf:not([data-view="idle"]) .view { flex-direction: row; align-items: center; gap: 24px; }
+  body.hero-mushaf:not([data-view="idle"]) #view-listening .demo-note { margin-inline-start: auto; }
 }
 
 /* Phones: a smaller headline, so the page can take the width of the screen. */

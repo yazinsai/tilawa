@@ -47,6 +47,8 @@ export interface Mushaf {
   onTurn: ((page: number) => void) | null;
   /** Called when the reader turns a page themselves. */
   onUser: (() => void) | null;
+  /** A take is under way: on a wide stage the camera comes in on the page being read and follows its lines. */
+  reading(on: boolean): void;
 }
 
 const PAGES = 604;
@@ -140,7 +142,7 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
   let version = 0; // bumps whenever the lights change
   type Art = { art: PageArt; tex: WebGLTexture | null; drawn: number; moving: boolean; used: number };
   const arts = new Map<string, Art>();
-  let scale = 1;
+  let scale = 0;
   let now = performance.now();
 
   const keyOf = (p: number, lo: boolean) => `${p}:${lo ? "lo" : "hi"}`;
@@ -252,6 +254,14 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
   let mode: "rest" | "search" | "lock" = "rest";
   let TL = 0, TR = 0; // displayed block thickness
   const cam = { x: 0, y: 0, zoom: 1, tilt: 0.14, yaw: 0 };
+  let readingOn = false;
+  /** Where the reciter is on the page, if it's set. */
+  const currentWord = () => {
+    const k = lights.current;
+    if (!k) return null;
+    const [s, a] = k.split(":").map(Number);
+    return arts.get(keyOf(pageOf(index(s, a)), false))?.art.lay.words.get(k) ?? null;
+  };
   let pan: { base: number; dx: number } | null = null;
   let pointer: { x: number; y: number } | null = null;
 
@@ -507,8 +517,9 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
     lift = Math.round(Math.min(pw * 0.6, 300));
     root.style.setProperty("--lift", `${lift}px`);
     book.resize(W, H + lift, dpr);
-    const next = clamp((pw * dpr * 1.12) / PW, 0.45, 1.39);
-    if (Math.abs(next - scale) > 0.02) { scale = next; forget(false); }
+    // Sharp enough for the reading camera's zoom on a wide stage. Small changes in size keep the pages already set.
+    const next = clamp((pw * dpr * 1.12 * (wide ? 1.45 : 1)) / PW, 0.45, 1.3);
+    if (next > scale * 1.1 || next < scale * 0.75) { scale = next; forget(false); }
     // The bare paper at both sizes, before a riffle needs it.
     idle(() => { paper(scale, false); paper(scale * 0.42, false); });
     TL = thickness(PAGES - at); TR = thickness(at);
@@ -580,15 +591,27 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
       else tx = focus === "r" ? pw / 2 : -pw / 2;
       if (held?.held) tx = (heldDir > 0 ? -1 : 1) * (pw / 2) * (1 - 2 * held.held.u);
     } else if (searching) zoom = 0.93;
-    const tilt = (wide ? 0.22 : 0.12) + (searching ? 0.09 : 0) + (pointer ? pointer.y * 0.04 : 0);
+    let ty = 0;
+    const leaning = wide && readingOn && !searching && !leaves.length;
+    if (leaning) {
+      // Reading: in on the page being read (as large as the stage allows), its current line kept in view.
+      zoom = Math.max(1, Math.min(1.6, (1.32 * H) / ph, (0.7 * W) / pw));
+      tx = focus === "r" ? pw / 2 : -pw / 2;
+      const w = currentWord();
+      const room = Math.max(0, ph / 2 + 28 - H / (2 * zoom));
+      ty = w ? clamp(ph / 2 - (w.y / PH) * ph, -room, room) : room;
+    }
+    root.classList.toggle("leaning", leaning);
+    const tilt = (leaning ? 0.1 : wide ? 0.22 : 0.12) + (searching ? 0.09 : 0) + (pointer ? pointer.y * 0.04 : 0);
     const yaw = pointer ? pointer.x * -0.05 : 0;
     const kc = reduced ? 1 : 1 - Math.exp(-dt / (searching ? 420 : 300));
     if (pan) cam.x = clamp(pan.base - pan.dx / cam.zoom, -pw / 2, pw / 2);
     else cam.x += (tx - cam.x) * kc;
     cam.zoom += (zoom - cam.zoom) * kc;
+    cam.y += (ty - cam.y) * (reduced ? 1 : 1 - Math.exp(-dt / 520)); // lines go by slower than pages
     cam.tilt += (tilt - cam.tilt) * kc;
     cam.yaw += (yaw - cam.yaw) * kc;
-    if (Math.abs(tx - cam.x) > 0.3 || Math.abs(zoom - cam.zoom) > 0.001 || Math.abs(tilt - cam.tilt) > 0.0005 || Math.abs(yaw - cam.yaw) > 0.0005) busy = true;
+    if (Math.abs(tx - cam.x) > 0.3 || Math.abs(ty - cam.y) > 0.3 || Math.abs(zoom - cam.zoom) > 0.001 || Math.abs(tilt - cam.tilt) > 0.0005 || Math.abs(yaw - cam.yaw) > 0.0005) busy = true;
 
     // While Tilawa listens for a place, the next page's corner lifts, ready to turn.
     const peel = mode === "search" && !leaves.length && !reduced ? 0.16 + 0.1 * Math.sin(t / 480) : 0;
@@ -613,7 +636,7 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
     for (const a of arts.values()) if (a.moving && a.used === t) busy = true;
 
     // The book stays centred in the box, below the headroom.
-    book.render({ ...cam, y: lift / 2 / cam.zoom }, sheets, TL, TR);
+    book.render({ ...cam, y: cam.y + lift / 2 / cam.zoom }, sheets, TL, TR);
     trim();
     if (busy || pan) wake();
   }
@@ -628,7 +651,7 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
   /** Frames the page an ayah is on (on a phone), turning to it first if it's elsewhere. */
   function show(i: number): Promise<void> {
     const p = pageOf(i);
-    if (!wide) focus = p % 2 ? "r" : "l";
+    focus = p % 2 ? "r" : "l";
     if (norm(p) === at && !running) { overview = mode === "search"; wake(); return Promise.resolve(); }
     return seek(p);
   }
@@ -667,7 +690,7 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
     },
     follow(s, a, w) {
       const i = index(s, a), p = pageOf(i);
-      if (norm(p) !== at || (!wide && focus !== (p % 2 ? "r" : "l"))) void show(i);
+      if (norm(p) !== at || focus !== (p % 2 ? "r" : "l")) void show(i);
       if (lights.current) lights.said.add(lights.current);
       for (let j = 0; j < w; j++) lights.said.add(`${s}:${a}:${j}`);
       const k = `${s}:${a}:${w}`;
@@ -687,6 +710,7 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
     },
     onTurn: null,
     onUser: null,
+    reading(on) { readingOn = on; wake(); },
   };
 
   edges();
