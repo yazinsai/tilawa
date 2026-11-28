@@ -217,13 +217,14 @@ float shadow(vec3 n) {
   float rot = hash(gl_FragCoord.xy) * 6.2831;
   mat2 R = mat2(cos(rot), sin(rot), -sin(rot), cos(rot));
   float sum = 0.0, count = 0.0;
+  // The blocker search uses the disk unturned, so the estimate (and the penumbra) varies smoothly across the page.
   for (int i = 0; i < 16; i += 2) {
-    float d = dot(texture(uDepth, p.xy + R * DISK[i] * uTexel * 15.0).rg, vec2(1.0, 1.0 / 255.0));
+    float d = dot(texture(uDepth, p.xy + DISK[i] * uTexel * 15.0).rg, vec2(1.0, 1.0 / 255.0));
     if (d < p.z - bias) { sum += d; count += 1.0; }
   }
   if (count < 0.5) return 1.0;
   float dz = (p.z - sum / count) * uRange;
-  float radius = clamp(dz * 0.3 / uWorldTexel, 1.5, 21.0) * uTexel;
+  float radius = clamp(dz * 0.34 / uWorldTexel, 2.0, 24.0) * uTexel;
   float s = 0.0;
   // Hardware-filtered taps on a disk turned per pixel keep a wide penumbra smooth.
   for (int i = 0; i < 16; i++) s += texture(uShadow, vec3(p.xy + R * DISK[i] * radius, p.z - bias));
@@ -232,7 +233,7 @@ float shadow(vec3 n) {
 
 float light(vec3 n, float sh) {
   float ndl = max(dot(n, uL), 0.0);
-  return (0.68 * mix(0.86, 1.0, sh) + 0.4 * ndl * sh) / (0.68 + 0.4 * uL.z);
+  return (0.7 * mix(0.9, 1.0, sh) + 0.3 * ndl * sh) / (0.7 + 0.3 * uL.z);
 }
 
 void main() {
@@ -292,6 +293,7 @@ export class BookGL {
   private readonly sheetIndex: WebGLBuffer;
   private readonly buffers = new Map<Float32Array, { buf: WebGLBuffer; sent: boolean }>();
   private readonly fixed = new Map<string, { key: string; data: Float32Array }>();
+  private warmed = false;
   private readonly shadowTex: WebGLTexture;
   private readonly shadowColor: WebGLTexture;
   private readonly shadowFb: WebGLFramebuffer;
@@ -371,7 +373,7 @@ export class BookGL {
   }
 
   /** A texture from a page canvas. A page only seen in flight (fast) needs no mipmaps. */
-  texture(src: HTMLCanvasElement, fast = false): WebGLTexture {
+  texture(src: TexImageSource, fast = false): WebGLTexture {
     const gl = this.gl;
     const tex = gl.createTexture()!;
     gl.bindTexture(gl.TEXTURE_2D, tex);
@@ -386,13 +388,11 @@ export class BookGL {
     return tex;
   }
 
-  /** Uploads one region (canvas pixels) of a page canvas into its texture. */
-  patch(tex: WebGLTexture, src: HTMLCanvasElement, [x, y, w, h]: [number, number, number, number]) {
+  /** Uploads one region of a page (its pixels, at x, y) into the page's texture. */
+  patch(tex: WebGLTexture, pixels: ImageData, x: number, y: number) {
     const gl = this.gl;
     gl.bindTexture(gl.TEXTURE_2D, tex);
-    gl.pixelStorei(gl.UNPACK_SKIP_PIXELS, x); gl.pixelStorei(gl.UNPACK_SKIP_ROWS, y);
-    gl.texSubImage2D(gl.TEXTURE_2D, 0, x, y, w, h, gl.RGBA, gl.UNSIGNED_BYTE, src);
-    gl.pixelStorei(gl.UNPACK_SKIP_PIXELS, 0); gl.pixelStorei(gl.UNPACK_SKIP_ROWS, 0);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, x, y, pixels.width, pixels.height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
     if (gl.getTexParameter(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER) !== gl.LINEAR) gl.generateMipmap(gl.TEXTURE_2D);
   }
 
@@ -456,8 +456,10 @@ export class BookGL {
     ];
     const ground: Mesh = { data: fixed(`ground|${size}`, () => box(-pw - 160, pw + 160, -ph / 2 - 160, ph / 2 + 160, -cover - 0.6, -cover - 0.5)), mode: 4, indexed: false };
     // Only a turning leaf casts a shadow worth a shadow map; at rest the pass (and its taps) are skipped.
-    // meshes: cover, two blocks, ribbon, the two resting pages, then the leaves.
-    const casters = meshes.slice(6);
+    // meshes: cover, two blocks, ribbon, the two resting pages, then the leaves. The first frame also runs the
+    // shadow pass (on the resting pages), so its shaders are ready before the first leaf lifts.
+    const casters = this.warmed ? meshes.slice(6) : meshes.slice(4, 6);
+    this.warmed = true;
 
     // One buffer per array: an array already uploaded this frame (or, for the fixed parts, ever) isn't sent again.
     const sent = new Set<Float32Array>();
@@ -514,8 +516,9 @@ export class BookGL {
     bind(ground); draw(ground);
     gl.disable(gl.BLEND); gl.depthMask(true);
     // Nearest first, so the depth test spares the pages a leaf covers. Leaves move too fast to need shadows on them.
-    for (const m of [...casters.reverse(), ...meshes.slice(0, 6).reverse()]) {
-      gl.uniform1i(this.u.uReceive, casters.includes(m) ? 0 : 1);
+    const leaves = meshes.slice(6);
+    for (const m of [...leaves.reverse(), ...meshes.slice(0, 6).reverse()]) {
+      gl.uniform1i(this.u.uReceive, leaves.includes(m) ? 0 : 1);
       gl.uniform1i(this.u.uMode, m.mode);
       gl.uniform1f(this.u.uMirror, m.mirror ? 1 : 0);
       gl.frontFace(m.mirror ? gl.CW : gl.CCW);
