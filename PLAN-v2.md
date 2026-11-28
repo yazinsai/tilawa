@@ -116,14 +116,16 @@ Built clean-room from **Tanzil (Uthmani)** + **`quran-transcript` (MIT)** + **k2
 5. **Ablation 5 — Dynamic Multi-Chunk Training (`chunk = 8, 16, 24, 32, -1`, `left = 64, 128, 256`):** Measure exact PER vs latency delta of one checkpoint served at `c16` (320 ms hop) vs `c24` (480 ms hop).
 
 ### Phase 3 — Full-Scale `Tilawa-v2-full` (65M) & `Tilawa-v2-lite` (25M) (Days 19–26 | ~$1,400–$2,000 Modal)
-1. **Flagship `Tilawa-v2-full` (~65M, 8× H100 DDP, 15–20 epochs on full 5,000h phone-first + E3++ mix):**
-   - Winning Phase 2 recipe: Arabic-pretrained init, factorized multi-head + `inter1`, delayed full-posterior + intermediate-representation distillation from 600M `w2v-bert-2.0`, dynamic multi-chunk, E3++ anti-LM, MEMS/WebRTC phone aug.
+*Incorporates Phase 1/2 empirical adjustments: time-warped Super-Teacher KD under speed/tempo augmentation, 22–25 epoch schedule on the 2,601h OSI-clean corpus to match/exceed 54k hr-epochs, doubled `left=256` lookback context, shippable-only chunk focus (`16,24,32,-1`, dropping `chunk=8`), locked 20% E3++ mix, expanded 64-pair `e1b-dev` faithfulness check, and silence-headroom-aware batch packing.*
+
+1. **Flagship `Tilawa-v2-full` (~65M, 8× H100/H200 DDP, 22 epochs on full 2,601h phone-first + 20% E3++ mix):**
+   - Winning Phase 2 recipe: Arabic-pretrained init, factorized multi-head + `inter1`, delayed full-posterior + intermediate-representation distillation from 600M `w2v-bert-2.0` **with frame-warped speed/tempo augmentation (`0.85×–1.25×`) active on KD rows**, dynamic multi-chunk focused on shippable configs (`chunk = 16, 24, 32, -1`, `left = 128, 256`), 20% E3++ anti-LM, MEMS/WebRTC phone aug + leading/trailing room-tone padding, and 64-pair `e1b-dev` monitoring.
    - **Stage 2 learner adaptation (1–2 low-LR epochs):** 15% reviewed real learners (`/help/v1` train + `field-dev-v2` + `qdat` train) + 85% clean/crowd replay.
-   - **Checkpoint averaging** over the last 3–5 epochs.
-2. **Flagship `Tilawa-v2-lite` (~25M, ≤ 25 MB int8):**
-   - Arabic-pretrained `lite` distilled jointly from **600M Super-Teacher + Causal `Tilawa-v2-full`** (zero-lag same-chunk frame posteriors + intermediate representations + `inter1` + 20 ms aux heads) for 20 epochs + checkpoint averaging.
-3. **Export & Selective Int8 Quantization (`modal/student_export.py`):**
-   - Export `log_probs`, `inter1_log_probs`, `timing_log_probs`, `gem`, `boundary`, `conf` in one streaming ONNX graph; verify `per_onnx_vs_torch == 0.0`.
+   - **Checkpoint averaging** over the last 5 epochs (`ckpt_avg5.pt`).
+2. **Flagship `Tilawa-v2-lite` (~25M, ≤ 25 MB int8, 25 epochs):**
+   - Arabic-pretrained `lite` distilled jointly from **600M Super-Teacher + Causal `Tilawa-v2-full`** (zero-lag same-chunk frame posteriors + intermediate representations + `inter1` + 20 ms aux heads, with speed/tempo warping and `left = 128, 256`) for 25 epochs + Stage 2 learner adaptation + last-5 checkpoint averaging.
+3. **Export & Selective Int8 Quantization (`modal/v2_student_export.py`):**
+   - Export `log_probs`, `inter1_log_probs`, `timing_log_probs`, `gem`, `boundary`, `conf` in one streaming ONNX graph at both `c16_l256` / `c24_l256` (and `l128` comparison); verify `per_onnx_vs_torch == 0.0`.
    - Keep `encoder_embed` and small head projections in fp16/fp32 if full dynamic int8 costs `> 0.05%` PER (target ≤ 65 MB `full`, ≤ 25 MB `lite`).
 
 ### Phase 4 — Checker & Tracker Upgrade: Phone-First, Uncertainty-Adaptive Gating (Days 27–33 | ~$400–$600 Modal)
