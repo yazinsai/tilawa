@@ -1,4 +1,4 @@
-// Builds the mushaf hero's data (?hero=mushaf). public/mushaf.json: where each of the 604 Madani pages and 30 juz
+// Builds the mushaf hero's data. public/mushaf.json: where each of the 604 Madani pages and 30 juz
 // start (Tanzil's metadata), how each page's 15 lines are set in the printed Madani mushaf (Quran.com's word
 // positions for the King Fahd 1405 mushaf), and the text of the pages the idle example turns to, for the first paint.
 // public/quran-text.txt: every ayah's Uthmani text, one a line in mushaf order, loaded when the page is idle (the
