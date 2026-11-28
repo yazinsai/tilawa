@@ -113,7 +113,9 @@ def build_ablation_matrix(
         raise ValueError('GPU count, hourly rate and throughput must be positive and finite')
     common = {**trainer.DEFAULTS, **overrides, 'max_hours': HOURS, 'epochs': EPOCHS,
               'max_steps': 0, 'smoke': False, 'phase2_dev_only': True, 'eval_chunks': '16,24',
-              'eval_max_per_split': 0, 'e3pp_word_ratio': .10}
+              'eval_max_per_split': 0, 'e3pp_word_ratio': .10,
+              # Frozen Phase 2 values; Phase 3 defaults (64 e1b pairs, KD tempo warp, extra lefts) must not leak in.
+              'e1b_dev_pairs': 4, 'kd_warp_tempo': False, 'eval_lefts': ''}
     out_root = Path(common['out_root'])
     full_ckpt = str(out_root / 'stage0-arabic-full/ckpt_avg3.pt')
     lite_ckpt = str(out_root / 'stage0-arabic-lite/ckpt_avg3.pt')

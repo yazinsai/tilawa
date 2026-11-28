@@ -202,6 +202,7 @@ DEFAULTS: dict[str, Any] = {
     "clip_p": 0.10,
     "tempo_min": 0.85,
     "tempo_max": 1.25,
+    "kd_warp_tempo": True,             # KD rows get tempo aug too; cached targets warp to the new grid
     "spec_aug": True,
     # Leading/trailing silence + room-tone padding (matches the teacher fix e49ffdb7). Applied on
     # every train row before phone aug, independent of `phone_aug`, so Stage 0 also learns
@@ -213,6 +214,7 @@ DEFAULTS: dict[str, Any] = {
     "dynamic_left": "64,128,256",
     "eval_chunks": "16,24",
     "eval_left": 128,
+    "eval_lefts": "",                  # e.g. "128,256": eval every (chunk, left); empty = eval_left only
     # Phase 3 Stage 2 Learner Adaptation
     "learner_share": 0.15,
     # Phase 3 Lite Dual-Teacher Distillation
@@ -260,7 +262,7 @@ DEFAULTS: dict[str, Any] = {
     "ckpt_every": 1000,
     "log_every": 25,
     "num_workers": 4,
-    "e1b_dev_pairs": 24,
+    "e1b_dev_pairs": 64,               # 64 minimal-pair edits + 64 clean controls
     "seed": 42,
     "wandb_project": "",
     "wandb_entity": "",
@@ -341,7 +343,7 @@ if modal is not None:
 from v2_training_data import (manifest_entries, full_record, read_wave, OnlineE3PP, paired_bucket_sample,
                               prepare_training_data, FORBIDDEN_DEV, parquet_row)
 FORBIDDEN_HOLDOUT_SPLITS |= FORBIDDEN_DEV
-DEFAULTS.update(dev_manifests="auto", private_eval_root="/private", e1b_dev_pairs=4,
+DEFAULTS.update(dev_manifests="auto", private_eval_root="/private",
                 field_split_path="", eval_each_epoch=True, phase2_dev_only=False, require_legacy_targets=False)
 
 
@@ -1136,10 +1138,16 @@ class BucketBalancedBatchSampler:
         seed: int = 42,
         shuffle: bool = True,
         pool_size: int = 4000,
+        duration_pad_s: float = 0.0,
+        max_clip_s: float = math.inf,
     ):
         self.entries = entries
         self.bucket_weights = dict(bucket_weights)
         self.max_batch_s = float(max_batch_s)
+        # Budget train-time silence padding: the dataset may pad a clip by up to this much (capped at
+        # max_clip_s), and the collate pads every clip to the batch's longest padded clip.
+        self.duration_pad_s = float(duration_pad_s)
+        self.max_clip_s = float(max_clip_s)
         default_epoch_size = sum(1 for e in entries if not e.get("_e3pp")) or len(entries)
         self.epoch_size = epoch_size or default_epoch_size
         self.rank = int(rank)
@@ -1199,7 +1207,7 @@ class BucketBalancedBatchSampler:
             cur: list[int] = []
             longest = 0.0
             for idx in pool:
-                dur = float(self.entries[idx]["duration_s"])
+                dur = min(self.max_clip_s, float(self.entries[idx]["duration_s"]) + self.duration_pad_s)
                 longest2 = max(longest, dur)
                 if cur and (longest2 * (len(cur) + 1) > self.max_batch_s or
                             bool(self.entries[cur[-1]].get("_e3pp")) != bool(self.entries[idx].get("_e3pp"))):
@@ -1301,6 +1309,46 @@ def pad_teacher_targets(t: dict[str, Any], lead_40: int, trail_40: int) -> dict[
     return out
 
 
+_WARP_NEAREST = ("log_probs_40ms", "timing_ids_20ms", "timing_log_probs_20ms", "timing_topk_ids_20ms",
+                 "timing_topk_p_20ms", "boundary_p_20ms")
+_WARP_LINEAR = ("gem_p1_20ms", "conf_p_20ms", "tafkheem_p_20ms", "ghunna_p_20ms", "qalqalah_p_20ms")
+
+
+def _warp_teacher_targets(t_rec: dict[str, Any], target_t40: int, target_t20: int) -> dict[str, Any]:
+    """Return a copy of cached teacher targets time-warped to the student's post-tempo frame grid.
+
+    Spiky/discrete targets (CTC posteriors, ids, boundaries) use nearest-neighbour frames so
+    spikes stay one frame wide; smooth targets (hidden states, probabilities) interpolate linearly.
+    """
+    import numpy as np
+
+    if int(t_rec["n_frames_40ms"]) == target_t40 and int(t_rec["n_frames_20ms"]) == target_t20:
+        return t_rec
+
+    def grid(t_old, t_new):
+        return np.clip((np.arange(t_new) + 0.5) * (t_old / t_new) - 0.5, 0, t_old - 1)
+
+    def nearest(a, t_new):
+        a = np.asarray(a)
+        return a[np.round(grid(len(a), t_new)).astype(np.int64)]
+
+    def linear(a, t_new):
+        a = np.asarray(a)
+        pos = grid(len(a), t_new)
+        i0 = np.floor(pos).astype(np.int64)
+        i1 = np.minimum(i0 + 1, len(a) - 1)
+        w = (pos - i0).astype(np.float32).reshape(-1, *([1] * (a.ndim - 1)))
+        return (a[i0].astype(np.float32) * (1 - w) + a[i1].astype(np.float32) * w).astype(a.dtype)
+
+    out = dict(t_rec, n_frames_40ms=int(target_t40), n_frames_20ms=int(target_t20))
+    for key in _WARP_NEAREST + _WARP_LINEAR:
+        if key in t_rec:
+            resample = nearest if key in _WARP_NEAREST else linear
+            out[key] = resample(t_rec[key], target_t40 if key.endswith("_40ms") else target_t20)
+    out["hidden_40ms"] = {layer: linear(h, target_t40) for layer, h in (t_rec.get("hidden_40ms") or {}).items()}
+    return out
+
+
 class StudentV2Dataset:
     """Dataset returning Kaldi 80-dim fbank, targets, E3++ `kd_mask_40ms`, and teacher soft targets."""
 
@@ -1319,9 +1367,12 @@ class StudentV2Dataset:
         self.teacher_store = teacher_store
         self.synthetic = synthetic
         self.augmenter = StudentPhoneAugmenter(cfg) if train else None
-        # Cached targets use the original audio clock. Keep tempo unchanged for
-        # those rows; bounded KD delay cannot undo utterance-wide time scaling.
-        self.kd_augmenter = StudentPhoneAugmenter({**cfg, "tempo_min": 1., "tempo_max": 1.}) if train and teacher_store else None
+        # Cached targets use the original audio clock. With `kd_warp_tempo` KD rows get full
+        # tempo aug and their targets are time-warped onto the student grid in __getitem__;
+        # otherwise keep tempo unchanged (bounded KD delay cannot undo utterance-wide scaling).
+        self.kd_warp_tempo = bool(cfg.get("kd_warp_tempo", False))
+        self.kd_augmenter = (StudentPhoneAugmenter({**cfg, "tempo_min": 1., "tempo_max": 1.})
+                             if train and teacher_store and not self.kd_warp_tempo else None)
         self.e3pp = OnlineE3PP(entries, cfg) if any(e.get("_e3pp") for e in entries) else None
 
     def __len__(self) -> int:
@@ -1389,7 +1440,7 @@ class StudentV2Dataset:
                 pad_edges_ms = [shift, shift + n_orig * 1000.0 / SR]
                 if t_rec is not None:
                     t_rec = pad_teacher_targets(t_rec, lead_40, trail_40)
-            augmenter = self.kd_augmenter if t_rec is not None else self.augmenter
+            augmenter = self.kd_augmenter if t_rec is not None and not self.kd_warp_tempo else self.augmenter
             wave, warped_times, conf_val, _ = augmenter(wave, rng, bucket=bucket, times_ms=flat_times + pad_edges_ms)
             if len(warped_times) != len(flat_times) + len(pad_edges_ms):
                 warped_times = flat_times + pad_edges_ms
@@ -1407,6 +1458,8 @@ class StudentV2Dataset:
         T10 = int(feats.shape[0])
         T20 = max(1, (T10 - 7) // 2)
         T40 = (T20 + 1) // 2
+        if t_rec is not None and self.kd_warp_tempo:
+            t_rec = _warp_teacher_targets(t_rec, T40, T20)
 
         # Respect E3++ `kd_mask` (either explicit frame array or seam spans)
         kd_mask = build_kd_mask_from_seam_spans_ms(T40, seam_spans, margin_ms=mask_margin)
@@ -2050,6 +2103,9 @@ def run_ddp_worker(cfg: dict[str, Any]) -> dict[str, Any]:
         world_size=world_size,
         seed=int(cfg["seed"]),
         shuffle=True,
+        duration_pad_s=(min(2.0, float(cfg.get("lead_trail_sil_max_s", 1.5)))
+                        if float(cfg.get("lead_trail_sil_p", 0.0)) > 0 else 0.0),
+        max_clip_s=float(cfg["max_clip_s"]),
     )
     grad_accum = max(1, int(cfg["grad_accum"]))
     steps_per_epoch = max(1, len(sampler) // grad_accum)
@@ -2110,15 +2166,16 @@ def run_ddp_worker(cfg: dict[str, Any]) -> dict[str, Any]:
         if not is_main:
             return {}
         eval_chunks = parse_int_tuple(cfg.get("eval_chunks", "16,24"))
-        eval_left = int(cfg.get("eval_left", 128))
+        eval_lefts = parse_int_tuple(cfg.get("eval_lefts") or str(int(cfg.get("eval_left", 128))))
         summary: dict[str, Any] = {"step": state["step"], "epoch": state["epoch"], "splits": {}}
         for split_name, split_entries in dev_splits.items():
             summary["splits"][split_name] = {}
             for ch in eval_chunks:
-                res = evaluate_student_split(
-                    raw_model, split_entries, cfg, device, chunk=ch, left=eval_left, synthetic=use_synthetic
-                )
-                summary["splits"][split_name][f"c{ch}_l{eval_left}"] = res
+                for lf in eval_lefts:
+                    res = evaluate_student_split(
+                        raw_model, split_entries, cfg, device, chunk=ch, left=lf, synthetic=use_synthetic
+                    )
+                    summary["splits"][split_name][f"c{ch}_l{lf}"] = res
         (run_dir / f"eval-{eval_tag}.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
         emit("eval", tag=eval_tag, **summary)
         commit_student_vol()
