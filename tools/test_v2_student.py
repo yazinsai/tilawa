@@ -657,3 +657,128 @@ def test_training_sources_provenance_roundtrip_and_license_firewall(tmp_path: Pa
     ref_v3 = json.loads((ROOT / "packages/core/assets/ref-v3.json").read_text(encoding="utf-8"))
     audit = p5.license_audit(ref_v3, "MIT License\n", [{"key": "full-c16", "trainingSources": extracted}], bl)
     assert audit["cleanRoom"] is True
+
+
+# ---------------------------------------------------------------------------
+# 10. Phase 3: KD tempo warp, left=256 eval/export, silence-pad batch budgeting
+# ---------------------------------------------------------------------------
+
+def _spiky_teacher(T40: int = 50, seed: int = 3) -> tuple[dict, list[int]]:
+    rng = np.random.default_rng(seed)
+    T20 = 2 * T40
+    logits = np.zeros((T40, VOCAB_SIZE), np.float32)
+    logits[:, 0] = 10.0  # blank everywhere ...
+    spikes = list(range(3, T40 - 2, 5))  # ... with one-frame spikes >= 5 frames apart
+    ids = [int(rng.integers(2, VOCAB_SIZE)) for _ in spikes]
+    for t, i in zip(spikes, ids):
+        logits[t, i] = 20.0
+    lp = torch.from_numpy(logits).log_softmax(-1).numpy().astype(np.float16)
+    rec = {
+        "n_frames_40ms": T40, "n_frames_20ms": T20, "log_probs_40ms": lp,
+        "hidden_40ms": {12: np.repeat(np.arange(T40, dtype=np.float16)[:, None], 4, 1)},
+        "timing_ids_20ms": rng.integers(0, VOCAB_SIZE, T20).astype(np.uint8),
+        "timing_topk_ids_20ms": rng.integers(0, VOCAB_SIZE, (T20, 4)).astype(np.uint8),
+        "timing_topk_p_20ms": np.full((T20, 4), .25, np.float16),
+        "boundary_p_20ms": (rng.random(T20) > .8).astype(np.float16),
+        "gem_p1_20ms": np.linspace(0, 1, T20).astype(np.float16),
+        "conf_p_20ms": np.full(T20, .7, np.float16),
+        "tafkheem_p_20ms": np.full((T20, 3), 1 / 3, np.float32),
+    }
+    return rec, ids
+
+
+@pytest.mark.parametrize("factor", [1.25, 0.85])
+def test_warp_teacher_targets_speed_and_slowdown(factor: float) -> None:
+    from v2_student_train import _warp_teacher_targets
+
+    rec, ids = _spiky_teacher()
+    snapshot = {k: (v.copy() if isinstance(v, np.ndarray) else v) for k, v in rec.items() if k != "hidden_40ms"}
+    hidden_snapshot = rec["hidden_40ms"][12].copy()
+    T40 = round(50 / factor)
+    T20 = 2 * T40
+    out = _warp_teacher_targets(rec, T40, T20)
+
+    assert (out["n_frames_40ms"], out["n_frames_20ms"]) == (T40, T20)
+    assert out["log_probs_40ms"].shape == (T40, VOCAB_SIZE) and out["hidden_40ms"][12].shape == (T40, 4)
+    for k in ("timing_ids_20ms", "timing_topk_ids_20ms", "timing_topk_p_20ms", "boundary_p_20ms",
+              "gem_p1_20ms", "conf_p_20ms", "tafkheem_p_20ms"):
+        assert out[k].shape[0] == T20 and out[k].dtype == rec[k].dtype, k
+
+    lp = out["log_probs_40ms"].astype(np.float32)
+    assert np.isfinite(lp).all()
+    np.testing.assert_allclose(torch.from_numpy(lp).logsumexp(-1).numpy(), 0.0, atol=1e-2)
+    # Nearest-neighbour: every warped row is an exact cached row; spikes stay sharp and in order.
+    rows = {r.tobytes() for r in rec["log_probs_40ms"]}
+    assert all(r.tobytes() in rows for r in out["log_probs_40ms"])
+    am = lp.argmax(-1)
+    collapsed = [int(a) for j, a in enumerate(am) if a != 0 and (j == 0 or am[j - 1] != a)]
+    assert collapsed == ids
+    assert np.isin(out["boundary_p_20ms"], [0.0, 1.0]).all()  # discrete stays discrete
+
+    # Linear: a ramp stays a (rescaled) ramp.
+    pos = np.clip((np.arange(T40) + .5) * (50 / T40) - .5, 0, 49)
+    np.testing.assert_allclose(out["hidden_40ms"][12][:, 0].astype(np.float32), pos, atol=0.05)
+    assert np.all(np.diff(out["gem_p1_20ms"].astype(np.float32)) >= -1e-3)
+
+    # Pure: cached record untouched, identity when counts already match.
+    for k, v in snapshot.items():
+        if isinstance(v, np.ndarray):
+            np.testing.assert_array_equal(rec[k], v)
+        else:
+            assert rec[k] == v
+    np.testing.assert_array_equal(rec["hidden_40ms"][12], hidden_snapshot)
+    assert _warp_teacher_targets(rec, 50, 100) is rec
+
+
+def test_bucket_sampler_budgets_silence_padding() -> None:
+    from v2_student_train import BucketBalancedBatchSampler
+
+    short = [{"uid": f"s{i}", "duration_s": 2.0, "bucket_canonical": "clean_mushaf"} for i in range(40)]
+    longc = [{"uid": f"l{i}", "duration_s": 29.0, "bucket_canonical": "clean_mushaf"} for i in range(8)]
+    w = {"clean_mushaf": 1.0}
+
+    def plan(entries, pad):
+        s = BucketBalancedBatchSampler(entries, bucket_weights=w, max_batch_s=60.0, shuffle=False,
+                                       duration_pad_s=pad, max_clip_s=30.0)
+        return list(s)
+
+    assert {len(b) for b in plan(short, 0.0)} == {30, 10}
+    padded = plan(short, 1.5)
+    assert max(len(b) for b in padded) == 17  # 17 * 3.5 s <= 60 s
+    assert all(len(b) * 3.5 <= 60.0 for b in padded) and sum(map(len, padded)) == 40
+    # Long clips: padding is capped at max_clip_s, so their batches are unchanged.
+    assert [len(b) for b in plan(longc, 1.5)] == [len(b) for b in plan(longc, 0.0)] == [2, 2, 2, 2]
+
+
+def test_eval_lefts_keys_every_chunk_left_pair(tmp_path: Path) -> None:
+    from v2_student_train import DEFAULTS
+
+    cfg = {
+        **DEFAULTS, "name": "smoke-lefts", "size": "tiny", "out_root": str(tmp_path),
+        "manifest_path": str(tmp_path / "missing.json"), "shards_root": str(tmp_path / "missing_shards"),
+        "blocklist_path": str(ROOT / "tools/bench_v2_blocklist.json"),
+        "ref_v3_path": str(ROOT / "packages/core/assets/ref-v3.json"),
+        "epochs": 1, "max_steps": 1, "max_batch_s_per_gpu": 10.0, "eval_chunks": "16",
+        "eval_left": 64, "eval_lefts": "128,256", "eval_every": 0, "eval_each_epoch": False,
+        "log_every": 1, "smoke": True,
+    }
+    res = run_ddp_worker(cfg)
+    assert set(res["final_eval"]["splits"]["gold-dev"]) == {"c16_l128", "c16_l256"}
+
+
+@pytest.mark.parametrize("chunk", [16, 24])
+def test_onnx_export_streaming_parity_left256(tmp_path: Path, chunk: int) -> None:
+    torch.manual_seed(13)
+    m = _make_tiny_student(enable_articulatory_heads=True, teacher_hidden_spec={12: 32})
+    m.eval()
+    # 7 s so the 256-frame (5.12 s) left cache actually fills and wraps.
+    feats = compute_kaldi_fbank(np.random.default_rng(5).standard_normal(7 * 16_000).astype(np.float32) * 0.1)
+    path = tmp_path / f"model_c{chunk}_l256.onnx"
+    exp = export_v2_onnx(m, path, chunk=chunk, left=256)
+    assert exp["left"] == 256
+    parity = verify_streaming_parity(m, path, [("clip-0", feats)], exp["states"], exp["head_names"],
+                                     chunk=chunk, left=256)
+    assert parity["per_onnx_vs_torch"] == 0.0
+    assert parity["max_abs_diff_overall"] < 1e-4, parity["worst_abs_diff_by_head"]
+    manifest = build_v2_manifest(f"tiny-c{chunk}-l256", path, exp, profile="tiny")
+    assert manifest["leftContext"] == 256 and manifest["chunkSize"] == chunk
