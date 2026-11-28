@@ -277,7 +277,7 @@ void main() {
     vec2 q = vPos.xy - uL.xy / uL.z * 7.0;
     float d = max(abs(q.x) - uCover.x, abs(q.y) - uCover.y);
     float ground = (1.0 - smoothstep(-6.0, 32.0, d)) * 0.28 + (1.0 - smoothstep(-2.0, 8.0, d)) * 0.16;
-    float a = (1.0 - sh) * 0.38 + ground;
+    float a = (1.0 - sh) * 0.2 + ground;
     o = vec4(0.0, 0.01, 0.12, 1.0) * a;
   }
 }`;

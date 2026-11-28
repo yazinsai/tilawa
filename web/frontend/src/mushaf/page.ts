@@ -20,8 +20,15 @@ const HEAT = "#c9560a";
 export type Word = { k: string; a: string; text: string; x0: number; x1: number; y: number; end: boolean };
 type Line = { kind: "text" | "sura" | "basmala" | "ghost"; y: number; words: Word[]; surah?: string; span?: [number, number] };
 export interface Layout { page: number; f: number; lines: Line[]; opening: boolean; head: [string, string]; number: string; words: Map<string, Word> }
-/** What the page holds: its ayahs in order, or null when the text isn't loaded yet. */
-export type Ayah = { surah: number; ayah: number; words: string[]; name: string };
+/** What the page holds: its ayahs in order (index: in the whole Quran), or null when the text isn't loaded yet. */
+export type Ayah = { surah: number; ayah: number; index: number; words: string[]; name: string };
+
+/**
+ * The printed page's lines (Madani mushaf, 15 lines): for each line, the code of its first token (ayah index × 256
+ * + the word's 1-based position, or + 255 for the ayah's end marker), or 0 for a line with no words (a surah's title
+ * or the basmala).
+ */
+export type Printed = number[];
 
 const BASMALA = "بِسْمِ ٱللَّهِ ٱلرَّحْمَٰنِ ٱلرَّحِيمِ";
 export const arabicDigits = (n: number) => String(n).replace(/\d/g, (d) => "٠١٢٣٤٥٦٧٨٩"[+d]);
@@ -54,7 +61,7 @@ function width(text: string): number {
 /** Measures words ahead of time (widths are cached). */
 export function measureWords(words: string[]) { for (const w of words) width(w); }
 
-type Token = { text: string; k: string; a: string; end: boolean; w: number };
+type Token = { text: string; k: string; a: string; end: boolean; w: number; code: number };
 type Block = { kind: "sura"; surah: string } | { kind: "basmala" } | { kind: "run"; tokens: Token[] };
 
 /** Greedy lines for a run at font size f (page units); each line is a list of token indexes. */
@@ -74,7 +81,44 @@ function breakRun(tokens: Token[], f: number, W: number): number[][] {
   return lines;
 }
 
-export function layoutPage(page: number, ayahs: Ayah[] | null, head: [string, string]): Layout {
+type Planned = { kind: "text" | "sura" | "basmala"; surah?: string; tokens?: Token[]; last?: boolean };
+
+/**
+ * The printed page's lines over our tokens. Lines with no words are a surah's title and basmala: two before a
+ * surah's first ayah, one (the basmala) when the title ended the previous page (or the title alone, for the surahs
+ * without one), and the next surah's title at the foot of a page. Null when the codes don't fall on our tokens.
+ */
+function printedPlan(tokens: Token[], printed: Printed, next: string, surahOf: (t: Token) => [number, string]): Planned[] | null {
+  const at = new Map(tokens.map((t, i) => [t.code, i]));
+  const starts = printed.map((c) => (c ? at.get(c) : -1));
+  if (starts.some((s) => s === undefined)) return null;
+  const text = starts.filter((s): s is number => s! >= 0);
+  if (text[0] !== 0 || text.some((s, i) => i && s <= text[i - 1])) return null;
+  const plan: Planned[] = [];
+  for (let l = 0; l < printed.length; l++) {
+    if (printed[l]) {
+      const from = starts[l]!, to = text[text.indexOf(from) + 1] ?? tokens.length;
+      plan.push({ kind: "text", tokens: tokens.slice(from, to) });
+      continue;
+    }
+    let j = l;
+    while (j < printed.length && !printed[j]) j++;
+    const n = j - l;
+    if (j < printed.length) {
+      const [s, name] = surahOf(tokens[starts[j]!]);
+      const lines: Planned[] = n >= 2 || s === 1 || s === 9 ? [{ kind: "sura", surah: name }] : [];
+      if (s !== 1 && s !== 9 && (n >= 2 || lines.length === 0)) lines.push({ kind: "basmala" });
+      while (lines.length < n) lines.unshift({ kind: "sura", surah: name });
+      plan.push(...lines.slice(0, n));
+    } else for (let k = 0; k < n; k++) plan.push(k ? { kind: "basmala" } : { kind: "sura", surah: next });
+    l = j - 1;
+  }
+  // A surah's last line, before a title, is set short and centred when it is short.
+  plan.forEach((line, i) => { if (line.kind === "text") line.last = plan[i + 1]?.kind === "sura" || plan[i + 1]?.kind === "basmala"; });
+  return plan;
+}
+
+export function layoutPage(page: number, ayahs: Ayah[] | null, head: [string, string], printed?: Printed | null, next = ""): Layout {
   const opening = page <= 2;
   const [L, R, top, bottom, slots] = opening ? [250, 750, 470, 1110, 8] : [112, 888, 154, 1312, 15];
   const W = R - L, slot = (bottom - top) / slots;
@@ -87,7 +131,8 @@ export function layoutPage(page: number, ayahs: Ayah[] | null, head: [string, st
   }
   const blocks: Block[] = [];
   let run: Token[] | null = null;
-  for (const { surah, ayah, words: ws, name } of ayahs) {
+  const all: Token[] = [];
+  for (const { surah, ayah, index, words: ws, name } of ayahs) {
     if (ayah === 1) {
       blocks.push({ kind: "sura", surah: name });
       if (surah !== 1 && surah !== 9) blocks.push({ kind: "basmala" });
@@ -95,21 +140,34 @@ export function layoutPage(page: number, ayahs: Ayah[] | null, head: [string, st
     }
     if (!run) blocks.push({ kind: "run", tokens: (run = []) });
     const a = `${surah}:${ayah}`;
-    ws.forEach((text, w) => run!.push({ text, k: `${a}:${w}`, a, end: false, w: width(text) }));
+    ws.forEach((text, w) => run!.push({ text, k: `${a}:${w}`, a, end: false, w: width(text), code: index * 256 + w + 1 }));
     const end = `۝${arabicDigits(ayah)}`;
-    run.push({ text: end, k: `${a}:end`, a, end: true, w: width(end) });
+    run.push({ text: end, k: `${a}:end`, a, end: true, w: width(end), code: index * 256 + 255 });
   }
+  for (const b of blocks) if (b.kind === "run") all.push(...b.tokens);
+  const names = new Map(ayahs.map((x) => [`${x.surah}:${x.ayah}`, [x.surah, x.name] as [number, string]]));
+  const print = printed && printed.length === slots ? printedPlan(all, printed, next, (t) => names.get(t.a)!) : null;
+  if (print) return place(print, (line) => line.tokens!.reduce((n, t) => n + t.w, 0) + 0.2 * (line.tokens!.length - 1));
+  return place(null, null);
+
+  /**
+   * Sets the planned lines on the page: the printed page's lines (the largest size at which its longest line fits),
+   * or, without them, lines of our own breaking (the largest size at which the text fits the page's lines).
+   */
+  function place(printPlan: Planned[] | null, natural: ((line: Planned) => number) | null): Layout {
   const runs = blocks.filter((b): b is Extract<Block, { kind: "run" }> => b.kind === "run");
   const textSlots = slots - (blocks.length - runs.length);
   // The largest size at which the text fits its lines.
   const fits = (f: number) => runs.reduce((n, r) => n + breakRun(r.tokens, f, W).length, 0) <= textSlots;
-  let lo = slot * 0.18, hi = slot * (opening ? 0.5 : 0.47);
-  if (fits(hi)) lo = hi;
+  let lo = slot * 0.18, hi = slot * (opening ? 0.5 : printPlan ? 0.5 : 0.47);
+  if (printPlan) lo = Math.min(hi, ...printPlan.filter((l) => l.kind === "text").map((l) => W / natural!(l)));
+  else if (fits(hi)) lo = hi;
   else for (let n = 0; n < 16; n++) { const mid = (lo + hi) / 2; fits(mid) ? (lo = mid) : (hi = mid); }
   const f = lo;
 
   const plan: (Line & { tokens?: Token[]; idx?: number[]; last?: boolean })[] = [];
-  for (const b of blocks) {
+  if (printPlan) for (const p of printPlan) plan.push({ kind: p.kind, y: 0, words: [], surah: p.surah, tokens: p.tokens, idx: p.tokens?.map((_, i) => i), last: opening || p.last });
+  else for (const b of blocks) {
     if (b.kind === "sura") plan.push({ kind: "sura", y: 0, words: [], surah: b.surah });
     else if (b.kind === "basmala") plan.push({ kind: "basmala", y: 0, words: [] });
     else {
@@ -129,7 +187,7 @@ export function layoutPage(page: number, ayahs: Ayah[] | null, head: [string, st
       const sum = toks.reduce((n, t) => n + t.w * f, 0);
       const minGap = 0.24 * f;
       // Every line runs edge to edge, except a surah's short last line, which is centred.
-      const justify = toks.length > 1 && (!line.last || sum + minGap * (toks.length - 1) > W * 0.82);
+      const justify = toks.length > 1 && !opening && (!line.last || sum + minGap * (toks.length - 1) > W * 0.82);
       const gap = justify ? (W - sum) / (toks.length - 1) : minGap;
       let x = justify ? R : R - (W - sum - gap * (toks.length - 1)) / 2;
       for (const t of toks) {
@@ -142,6 +200,7 @@ export function layoutPage(page: number, ayahs: Ayah[] | null, head: [string, st
     lines.push(line);
   });
   return { page, f, lines, opening, head, number, words };
+  }
 }
 
 // ----------------------------------------------------------------------------------------------- Paper and ornament
