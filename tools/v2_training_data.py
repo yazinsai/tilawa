@@ -769,10 +769,21 @@ def prepare_training_data(entries: list[dict], dev: dict, cfg: dict, *, e3pp: bo
         if e3pp:
             entries = synthesis_entries
         proxies = [e for e in synthesis_entries if e.get("_e3pp") and e["_e3pp"][1] in ("consonant", "vowel")]
-        if proxies and int(cfg.get("e1b_dev_pairs", 4)) > 0 and "e1b-dev" not in dev:
+        n_pairs = int(cfg.get("e1b_dev_pairs", 4))
+        if proxies and n_pairs > 0 and "e1b-dev" not in dev:
             generator = OnlineE3PP(synthesis_entries, {**cfg, "seed": int(cfg.get("seed", 42)) + 1000003})
+            total_pairs = len(proxies) // 2
+            if n_pairs > 4 and total_pairs > n_pairs:
+                # Spread wider Phase 3 honesty checks evenly across reciters and surahs while
+                # keeping each (edited, clean-control) pair adjacent.
+                selected = []
+                for k in range(n_pairs):
+                    p_idx = (k * total_pairs) // n_pairs
+                    selected.extend(proxies[2 * p_idx : 2 * p_idx + 2])
+            else:
+                selected = proxies[: n_pairs * 2]
             pairs = []
-            for proxy in proxies[:int(cfg.get("e1b_dev_pairs", 4)) * 2]:
+            for proxy in selected:
                 row = generator.generate(proxy)
                 # Materialized dev audio is small, deterministic and never augmented.
                 pairs.append({**row, "uid": "dev:" + row["uid"]})
