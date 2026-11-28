@@ -1,5 +1,6 @@
 import type { Field } from "./field";
-import { t } from "./i18n";
+import type { Mushaf } from "./mushaf";
+import { AR, t } from "./i18n";
 
 /**
  * The example recitation on the idle page: a scripted loop that searches, locks and follows three passages, with one
@@ -115,4 +116,75 @@ export function createExample(field: Field, el: { layer: HTMLElement; verse: HTM
       el.layer.classList.remove("reading");
     },
   };
+}
+
+/**
+ * The same example on the mushaf hero: it riffles to each passage, lights it and follows it word by word on the
+ * page. Turning a page yourself pauses it; it picks up again after a while.
+ */
+export function createMushafExample(m: Mushaf, el: { status: HTMLElement; note: HTMLElement }) {
+  const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  let run = 0, resume = 0;
+
+  async function loop(id: number) {
+    const live = () => id === run;
+    for (let n = 0; live(); n = (n + 1) % PASSAGES.length) {
+      const p = PASSAGES[n], name = `${m.names[p.surah - 1]} ${p.surah}`;
+      m.survey();
+      el.note.hidden = true;
+      el.status.textContent = t("604 pages. Start anywhere.", "٦٠٤ صفحات. ابدأ من أي موضع.");
+      await sleep(SURVEY);
+      if (!live()) return;
+      el.status.textContent = t("Listening…", "جارٍ الاستماع…");
+      m.search([]);
+      await sleep(1100);
+      if (!live()) return;
+      m.onTurn = (page) => live() && (el.status.textContent = `${t("Searching, page", "جارٍ البحث، صفحة")} ${AR ? arabicDigits(page) : page}`);
+      await m.lock(m.index(p.surah, p.from));
+      m.onTurn = null;
+      if (!live()) return;
+      el.status.textContent = `${t("Found you:", "وجدناك:")} ${name}:${p.from}`;
+      await sleep(LOCK * 1.2);
+      // Word by word through the passage; the skipped word is marked once the reciter is past it.
+      const words = p.ayahs.flatMap((text, a) => text.split(" ").map((_, w) => [p.from + a, w] as const));
+      for (let i = 0; i < words.length && live(); i++) {
+        if (i === p.miss) continue;
+        const [ayah, w] = words[i];
+        m.follow(p.surah, ayah, w);
+        el.status.textContent = `${name}:${ayah}`;
+        if (p.miss !== undefined && i === p.miss + 1) {
+          m.mark(p.surah, words[p.miss][0], words[p.miss][1], true);
+          el.note.hidden = false;
+          el.note.innerHTML = `${t("Missed word", "كلمة ناقصة")} <span lang="ar" dir="rtl">${p.ayahs.join(" ").split(" ")[p.miss]}</span>`;
+        }
+        await sleep(WORD);
+      }
+      await sleep(HOLD);
+    }
+  }
+
+  const api = {
+    start() {
+      clearTimeout(resume);
+      const id = ++run;
+      if (!reduced) return void loop(id);
+      const p = PASSAGES[0];
+      void m.lock(m.index(p.surah, p.from));
+      p.ayahs.forEach((text, a) => text.split(" ").forEach((_, w) => m.follow(p.surah, p.from + a, w)));
+    },
+    stop() {
+      run++;
+      clearTimeout(resume);
+      m.onTurn = null;
+    },
+    /** The reader turned a page: leave the book to them for a while. */
+    pause() {
+      api.stop();
+      m.survey();
+      el.note.hidden = true;
+      el.status.textContent = t("Turn the pages, or press Start and recite.", "قلّب الصفحات، أو اضغط ابدأ واقرأ.");
+      resume = window.setTimeout(api.start, 15000);
+    },
+  };
+  return api;
 }
