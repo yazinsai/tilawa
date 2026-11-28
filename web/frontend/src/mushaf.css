@@ -1,201 +1,36 @@
-/* The mushaf hero (?hero=mushaf, src/mushaf.ts): cream pages on the cobalt stage, ruled in cobalt and gold. Words
-   the reciter has said turn cobalt; the current word is set in a cobalt pill; a mistake is in --heat-ink. */
-@property --t { syntax: "<number>"; inherits: true; initial-value: 0; }
-
-.hero-mushaf {
-  --paper: #f7f0df;
-  --paper-2: #efe5cc;
-  --ink-q: #231e16;
-  --gold: #b88a35;
-}
+/* The mushaf hero (?hero=mushaf, src/mushaf.ts). The book is a WebGL canvas; this is only where it sits. */
 .hero-mushaf :is(#field, #field-tip, #example-verse, #ayah) { display: none; }
 .hero-mushaf .layer { z-index: 3; }
 .hero-mushaf .verse-wrap { pointer-events: none; align-content: end; mask-image: none; padding-block: 0 18px; }
 .hero-mushaf .hint { font-size: 16px; box-shadow: 0 10px 30px -10px rgb(5 8 60 / 0.6); }
-.hero-mushaf .stage { min-height: 56svh; }
+.hero-mushaf .stage { min-height: 58svh; }
+.hero-mushaf .dock, .hero-mushaf .notes-wrap { position: relative; z-index: 4; }
 
-.mushaf {
-  position: absolute; inset: 44px 0 0; display: grid; place-items: center;
-  perspective: 2600px; perspective-origin: 50% 30%;
-  outline: none; touch-action: pan-y; user-select: none; -webkit-user-select: none; cursor: grab;
-}
-.mushaf.turning { cursor: progress; }
-.mushaf:focus-visible .book { outline: 2px solid var(--white); outline-offset: 10px; }
+.mushaf { position: absolute; inset: 40px 0 0; outline: none; }
+.mushaf canvas { display: block; width: 100%; height: 100%; touch-action: pan-y; cursor: grab; -webkit-tap-highlight-color: transparent; }
+.mushaf canvas:active { cursor: grabbing; }
+.mushaf:focus-visible { outline: 2px solid var(--white); outline-offset: -4px; border-radius: 12px; }
 
-.book {
-  position: relative; width: calc(var(--pw) * 2); height: var(--ph);
-  transform-style: preserve-3d;
-  transform: rotateX(calc(7deg + var(--rx, 0deg))) rotateY(var(--ry, 0deg));
-  transition: transform 0.6s cubic-bezier(0.2, 0.7, 0.2, 1);
-}
-.single .book { width: var(--pw); transform: rotateX(calc(4deg + var(--rx, 0deg))) rotateY(var(--ry, 0deg)); }
-/* Shadow on the desk, and the cover peeking out under the pages. */
-.book::before {
-  content: ""; position: absolute; inset: -7px -12px -9px; border-radius: 8px; transform: translateZ(-3px);
-  background: linear-gradient(90deg, #0b1170, #141fa8 49.6%, #0a0f63 50%, #141fa8 50.4%, #0b1170);
-  box-shadow: 0 50px 70px -30px rgb(2 4 40 / 0.75), 0 18px 30px -12px rgb(2 4 40 / 0.5);
-}
-.single .book::before { inset: -6px -10px -8px -4px; background: linear-gradient(90deg, #141fa8, #0b1170); }
-
-/* The page block on each side: thicker on the side the reader has come from. */
-.stack {
-  position: absolute; top: 2px; bottom: -3px; width: calc(2px + var(--n, 0.5) * 9px); transform: translateZ(-1px);
-  background: repeating-linear-gradient(90deg, var(--paper) 0 1px, #cbbd9c 1px 1.6px);
-  transition: width 0.35s ease-out; border-radius: 2px;
-}
-.stack.r { right: calc(var(--n, 0.5) * -9px - 2px); }
-.stack.l { left: calc(var(--n, 0.5) * -9px - 2px); }
-.single .stack.r { display: none; }
-
-.base { position: absolute; top: 0; width: var(--pw); height: 100%; }
-.base.r { right: 0; }
-.base.l { left: 0; }
-.single .base.l { display: none; }
-
-/* A leaf turning over. --t runs 0 to 1 as it turns; forward (f) the left page turns over the spine to the right. */
-.leaf {
-  position: absolute; top: 0; width: var(--pw); height: 100%; transform-style: preserve-3d;
-  transform: translateZ(var(--z, 1px)) rotateY(calc(var(--t) * var(--turn)));
-}
-.leaf.f { left: 0; transform-origin: right center; --turn: 180deg; }
-.leaf.b { right: 0; transform-origin: left center; --turn: -180deg; }
-/* One page: the spine is on the right, and both directions hinge there. */
-.single .leaf { left: 0; right: auto; transform-origin: right center; --turn: 180deg; }
-.face { position: absolute; inset: 0; backface-visibility: hidden; -webkit-backface-visibility: hidden; }
-.face.back { transform: rotateY(180deg); }
-/* Paper darkens as it stands up from the page, and catches a little light at the top of its arc. */
-.face::after {
-  content: ""; position: absolute; inset: 0; pointer-events: none;
-  background: linear-gradient(var(--shade-dir, 90deg), rgb(20 14 4 / 0.38), rgb(20 14 4 / 0.08) 60%, rgb(255 250 235 / 0.25));
-  opacity: calc(sin(var(--t) * 180deg) * 0.95);
-}
-.leaf.f .face.front, .leaf.b .face.back { --shade-dir: 270deg; }
-.face .pg { box-shadow: 0 0 calc(sin(var(--t) * 180deg) * 40px) rgb(10 8 40 / calc(sin(var(--t) * 180deg) * 0.35)); }
-.single .face.back .pg { box-shadow: none; }
-
-/* ------------------------------------------------------------------------------------------------ A page */
-.pg {
-  position: absolute; inset: 0; overflow: hidden;
-  display: grid; grid-template-rows: auto minmax(0, 1fr) auto; gap: calc(var(--ph) * 0.012);
-  padding: calc(var(--ph) * 0.03) calc(var(--pw) * 0.075) calc(var(--ph) * 0.022);
-  color: var(--ink-q); background-color: var(--paper);
-  /* Grain, a faint warm vignette, and the curve of the paper into the spine. */
-  background-image:
-    var(--spine),
-    radial-gradient(120% 90% at 50% 45%, transparent 55%, rgb(150 115 50 / 0.13)),
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .45 0 0 0 0 .35 0 0 0 0 .2 0 0 0 .09 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
-  font-family: var(--quran);
-}
-.pg.odd { --spine: linear-gradient(90deg, rgb(70 50 15 / 0.32), rgb(70 50 15 / 0.1) 4%, transparent 11%); border-radius: 0 3px 3px 0; }
-.pg.even { --spine: linear-gradient(270deg, rgb(70 50 15 / 0.32), rgb(70 50 15 / 0.1) 4%, transparent 11%); border-radius: 3px 0 0 3px; }
-.single .pg { --spine: linear-gradient(270deg, rgb(70 50 15 / 0.28), rgb(70 50 15 / 0.08) 3%, transparent 8%); border-radius: 3px 0 0 3px; }
-.pg.verso { background-image: radial-gradient(120% 90% at 50% 45%, transparent 55%, rgb(150 115 50 / 0.13)); background-color: var(--paper-2); }
-
-.pg-head, .pg-num { font-size: calc(var(--ph) * 0.021); line-height: 1.6; color: var(--blue); direction: rtl; }
-.pg-head { display: flex; justify-content: space-between; padding-inline: 4px; }
-.pg-num { justify-self: center; min-width: 3.2em; text-align: center; border: 1px solid var(--gold); border-radius: 999px; padding-inline: 0.6em; font-variant-numeric: tabular-nums; }
-
-.pg-frame {
-  position: relative; min-height: 0; display: flex;
-  padding: calc(var(--ph) * 0.01) calc(var(--pw) * 0.03);
-  box-shadow: inset 0 0 0 1px var(--gold), 0 0 0 3px var(--paper), 0 0 0 4.5px var(--blue), 0 0 0 7px var(--paper), 0 0 0 7.8px var(--gold);
-  border-radius: 2px;
-}
-.pg-frame .star { position: absolute; font-size: calc(var(--ph) * 0.03); line-height: 1; color: var(--gold); background: var(--paper); padding: 1px; }
-.star.tl { top: -0.62em; left: -0.6em; } .star.tr { top: -0.62em; right: -0.6em; }
-.star.bl { bottom: -0.55em; left: -0.6em; } .star.br { bottom: -0.55em; right: -0.6em; }
-
-.pg-body {
-  flex: 1; min-height: 0; overflow: hidden; direction: rtl;
-  font-size: calc(var(--ph) * 0.0292 * var(--fit, 1)); line-height: 1.98;
-  display: flex; flex-direction: column;
-}
-/* A riffled page: fifteen lines of words, seen too fast to read. Each line is shifted (--o) so no two match. */
-.pg-body.ghost { justify-content: space-around; padding-block: calc(var(--ph) * 0.012); filter: blur(0.35px); }
-.ghost i {
-  display: block; height: calc(var(--ph) * 0.0105); border-radius: 2px;
-  background: repeating-linear-gradient(90deg, rgb(35 30 22 / 0.26) 0 9%, transparent 9% 10.5%, rgb(35 30 22 / 0.26) 10.5% 16%, transparent 16% 17.2%, rgb(35 30 22 / 0.26) 17.2% 31%, transparent 31% 32.4%, rgb(35 30 22 / 0.26) 32.4% 38%, transparent 38% 39.3%, rgb(35 30 22 / 0.26) 39.3% 52%, transparent 52% 53.1%);
-  background-size: 141% 100%; background-position: var(--o) 0;
-}
-.run { text-align: justify; text-align-last: center; }
-.opening .pg-body { justify-content: center; text-align: center; padding-inline: 8%; font-size: calc(var(--ph) * 0.034 * var(--fit, 1)); }
-.opening { border-radius: 46% 46% 6px 6px / 12% 12% 6px 6px; }
-.opening .run { text-align: center; }
-
-.sura {
-  display: grid; place-items: center; flex: none; margin-block: 0.25em 0.1em; height: 1.75em;
-  color: var(--blue); font-size: 1.02em;
-  background: linear-gradient(90deg, transparent, rgb(27 41 224 / 0.09) 25% 75%, transparent), var(--paper);
-  box-shadow: inset 0 0 0 1px var(--gold), inset 0 0 0 3px var(--paper), inset 0 0 0 4px var(--blue);
-  border-radius: 999px / 50%;
-}
-.sura span { line-height: 1; padding-top: 0.15em; }
-.sura::before, .sura::after { content: "۞"; position: absolute; color: var(--gold); font-size: 0.8em; }
-.sura { position: relative; }
-.sura::before { right: 0.9em; } .sura::after { left: 0.9em; }
-.basmala { text-align: center; flex: none; }
-.end { color: var(--blue); white-space: nowrap; }
-
-/* ------------------------------------------------------------------------------------------------ Lit words */
-.w {
-  border-radius: 0.28em; padding: 0 0.06em; margin: 0 -0.06em;
-  -webkit-box-decoration-break: clone; box-decoration-break: clone;
-  transition: color 0.35s, background-color 0.25s, box-shadow 0.25s;
-}
-.mushaf:not(.turning) .w:hover { color: var(--blue); }
-.w.said { color: var(--blue); }
-.w.current {
-  color: var(--paper); background-color: var(--blue);
-  box-shadow: 0 0 0 0.09em var(--blue), 0 0.3em 0.9em -0.15em rgb(27 41 224 / 0.65);
-}
-.w.mark { color: var(--heat-ink); text-decoration: underline wavy rgb(201 86 10 / 0.6); text-underline-offset: 0.5em; text-decoration-thickness: 1px; }
-.w.mark.current { color: var(--paper); background-color: var(--heat-ink); box-shadow: 0 0 0 0.09em var(--heat-ink); }
-.w.lit { color: var(--blue); box-shadow: inset 0 -0.5em rgb(27 41 224 / 0.13); }
-.w.glow { animation: glow 2.2s cubic-bezier(0.2, 0.7, 0.3, 1) both; animation-delay: calc(var(--j, 0) * 45ms); }
-@keyframes glow {
-  0% { box-shadow: inset 0 0 rgb(27 41 224 / 0); }
-  25% { box-shadow: inset 0 -1.3em rgb(27 41 224 / 0.2); color: var(--blue); }
-  100% { box-shadow: inset 0 -0.5em rgb(27 41 224 / 0); }
-}
-
-/* Searching: the next page's corner lifts, waiting to turn. */
-.base.l::after, .single .base.r::after {
-  content: ""; position: absolute; left: 0; bottom: 0; width: 0; height: 0; pointer-events: none;
-  background: linear-gradient(45deg, transparent 50%, #e6d9b8 50%, var(--paper) 62%, #d8c79e);
-  box-shadow: 4px -4px 10px -3px rgb(40 25 0 / 0.3);
-  border-radius: 0 6px 0 0;
-}
-.searching:not(.turning) .base.l::after, .single.searching:not(.turning) .base.r::after { animation: peel 1.6s ease-in-out infinite; }
-@keyframes peel { 0%, 100% { width: 0; height: 0; } 50% { width: calc(var(--pw) * 0.09); height: calc(var(--pw) * 0.09); } }
-
-/* The ribbon: hangs from the spine; while Tilawa downloads, it draws down with the progress. */
-.ribbon {
-  position: absolute; top: -5px; left: calc(50% + 14px); width: 9px; height: calc(var(--ph) + 40px);
-  transform: translateZ(-0.5px); transform-origin: top; pointer-events: none;
-  background: linear-gradient(90deg, #a8460a, #e0782a 45%, #c25f16);
-  clip-path: polygon(0 0, 100% 0, 100% 100%, 50% calc(100% - 9px), 0 100%);
-  box-shadow: 0 2px 4px rgb(0 0 0 / 0.2);
-  transition: transform 0.25s;
-}
-.single .ribbon { left: auto; right: 22px; }
-.loading .ribbon { transform: translateZ(2px) scaleY(var(--progress, 0)); }
-
-/* ------------------------------------------------------------------------------------------------ Layout */
 /* Wide screens: the words on the left, the mushaf as large as the hero allows on the right. */
 @media (min-width: 1100px) {
   .hero-mushaf .hero {
-    display: grid; grid-template-columns: minmax(340px, 0.72fr) minmax(0, 1.28fr);
-    grid-template-rows: auto minmax(0, 1fr) auto auto; column-gap: clamp(32px, 4vw, 72px);
+    display: grid; grid-template-columns: minmax(340px, 0.7fr) minmax(0, 1.3fr);
+    grid-template-rows: auto minmax(0, 1fr) auto auto; column-gap: clamp(24px, 3vw, 56px);
     height: calc(100svh - 35px); min-height: 680px;
   }
   .hero-mushaf .top { grid-column: 1 / -1; }
   .hero-mushaf h1 { grid-column: 1; grid-row: 2; align-self: end; font-size: clamp(44px, 4.4vw, 76px); padding-bottom: 28px; }
-  .hero-mushaf .stage { grid-column: 2; grid-row: 2 / 5; margin: 0 calc(var(--pad) * -0.5) 0 0; min-height: 0; }
+  .hero-mushaf .stage { grid-column: 2; grid-row: 2 / 5; margin-block: 0; margin-inline: 0 calc(var(--pad) * -1); min-height: 0; }
   .hero-mushaf .notes-wrap { grid-column: 1; grid-row: 3; }
   .hero-mushaf .dock { grid-column: 1; grid-row: 4; padding-bottom: 8px; }
   .hero-mushaf .view { flex-direction: column; align-items: flex-start; gap: 14px; }
   .hero-mushaf #view-idle .demo-note, .hero-mushaf #view-listening .demo-note { margin: 0; text-align: start; max-width: 26em; }
   .hero-mushaf .layer { padding-inline: 12px; }
-  .hero-mushaf #status { inset-inline-end: 12px; }
+  .hero-mushaf #status { inset-inline-end: var(--pad); }
 }
-.hero-mushaf .dock, .hero-mushaf .notes-wrap { position: relative; z-index: 4; }
+
+/* Phones: a smaller headline, so the page can take the width of the screen. */
+@media (max-width: 799px) {
+  .hero-mushaf h1 { font-size: clamp(26px, 7.6vw, 34px); padding-block: 4px 10px; }
+  .hero-mushaf .stage { min-height: 52svh; }
+}

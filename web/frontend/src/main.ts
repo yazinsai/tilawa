@@ -50,8 +50,15 @@ if (params.get("hero") === "mushaf") {
       void loadQuran().then((q) => m.setText(q), () => {});
     };
     syncStage((document.body.dataset.view as View | undefined) ?? "idle");
-  }, console.error);
-} else {
+  }, (e) => {
+    // No WebGL2: the field instead.
+    console.warn("mushaf unavailable:", e);
+    document.body.classList.remove("hero-mushaf");
+    showField();
+  });
+} else showField();
+
+function showField() {
   void createField($<HTMLCanvasElement>("field"), $("field-tip")).then((f) => {
     field = f;
     example = createExample(f, { layer: $("example"), verse: $("example-verse"), status: $("example-status"), note: $("example-note") });
