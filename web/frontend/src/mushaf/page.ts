@@ -26,8 +26,20 @@ export type Ayah = { surah: number; ayah: number; words: string[]; name: string 
 const BASMALA = "بِسْمِ ٱللَّهِ ٱلرَّحْمَٰنِ ٱلرَّحِيمِ";
 export const arabicDigits = (n: number) => String(n).replace(/\d/g, (d) => "٠١٢٣٤٥٦٧٨٩"[+d]);
 
+// Pages are set and drawn in a worker where the browser can (pages.worker.ts), and on the main thread where it can't.
+type Canvas = HTMLCanvasElement | OffscreenCanvas;
+type Ctx = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
+function canvas(w: number, h: number): Canvas {
+  if (typeof document === "undefined") return new OffscreenCanvas(w, h);
+  const c = document.createElement("canvas");
+  c.width = w; c.height = h;
+  return c;
+}
+const ctx = (c: Canvas, read = false) => c.getContext("2d", read ? { willReadFrequently: true } : undefined) as Ctx;
+type Source = Canvas | ImageBitmap;
+
 // ----------------------------------------------------------------------------------------------- Setting the page
-const measure = document.createElement("canvas").getContext("2d")!;
+const measure = ctx(canvas(1, 1));
 const widths = new Map<string, number>();
 function width(text: string): number {
   let w = widths.get(text);
@@ -133,13 +145,12 @@ export function layoutPage(page: number, ayahs: Ayah[] | null, head: [string, st
 }
 
 // ----------------------------------------------------------------------------------------------- Paper and ornament
-let grain: HTMLCanvasElement | null = null;
+let grain: Canvas | null = null;
 /** A tile of paper: fine grain and a few long fibres. */
-function grainTile(): HTMLCanvasElement {
+function grainTile(): Canvas {
   if (grain) return grain;
-  const c = (grain = document.createElement("canvas"));
-  c.width = c.height = 256;
-  const g = c.getContext("2d")!;
+  const c = (grain = canvas(256, 256));
+  const g = ctx(c);
   const img = g.createImageData(256, 256);
   let seed = 7;
   const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
@@ -158,7 +169,7 @@ function grainTile(): HTMLCanvasElement {
   return c;
 }
 
-function star(g: CanvasRenderingContext2D, x: number, y: number, r: number, points = 8, inner = 0.55) {
+function star(g: Ctx, x: number, y: number, r: number, points = 8, inner = 0.55) {
   g.beginPath();
   for (let i = 0; i < points * 2; i++) {
     const a = (Math.PI * i) / points - Math.PI / 2, rr = i % 2 ? r * inner : r;
@@ -168,7 +179,7 @@ function star(g: CanvasRenderingContext2D, x: number, y: number, r: number, poin
 }
 
 /** The frame: a band of eight-pointed stars between cobalt and gold rules, rosettes at the corners. */
-function frame(g: CanvasRenderingContext2D, x0: number, y0: number, x1: number, y1: number) {
+function frame(g: Ctx, x0: number, y0: number, x1: number, y1: number) {
   const bw = 30;
   g.fillStyle = "rgba(220, 188, 117, 0.2)";
   g.fillRect(x0, y0, x1 - x0, bw); g.fillRect(x0, y1 - bw, x1 - x0, bw);
@@ -202,7 +213,7 @@ function frame(g: CanvasRenderingContext2D, x0: number, y0: number, x1: number, 
 }
 
 /** A surah's title: a gilt cartouche with the name on a paper plate, in one line of the page. */
-function cartouche(g: CanvasRenderingContext2D, line: Line, L: number, R: number, f: number) {
+function cartouche(g: Ctx, line: Line, L: number, R: number, f: number) {
   const [t, b] = line.span!, h = (b - t) * 0.84, y = (t + b) / 2, y0 = y - h / 2;
   g.save();
   g.fillStyle = "#efdfb4"; g.fillRect(L, y0, R - L, h);
@@ -229,16 +240,15 @@ function cartouche(g: CanvasRenderingContext2D, line: Line, L: number, R: number
   g.textAlign = "right";
 }
 
-const blanks = new Map<string, HTMLCanvasElement>();
+const blanks = new Map<string, Canvas>();
 /** Paper and frame, the same on every page: drawn once a scale (call ahead of time; it takes a while). */
-export function blank(scale: number, opening: boolean): HTMLCanvasElement {
+export function blank(scale: number, opening: boolean): Canvas {
   const key = `${scale}:${opening}`;
   let c = blanks.get(key);
   if (c) return c;
   if (blanks.size > 6) blanks.clear();
-  c = document.createElement("canvas");
-  c.width = Math.round(PW * scale); c.height = Math.round(PH * scale);
-  const g = c.getContext("2d")!;
+  c = canvas(Math.round(PW * scale), Math.round(PH * scale));
+  const g = ctx(c);
   g.scale(scale, scale);
   g.fillStyle = PAPER; g.fillRect(0, 0, PW, PH);
   // Mottling and a faint toning toward the edges, as old paper has.
@@ -268,10 +278,9 @@ export function blank(scale: number, opening: boolean): HTMLCanvasElement {
 }
 
 /** The page: paper, frame, header, cartouches and the page medallion. Words are drawn over it (see draw). */
-function paintBase(lay: Layout, scale: number): HTMLCanvasElement {
-  const c = document.createElement("canvas");
-  c.width = Math.round(PW * scale); c.height = Math.round(PH * scale);
-  const g = c.getContext("2d")!;
+function paintBase(lay: Layout, scale: number): Canvas {
+  const c = canvas(Math.round(PW * scale), Math.round(PH * scale));
+  const g = ctx(c);
   g.drawImage(blank(scale, lay.opening), 0, 0);
   g.scale(scale, scale);
   g.direction = "rtl";
@@ -306,6 +315,21 @@ function paintBase(lay: Layout, scale: number): HTMLCanvasElement {
   return c;
 }
 
+const plainInk = (w: Word) => (w.end ? COBALT : INK);
+
+/** A page as it's printed: the bare page (for redrawing what a take lights) and the page with its words. */
+export function inkPage(lay: Layout, scale: number): { base: Canvas; inked: Canvas } {
+  const base = paintBase(lay, scale);
+  const inked = canvas(base.width, base.height);
+  const g = ctx(inked);
+  g.drawImage(base, 0, 0);
+  g.scale(scale, scale);
+  g.direction = "rtl"; g.textAlign = "right"; g.textBaseline = "alphabetic";
+  g.font = `${lay.f}px ${FONT}`;
+  for (const w of lay.words.values()) { g.fillStyle = plainInk(w); g.fillText(w.text, w.x1, w.y); }
+  return { base, inked };
+}
+
 // ----------------------------------------------------------------------------------------------- Words and what's lit
 /** What a take has lit, shared by every page. Times are performance.now(). */
 export interface Lights {
@@ -324,34 +348,54 @@ export interface Lights {
 const CURSOR_MS = 240, GLOW_MS = 2300, GLOW_STEP = 45;
 const easeOut = (t: number) => 1 - (1 - t) ** 3;
 
-/** A page drawn at one scale: the base (no words) and the finished page with this take's lights. */
+/**
+ * A page at one scale with this take's lights. Until something on it is lit it is just the printed page; then it
+ * gets a canvas of its own, and each draw redraws only what changed.
+ */
 export class PageArt {
-  readonly canvas: HTMLCanvasElement;
-  private readonly base: HTMLCanvasElement;
-  private readonly g: CanvasRenderingContext2D;
-
   readonly lay: Layout;
   readonly scale: number;
+  private readonly base: Source;
+  private readonly inked: Source;
+  canvas: Canvas | null = null;
+  private g: Ctx | null = null;
+  private readonly w: number;
+  private readonly h: number;
 
-  constructor(lay: Layout, scale: number) {
-    this.lay = lay; this.scale = scale;
-    this.base = paintBase(lay, scale);
-    this.canvas = document.createElement("canvas");
-    this.canvas.width = this.base.width; this.canvas.height = this.base.height;
-    this.g = this.canvas.getContext("2d")!;
+  constructor(lay: Layout, scale: number, base: Source, inked: Source) {
+    this.lay = lay; this.scale = scale; this.base = base; this.inked = inked;
+    this.w = Math.round(PW * scale); this.h = Math.round(PH * scale);
   }
+
+  /** What the page looks like now. */
+  get image(): Source { return this.canvas ?? this.inked; }
+
+  /** Gives the page its own canvas ahead of lighting it (copying a worker's bitmap takes a moment). */
+  warm() {
+    if (this.canvas) return;
+    this.canvas = canvas(this.w, this.h);
+    // Kept in memory, not on the GPU: each change is read back as just its region (pixels) for the texture.
+    this.g = ctx(this.canvas, true);
+    this.g.drawImage(this.inked, 0, 0);
+    for (const w of this.lay.words.values()) this.sigs.set(w.k, `${plainInk(w)}|0|false`);
+  }
+
+  /** The pixels of a region this page redrew, for uploading. */
+  pixels([x, y, w, h]: Rect): ImageData { return this.g!.getImageData(x, y, w, h); }
+
+  /** Lets go of the worker's bitmaps. */
+  close() { for (const b of [this.base, this.inked]) if (typeof ImageBitmap !== "undefined" && b instanceof ImageBitmap) b.close(); }
 
   private sigs = new Map<string, string>();
   private pill = "";
   private pillBox: Rect | null = null;
-  private first = true;
 
   /**
    * Draws what changed since the last draw. Returns whether something is still moving (the cursor, a glow) and the
    * region redrawn, in canvas pixels (null: nothing changed), so only that region needs uploading.
    */
   draw(l: Lights, now: number): { moving: boolean; dirty: Rect | null } {
-    const { g, lay } = this, f = lay.f;
+    const { lay } = this, f = lay.f;
     let moving = false;
     const box = (w: Word, padX = 0.12, top = 0.98, bottom = 0.6): Rect => [w.x0 - f * padX, w.y - f * top, w.x1 - w.x0 + 2 * f * padX, f * (top + bottom)];
 
@@ -367,7 +411,7 @@ export class PageArt {
         if (t > 0 && t < 1) marker = Math.max(marker, t < 0.22 ? (t / 0.22) * 0.26 : 0.26 * (1 - (t - 0.22) / 0.78) ** 1.4);
       }
       const mark = l.marks.has(w.k);
-      const ink = w.k === l.current ? PAPER : mark ? HEAT : w.end || l.said.has(w.k) || l.lits.has(w.a) ? COBALT : INK;
+      const ink = mark ? HEAT : w.k === l.current || w.end || l.said.has(w.k) || l.lits.has(w.a) ? COBALT : INK;
       looks.set(w, { ink, marker: Math.round(marker * 400) / 400, hover: l.hover === w.k && l.hover !== l.current });
     }
 
@@ -375,7 +419,7 @@ export class PageArt {
     let pill: { r: Rect; alpha: number; heat: boolean } | null = null;
     const cur = l.current ? lay.words.get(l.current) : undefined;
     if (cur) {
-      const t = Math.min(1, (now - l.since) / CURSOR_MS), e = easeOut(t);
+      const t = Math.min(1, Math.max(0, (now - l.since) / CURSOR_MS)), e = easeOut(t);
       if (t < 1) moving = true;
       const prev = l.from ? lay.words.get(l.from) : undefined;
       let [x, y, bw, bh] = box(cur);
@@ -390,6 +434,13 @@ export class PageArt {
       }
       pill = { r: [x, y, bw, bh], alpha, heat: l.marks.has(cur.k) };
     }
+
+    // Nothing lit yet: the printed page will do.
+    if (!this.canvas) {
+      if (!pill && [...looks].every(([w, k]) => k.ink === plainInk(w) && !k.marker && !k.hover)) return { moving, dirty: null };
+      this.warm();
+    }
+    const g = this.g!;
 
     // What changed: words whose look changed, and where the pill was and is.
     let dirty: Rect | null = null;
@@ -406,12 +457,11 @@ export class PageArt {
       else this.pillBox = null;
       this.pill = pillSig;
     }
-    if (this.first) { dirty = [0, 0, PW, PH]; this.first = false; }
     if (!dirty) return { moving, dirty: null };
     const d = dirty as Rect;
     const R: Rect = [Math.max(0, Math.floor(d[0] * this.scale)), Math.max(0, Math.floor(d[1] * this.scale)), 0, 0];
-    R[2] = Math.min(this.canvas.width, Math.ceil((d[0] + d[2]) * this.scale)) - R[0];
-    R[3] = Math.min(this.canvas.height, Math.ceil((d[1] + d[3]) * this.scale)) - R[1];
+    R[2] = Math.min(this.w, Math.ceil((d[0] + d[2]) * this.scale)) - R[0];
+    R[3] = Math.min(this.h, Math.ceil((d[1] + d[3]) * this.scale)) - R[1];
     if (R[2] <= 0 || R[3] <= 0) return { moving, dirty: null };
 
     // Redraw that region: the bare page, then markers, the pill and the words that touch it.
@@ -422,7 +472,8 @@ export class PageArt {
     g.setTransform(this.scale, 0, 0, this.scale, 0, 0);
     g.direction = "rtl"; g.textAlign = "right"; g.textBaseline = "alphabetic";
     const inside = (r: Rect) => r[0] < d[0] + d[2] && r[0] + r[2] > d[0] && r[1] < d[1] + d[3] && r[1] + r[3] > d[1];
-    const touching = [...looks].filter(([w]) => inside(margin(box(w, 0.2), f * 0.3)));
+    // Words whose ink can reach into the region (marks stack high above Arabic letters), redrawn clipped to it.
+    const touching = [...looks].filter(([w]) => inside(margin(box(w, 0.2), f * 0.5)));
     for (const [w, look] of touching) {
       if (look.marker > 0.002) {
         const [x, y, bw, bh] = box(w, 0.2, 0.62, 0.42);
@@ -455,6 +506,15 @@ export class PageArt {
         for (let x = w.x0; x <= w.x1; x += f * 0.06) g.lineTo(x, w.y + f * 0.5 + Math.sin((x - w.x0) / (f * 0.09)) * f * 0.045);
         g.stroke();
       }
+    }
+    // Under the pill the words are paper-coloured: as it glides, it reads like a lens moving along the line.
+    if (pill) {
+      g.save();
+      g.globalAlpha = pill.alpha;
+      g.beginPath(); g.roundRect(...pill.r, f * 0.32); g.clip();
+      g.fillStyle = PAPER;
+      for (const [w] of touching) if (w.x1 > pill.r[0] && w.x0 < pill.r[0] + pill.r[2] && Math.abs(w.y - cur!.y) < f) g.fillText(w.text, w.x1, w.y);
+      g.restore();
     }
     g.restore();
     return { moving, dirty: R };

@@ -14,7 +14,8 @@ import "./mushaf.css";
 import { AR } from "./i18n";
 import { ayahKey, splitDisplayWords, type QuranText } from "./lib/quran-words";
 import { BookGL, gutter, sheet, FLAT, NX, NY, type Pose, type SheetDraw } from "./mushaf/gl";
-import { arabicDigits, blank as paper, FONT, layoutPage, measureWords, PageArt, PH, PW, type Ayah, type Lights } from "./mushaf/page";
+import { arabicDigits, blank as paper, FONT, inkPage, layoutPage, measureWords, PageArt, PH, PW, type Ayah, type Lights } from "./mushaf/page";
+import type { PageRequest } from "./mushaf/pages.worker";
 
 type Data = { pages: number[]; juz: number[]; verses: Record<string, string> };
 type Meta = { names: string[]; namesAr: string[]; ayahs: number[] };
@@ -140,29 +141,38 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
   let scale = 1;
   let now = performance.now();
 
-  function art(p: number, lo: boolean): Art {
-    const key = `${p}:${lo ? "lo" : "hi"}`;
-    let a = arts.get(key);
-    if (!a) {
-      a = { art: new PageArt(layoutPage(p, ayahsOf(p), headOf(p)), lo ? scale * 0.42 : scale), tex: null, drawn: -1, moving: false, used: now };
-      arts.set(key, a);
-      if (arts.size > 18) {
-        const old = [...arts.entries()].filter(([, v]) => v.used < now).sort((x, y) => x[1].used - y[1].used);
-        for (const [k, v] of old.slice(0, arts.size - 18)) { if (v.tex) book.drop(v.tex); arts.delete(k); }
-      }
-    }
+  const keyOf = (p: number, lo: boolean) => `${p}:${lo ? "lo" : "hi"}`;
+  const scaleOf = (lo: boolean) => (lo ? scale * 0.42 : scale);
+  function keep(key: string, page: PageArt): Art {
+    // A page set ahead of time is kept a few seconds even unused, so a riffle finds it.
+    const a: Art = { art: page, tex: null, drawn: -1, moving: false, used: performance.now() + 4000 };
+    arts.set(key, a);
     return a;
+  }
+  /** At the end of a frame, the pages least recently shown go, beyond 20. */
+  function trim() {
+    if (arts.size <= 20) return;
+    const old = [...arts.entries()].filter(([, v]) => v.used < now).sort((x, y) => x[1].used - y[1].used);
+    for (const [k, v] of old.slice(0, arts.size - 20)) { if (v.tex) book.drop(v.tex); v.art.close(); arts.delete(k); }
+  }
+  /** Page p's art, drawn here and now if the worker hasn't sent it yet. */
+  function art(p: number, lo: boolean): Art {
+    const key = keyOf(p, lo);
+    const a = arts.get(key);
+    if (a) return a;
+    const lay = layoutPage(p, ayahsOf(p), headOf(p)), { base, inked } = inkPage(lay, scaleOf(lo));
+    return keep(key, new PageArt(lay, scaleOf(lo), base, inked));
   }
   /** The texture of page p, drawn with this take's lights. */
   function texture(p: number, lo = false): WebGLTexture | null {
     if (p < 1 || p > PAGES) return null;
     const a = art(p, lo);
-    a.used = now;
+    a.used = Math.max(a.used, now);
     if (a.drawn !== version || a.moving || !a.tex) {
       const { moving, dirty } = a.art.draw(lights, now);
       a.moving = moving;
-      if (!a.tex) a.tex = book.texture(a.art.canvas, lo);
-      else if (dirty) book.patch(a.tex, a.art.canvas, dirty);
+      if (!a.tex) a.tex = book.texture(a.art.image, lo);
+      else if (dirty) book.patch(a.tex, a.art.pixels(dirty), dirty[0], dirty[1]);
       a.drawn = version;
     }
     return a.tex;
@@ -173,13 +183,42 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
     if (!leaves.length) prepare(p, false);
     return texture(p, true);
   }
-  const ready = (p: number, lo: boolean) => p < 1 || p > PAGES || arts.has(`${p}:${lo ? "lo" : "hi"}`);
-  function prepare(p: number, lo: boolean) { if (!ready(p, lo) && !queue.some(([q, l]) => q === p && l === lo)) queue.push([p, lo]); }
-  function forget(ghostsOnly: boolean) {
-    for (const [k, v] of arts) if (!ghostsOnly || v.art.lay.lines.some((l) => l.kind === "ghost")) { if (v.tex) book.drop(v.tex); arts.delete(k); }
+  const ready = (p: number, lo: boolean) => p < 1 || p > PAGES || arts.has(keyOf(p, lo));
+  /** Asks for a page ahead of time: from the worker, or (without one) drawn a few milliseconds a frame. */
+  function prepare(p: number, lo: boolean) {
+    const key = keyOf(p, lo);
+    if (ready(p, lo) || asked.has(key)) return;
+    if (!worker) return void (queue.some(([q, l]) => q === p && l === lo) || queue.push([p, lo]));
+    asked.add(key);
+    const req: PageRequest = { id: generation, page: p, ayahs: ayahsOf(p), head: headOf(p), scale: scaleOf(lo), bare: !lo };
+    worker.postMessage(req);
   }
-  /** Pages a riffle will show, set ahead of time a couple a frame. */
+  function forget(ghostsOnly: boolean) {
+    generation++;
+    asked.clear();
+    for (const [k, v] of arts) if (!ghostsOnly || v.art.lay.lines.some((l) => l.kind === "ghost")) { if (v.tex) book.drop(v.tex); v.art.close(); arts.delete(k); }
+  }
+  /** Pages a riffle will show, when there's no worker: set ahead of time a few milliseconds a frame. */
   const queue: [number, boolean][] = [];
+  let warming = false;
+
+  // Pages are set and drawn in a worker, so a riffle doesn't stutter while they're drawn. Replies from before the
+  // last forget (a resize, the full text arriving) are dropped.
+  let worker: Worker | null = null;
+  let generation = 0;
+  const asked = new Set<string>();
+  const arrived: [number, boolean][] = []; // pages from the worker whose textures aren't uploaded yet
+  try { worker = new Worker(new URL("./mushaf/pages.worker.ts", import.meta.url), { type: "module" }); } catch { worker = null; }
+  if (worker) worker.onmessage = (e: MessageEvent) => {
+    const r = e.data as { id: number; unsupported?: boolean; lay: PageArt["lay"]; inked: ImageBitmap; base: ImageBitmap | null };
+    if (r.unsupported) { worker?.terminate(); worker = null; asked.clear(); return; }
+    const lo = !r.base, key = keyOf(r.lay.page, lo);
+    if (r.id !== generation || arts.has(key)) { r.inked.close(); r.base?.close(); return; }
+    asked.delete(key);
+    keep(key, new PageArt(r.lay, scaleOf(lo), r.base ?? r.inked, r.inked));
+    arrived.push([r.lay.page, lo]);
+    wake();
+  };
 
   // The full text, when the page has a moment.
   const idle = (cb: () => void) => ("requestIdleCallback" in window ? requestIdleCallback(cb, { timeout: 2500 }) : setTimeout(cb, 1200));
@@ -188,7 +227,8 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
     lines = t.split("\n");
     forget(true);
     wake();
-    // Measure every word ahead of time, in idle moments, so setting a page mid-riffle is quick.
+    // Without a worker, measure every word ahead of time in idle moments, so setting a page mid-riffle is quick.
+    if (worker) return;
     let i = 0;
     const warm = (d?: IdleDeadline) => {
       for (const end = performance.now() + (d ? Math.min(8, d.timeRemaining()) : 6); i < total && performance.now() < end; i++) measureWords(wordsOf(i) ?? []);
@@ -223,13 +263,25 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
   // ------------------------------------------------------------------------------------------- Turning
   /** One leaf turning from spread `from` to spread `to`. Forward, the left page turns over to the right. */
   let stacked = 0; // leaves in the air stack upward in the order they lift
+  // Which leaf (by launch order) last set each resting page. A leaf landing after a later-launched one already set
+  // that side (a quick leaf overtook it, or the riffle turned back) leaves it be.
+  let launches = 0;
+  const setBy = { l: 0, r: 0 };
   function leaf(from: number, to: number, dir: 1 | -1, lo: boolean, start: number, dur: number, whip: number): Leaf {
     if (!leaves.length) stacked = 0;
+    let seq = 0;
     const l: Leaf = {
       front: dir > 0 ? from + 1 : from, back: dir > 0 ? to : to + 1, mirror: dir < 0, lo,
       start, dur, whip, lift: 0.5 + stacked++ * 0.22, launched: false,
-      launch() { head = to; if (dir > 0) baseL = to + 1; else baseR = to; },
+      launch() {
+        seq = ++launches;
+        head = to;
+        if (dir > 0) { baseL = to + 1; setBy.l = seq; } else { baseR = to; setBy.r = seq; }
+      },
       land() {
+        const side = dir > 0 ? "r" : "l";
+        if (seq < setBy[side]) return;
+        setBy[side] = seq;
         if (dir > 0) baseR = to; else baseL = to + 1;
         at = to;
         edges();
@@ -247,6 +299,7 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
     goal = norm(p);
     const arrived = new Promise<void>((r) => waiters.push(r));
     if (!running) void drive();
+    wake();
     return arrived;
   }
 
@@ -271,7 +324,7 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
       for (let k = 0, f = origin; k < Math.min(n, 3); f = stops[k++]) for (const p of pages(k, f)) prepare(p, k < n - 2);
       // Then where it lands, sharp, well before it gets there.
       for (let k = Math.max(0, n - 2); k < n; k++) for (const p of pages(k, k ? stops[k - 1] : origin)) prepare(p, false);
-      while (queue.length && queue.some(([p]) => pages(0, origin).includes(p))) await frameDone();
+      for (let n0 = 0; n0 < 30 && pages(0, origin).some((p) => !ready(p, n > 2)); n0++) await frameDone();
       const mine: Leaf[] = [];
       let from = origin, t = performance.now() + 30;
       for (let k = 0; k < n; k++) {
@@ -298,6 +351,15 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
       const w = waiters; waiters = []; w.forEach((r) => r());
     }
     wake();
+  }
+
+  /** A page the reader turned (or put back) has landed: go on to where the book was asked to go, if anywhere. */
+  function afterHand() {
+    if (running) return;
+    head = at;
+    if (goal !== at && waiters.length) return void drive();
+    goal = at;
+    const w = waiters; waiters = []; w.forEach((r) => r());
   }
 
   /** A step as the reader means it: on a phone, to the facing page first, then over the leaf. */
@@ -332,18 +394,22 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
   }
 
   canvas.addEventListener("pointerdown", (e) => {
-    if (e.button > 0 || leaves.length) return;
+    if (e.button > 0 || leaves.length || running || press) return;
     const [x, y] = local(e);
     press = { x: e.clientX, y: e.clientY, id: e.pointerId, t: performance.now(), world: book.unproject(x, y, pageZ()) };
     lastX = e.clientX; lastT = press.t; speed = 0;
   });
   canvas.addEventListener("pointermove", (e) => {
     const [x, y] = local(e);
+    // A press let go off the canvas (no pointerup here) is over.
+    if (press && press.id === e.pointerId && e.pointerType === "mouse" && !e.buttons && !held && !pan) press = null;
     if (!press) return hover(e, x, y);
+    if (e.pointerId !== press.id) return; // one hand at a time
     const dx = e.clientX - press.x, nowT = performance.now();
     speed = (e.clientX - lastX) / Math.max(1, nowT - lastT); lastX = e.clientX; lastT = nowT;
     if (!held && !pan) {
       if (Math.abs(dx) < 8 || Math.abs(dx) < Math.abs(e.clientY - press.y)) return;
+      if (running || leaves.length) return void (press = null); // the book is turning on its own
       const dir: 1 | -1 = dx > 0 ? 1 : -1;
       canvas.setPointerCapture(press.id);
       api.onUser?.();
@@ -374,8 +440,8 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
   });
   const release = (e: PointerEvent) => {
     const p = press;
+    if (!p || e.pointerId !== p.id) return;
     press = null;
-    if (!p) return;
     if (pan) {
       const moved = pan.dx / (pw * cam.zoom), flick = Math.abs(speed) > 0.45;
       if (Math.abs(moved) > 0.22 || flick) focus = focus === "r" ? "l" : "r";
@@ -470,7 +536,7 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
         u = s.u0 + (s.u1 - s.u0) * e;
         bend = s.b0 * (1 - q) ** 2 - (s.u1 > s.u0 ? 0.28 * Math.sin(Math.PI * q) * (1 - s.u0) : 0);
         weight = s.weight;
-        if (q >= 1) { l.land(); leaves.splice(leaves.indexOf(l), 1); l.done(); if (!running && goal !== at) goal = at; continue; }
+        if (q >= 1) { l.land(); leaves.splice(leaves.indexOf(l), 1); l.done(); afterHand(); continue; }
       } else {
         const q = clamp((t - l.start) / l.dur, 0, 1);
         u = TURN(q);
@@ -488,7 +554,10 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
     TL += (tl - TL) * kT; TR += (tr - TR) * kT;
     if (Math.abs(tl - TL) + Math.abs(tr - TR) > 0.02) busy = true;
 
-    // Pages a riffle is about to show, a few milliseconds' worth a frame.
+    // Pages from the worker: into textures, two a frame.
+    for (let n = 0; n < 2 && arrived.length; n++) { const [p, lo] = arrived.shift()!; texture(p, lo); }
+    if (arrived.length) busy = true;
+    // Pages a riffle is about to show (without a worker), a few milliseconds' worth a frame.
     for (let t0 = performance.now(), spent = 0; queue.length && spent < 4; ) {
       const [p, lo] = queue.shift()!;
       texture(p, lo);
@@ -530,11 +599,16 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
     });
     rest(false, baseL, TL, peel);
     rest(true, baseR, TR);
-    if (!leaves.length) { prepare(baseL, false); prepare(baseR, false); }
+    if (!leaves.length) {
+      prepare(baseL, false); prepare(baseR, false);
+      // Pages at rest are the ones a take lights: get them ready for it while nothing is moving.
+      for (const p of [baseL, baseR]) { const a = arts.get(keyOf(p, false)); if (a && !a.art.canvas && !warming) { warming = true; idle(() => { a.art.warm(); warming = false; }); } }
+    }
     for (const { leaf: l, pose } of poses) sheets.push({ data: geom(pose), mirror: l.mirror, front: blank(texture(l.front, l.lo)), back: texture(l.back, l.lo) });
     for (const a of arts.values()) if (a.moving && a.used === t) busy = true;
 
     book.render({ ...cam, y: 0 }, sheets, TL, TR);
+    trim();
     if (busy || pan) wake();
   }
 
