@@ -43,6 +43,25 @@ export interface PhraseAsset {
   phrases: { name: string; text: string; p: string }[];
 }
 
+const LEGACY_TO_ATOMIC: Readonly<Record<string, string>> = {
+  "َ": "a", "ِ": "i", "ُ": "u", "ا": "A", "ۦ": "I", "ۥ": "U",
+  "ٲ": "ء", "۾": "م", "۪": "A", "ـ": "A",
+};
+const SHORT_FOR_LONG: Readonly<Record<string, string>> = { A: "a", I: "i", U: "u" };
+
+/** Convert legacy labels to the reference inventory. Atomic labels already in that inventory are preserved. */
+export function normalizePhonemesForReference(phonemes: string, index: ReferenceIndex): string {
+  if (index.inventoryId !== "tilawa-atomic-v3" || [...phonemes].every((p) => index.tokens.has(p))) return phonemes;
+  const out: string[] = [];
+  for (const raw of phonemes) {
+    const p = LEGACY_TO_ATOMIC[raw] ?? raw;
+    if (!index.tokens.has(p) || p === index.boundary) continue;
+    if (SHORT_FOR_LONG[p] && out.at(-1) === SHORT_FOR_LONG[p]) out.pop();
+    if (out.at(-1) !== p) out.push(p);
+  }
+  return out.join("") || phonemes;
+}
+
 export interface AyahRef {
   surah: number;
   ayah: number;
