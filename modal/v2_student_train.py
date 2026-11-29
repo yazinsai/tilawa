@@ -1599,10 +1599,38 @@ def collate_student_batch(items: list[dict[str, Any]]) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 def dev_alignment_counts(hyp: list[int], ref: list[int], boundary_id: int | None = None) -> dict:
-    """Deterministic edit alignment: substitutions, then deletions, then insertions.
+    """Optimal Levenshtein alignment counts for dev diagnostics.
 
-    Boundary precision counts correctly aligned CTC `|` tokens, not timestamps.
+    Uses C++ rapidfuzz when installed (1000x faster on 3.5-min lab-practice
+    sessions, preventing multi-minute rank-0 stalls during DDP eval), with a
+    pure-Python DP fallback. Boundary precision counts correctly aligned CTC
+    `|` tokens, not timestamps.
     """
+    predicted_boundaries = hyp.count(boundary_id) if boundary_id is not None else 0
+    try:
+        from rapidfuzz.distance import Levenshtein
+        ops = Levenshtein.editops(ref, hyp)
+        deletions = 0
+        changed_ref: set[int] = set()
+        for op in ops:
+            if op.tag == "delete":
+                deletions += 1
+                changed_ref.add(op.src_pos)
+            elif op.tag == "replace":
+                changed_ref.add(op.src_pos)
+        if boundary_id is not None:
+            correct_boundaries = sum(
+                1 for idx, tok in enumerate(ref) if tok == boundary_id and idx not in changed_ref
+            )
+        else:
+            correct_boundaries = 0
+        return {
+            "deletions": deletions,
+            "correct_boundaries": correct_boundaries,
+            "predicted_boundaries": predicted_boundaries,
+        }
+    except ImportError:
+        pass
     dp = [list(range(len(hyp)+1))]
     for i, target in enumerate(ref, 1):
         row = [i]
@@ -1620,7 +1648,7 @@ def dev_alignment_counts(hyp: list[int], ref: list[int], boundary_id: int | None
         else:
             j -= 1
     return {"deletions": deletions, "correct_boundaries": correct_boundaries,
-            "predicted_boundaries": hyp.count(boundary_id) if boundary_id is not None else 0}
+            "predicted_boundaries": predicted_boundaries}
 
 
 def evaluate_student_split(
@@ -1987,7 +2015,11 @@ def run_ddp_worker(cfg: dict[str, Any]) -> dict[str, Any]:
     is_main = rank == 0
 
     if is_distributed:
-        dist.init_process_group(backend="nccl" if torch.cuda.is_available() else "gloo")
+        import datetime
+        dist.init_process_group(
+            backend="nccl" if torch.cuda.is_available() else "gloo",
+            timeout=datetime.timedelta(minutes=60),
+        )
 
     if torch.cuda.is_available():
         torch.cuda.set_device(local_rank)

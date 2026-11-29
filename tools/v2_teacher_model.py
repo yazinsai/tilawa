@@ -128,6 +128,11 @@ def edit_distance(a: list[int] | tuple[int, ...], b: list[int] | tuple[int, ...]
         return m
     if m == 0:
         return n
+    try:
+        from rapidfuzz.distance import Levenshtein
+        return int(Levenshtein.distance(a, b))
+    except ImportError:
+        pass
     row = list(range(m + 1))
     for i in range(1, n + 1):
         ai = a[i - 1]
