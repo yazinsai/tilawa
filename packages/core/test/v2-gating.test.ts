@@ -55,6 +55,19 @@ describe("gate()", () => {
     expect(gate({ cls: "omitted_word", llrFinal: 60, llrInter1: 2, need: 10, stats: s })).toMatchObject({ pass: false, agree: false });
     expect(gate({ cls: "omitted_word", llrFinal: 500, llrInter1: 500, need: 10, stats: stats.noisy }).pass).toBe(false);
   });
+
+  it("uses span quality for gaps while still requiring support for the omission", () => {
+    const input = { llrFinal: 20, llrInter1: 20, need: 10, stats: { entropy: 0.2, confMean: 0.8, confMin: 0.1, snr: 3 } };
+    const cfg = { absenceSpanQuality: true };
+    expect(gate({ ...input, cls: "omitted_word" }).pass).toBe(false);
+    expect(gate({ ...input, cls: "omitted_word" }, cfg).pass).toBe(true);
+    expect(gate({ ...input, cls: "skipped_passage" }, cfg).pass).toBe(true);
+    expect(gate({ ...input, cls: "added_word" }, cfg).pass).toBe(false);
+    expect(gate({ ...input, cls: "wrong_word" }, cfg).pass).toBe(false);
+    expect(gate({ ...input, cls: "omitted_word", llrFinal: 2, llrInter1: 2 }, cfg).pass).toBe(false);
+    expect(gate({ ...input, cls: "omitted_word", stats: { snr: 3 } }, cfg).pass).toBe(false);
+    expect(gate({ ...input, cls: "omitted_word", stats: { confMean: 0.2, snr: 35 } }, cfg).pass).toBe(false);
+  });
 });
 
 describe("uncertainty-adaptive confirmation in the checker", () => {

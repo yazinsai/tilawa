@@ -292,7 +292,8 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
   const v2 = options.v2 ?? {};
   const v3 = !!boundaryToken;
   const heads = new HeadFrames(boundaryId);
-  const gatingOn = () => v2.gating?.enabled === true || ((v2.gating?.enabled ?? "auto") === "auto" && heads.hasAny);
+  const gating = { ...v2.gating, absenceSpanQuality: v2.gating?.absenceSpanQuality ?? v3 };
+  const gatingOn = () => gating.enabled === true || ((gating.enabled ?? "auto") === "auto" && heads.hasAny);
   const windowsCfg = v2.boundaryWindows ?? v3;
   const snapFrames = typeof windowsCfg === "object" ? (windowsCfg.snapFrames ?? 3) : 3;
   const maxWindows = typeof windowsCfg === "object" ? (windowsCfg.maxWindows ?? 3) : 3;
@@ -657,7 +658,7 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
     const w = best(written), d = best(decoded);
     const llrInter1 = w !== null && d !== null ? w - d : null;
     const stats = { ...heads.stats(f0, f1), entropy: meanEntropy(f0, f1) };
-    return gate({ cls: issue.cls, llrFinal: llr, llrInter1, need, stats }, v2.gating).pass;
+    return gate({ cls: issue.cls, llrFinal: llr, llrInter1, need, stats }, gating).pass;
   };
 
   /**
