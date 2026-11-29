@@ -660,6 +660,67 @@ def reject_holdout(value):
         raise ValueError(f"Forbidden holdout in development input: {value}")
 
 
+def load_blocklist_sets(blocklist_path: str | Path) -> dict[str, set[str]]:
+    """Load frozen `bench_v2_blocklist.json` into O(1) lookup sets."""
+    p = Path(blocklist_path)
+    if not p.exists():
+        return {"forbidden_patterns": set(), "reciters": set(), "uids": set()}
+    doc = json.loads(p.read_text(encoding="utf-8"))
+
+    fw = doc.get("licenseFirewall") or {}
+    forbidden_sources = fw.get("forbiddenSources") or []
+    forbidden_patterns = {item["pattern"].lower() for item in forbidden_sources if item.get("pattern")}
+
+    reciters: set[str] = set()
+    named = doc.get("namedReciters") or {}
+    for r in named.get("labV1", []):
+        for key in ("nameEn", "nameAr", "readId"):
+            if r.get(key) is not None:
+                reciters.add(str(r[key]).strip().lower())
+    for r in (named.get("zaibihassanV1") or {}).get("reciters", []):
+        for key in ("nameEn", "folder"):
+            if r.get(key):
+                reciters.add(str(r[key]).strip().lower())
+    for spk in (doc.get("helpV1Eval") or {}).get("speakersAll", []):
+        reciters.add(str(spk).strip().lower())
+    for spk in (doc.get("qdatBench") or {}).get("speakerPrefixes", []):
+        reciters.add(str(spk).strip().lower())
+    for spk in (doc.get("juz1To13Private") or {}).get("speakers", []):
+        reciters.add(str(spk).strip().lower())
+    for spk in (doc.get("fieldEvalV2") or {}).get("contributorHashes", []):
+        reciters.add(str(spk).strip().lower())
+
+    uids: set[str] = set()
+    for v in (doc.get("goldPerV1") or {}).get("tlogKeys", []):
+        uids.add(str(v).strip().lower())
+    for v in (doc.get("goldPerV1") or {}).get("helpClipIds", []):
+        uids.add(str(v).strip().lower())
+    for v in (doc.get("qdatBench") or {}).get("clipIds", []):
+        uids.add(str(v).strip().lower())
+    for v in (doc.get("qdatBench") or {}).get("originalIds", []):
+        uids.add(str(v).strip().lower())
+    for v in (doc.get("helpV1Eval") or {}).get("clipIdsAll", []):
+        uids.add(str(v).strip().lower())
+    for v in (doc.get("fieldEvalV2") or {}).get("sessionIds", []):
+        uids.add(str(v).strip().lower())
+
+    return {"forbidden_patterns": forbidden_patterns, "reciters": reciters, "uids": uids}
+
+
+def is_blocked_entry(entry: dict, blocklist: dict[str, set[str]]) -> bool:
+    source = str(entry.get("source", "")).lower()
+    for pat in blocklist["forbidden_patterns"]:
+        if pat in source:
+            return True
+    uid = str(entry.get("uid", "")).strip().lower()
+    if uid and uid in blocklist["uids"]:
+        return True
+    reciter = str(entry.get("reciter_id", "")).strip().lower()
+    if reciter and reciter in blocklist["reciters"]:
+        return True
+    return False
+
+
 def _private_path(manifest: Path, relative: str) -> str:
     reject_holdout(relative)
     path = (manifest.parent / relative).resolve()
