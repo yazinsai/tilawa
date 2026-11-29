@@ -2,8 +2,7 @@ import type { MemorizationErrorClass } from "./events.js";
 import type { FrameStats } from "./multihead.js";
 
 /**
- * Tilawa-v2 confirmation gating: dual-head LLR fusion and uncertainty-adaptive margins. Every knob is here so lab
- * experiments can ablate it; the defaults are PLAN-v2 Phase 4's starting point, not tuned values.
+ * Tilawa-v2 confirmation gating: dual-head LLR fusion and uncertainty-adaptive margins.
  */
 export interface GatingConfig {
   /** `true` forces it on, `false` off. Default `"auto"`: on once the evidence carries `inter1`, `conf` or SNR. */
@@ -24,6 +23,8 @@ export interface GatingConfig {
   confMin?: { clean: number; noisy: number };
   /** Local SNR (dB): at `clean` or above no uncertainty, at `noisy` or below full. Default 25 / 5. */
   snr?: { clean: number; noisy: number };
+  /** For omissions and skips, use the quality of the span that contains the gap. Default on with ref-v3. */
+  absenceSpanQuality?: boolean;
   /** At full uncertainty the required margin is `need * (1 + marginGain)`. Default 1. */
   marginGain?: number;
   /** Above this uncertainty the early head must agree: its own LLR at least `agreeShare * need`. Default 0.35 / 0.5. */
@@ -66,21 +67,28 @@ function ramp(x: number | undefined, good: number, bad: number): number {
   return t * t * (3 - 2 * t);
 }
 
-/** Noisy-OR of the per-signal uncertainties: any one unreliable signal is enough to raise the bar. */
-export function uncertainty(stats: FrameStats, cfg: GatingConfig = {}): number {
+export function uncertainty(stats: FrameStats, cfg: GatingConfig = {}, cls?: MemorizationErrorClass): number {
   const e = cfg.entropy ?? { clean: 0.5, noisy: 1.5 };
   const c = cfg.conf ?? { clean: 0.85, noisy: 0.45 };
-  const cm = cfg.confMin ?? { clean: 0.6, noisy: 0.15 };
   const s = cfg.snr ?? { clean: 25, noisy: 5 };
-  const parts = [ramp(stats.entropy, e.clean, e.noisy), ramp(stats.confMean, c.clean, c.noisy), ramp(stats.confMin, cm.clean, cm.noisy), ramp(stats.snr, s.clean, s.noisy)];
-  return 1 - parts.reduce((keep, u) => keep * (1 - u), 1);
+  const entropy = ramp(stats.entropy, e.clean, e.noisy);
+  const mean = ramp(stats.confMean, c.clean, c.noisy);
+  const snr = ramp(stats.snr, s.clean, s.noisy);
+  if (cfg.absenceSpanQuality && (cls === "omitted_word" || cls === "skipped_passage")) {
+    // A gap can include quiet frames by design. Mean confidence estimates channel quality over
+    // the span, with SNR as a fallback when the model lacks that head.
+    return Math.max(entropy, Number.isFinite(stats.confMean) ? mean : snr);
+  }
+  const cm = cfg.confMin ?? { clean: 0.6, noisy: 0.15 };
+  const min = ramp(stats.confMin, cm.clean, cm.noisy);
+  return 1 - (1 - entropy) * (1 - mean) * (1 - min) * (1 - snr);
 }
 
 export function gate(input: GateInput, cfg: GatingConfig = {}): GateResult {
   const alpha = cfg.alpha?.[input.cls] ?? DEFAULT_ALPHA[input.cls];
   const inter1 = input.llrInter1 !== null && Number.isFinite(input.llrInter1) ? input.llrInter1 : null;
   const fused = inter1 === null || !Number.isFinite(input.llrFinal) ? input.llrFinal : alpha * input.llrFinal + (1 - alpha) * inter1;
-  const u = uncertainty(input.stats, cfg);
+  const u = uncertainty(input.stats, cfg, input.cls);
   const required = input.need * (1 + (cfg.marginGain ?? 1) * u);
   // Cross-head agreement is asked for only once the audio is doubtful, and only of a model that has the head.
   const agree = u <= (cfg.agreeAbove ?? 0.35) || inter1 === null || inter1 >= (cfg.agreeShare ?? 0.5) * input.need;
