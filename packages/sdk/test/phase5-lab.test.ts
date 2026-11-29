@@ -5,7 +5,9 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { expect, it } from "vitest";
 import { loadReferenceIndex } from "@tilawa/core";
-import { loadNodeModel } from "../src/node.js";
+import type { SessionEvidence } from "../../core/src/bench/sessions.js";
+import { buildSession } from "../../core/src/bench/lab-fixture.js";
+import { decodeWav, loadNodeModel } from "../src/node.js";
 import { runHelpBench } from "../src/bench/help.js";
 
 it("runs the Phase 5 Node CLI on synthetic inputs for each of the six replay suites", async () => {
@@ -34,23 +36,44 @@ it("decodes actual lab variant paths and preserves v2 heads, without opening the
   const tmp = await mkdtemp(join(tmpdir(), "tilawa-lab-contract-"));
   try {
     const fixture = new URL("./fixtures/", import.meta.url).pathname;
+    const root = new URL("../../..", import.meta.url).pathname;
+    const audio = join(fixture, "tlog-clean-00010-630.wav");
+    const wav = decodeWav(await readFile(audio));
+    const ref = loadReferenceIndex(JSON.parse(await readFile(join(root, "packages/core/assets/ref-v3.json"), "utf8")));
+    const session = buildSession(ref, "exam", [{ from: { surah: 1, ayah: 1, word: 1 }, to: { surah: 1, ayah: 1, word: 2 } }]);
+    session.durationS = wav.samples.length / wav.sampleRate;
     const manifest = join(tmp, "source.json");
     await writeFile(manifest, JSON.stringify({ version: 1, testSet: "synthetic", sessions: [
-      { id: "exam", split: "exam", session: { id: "exam" }, audio: { phone: join(fixture, "tlog-clean-00010-630.wav") } },
+      { id: "exam", split: "exam", session, audio: { phone: audio } },
       { id: "practice", split: "practice", session: "DO-NOT-OPEN.json", audio: { phone: "DO-NOT-OPEN.wav" } },
     ] }));
     await promisify(execFile)(process.execPath, [new URL("../../../tools/v2_phase5_lab.mjs", import.meta.url).pathname,
       manifest, join(fixture, "tiny-v2"), "v2-test", tmp], { timeout: 30_000 });
     const derived = JSON.parse(await readFile(join(tmp, "manifest.json"), "utf8"));
     expect(derived.sessions.map((r: { id: string }) => r.id)).toEqual(["exam"]);
-    const evidence = JSON.parse(await readFile(join(tmp, derived.sessions[0].evidence["v2-test"].phone), "utf8"));
-    expect(evidence.nFrames).toBeGreaterThan(0);
-    expect(evidence.cells.every((c: { heads: { nFrames: number; inter1: number[] } }) => c.heads.inter1.length === c.heads.nFrames * 38)).toBe(true);
-    expect(evidence.cells.reduce((n: number, c: { heads: { nFrames: number } }) => n + c.heads.nFrames, 0)).toBe(evidence.nFrames);
+    const evidence: SessionEvidence = JSON.parse(await readFile(join(tmp, derived.sessions[0].evidence["v2-test"].phone), "utf8"));
+    let next = 0;
+    for (const cell of evidence.cells ?? []) {
+      const post = cell.posteriors!;
+      expect(cell.inventory).toBe(ref.inventoryId);
+      expect(post.startFrame).toBe(next);
+      expect(post.ids).toHaveLength(post.nFrames * evidence.posteriors.k);
+      expect(cell.heads).toMatchObject({ startFrame: next, nFrames: post.nFrames });
+      expect(cell.heads?.inter1).toHaveLength(post.nFrames * 38);
+      next += post.nFrames;
+    }
+    expect(next).toBeGreaterThan(0);
+    expect(next).toBe(evidence.nFrames);
+    const score = join(tmp, "score.json");
+    await promisify(execFile)("pnpm", ["--filter", "@tilawa/core", "lab", "--manifest", join(tmp, "manifest.json"),
+      "--listener", "v2-test", "--teacher", "none", "--out", score], { cwd: root, timeout: 30_000 });
+    expect(JSON.parse(await readFile(score, "utf8"))).toMatchObject({
+      reference: "ref-v3", sessions: { scored: 1, exam: 1, excluded: [] },
+    });
   } finally {
     await rm(tmp, { recursive: true, force: true });
   }
-});
+}, 30_000);
 
 it("help calibration reads train clips only and retains their heads", async () => {
   const tmp = await mkdtemp(join(tmpdir(), "tilawa-help-contract-"));

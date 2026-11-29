@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { Hypotheses, boundaryWindows, createChecker, createTracker, legalForms, legalReadings, loadReferenceIndex } from "../src/index.js";
-import type { CheckerEvent, CheckerOptions, PhonemeEvidence, PositionEvent, ReferenceAsset, ReferenceAssetV3, ReferenceIndex, TrackerOptions, WordRef } from "../src/index.js";
+import type { CheckerEvent, CheckerOptions, PhonemeEvidence, PhraseAsset, PositionEvent, ReferenceAsset, ReferenceAssetV3, ReferenceIndex, TrackerOptions, WordRef } from "../src/index.js";
 import { syntheticFixture, withPosteriors } from "../src/fixtures/index.js";
 import type { Edit, Fixture } from "../src/fixtures/index.js";
 
@@ -87,6 +87,34 @@ describe("ref-v3 sessions with `|` word boundaries", () => {
     const { events, positions } = run(i3, session([]));
     expect(events).toEqual([]);
     expect(positions.some((p) => p.state === "locked")).toBe(true);
+  });
+
+  it.each(["", "basmala"])("skips an atomic isti'adha with optional %s before locking", (opening) => {
+    const phrases: PhraseAsset = JSON.parse(readFileSync(new URL("../assets/phrases-v1.json", import.meta.url), "utf8"));
+    const istiadha = "ءaعUذu|بiلAهi|مiنa|شaيطAنi|رaجIم";
+    const basmala = opening ? [1, 2, 3, 4].map(word => text(i3, w(1, 1, word))).join("|") + "|" : "";
+    const quran = [1, 2, 3, 4].map(word => text(i3, w(94, 1, word))).join("|") + "|" +
+      [1, 2, 3].map(word => text(i3, w(94, 2, word))).join("|");
+    const evidence = [...(istiadha + "|" + basmala + quran)].map((p, i) => ({
+      inventory: i3.inventoryId, frameMs: 40, phonemes: [{ p, start: 3 * i, end: 3 * i, conf: 0.98 }], decodedTo: 3 * i + 1,
+    }));
+    const { positions } = run(i3, evidence, { phrases }, { phrases, acquireMs: 1000 });
+    const locks = positions.filter(p => p.state === "locked");
+    expect(locks[0]?.expected?.surah).toBe(94);
+    expect(locks.every(p => p.expected?.surah === 94)).toBe(true);
+    expect(locks[0]?.timeMs).toBeGreaterThan((istiadha.length + basmala.length) * 120);
+  });
+
+  it("retains a short opening through a wrong word and locks on the matching continuation", () => {
+    const speech = "فaءaمA|ءaدرAكa|فaقuلaت|مaوAزIن";
+    const evidence = [...speech].map((p, i) => ({
+      inventory: i3.inventoryId, frameMs: 40, phonemes: [{ p, start: 24 + 4 * i, end: 24 + 4 * i, conf: 0.98 }],
+      decodedTo: 25 + 4 * i,
+    }));
+    const { positions } = run(i3, evidence, {}, { acquireMs: 1000 });
+    expect(positions.find(p => p.state === "locked")?.observed[0].span).toEqual({
+      start: w(101, 6, 1), end: w(101, 6, 4),
+    });
   });
 
   it("still confirm a real wrong word, once, on its first occurrence", () => {

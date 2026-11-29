@@ -7,6 +7,7 @@ import { UNIT, alignSubstring, collapseHeld, deletionCost, insertionCost, subCos
 import { channelFromCounts, spanLogP, type Channel, type ChannelCounts } from "./noisy-channel.js";
 import { LISTENER_CHANNEL } from "./listener-channel.js";
 import { insertionDropFit, issueDropFit } from "./tracker.js";
+import { normalizePhonemesForReference } from "./reference.js";
 import type { PhraseAsset, ReferenceIndex } from "./reference.js";
 import { lexicalWords } from "./checker-lexical.js";
 import { swapTailUnion } from "./checker-swap-tail.js";
@@ -365,7 +366,8 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
     ayahLast[ayahFirst.length - 1] = i;
   });
   const fatiha = words.filter((w) => w.surah === 1 && w.ayah === 1);
-  const phrases = [...(options.phrases?.phrases.map((p) => p.p) ?? []), ref.slice(fatiha[0].start, fatiha.at(-1)!.end)];
+  const phrases = [...(options.phrases?.phrases.map(({ p }) => normalizePhonemesForReference(p, index)) ?? []),
+    ref.slice(fatiha[0].start, fatiha.at(-1)!.end)];
   const nextWord = (wi: number) => {
     let k = wi + 1;
     while (k < words.length && words[k].end === words[k].start) k++;

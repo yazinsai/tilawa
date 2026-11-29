@@ -7,6 +7,7 @@ import { EvidenceError } from "./evidence.js";
 import type { DecodedPhoneme, PhonemeEvidence } from "./evidence.js";
 import { createLocalSearch } from "./local.js";
 import type { LocalPosition, LocalSearch } from "./local.js";
+import { normalizePhonemesForReference } from "./reference.js";
 import type { AyahRef, PhraseAsset, ReferenceIndex } from "./reference.js";
 import { letterSkeleton } from "./parallel-phrases.js";
 import { continuationDecision, longestSpanAt, spanId, slotSpans } from "./slot-spans.js";
@@ -288,6 +289,9 @@ export function trackerInput(evidence: PhonemeEvidence): PhonemeEvidence {
   return { ...evidence, posteriors: undefined };
 }
 
+/** The live session and lab replay first search on the same one-second grid. */
+export const TRACKER_ACQUIRE_MS = 1000;
+
 export function createTracker(index: ReferenceIndex, options: TrackerOptions = {}): Tracker {
   const maxGramOccurrences = options.maxGramOccurrences ?? 5000;
   const maxCandidates = options.maxCandidates ?? 64;
@@ -384,7 +388,10 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
   /** The local search's cost for each of the last `CONFIRM` phonemes. */
   const stepCosts: number[] = [];
 
-  const phraseList = options.phrases ? [...options.phrases.phrases, { name: "basmala", text: "", p: basmala }] : [];
+  const phraseList = options.phrases ? [
+    ...options.phrases.phrases.map((phrase) => ({ ...phrase, p: normalizePhonemesForReference(phrase.p, index) })),
+    { name: "basmala", text: "", p: basmala },
+  ] : [];
   /** The latest phonemes, with the local search's cost for each and its state before each, for phrase detection. */
   let heard = "";
   let heardCost: number[] = [];
@@ -616,6 +623,29 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
     return n * boundaryCost;
   };
 
+  /** Independent exact runs on either side of an edit can identify a passage even when a word is mangled. */
+  const hasAcquisitionFlanks = (m: Match, boundaries: Set<number>): boolean => {
+    if (!isWordStart(m.offset)) return false;
+    let left = 0, right = 0, rightBoundary = false;
+    for (const op of m.path) {
+      if (op.op !== "match") break;
+      left++;
+    }
+    if (left < index.gramSize) return false;
+    for (let i = left + 1; i < m.path.length; i++) {
+      const op = m.path[i];
+      if (op.op !== "match") {
+        right = 0;
+        rightBoundary = false;
+        continue;
+      }
+      right++;
+      rightBoundary ||= isWordStart(m.offset + op.refAt) && boundaries.has(op.obsAt);
+      if (rightBoundary && right >= index.gramSize && left + right >= minPhonemes) return true;
+    }
+    return false;
+  };
+
   const sameLocation = (a: Match, b: Match) => a.offset <= b.offset + b.length && b.offset <= a.offset + a.length;
 
   /** Phoneme offset where the ayah containing `offset` starts. */
@@ -706,10 +736,15 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
       const lead = (c: (typeof pool)[number]) => Math.min(...pool.filter((o) => o !== c).map((o) => o.score - c.score), Infinity);
       const top = pool[0];
       const separated = top !== undefined && (resolved || lead(top) >= required);
-      const terms = (c: (typeof pool)[number]) => ({
-        fit: Math.max(0, 1 - c.m.per / maxPer) * Math.max(0, 1 - fitCost(c.m) / maxCost),
-        separation: Math.min(1, Math.max(0, 0.5 + lead(c) / (2 * required))),
-      });
+      const terms = (c: (typeof pool)[number]) => {
+        const perFit = Math.max(0, 1 - c.m.per / maxPer);
+        const flankSupport = !everLocked && heardBoundaries && hasAcquisitionFlanks(c.m, heardBoundaries);
+        return {
+          // The weighted cost cap still applies. Exact flanks keep one error from shrinking confidence twice.
+          fit: perFit * (flankSupport ? 1 : Math.max(0, 1 - fitCost(c.m) / maxCost)),
+          separation: Math.min(1, Math.max(0, 0.5 + lead(c) / (2 * required))),
+        };
+      };
       const confidence = (c: (typeof pool)[number]) => {
         const t = terms(c);
         return t.fit * t.separation;
@@ -1408,8 +1443,8 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
   };
 
   /**
-   * Before a new chunk: drop all but `MAX_HISTORY` phonemes of earlier chunks, or all but `LOOKBACK` after `lost`, and
-   * the posterior rows before what's kept. Done here rather than after evaluating, so `end` sees what the last push saw.
+   * Trim older phonemes and their posterior rows before evaluation. During ref-v3 acquisition the opening stays
+   * available through a temporary `lost` caused by an early error.
    */
   const trimHistory = () => {
     if (phraseCut) {
@@ -1419,7 +1454,7 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
     }
     if (basmalaHeard) surahStart = true;
     if (takbirHeard) fatihaNext = true;
-    const keep = last?.state === "lost" ? LOOKBACK : MAX_HISTORY;
+    const keep = last?.state === "lost" && (!boundaryToken || everLocked) ? LOOKBACK : MAX_HISTORY;
     if (observed.length <= keep) return;
     keepLast(keep);
     if (observedFrames.length) posteriors?.dropBefore(observedFrames[0].start);
