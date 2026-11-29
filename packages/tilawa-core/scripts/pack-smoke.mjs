@@ -19,6 +19,9 @@ const pkg = JSON.parse(readFileSync(join(pkgDir, "package.json"), "utf8"));
 const keep = process.argv.includes("--keep");
 const tmp = mkdtempSync(join(tmpdir(), "tilawa-pack-"));
 const run = (cmd, args, cwd) => execFileSync(cmd, args, { cwd, stdio: ["ignore", "pipe", "inherit"], maxBuffer: 64 << 20 }).toString();
+const npm = (args, cwd) => (process.env.npm_execpath
+  ? run(process.execPath, [process.env.npm_execpath, ...args], cwd)
+  : execFileSync("npm", args, { cwd, stdio: ["ignore", "pipe", "inherit"], maxBuffer: 64 << 20, shell: process.platform === "win32" }).toString());
 const fail = (msg) => {
   console.error(`pack-smoke: ${msg}`);
   process.exit(1);
@@ -26,7 +29,7 @@ const fail = (msg) => {
 
 try {
   // 1. Pack (prepack syncs the docs and rebuilds dist).
-  const [packed] = JSON.parse(run("npm", ["pack", "--json", "--pack-destination", tmp], pkgDir));
+  const [packed] = JSON.parse(npm(["pack", "--json", "--pack-destination", tmp], pkgDir));
   const tarball = join(tmp, packed.filename);
   const files = packed.files.map((f) => f.path).sort();
   const allowed = /^(dist\/.+\.(js|d\.ts|json)|assets\/(ref-v2|phrases-v1)\.json|README\.md|LICENSE|NOTICE\.md|CHANGELOG\.md|package\.json)$/;
@@ -45,7 +48,7 @@ try {
   writeFileSync(join(stub, "index.d.ts"), 'export * from "onnxruntime-common";\n');
   writeFileSync(join(app, "package.json"), JSON.stringify({ name: "smoke", private: true, type: "module" }));
   const dev = pkg.devDependencies;
-  run("npm", ["install", "--no-audit", "--no-fund", "--prefer-offline", tarball, `onnxruntime-node@${dev["onnxruntime-node"]}`,
+  npm(["install", "--no-audit", "--no-fund", "--prefer-offline", tarball, `onnxruntime-node@${dev["onnxruntime-node"]}`,
     `onnxruntime-web@${dev["onnxruntime-web"]}`, `onnxruntime-common@${dev["onnxruntime-web"]}`, stub], app);
   const installed = JSON.parse(readFileSync(join(app, "node_modules/@tilawa/core/package.json"), "utf8"));
   if (installed.version !== pkg.version) fail(`installed ${installed.version}, expected ${pkg.version}`);
@@ -57,6 +60,7 @@ try {
   // 3. Runtime: every subpath, then a Node session.
   writeFileSync(join(app, "smoke.mjs"), `
 import assert from "node:assert/strict";
+import { fileURLToPath } from "node:url";
 import * as root from "@tilawa/core";
 import * as web from "@tilawa/core/web";
 import * as node from "@tilawa/core/node";
@@ -76,11 +80,11 @@ assert.equal(ref.version, "ref-v2");
 assert.equal(phrases.version, "phrases-v1");
 assert.equal(manifest.version, root.SDK_VERSION);
 
-const tilawa = await node.createTilawa({ modelDir: new URL("./tiny", import.meta.url).pathname });
+const tilawa = await node.createTilawa({ modelDir: fileURLToPath(new URL("./tiny", import.meta.url)) });
 const session = tilawa.startFreeRecitation();
 const events = [];
 session.subscribe((e) => events.push(e));
-const wav = await node.readWav(new URL("./clip.wav", import.meta.url).pathname);
+const wav = await node.readWav(fileURLToPath(new URL("./clip.wav", import.meta.url)));
 for (let a = 0; a < wav.samples.length; a += 8000) session.pushAudio(wav.samples.subarray(a, a + 8000), wav.sampleRate);
 await session.end();
 assert.equal(events[0].type, "capabilities");
