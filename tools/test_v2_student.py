@@ -782,3 +782,86 @@ def test_onnx_export_streaming_parity_left256(tmp_path: Path, chunk: int) -> Non
     assert parity["max_abs_diff_overall"] < 1e-4, parity["worst_abs_diff_by_head"]
     manifest = build_v2_manifest(f"tiny-c{chunk}-l256", path, exp, profile="tiny")
     assert manifest["leftContext"] == 256 and manifest["chunkSize"] == chunk
+
+
+# ---------------------------------------------------------------------------
+# 11. Phase 3.1b: learner Super-Teacher targets, checkpoint init, CLI
+# ---------------------------------------------------------------------------
+
+def _write_target_store(root: Path, uids: list[str], *, with_index: bool) -> None:
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+    from v2_training_data import write_teacher_index
+
+    T40, T20 = 6, 12
+    rows = [{"uid": uid, "teacher_ids": [3, 1, 24], **pack_teacher_targets(
+        log_probs_40ms=torch.randn(T40, VOCAB_SIZE).log_softmax(-1), hidden_40ms={},
+        timing_log_probs_20ms=torch.randn(T20, VOCAB_SIZE).log_softmax(-1),
+        gem_logits_20ms=torch.randn(T20, 2), boundary_logits_20ms=torch.randn(T20),
+        conf_logits_20ms=torch.randn(T20))} for uid in uids]
+    root.mkdir(parents=True)
+    pq.write_table(pa.Table.from_pylist(rows), root / "shard.parquet", row_group_size=1)
+    if with_index:
+        write_teacher_index(root, [root / "shard.parquet"])
+
+
+@pytest.mark.parametrize("learner_index", [True, False])
+def test_teacher_target_store_chains_learner_targets(tmp_path: Path, learner_index: bool) -> None:
+    from v2_student_train import TeacherTargetStore
+
+    primary, learners = tmp_path / "v2-r1", tmp_path / "v2-r1-learners"
+    _write_target_store(primary, ["a", "b"], with_index=True)
+    _write_target_store(learners, ["help-1"], with_index=learner_index)
+
+    store = TeacherTargetStore(primary, extra_dirs=[learners])
+    assert len(store) == 3
+    assert "a" in store and "help-1" in store and "zz" not in store
+    assert store.get("help-1")["n_frames_40ms"] == 6 and store.get("b")["n_frames_20ms"] == 12
+    assert store.get("zz") is None
+    assert len(TeacherTargetStore(primary)) == 2
+    assert len(TeacherTargetStore(primary, extra_dirs=["", tmp_path / "missing"])) == 2
+
+    _write_target_store(tmp_path / "clash", ["a"], with_index=False)
+    with pytest.raises(ValueError, match="Duplicate"):
+        TeacherTargetStore(primary, extra_dirs=[tmp_path / "clash"])
+
+
+def test_learner_adapt_checkpoint_init_restores_every_trained_head(tmp_path: Path) -> None:
+    from v2_student_train import apply_init_weights
+
+    torch.manual_seed(0)
+    src = _make_tiny_student()
+    ckpt = tmp_path / "finetuned.pt"
+    torch.save({"model": src.state_dict()}, ckpt)
+    expected = src.state_dict()
+
+    torch.manual_seed(1)
+    adapted = _make_tiny_student()
+    info = apply_init_weights(adapted, {"init": "checkpoint", "init_ckpt": str(ckpt),
+                                        "stage": "learner_adapt", "size": "tiny"})
+    assert info["unexpected_keys"] == []
+    assert all(torch.equal(v, expected[k]) for k, v in adapted.state_dict().items())
+
+    torch.manual_seed(1)
+    encoder_only = _make_tiny_student()
+    apply_init_weights(encoder_only, {"init": "arabic_pretrain", "init_ckpt": str(ckpt),
+                                      "stage": "finetune", "size": "tiny"})
+    got = encoder_only.state_dict()
+    assert all(torch.equal(got[k], expected[k]) for k in got if k.startswith(("encoder_embed.", "encoder.")))
+    heads = [k for k in got if k.startswith(("ctc_output.", "timing_head.", "gem_head.")) and got[k].dim() == 2]
+    assert heads and not any(torch.equal(got[k], expected[k]) for k in heads)
+
+
+def test_learner_targets_dir_cli_and_config() -> None:
+    from v2_student_train import DEFAULTS, _build_arg_parser, resolve_config
+
+    assert DEFAULTS["learner_targets_dir"] == ""
+    args = _build_arg_parser().parse_args(["--stage", "learner_adapt", "--init", "checkpoint",
+                                           "--init-ckpt", "/c.pt", "--learner-targets-dir", "/data/x"])
+    assert (args.learner_targets_dir, args.init, args.stage) == ("/data/x", "checkpoint", "learner_adapt")
+    assert _build_arg_parser().parse_args([]).learner_targets_dir == ""
+    cfg = resolve_config({"stage": "learner_adapt", "init": "checkpoint", "init_ckpt": "/c.pt",
+                          "learner_targets_dir": "/data/x"})
+    assert cfg["learner_targets_dir"] == "/data/x"
+    with pytest.raises(ValueError, match="init_ckpt"):
+        resolve_config({"init": "checkpoint"})
