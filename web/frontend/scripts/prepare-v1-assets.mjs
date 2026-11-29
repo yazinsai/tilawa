@@ -112,7 +112,7 @@ async function place(out, rel, src, expected, written) {
 }
 
 async function placeText(out, rel, text, written) {
-  const tmp = join(out, `.${rel.replaceAll("/", "_")}.tmp`);
+  const tmp = join(out, `.${rel.split(/[/\\]/).join("_")}.tmp`);
   await mkdir(out, { recursive: true });
   await writeFile(tmp, text);
   try {
