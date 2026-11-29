@@ -38,6 +38,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+from uuid import uuid4
 
 try:
     import modal
@@ -555,8 +556,11 @@ def _ledger() -> list[dict]:
 
 
 def _append_ledger(entry: dict) -> None:
-    with (OUT / "ledger.jsonl").open("a") as f:
-        f.write(json.dumps(entry) + "\n")
+    path = OUT / "ledger.jsonl"
+    tmp = path.with_suffix(".tmp")
+    lines = [json.dumps(row) for row in [*_ledger(), entry]]
+    tmp.write_text("\n".join(lines) + "\n")
+    tmp.replace(path)
 
 
 def _engine(src: bytes, target: Path) -> Path:
@@ -609,13 +613,22 @@ def _replay(engine: Path, job: dict, model_dir: Path, dst: Path) -> dict:
 
 
 @worker(image=image if modal else None, volumes=mounts if modal else None, cpu=2, memory=4096, timeout=60 * 60)
-def register_pass(run_id: str, frozen: dict, models: dict, suites: list[str], allow_second_pass: str) -> dict:
+def register_pass(run_id: str, frozen: dict, models: dict, suites: list[str], allow_second_pass: str,
+                  registration_id: str) -> dict:
     """Pre-registers the pass before any model runs: ledger check, input hashes, frozen.json."""
     private.reload()
     OUT.mkdir(parents=True, exist_ok=True)
-    check_ledger(_ledger(), allow_second_pass)
     run = OUT / run_id
-    if run.exists():
+    path = run / "frozen.json"
+    ledger = _ledger()
+    if path.exists():
+        doc = json.loads(path.read_text())
+        if doc.get("registrationId") != registration_id:
+            raise SystemExit(f"{run} exists; a frozen run is never overwritten")
+        _record_start(doc, ledger)
+        return doc
+    check_ledger(ledger, allow_second_pass)
+    if run.exists() and any(p.name != "frozen.json.tmp" for p in run.iterdir()):
         raise SystemExit(f"{run} exists; a frozen run is never overwritten")
     validated = {k: validate_model(Path("/student") / p.lstrip("/"), k) for k, p in models.items()}
     bl = json.loads(Path("/harness/bench_v2_blocklist.json").read_text())
@@ -634,14 +647,21 @@ def register_pass(run_id: str, frozen: dict, models: dict, suites: list[str], al
         else:
             absent = [p for p in spec["inputs"] if not Path(p).exists()]
             inputs[s] = {"status": "missing" if absent else "ready", "absent": absent}
-    doc = {"runId": run_id, "registeredAt": datetime.now(timezone.utc).isoformat(), **frozen, "models": validated,
+    doc = {"runId": run_id, "registrationId": registration_id, "registeredAt": datetime.now(timezone.utc).isoformat(),
+           **frozen, "models": validated,
            "suiteInputs": inputs, "manifestSha256": manifests, "allowSecondPass": allow_second_pass or None,
            "blocklistVersion": bl["version"]}
-    p0.write_json(run / "frozen.json", doc)
-    _append_ledger({"runId": run_id, "status": "started", "at": doc["registeredAt"], "frozenSha": frozen["frozenSha"],
-                    "models": {k: v["onnxSha256"] for k, v in validated.items()}, "reason": allow_second_pass or None})
-    private.commit()
+    p0.write_json(path, doc)
+    _record_start(doc, ledger)
     return doc
+
+
+def _record_start(doc: dict, ledger: list[dict]) -> None:
+    if any(e["runId"] == doc["runId"] and e["status"] == "started" for e in ledger):
+        return
+    _append_ledger({"runId": doc["runId"], "status": "started", "at": doc["registeredAt"], "frozenSha": doc["frozenSha"],
+                    "models": {k: v["onnxSha256"] for k, v in doc["models"].items()}, "reason": doc["allowSecondPass"]})
+    private.commit()
 
 
 @worker(image=image if modal else None, volumes=mounts if modal else None, cpu=8, memory=16384, timeout=24 * 60 * 60)
@@ -656,6 +676,7 @@ def run_model(src: bytes, run_id: str, key: str, model_path: str, suites: list[s
     if any(model[h] != frozen["models"][key][h] for h in ("onnxSha256", "manifestSha256")):
         raise ValueError(f"{key}: model changed since registration")
     out = {}
+    checkpoint_dir = OUT / run_id / "suite-results" / key
     with tempfile.TemporaryDirectory() as tmp:
         engine = _engine(src, Path(tmp))
         reference = json.loads((engine / "packages/core/assets/ref-v3.json").read_text())
@@ -664,6 +685,10 @@ def run_model(src: bytes, run_id: str, key: str, model_path: str, suites: list[s
             spec = SUITES[s]
             if s not in ready:
                 out[s] = {"status": "missing"}
+                continue
+            checkpoint = checkpoint_dir / f"{s}.json"
+            if checkpoint.exists():
+                out[s] = json.loads(checkpoint.read_text())
                 continue
             if spec["kind"] == "bench":
                 if s in blockers:
@@ -689,6 +714,8 @@ def run_model(src: bytes, run_id: str, key: str, model_path: str, suites: list[s
                     expected = len(json.loads((dst / "manifest.json").read_text())["sessions"])
                     ok = report["sessions"]["scored"] == expected and not report["sessions"]["excluded"]
                 out[s] = {"status": "ok" if ok else "failed", "commands": logs, "metrics": metrics}
+                if ok:
+                    p0.write_json(checkpoint, out[s])
                 private.commit()
                 continue
             jobs = _suite_jobs(s)
@@ -709,6 +736,7 @@ def run_model(src: bytes, run_id: str, key: str, model_path: str, suites: list[s
                 p0.write_json(OUT / run_id / "triage" / key / s / "queue.json", queue)
                 metrics["triageClips"] = len(queue["items"])
             out[s] = {"status": "ok", "metrics": metrics}
+            p0.write_json(checkpoint, out[s])
             private.commit()
     return out
 
@@ -806,18 +834,27 @@ def finish_juz_asr(run_id: str, key: str) -> dict:
 @worker(image=image if modal else None, volumes=mounts if modal else None, cpu=2, memory=4096, timeout=60 * 60)
 def finish(run_id: str, per_model: dict) -> dict:
     private.reload()
+    path = OUT / run_id / "results.json"
+    if path.exists():
+        results = json.loads(path.read_text())
+    else:
+        results = _phase5_results(run_id, per_model)
+        p0.write_json(path, results)
+    if not any(e["runId"] == run_id and e["status"] == "completed" for e in _ledger()):
+        _append_ledger({"runId": run_id, "status": "completed", "at": results["completedAt"],
+                        "resultsSha256": p0.digest(path)})
+        private.commit()
+    return {"results": f"/{RUN_ROOT}/{run_id}/results.json", "metrics": results["metrics"]}
+
+
+def _phase5_results(run_id: str, per_model: dict) -> dict:
     frozen = json.loads((OUT / run_id / "frozen.json").read_text())
     bl = json.loads(Path("/harness/bench_v2_blocklist.json").read_text())
     audit = license_audit({"license": frozen["refV3License"]}, frozen["licenseText"], list(frozen["models"].values()), bl)
-    results = {"schema": RESULTS_SCHEMA, "runId": run_id, "dryRun": False, "provenance": frozen,
-               "license": audit, "models": frozen["models"], "suites": per_model,
-               "metrics": {k: canonical(m, per_model[k], audit["cleanRoom"]) for k, m in frozen["models"].items()},
-               "completedAt": datetime.now(timezone.utc).isoformat()}
-    p0.write_json(OUT / run_id / "results.json", results)
-    _append_ledger({"runId": run_id, "status": "completed", "at": results["completedAt"],
-                    "resultsSha256": p0.digest(OUT / run_id / "results.json")})
-    private.commit()
-    return {"results": f"/{RUN_ROOT}/{run_id}/results.json", "metrics": results["metrics"]}
+    return {"schema": RESULTS_SCHEMA, "runId": run_id, "dryRun": False, "provenance": frozen,
+            "license": audit, "models": frozen["models"], "suites": per_model,
+            "metrics": {k: canonical(m, per_model[k], audit["cleanRoom"]) for k, m in frozen["models"].items()},
+            "completedAt": datetime.now(timezone.utc).isoformat()}
 
 
 def _modal_main(frozen_sha: str = "", models: str = "", suites: str = ",".join(SUITES), run_id: str = "",
@@ -834,7 +871,7 @@ def _modal_main(frozen_sha: str = "", models: str = "", suites: str = ",".join(S
     ref = json.loads(git("show", f"{frozen_sha}:packages/core/assets/ref-v3.json"))
     frozen = p["frozen"] | {"refV3License": ref.get("license"), "licenseText": git("show", f"{frozen_sha}:LICENSE")[:200]}
     chosen = list(p["suites"])
-    reg = register_pass.remote(p["runId"], frozen, p["models"], chosen, allow_second_pass)
+    reg = register_pass.remote(p["runId"], frozen, p["models"], chosen, allow_second_pass, uuid4().hex)
     ready = [s for s, x in reg["suiteInputs"].items() if x["status"] == "ready"]
     keys = list(p["models"])
     outs = list(run_model.starmap([(src, p["runId"], k, p["models"][k], chosen, ready) for k in keys]))

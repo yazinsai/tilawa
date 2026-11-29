@@ -12,12 +12,14 @@ import { createChecker } from "../checker.js";
 import { EVENT_SCHEMA_VERSION } from "../events.js";
 import type { CheckerEvent, EngineEvent, PositionEvent, WordRef } from "../events.js";
 import type { DecodedPhoneme } from "../evidence.js";
+import { normalizePhonemesForReference } from "../reference.js";
 import type { PhraseAsset, ReferenceIndex } from "../reference.js";
-import { createTracker, trackerInput } from "../tracker.js";
+import { TRACKER_ACQUIRE_MS, createTracker, trackerInput } from "../tracker.js";
 import { chunk } from "./index.js";
-import type { QudRecording } from "./index.js";
 import { ERROR_CLASSES, ayahOrdinal, correctPosition, evidenceFits, inOccurrence, scoreSessionEvents, validateSession } from "./sessions.js";
 import type { BenchSession, ErrorClass, Interval, SessionEvent, SessionEvidence } from "./sessions.js";
+
+export { normalizePhonemesForReference as normalizeSaidForReference } from "../reference.js";
 
 export const LAB_SCORE_VERSION = 1;
 export const VARIANTS = ["phone", "studio"] as const;
@@ -145,43 +147,22 @@ export function editDistance(a: string, b: string): number {
   }
   return prev[b.length];
 }
-const LEGACY_TO_V3: Record<string, string> = {
-  "َ": "a", "ِ": "i", "ُ": "u", "ا": "A", "ۦ": "I", "ۥ": "U",
-  "ٲ": "ء", "۾": "م", "۪": "A", "ـ": "A",
-};
-const LEGACY_DROP = new Set(["ڇ", "\u06dc", "\u0619"]);
-const SHORT_FOR_LONG: Record<string, string> = { A: "a", I: "i", U: "u" };
-
-/** Convert a legacy `ref-v2` phoneme string to `tilawa-atomic-v3` atomic tokens (no-op if already in `index.tokens`). */
-export function normalizeSaidForReference(said: string, index: ReferenceIndex): string {
-  if ([...said].every((c) => index.tokens.has(c))) return said;
-  if (index.inventoryId !== "tilawa-atomic-v3") return said;
-  const out: string[] = [];
-  for (const raw of said) {
-    if (LEGACY_DROP.has(raw)) continue;
-    const c = LEGACY_TO_V3[raw] ?? raw;
-    if (!index.tokens.has(c) || c === index.boundary) continue;
-    if (SHORT_FOR_LONG[c] && out.at(-1) === SHORT_FOR_LONG[c]) out.pop();
-    if (out.at(-1) !== c) out.push(c);
-  }
-  return out.join("") || said;
-}
-
 /** Ensures planted `said` phonemes match `index`'s inventory (converts legacy `ref-v2` strings when scoring `ref-v3`). */
 export function normalizeSessionForReference(s: BenchSession, index: ReferenceIndex): BenchSession {
   if (!s.events.some((e) => e.said !== undefined && [...e.said].some((c) => !index.tokens.has(c)))) return s;
   return {
     ...s,
-    events: s.events.map((e) => (e.said === undefined ? e : { ...e, said: normalizeSaidForReference(e.said, index) })),
+    events: s.events.map((e) => (e.said === undefined ? e : { ...e, said: normalizePhonemesForReference(e.said, index) })),
   };
 }
 
 /** The decode against what was said; decoded phonemes inside non-Quran spans are left out. */
 export function listenerErrors(s: BenchSession, evidence: SessionEvidence, index: ReferenceIndex): { edits: number; phonemes: number } {
-  const ref = saidItems(s, index).map(x => x.phonemes).join("");
+  const identity = (p: string) => !index.boundary || (p !== index.boundary && p !== "~");
+  const ref = saidItems(s, index).flatMap(x => [...x.phonemes].filter(identity)).join("");
   const noise = s.spans.filter(p => p.kind === "non_quran");
   const obs = evidence.phonemes.filter(p => {
-    if (index.boundary && p.p === index.boundary) return false;
+    if (!identity(p.p)) return false;
     const t = p.start * evidence.frameMs / 1000;
     return !noise.some(n => n.startS <= t && t < n.endS);
   }).map(p => p.p).join("");
@@ -278,11 +259,20 @@ export function oraclePositions(s: BenchSession, index: ReferenceIndex) {
 function checkEvidence(s: BenchSession, e: SessionEvidence, index: ReferenceIndex, what: string) {
   if (!evidenceFits(s, e, index)) throw new Error(`Evidence mismatch: ${s.id} ${what}`);
 }
-export const chunks = (e: SessionEvidence) => chunk(e as QudRecording, CHUNK_S, !!e.posteriors?.ids?.length);
+export function chunks(e: SessionEvidence) {
+  // Older ref-v3 calibration runs flattened the recording after a gap decode.
+  const flat = e.inventory === "tilawa-atomic-v3" && e.cells?.length === 1 &&
+    !e.cells[0].heads && e.cells[0].decodedTo === undefined;
+  return chunk(flat ? { ...e, cells: undefined } : e, CHUNK_S, !!e.posteriors?.ids.length);
+}
+
+function labTracker(index: ReferenceIndex, phrases?: PhraseAsset) {
+  return createTracker(index, { mode: "free", phrases, acquireMs: index.boundary ? TRACKER_ACQUIRE_MS : undefined });
+}
 /** The product: free recitation, no context, tracker and checker on `evidence`. */
 export function runEngine(s: BenchSession, evidence: SessionEvidence, index: ReferenceIndex, phrases?: PhraseAsset): EngineEvent[] {
   checkEvidence(s, evidence, index, "engine");
-  const tracker = createTracker(index, { mode: "free", phrases }), checker = createChecker(index, { phrases }), out: EngineEvent[] = [];
+  const tracker = labTracker(index, phrases), checker = createChecker(index, { phrases }), out: EngineEvent[] = [];
   for (const e of chunks(evidence)) { const p = tracker.push(trackerInput(e)); out.push(...p, ...checker.push(e, p)); }
   const end = tracker.end(); out.push(...end, ...checker.end(end));
   return out;
@@ -291,14 +281,18 @@ export function runEngine(s: BenchSession, evidence: SessionEvidence, index: Ref
 export function runTruePosition(s: BenchSession, evidence: SessionEvidence, index: ReferenceIndex, phrases?: PhraseAsset): EngineEvent[] {
   checkEvidence(s, evidence, index, "true position");
   const checker = createChecker(index, { phrases }), oracle = oraclePositions(s, index), out: EngineEvent[] = [];
-  for (const e of chunks(evidence)) { const p = oracle((e.decodedTo ?? 0) * e.frameMs); out.push(...p, ...checker.push(e, p)); }
+  for (const e of chunks(evidence)) {
+    const decodedTo = e.decodedTo ?? (e.posteriors && e.posteriors.startFrame + e.posteriors.nFrames) ?? 0;
+    const p = oracle(decodedTo * e.frameMs);
+    out.push(...p, ...checker.push(e, p));
+  }
   const end = oracle(Infinity); out.push(...end, ...checker.end(end));
   return out;
 }
 /** The tracker alone on `evidence` (the tracker on oracle evidence is a diagnostic). */
 export function runTracker(s: BenchSession, evidence: SessionEvidence, index: ReferenceIndex, phrases?: PhraseAsset): EngineEvent[] {
   checkEvidence(s, evidence, index, "tracker");
-  const tracker = createTracker(index, { mode: "free", phrases }), out: EngineEvent[] = [];
+  const tracker = labTracker(index, phrases), out: EngineEvent[] = [];
   for (const e of chunks(evidence)) out.push(...tracker.push(trackerInput(e)));
   return [...out, ...tracker.end()];
 }

@@ -1,4 +1,4 @@
-import { EVENT_SCHEMA_VERSION, HeadsBuffer, createChecker, createTracker, trackerInput } from "@tilawa/core";
+import { EVENT_SCHEMA_VERSION, HeadsBuffer, TRACKER_ACQUIRE_MS, createChecker, createTracker, trackerInput } from "@tilawa/core";
 import type {
   CapabilityEvent,
   CheckerEvent,
@@ -94,7 +94,8 @@ export function createEngine(options: EngineOptions): Engine {
   }
 
   function start(mode: Session["mode"], passage: Session["passage"], policy: SessionPolicy = {}): Session {
-    const tracker = createTracker(index, { mode, phrases, acquireMs: ACQUIRE_MS });
+    const tracker = createTracker(index, { mode, phrases, acquireMs: TRACKER_ACQUIRE_MS });
+    const recordLegacyGaps = options.recordEvidence && !index.boundary;
     const checkerOptions = {
       phrases,
       policy: { countResolved: policy.countSelfCorrections ?? false, confirm: policy.confirm, minConfidence: policy.minConfidence },
@@ -115,7 +116,7 @@ export function createEngine(options: EngineOptions): Engine {
     const pcmParts: Float32Array[] = [];
     let pcmResampler: Resampler | null = null;
     const keepAudio = (samples: Float32Array, sampleRate: number) => {
-      if (!options.recordEvidence && !model.insertionTeacher) return;
+      if (!recordLegacyGaps && !model.insertionTeacher) return;
       let pcm = samples;
       if (sampleRate !== rate) {
         if (!pcmResampler || pcmResampler.from !== sampleRate) pcmResampler = new Resampler(sampleRate, rate);
@@ -137,7 +138,7 @@ export function createEngine(options: EngineOptions): Engine {
       if (options.recordEvidence || model.insertionTeacher) recorded.push(e);
       // Posteriors feed the checker's local-window check only; the tracker runs on the decode.
       const out = tracker.push(trackerInput(e));
-      noteLocks(out);
+      if (recordLegacyGaps) noteLocks(out);
       return emit([...out, ...checker.push(e, out)]);
     };
     const finish = () => {
@@ -176,7 +177,7 @@ export function createEngine(options: EngineOptions): Engine {
           const e = await listener.end();
           if (e) cells.add(e);
           const events = [...feed(cells.rest()), ...finish()];
-          if ((options.recordEvidence || model.insertionTeacher) && pcmParts.length) {
+          if (pcmParts.length) {
             const n = pcmParts.reduce((s, p) => s + p.length, 0);
             const audio = new Float32Array(n);
             let o = 0;
@@ -184,14 +185,14 @@ export function createEngine(options: EngineOptions): Engine {
               audio.set(part, o);
               o += part.length;
             }
-            const spliced = options.recordEvidence && locks.length > 1
+            const spliced = recordLegacyGaps && locks.length > 1
               ? await spliceContextFreeGaps(model, audio, rate, recorded, locks, index) : recorded;
             const enriched = await addInsertionEvidence(model, audio, spliced, index, phrases);
             recorded.splice(0, recorded.length, ...enriched);
             if (model.insertionTeacher) {
               // Auxiliary replay cannot replace primary events or change the live tracker.
               // Only newly certified seam additions are published at end().
-              const reviewTracker = createTracker(index, { mode, phrases, acquireMs: ACQUIRE_MS });
+              const reviewTracker = createTracker(index, { mode, phrases, acquireMs: TRACKER_ACQUIRE_MS });
               const review = createChecker(index, checkerOptions);
               for (const e of insertionCells(enriched)) review.push(e, reviewTracker.push(trackerInput(e)));
               review.end(reviewTracker.end());
@@ -225,9 +226,6 @@ export function createEngine(options: EngineOptions): Engine {
     startFreeRecitation: (policy) => start("free", null, policy),
   };
 }
-
-/** Before its first lock the tracker searches once per second of evidence: shorter prefixes lock on the wrong ayah. */
-const ACQUIRE_MS = 1000;
 
 /**
  * Cuts an evidence stream into cells of `ms` audio by phoneme start, whatever chunks it arrives in. A cell is ready once

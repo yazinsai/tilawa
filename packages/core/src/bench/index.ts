@@ -21,7 +21,11 @@ export interface QudRecording {
 }
 
 /** Consecutive evidence chunks of about `seconds` each, never splitting a phoneme. */
-export function chunk(rec: QudRecording, seconds: number, posteriors: boolean): PhonemeEvidence[] {
+export function chunk(
+  rec: Pick<QudRecording, "inventory" | "frameMs" | "nFrames" | "phonemes" | "cells" | "posteriors">,
+  seconds: number,
+  posteriors: boolean,
+): PhonemeEvidence[] {
   if (rec.cells) return rec.cells.map(e => posteriors ? e : { ...e, posteriors: undefined });
   const per = Math.max(1, Math.round((seconds * 1000) / rec.frameMs));
   const out: PhonemeEvidence[] = [];

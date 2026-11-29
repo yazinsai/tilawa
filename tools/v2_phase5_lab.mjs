@@ -32,11 +32,15 @@ export async function decodeLab(manifestPath, modelDir, listener, out, split = '
         await session.end();
         const cells = session.evidence();
         const rows = cells.map(c => c.posteriors);
+        const last = rows.at(-1);
+        if (!last || rows.some(r => !r || r.k !== last.k)) {
+          throw new Error(`${row.id}/${variant}: invalid listener posterior stream`);
+        }
         const dst = `${sessions.length}.${variant}.evidence.json`;
         writeFileSync(join(out, dst), JSON.stringify({ inventory: model.manifest.inventory,
-          frameMs: model.manifest.frameMs, nFrames: rows.reduce((n, r) => n + r.nFrames, 0),
+          frameMs: model.manifest.frameMs, nFrames: last.startFrame + last.nFrames,
           phonemes: cells.flatMap(c => c.phonemes), cells,
-          posteriors: { k: rows[0]?.k ?? 5, ids: rows.flatMap(r => Array.from(r.ids)), probs: rows.flatMap(r => Array.from(r.probs)) } }));
+          posteriors: { k: last.k, ids: rows.flatMap(r => Array.from(r.ids)), probs: rows.flatMap(r => Array.from(r.probs)) } }));
         evidence[variant] = dst;
         audio[variant] = resolve(base, path);
       }
