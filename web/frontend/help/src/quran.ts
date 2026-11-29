@@ -3,7 +3,7 @@ export interface Ayah {
   surah: number;
   ayah: number;
   text: string;
-  /** Words as displayed, 1-based like engine word refs (index 0 = word 1). Pause marks stay on their word. */
+  /** Displayed words (leading non-Fatiha/Tawba basmalas and ۞ stripped; pause marks stay on their word). Map engine word refs with {@link displayIndex}. */
   words: string[];
 }
 
@@ -28,16 +28,29 @@ interface Row {
 }
 
 const LETTER = /[\u0621-\u064A\u066E-\u06D3\u06FA-\u06FF]/;
+const RUB_EL_HIZB = "\u06DE";
+const BISMILLAH_WORDS = 4;
 
-/** Splits on spaces and glues stand-alone pause marks (ۖ ۗ ۚ …) onto the preceding word. */
-export function splitWords(text: string): string[] {
+/** Splits on spaces, drops ۞, glues stand-alone pause marks onto the preceding word, and strips the prefixed basmala on opening ayahs. */
+export function splitWords(text: string, surah = 0, ayah = 0): string[] {
   const words: string[] = [];
-  for (const tok of text.replace(/^\uFEFF/, "").trim().split(/\s+/)) {
-    if (!tok) continue;
+  for (const tok of text.replace(/\uFEFF/g, "").trim().split(/\s+/)) {
+    if (!tok || tok === RUB_EL_HIZB) continue;
     if (!LETTER.test(tok) && words.length) words[words.length - 1] += ` ${tok}`;
     else words.push(tok);
   }
+  // quran.json prefixes the basmala to the first ayah of every surah except 1 and 9; ref-v2 does not.
+  if (ayah === 1 && surah !== 1 && surah !== 9 && words.length > BISMILLAH_WORDS) return words.slice(BISMILLAH_WORDS);
   return words;
+}
+
+// Engine ref-v2 splits بَعْدَمَا into two tokens at these three positions where text_uthmani has one word.
+const MERGED: Record<string, number> = { "2:181": 3, "8:6": 4, "13:37": 8 };
+
+/** Maps a 1-based engine word ref to its 0-based index in `Ayah.words`. */
+export function displayIndex(surah: number, ayah: number, word: number): number {
+  const merged = MERGED[`${surah}:${ayah}`];
+  return merged !== undefined && word > merged ? word - 2 : word - 1;
 }
 
 export function indexQuran(rows: Row[]): QuranText {
@@ -45,7 +58,7 @@ export function indexQuran(rows: Row[]): QuranText {
   const surahs: Surah[] = [];
   for (const r of rows) {
     const text = r.text_uthmani.replace(/^\uFEFF/, "");
-    byKey.set(`${r.surah}:${r.ayah}`, { surah: r.surah, ayah: r.ayah, text, words: splitWords(text) });
+    byKey.set(`${r.surah}:${r.ayah}`, { surah: r.surah, ayah: r.ayah, text, words: splitWords(text, r.surah, r.ayah) });
     const s = surahs[r.surah - 1];
     if (s) s.ayahs = Math.max(s.ayahs, r.ayah);
     else surahs[r.surah - 1] = { number: r.surah, nameAr: r.surah_name, nameEn: r.surah_name_en, ayahs: r.ayah };
