@@ -276,3 +276,121 @@ def test_uid_index_uses_footer_without_per_row_fuse_reads(tmp_path, monkeypatch)
     monkeypatch.setattr(pq.ParquetFile, 'iter_batches', lambda *a, **kw: pytest.fail('per-row UID pages read over FUSE'))
     write_teacher_index(tmp_path, [path])
     assert TeacherTargetIndex(tmp_path)['b'] == (str(path), 1)
+
+
+def _scripted_teacher(monkeypatch, scripts):
+    """Real tiny-teacher batches whose 40 ms posteriors spell `scripts[row]` (empty = all blank)."""
+    import torch
+    real = extract.teacher_batches
+    def batches(*args, **kwargs):
+        for indices, out in real(*args, **kwargs):
+            logits = torch.full_like(out['log_probs'], -30.)
+            logits[..., 0] = 0.
+            for local, i in enumerate(indices):
+                for k, tok in enumerate(scripts[i]):
+                    logits[local, 2 * k + 1, 0] = -30.
+                    logits[local, 2 * k + 1, tok] = 0.
+            out['log_probs'] = logits.log_softmax(-1)
+            yield indices, out
+    monkeypatch.setattr(extract, 'teacher_batches', batches)
+
+
+@pytest.mark.parametrize('align', [True, False])
+def test_learner_pseudo_rows_align_to_teacher_as_said_with_word_boundaries(monkeypatch, align):
+    import torch
+    from transformers import SeamlessM4TFeatureExtractor
+    from test_v2_teacher import _make_tiny_teacher
+    from v2_teacher_model import WORD_BOUNDARY_ID, unpack_teacher_targets
+    said = [3, WORD_BOUNDARY_ID, 24]
+    _scripted_teacher(monkeypatch, [said, [], said])
+    rows = [{'uid': 'heard', 'target_kind': 'acoustic_pseudo_label', 'ref_v3_ids': [5, 6]},
+            {'uid': 'silent', 'target_kind': 'acoustic_pseudo_label', 'ref_v3_ids': [5, 6]},
+            {'uid': 'canonical', 'ref_v3_ids': said}]
+    waves = [np.random.default_rng(i).normal(0, .1, 16000).astype(np.float32) for i in range(3)]
+    fe = SeamlessM4TFeatureExtractor(feature_size=80, sampling_rate=16000, num_mel_bins=80, padding_value=0., stride=2)
+    packed, _ = extract.run_extraction_on_rows(_make_tiny_teacher().eval(), fe, rows, waves,
+        device=torch.device('cpu'), align_pseudo_to_teacher=align)
+    by_uid = {row['uid']: row for row in packed}
+    assert by_uid['heard']['teacher_ids'] == said
+    if align:
+        # The teacher heard nothing: no as-said target, so the clip is dropped.
+        assert set(by_uid) == {'heard', 'canonical'}
+        heard, canonical = by_uid['heard'], by_uid['canonical']
+        assert len(json.loads(heard['word_cuts_ms'])) == 2
+        assert heard['word_cuts_ms'] == canonical['word_cuts_ms']
+        timing = unpack_teacher_targets(heard)['timing_ids_20ms']
+        assert set(timing.tolist()) - {0} == set(said)
+        assert np.array_equal(timing, unpack_teacher_targets(canonical)['timing_ids_20ms'])
+    else:
+        assert set(by_uid) == {'heard', 'silent', 'canonical'}
+        assert json.loads(by_uid['heard']['word_cuts_ms']) == []
+
+
+def test_learner_shard_extraction_reads_only_selected_pseudo_rows(tmp_path, monkeypatch):
+    source = tmp_path / 'source.tar'
+    write_tar(source, [{'uid': 'keep', 'target_kind': 'acoustic_pseudo_label', 'ref_v3_ids': [900]},
+                       {'uid': 'mute', 'target_kind': 'acoustic_pseudo_label'},
+                       {'uid': 'blocked', 'target_kind': 'acoustic_pseudo_label'},
+                       {'uid': 'canonical', 'ref_v3_ids': [3]}])
+    seen = []
+    def run(model, fe, batch, waves, **kw):
+        assert kw['align_pseudo_to_teacher'] is True
+        seen.extend(r['uid'] for r in batch)
+        kept = [{'uid': r['uid'], 'duration_s': 1., 'teacher_ids': [3, 1, 24], 'blob': b'x'}
+                for r in batch if r['uid'] != 'mute']
+        return kept, {'rows': len(kept), 'hours': len(kept) / 3600}
+    monkeypatch.setattr(extract, 'run_extraction_on_rows', run)
+    target = tmp_path / 'targets' / 'a.parquet'
+    stats = extract.extract_shard_targets(None, None, source, target, device=None, learner_uids={'keep', 'mute'})
+    assert seen == ['keep', 'mute']
+    assert pq.read_table(target).column('uid').to_pylist() == ['keep']
+    assert stats['rows'] == 1 and stats['not_selected'] == 2 and stats['skipped_empty_teacher'] == 1
+    assert stats['hours'] == pytest.approx(1 / 3600)
+
+
+def test_learner_targets_only_read_learner_shards_and_respect_holdouts(tmp_path, monkeypatch):
+    rows = {'shards/learner/a.tar': [('h1', 'help/v1', 'train'), ('h2', 'help/v1', 'help-eval'),
+                                     ('h3', 'help/v1', 'train'), ('q1', 'obadx/qdat', 'train')],
+            'shards/clean/b.tar': [('c1', 'fawazahmed0/quran-audio', 'train')]}
+    lines = []
+    for rel, items in rows.items():
+        write_tar(tmp_path / rel, [{'uid': uid, 'source': src, 'split': split,
+                                    'target_kind': 'acoustic_pseudo_label'} for uid, src, split in items])
+        lines += [json.dumps({'uid': uid, 'source': src, 'split': split, 'tar': rel}) for uid, src, split in items]
+    (tmp_path / 'entries.jsonl').write_text('\n'.join(lines))
+    manifest = tmp_path / 'manifests' / 'corpus-v2.json'
+    manifest.parent.mkdir()
+    manifest.write_text(json.dumps({'entries_path': 'entries.jsonl'}))
+    doc = json.loads(extract.BLOCKLIST_PATH.read_text())
+    doc.setdefault('goldPerV1', {}).setdefault('helpClipIds', []).append('h3')
+    blocklist = tmp_path / 'blocklist.json'
+    blocklist.write_text(json.dumps(doc))
+
+    plan = extract.learner_shard_uids(manifest, blocklist_path=blocklist)
+    assert plan == {'learner/a.tar': {'h1', 'q1'}}
+    assert extract.learner_shard_uids(manifest, ('obadx/qdat',), blocklist) == {'learner/a.tar': {'q1'}}
+    with pytest.raises(FileNotFoundError):
+        extract.learner_shard_uids(manifest, blocklist_path=tmp_path / 'missing.json')
+
+    seen = []
+    def run(model, fe, batch, waves, **kw):
+        seen.extend(r['uid'] for r in batch)
+        return ([{'uid': r['uid'], 'duration_s': 1., 'teacher_ids': [3], 'blob': b'x'} for r in batch],
+                {'rows': len(batch), 'hours': len(batch) / 3600})
+    monkeypatch.setattr(extract, 'run_extraction_on_rows', run)
+    out = tmp_path / 'teacher-targets' / 'v2-r1-learners'
+    config = {'version': 2, 'pseudo_label_targets': 'teacher_greedy_as_said'}
+    result = extract.extract_learner_targets(None, None, manifest, out, device=None,
+        blocklist_path=blocklist, extraction_config=config, tag='learners')
+    assert sorted(seen) == ['h1', 'q1']
+    assert pq.read_table(out / 'learner' / 'a.parquet').column('uid').to_pylist() == ['h1', 'q1']
+    assert (out / 'uid_index.sqlite3').exists() and not (out / 'clean').exists()
+    written = json.loads((out / 'manifest.json').read_text())
+    assert written == result and written['total_rows'] == 2 and written['shards_failed'] == 0
+    assert written['pseudo_label_targets'] == 'teacher_greedy_as_said' and 'help/v1' in written['learner_sources']
+    resumed = extract.extract_learner_targets(None, None, manifest, out, device=None,
+        blocklist_path=blocklist, extraction_config=config)
+    assert len(seen) == 2 and resumed['shards'][0]['skipped'] and resumed['total_rows'] == 2
+    with pytest.raises(RuntimeError, match='No learner rows'):
+        extract.extract_learner_targets(None, None, manifest, out, device=None, learner_sources=('nobody',),
+                                        blocklist_path=blocklist)

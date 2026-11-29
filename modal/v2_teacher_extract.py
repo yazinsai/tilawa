@@ -25,6 +25,9 @@ Usage:
     # Full parallel extraction across all shards (deploy + spawn for long runs!)
     modal deploy modal/v2_teacher_extract.py
     python3 -c "import modal; modal.Function.from_name('tilawa-v2-teacher-extract', 'extract_all').spawn(ckpt='/teacher/runs/super-teacher-v2-r1/ckpt_avg3.pt', tag='v2-r1')"
+
+    # Stage 2 learner targets (teacher as-said IDs for the acoustic pseudo-label learner clips)
+    modal run modal/v2_teacher_extract.py::extract_learner_shards
 """
 
 
@@ -62,6 +65,12 @@ DEFAULT_HIDDEN_LAYERS = "12"
 DEFAULT_HIDDEN_DIM = 256
 DEFAULT_PCA_FRAMES = 100_000
 DEFAULT_TIMING_TOPK = 4
+# Learner sources whose corpus targets are boundaryless acoustic pseudo labels (Phase 3.1b).
+DEFAULT_LEARNER_SOURCES = ("help/v1", "field-dev-v2", "sobolev210/quran-recitation-errors",
+                           "azizbekphd/ikhlas_recitations", "obadx/qdat")
+BLOCKLIST_PATH = next((p for p in (_THIS_FILE.parent.parent / "tools/bench_v2_blocklist.json",
+                                   Path("/root/tools/bench_v2_blocklist.json")) if p.exists()),
+                      Path("/root/tools/bench_v2_blocklist.json"))
 
 if modal is not None:
     _ROOT = _THIS_FILE.parent.parent
@@ -86,6 +95,7 @@ if modal is not None:
         })
         .add_local_file(str(_ROOT / "tools/v2_teacher_model.py"), "/root/tools/v2_teacher_model.py")
         .add_local_file(str(_ROOT / "tools/v2_training_data.py"), "/root/tools/v2_training_data.py")
+        .add_local_file(str(_ROOT / "tools/bench_v2_blocklist.json"), "/root/tools/bench_v2_blocklist.json")
     )
     app = modal.App("tilawa-v2-teacher-extract", image=image)
     data_vol = modal.Volume.from_name("tilawa-v2-data", create_if_missing=True)
@@ -244,8 +254,13 @@ def run_extraction_on_rows(
     timing_topk: int = DEFAULT_TIMING_TOPK,
     full_timing_fp16: bool = False,
     max_batch_s: float = MAX_BATCH_SECONDS,
+    align_pseudo_to_teacher: bool = False,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-    """Run Super-Teacher inference on a shard's rows and produce packed distillation records."""
+    """Run Super-Teacher inference on a shard's rows and produce packed distillation records.
+
+    With `align_pseudo_to_teacher`, acoustic pseudo-label rows are aligned to the teacher's own
+    greedy as-said IDs (word boundaries included); rows where the teacher hears nothing are dropped.
+    """
     import numpy as np
     import torch
     from v2_teacher_model import (
@@ -288,20 +303,22 @@ def run_extraction_on_rows(
                 tlp20 = tlp20_b[local_i, :t20]
                 teacher_ids = ctc_greedy_decode(lp40.argmax(dim=-1))
 
-                ref_ids = [] if row.get("target_kind") == "acoustic_pseudo_label" else _normalize_ref_ids(row.get("ref_v3_ids"))
-                if ref_ids:
-                    aln = ctc_viterbi_align(lp40, ref_ids, T_20=t20)
-                    word_cuts = extract_word_cuts_ms(ref_ids, aln)
+                pseudo = row.get("target_kind") == "acoustic_pseudo_label"
+                if pseudo and align_pseudo_to_teacher and not teacher_ids:
+                    continue
+                ref_ids = [] if pseudo else _normalize_ref_ids(row.get("ref_v3_ids"))
+                align_ids = teacher_ids if pseudo and align_pseudo_to_teacher else ref_ids
+                word_cuts, timing_aligned, u_per = [], None, -1.0
+                if align_ids:
+                    aln = ctc_viterbi_align(lp40, align_ids, T_20=t20)
+                    word_cuts = extract_word_cuts_ms(align_ids, aln)
                     # Build aligned non-spiky 20 ms hard phone occupancy IDs
                     timing_aligned = np.full(t20, BLANK_ID, dtype=np.uint8)
                     for k, (s20, e20) in enumerate(aln.token_spans_20ms):
-                        timing_aligned[s20:e20] = int(ref_ids[k])
+                        timing_aligned[s20:e20] = int(align_ids[k])
+                if ref_ids:
                     u_per = edit_distance(teacher_ids, ref_ids) / max(1, len(ref_ids))
                     per_pairs.append((teacher_ids, ref_ids))
-                else:
-                    word_cuts = []
-                    timing_aligned = None
-                    u_per = -1.0
 
                 packed = pack_teacher_targets(
                     log_probs_40ms=lp40,
@@ -431,19 +448,28 @@ def fit_pca_on_shards(model, feature_extractor, shards_root, *, device, layers,
 
 
 def extract_shard_targets(model, feature_extractor, src, dst, *, device, projectors=None,
-                          timing_topk=DEFAULT_TIMING_TOPK, full_timing_fp16=False, extraction_config=None):
+                          timing_topk=DEFAULT_TIMING_TOPK, full_timing_fp16=False, extraction_config=None,
+                          learner_uids=None):
+    """Export one shard's targets. With `learner_uids`, export only those acoustic pseudo-label
+    rows, aligned to the teacher's own as-said IDs; every other row already has primary targets."""
     import pyarrow as pa
     import pyarrow.parquet as pq
     dst = Path(dst)
     dst.parent.mkdir(parents=True, exist_ok=True)
     tmp = dst.with_suffix(".parquet.tmp")
+    learner = learner_uids is not None
     rows, waves, seen, uids = [], [], set(), []
     seconds, hours, count, skipped, invalid_audio = 0., 0., 0, 0, 0
+    not_selected, empty_teacher = 0, 0
     writer = None
     def flush():
-        nonlocal writer, hours, count
+        nonlocal writer, hours, count, empty_teacher
         packed, stats = run_extraction_on_rows(model, feature_extractor, rows, waves, device=device,
-            projectors=projectors, timing_topk=timing_topk, full_timing_fp16=full_timing_fp16)
+            projectors=projectors, timing_topk=timing_topk, full_timing_fp16=full_timing_fp16,
+            align_pseudo_to_teacher=learner)
+        empty_teacher += len(rows) - len(packed)
+        if not packed:
+            return
         # Explicit list types keep an all-empty teacher_ids batch from
         # inferring null types and breaking the next streaming batch.
         table = pa.Table.from_pylist(packed)
@@ -459,17 +485,24 @@ def extract_shard_targets(model, feature_extractor, src, dst, *, device, project
         writer.write_table(table, row_group_size=1)
         uids.extend(row["uid"] for row in packed)
         count += stats["rows"]
-        hours += sum(len(w) / SR for w in waves) / 3600
+        kept = {row["uid"] for row in packed}
+        hours += sum(len(w) / SR for row, w in zip(rows, waves) if str(row["uid"]) in kept) / 3600
     try:
         for row in iter_shard_rows(src):
             if row["uid"] in seen:
                 raise ValueError("Duplicate corpus shard UID")
             seen.add(row["uid"])
-            if row.get("target_kind") == "acoustic_pseudo_label":
+            pseudo = row.get("target_kind") == "acoustic_pseudo_label"
+            if learner:
+                if not pseudo or str(row["uid"]) not in learner_uids:
+                    not_selected += 1
+                    continue
+            elif pseudo:
                 skipped += 1
                 continue
-            # Validate before expensive inference; no silent legacy alignment.
-            _normalize_ref_ids(row.get("ref_v3_ids"))
+            else:
+                # Validate before expensive inference; no silent legacy alignment.
+                _normalize_ref_ids(row.get("ref_v3_ids"))
             wave = decode_audio_row(row)
             if wave is None or len(wave) < .2 * SR:
                 invalid_audio += 1
@@ -487,6 +520,8 @@ def extract_shard_targets(model, feature_extractor, src, dst, *, device, project
         if writer is None:
             writer = pq.ParquetWriter(tmp, pa.schema([("uid", pa.string()), ("duration_s", pa.float64())]))
         stats = {"rows": count, "hours": hours, "skipped_pseudo_labels": skipped, "invalid_audio": invalid_audio}
+        if learner:
+            stats.update(not_selected=not_selected, skipped_empty_teacher=empty_teacher)
         writer.add_key_value_metadata({"tilawa_stats": json.dumps(stats),
                                        "tilawa_config": json.dumps(extraction_config, sort_keys=True),
                                        "tilawa_uids": json.dumps(uids, separators=(",", ":"))})
@@ -554,6 +589,52 @@ def write_targets_manifest(out_dir, results, **metadata):
     tmp.write_text(json.dumps(manifest, indent=2))
     os.replace(tmp, path)
     return manifest
+
+
+def learner_shard_uids(manifest_path, learner_sources=DEFAULT_LEARNER_SOURCES, blocklist_path=BLOCKLIST_PATH):
+    """`{relative shard: allowed UIDs}` for the learner sources, minus holdout splits and blocklisted clips."""
+    from v2_training_data import FORBIDDEN_DEV, is_blocked_entry, load_blocklist_sets
+    if not Path(blocklist_path).exists():
+        raise FileNotFoundError(f"Missing blocklist {blocklist_path}")
+    blocklist = load_blocklist_sets(blocklist_path)
+    root = corpus_shards_root(manifest_path)
+    sources = set(learner_sources)
+    plan: dict[str, set[str]] = {}
+    for row in iter_manifest_entries(manifest_path):
+        if row.get("source") not in sources:
+            continue
+        split = str(row.get("split") or "train").strip().lower().replace("_", "-")
+        if split in FORBIDDEN_DEV or is_blocked_entry(row, blocklist):
+            continue
+        shard = str(Path(row.get("tar_path") or row["shard_path"]).relative_to(root))
+        plan.setdefault(shard, set()).add(str(row["uid"]))
+    return dict(sorted(plan.items()))
+
+
+def extract_learner_targets(model, feature_extractor, manifest_path, out_dir, *, device, projectors=None,
+                            learner_sources=DEFAULT_LEARNER_SOURCES, blocklist_path=BLOCKLIST_PATH,
+                            timing_topk=DEFAULT_TIMING_TOPK, full_timing_fp16=False,
+                            extraction_config=None, overwrite=False, **manifest_metadata):
+    """Export learner targets (parquet per shard, UID index, manifest) into their own directory."""
+    plan = learner_shard_uids(manifest_path, learner_sources, blocklist_path)
+    if not plan:
+        raise RuntimeError(f"No learner rows for {sorted(learner_sources)} in {manifest_path}")
+    root, out_dir = corpus_shards_root(manifest_path), Path(out_dir)
+    results = []
+    for rel, uids in plan.items():
+        dst = out_dir / Path(rel).with_suffix(".parquet")
+        if dst.exists() and not overwrite:
+            results.append({"shard": rel, "skipped": True, **resume_shard_stats(dst, extraction_config)})
+            continue
+        t0 = time.time()
+        stats = extract_shard_targets(model, feature_extractor, root / rel, dst, device=device,
+            projectors=projectors, timing_topk=timing_topk, full_timing_fp16=full_timing_fp16,
+            extraction_config=extraction_config, learner_uids=uids)
+        results.append({"shard": rel, "elapsed_s": round(time.time() - t0, 1), **stats})
+        print(json.dumps(results[-1]), flush=True)
+    return write_targets_manifest(out_dir, results, learner_sources=sorted(learner_sources),
+                                  pseudo_label_targets="teacher_greedy_as_said", timing_topk=timing_topk,
+                                  full_timing_fp16=full_timing_fp16, **manifest_metadata)
 
 
 # ---------------------------------------------------------------------------
@@ -751,6 +832,64 @@ if modal is not None:
         data_vol.commit()
         if manifest["shards_failed"]:
             raise RuntimeError(f"Teacher target extraction failed for {manifest['shards_failed']} shards")
+        return manifest
+
+    @app.function(
+        gpu=["H100", "A100-80GB"],
+        cpu=8,
+        memory=32768,
+        volumes={"/data": data_vol, "/teacher": teacher_vol, "/cache": cache_vol},
+        secrets=[hf_secret],
+        timeout=60 * 60,
+    )
+    def extract_learner_shards(
+        ckpt: str = "/teacher/runs/super-teacher-v2-r1/ckpt_avg3.pt",
+        manifest_path: str = "/data/manifests/corpus-v2.json",
+        base_targets_dir: str = "/data/teacher-targets/v2-r1",
+        out_dir: str = "/data/teacher-targets/v2-r1-learners",
+        learner_sources: str = ",".join(DEFAULT_LEARNER_SOURCES),
+        hidden_layers: str = DEFAULT_HIDDEN_LAYERS,
+        timing_topk: int = DEFAULT_TIMING_TOPK,
+        full_timing_fp16: bool = False,
+        overwrite: bool = False,
+    ) -> dict[str, Any]:
+        """Stage 2 learner targets: the teacher's as-said IDs replace the old acoustic pseudo labels.
+
+        Reuses the primary extraction's PCA basis and writes to its own directory; neither the
+        corpus manifest nor `base_targets_dir` is touched.
+        """
+        import torch
+        from transformers import SeamlessM4TFeatureExtractor
+        from v2_teacher_model import HiddenStateProjector
+
+        base, out = Path(base_targets_dir).resolve(), Path(out_dir).resolve()
+        if out == base or base in out.parents:
+            raise ValueError("out_dir must be separate from base_targets_dir")
+        data_vol.reload()
+        teacher_vol.reload()
+        _corpus_shards.cache_clear()
+        sources = tuple(s.strip() for s in learner_sources.split(",") if s.strip())
+        layers = parse_layer_list(hidden_layers)
+        pca = json.loads((base / "pca.json").read_text())
+        projectors, pca_sha256 = {}, {}
+        if int(pca["hidden_dim"]) > 0:
+            for layer in layers:
+                npz_path = base / f"pca_l{layer}.npz"
+                projectors[layer] = HiddenStateProjector.load_npz(npz_path)
+                pca_sha256[str(layer)] = hashlib.sha256(npz_path.read_bytes()).hexdigest()
+        extraction_config = {"version": 2, "ckpt": checkpoint_identity(ckpt), "layers": list(layers),
+            "hidden_dim": int(pca["hidden_dim"]), "timing_topk": timing_topk, "full_timing_fp16": full_timing_fp16,
+            "skip_pseudo_labels": False, "pseudo_label_targets": "teacher_greedy_as_said",
+            "learner_sources": sorted(sources), "pca_sha256": pca_sha256}
+        device = torch.device("cuda")
+        model, _ = load_teacher_from_checkpoint(ckpt, device, distill_layers=layers)
+        fe = SeamlessM4TFeatureExtractor(feature_size=80, sampling_rate=SR, num_mel_bins=80, padding_value=0.0, stride=2)
+        manifest = extract_learner_targets(model, fe, manifest_path, out, device=device,
+            projectors=projectors or None, learner_sources=sources, timing_topk=timing_topk,
+            full_timing_fp16=full_timing_fp16, extraction_config=extraction_config, overwrite=overwrite,
+            ckpt=ckpt, base_targets_dir=str(base), hidden_layers=list(layers),
+            hidden_dim=int(pca["hidden_dim"]), pca=pca)
+        data_vol.commit()
         return manifest
 
     @app.local_entrypoint()

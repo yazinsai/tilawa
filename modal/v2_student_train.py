@@ -217,6 +217,9 @@ DEFAULTS: dict[str, Any] = {
     "eval_lefts": "",                  # e.g. "128,256": eval every (chunk, left); empty = eval_left only
     # Phase 3 Stage 2 Learner Adaptation
     "learner_share": 0.15,
+    # Super-Teacher targets for learner clips (`extract_learner_shards`); their greedy as-said
+    # IDs replace the old acoustic pseudo labels in `learner_adapt`. Empty = learners stay excluded.
+    "learner_targets_dir": "",
     # Phase 3 Lite Dual-Teacher Distillation
     "causal_teacher_ckpt": "",
     "causal_kd_weight": 0.5,
@@ -341,7 +344,8 @@ if modal is not None:
 # ---------------------------------------------------------------------------
 
 from v2_training_data import (manifest_entries, full_record, read_wave, OnlineE3PP, paired_bucket_sample,
-                              prepare_training_data, FORBIDDEN_DEV, parquet_row)
+                              prepare_training_data, FORBIDDEN_DEV, parquet_row, load_blocklist_sets,
+                              is_blocked_entry)
 FORBIDDEN_HOLDOUT_SPLITS |= FORBIDDEN_DEV
 DEFAULTS.update(dev_manifests="auto", private_eval_root="/private",
                 field_split_path="", eval_each_epoch=True, phase2_dev_only=False, require_legacy_targets=False)
@@ -390,67 +394,6 @@ def resolve_stage_bucket_weights(cfg: dict[str, Any]) -> dict[str, float]:
     if e3_ratio > 0.0:
         weights["e3pp"] = e3_ratio
     return weights
-
-
-def load_blocklist_sets(blocklist_path: str | Path) -> dict[str, set[str]]:
-    """Load frozen `bench_v2_blocklist.json` into O(1) lookup sets."""
-    p = Path(blocklist_path)
-    if not p.exists():
-        return {"forbidden_patterns": set(), "reciters": set(), "uids": set()}
-    doc = json.loads(p.read_text(encoding="utf-8"))
-
-    fw = doc.get("licenseFirewall") or {}
-    forbidden_sources = fw.get("forbiddenSources") or []
-    forbidden_patterns = {item["pattern"].lower() for item in forbidden_sources if item.get("pattern")}
-
-    reciters: set[str] = set()
-    named = doc.get("namedReciters") or {}
-    for r in named.get("labV1", []):
-        for key in ("nameEn", "nameAr", "readId"):
-            if r.get(key) is not None:
-                reciters.add(str(r[key]).strip().lower())
-    for r in (named.get("zaibihassanV1") or {}).get("reciters", []):
-        for key in ("nameEn", "folder"):
-            if r.get(key):
-                reciters.add(str(r[key]).strip().lower())
-    for spk in (doc.get("helpV1Eval") or {}).get("speakersAll", []):
-        reciters.add(str(spk).strip().lower())
-    for spk in (doc.get("qdatBench") or {}).get("speakerPrefixes", []):
-        reciters.add(str(spk).strip().lower())
-    for spk in (doc.get("juz1To13Private") or {}).get("speakers", []):
-        reciters.add(str(spk).strip().lower())
-    for spk in (doc.get("fieldEvalV2") or {}).get("contributorHashes", []):
-        reciters.add(str(spk).strip().lower())
-
-    uids: set[str] = set()
-    for v in (doc.get("goldPerV1") or {}).get("tlogKeys", []):
-        uids.add(str(v).strip().lower())
-    for v in (doc.get("goldPerV1") or {}).get("helpClipIds", []):
-        uids.add(str(v).strip().lower())
-    for v in (doc.get("qdatBench") or {}).get("clipIds", []):
-        uids.add(str(v).strip().lower())
-    for v in (doc.get("qdatBench") or {}).get("originalIds", []):
-        uids.add(str(v).strip().lower())
-    for v in (doc.get("helpV1Eval") or {}).get("clipIdsAll", []):
-        uids.add(str(v).strip().lower())
-    for v in (doc.get("fieldEvalV2") or {}).get("sessionIds", []):
-        uids.add(str(v).strip().lower())
-
-    return {"forbidden_patterns": forbidden_patterns, "reciters": reciters, "uids": uids}
-
-
-def is_blocked_entry(entry: dict[str, Any], blocklist: dict[str, set[str]]) -> bool:
-    source = str(entry.get("source", "")).lower()
-    for pat in blocklist["forbidden_patterns"]:
-        if pat in source:
-            return True
-    uid = str(entry.get("uid", "")).strip().lower()
-    if uid and uid in blocklist["uids"]:
-        return True
-    reciter = str(entry.get("reciter_id", "")).strip().lower()
-    if reciter and reciter in blocklist["reciters"]:
-        return True
-    return False
 
 
 def _resolve_blocklist_path(blocklist_path: str | Path | None = None) -> Path:
@@ -601,7 +544,7 @@ def resolve_config(overrides: dict[str, Any] | None = None) -> dict[str, Any]:
     for key, choices in {
         "size": {"full", "lite", "tiny"},
         "stage": {"pretrain_arabic", "finetune", "learner_adapt"},
-        "init": {"scratch", "librispeech", "arabic_pretrain"},
+        "init": {"scratch", "librispeech", "arabic_pretrain", "checkpoint"},
         "vocab": {"ref_v3", "legacy_43"},
         "kd_mode": {"none", "posterior", "posterior_hidden"},
         "phone_aug": {"on", "off"},
@@ -610,8 +553,8 @@ def resolve_config(overrides: dict[str, Any] | None = None) -> dict[str, Any]:
             raise ValueError(f"Invalid {key}: {cfg[key]!r}")
     if cfg["init"] == "librispeech" and cfg["size"] != "full":
         raise ValueError("LibriSpeech initialization requires size=full")
-    if cfg["init"] == "arabic_pretrain" and not cfg["init_ckpt"]:
-        raise ValueError("Arabic initialization requires init_ckpt")
+    if cfg["init"] in ("arabic_pretrain", "checkpoint") and not cfg["init_ckpt"]:
+        raise ValueError(f"{cfg['init']} initialization requires init_ckpt")
     expected = 43 if cfg["vocab"] == "legacy_43" else 38
     if cfg["kd_mode"] != "none" and int(cfg["teacher_vocab_size"]) != expected:
         raise ValueError(f"{cfg['vocab']} student has {expected} classes, but teacher posterior KD has "
@@ -699,6 +642,23 @@ def normalize_target_ids(entry: dict[str, Any], vocab: str, ref_v2_path: str | P
     return [int(x) for x in raw if int(x) != BLANK_ID]
 
 
+def load_learner_teacher_ids(targets_dir: str | Path) -> dict[str, list[int]]:
+    """`{uid: teacher_ids}` from the learner Super-Teacher target parquet files."""
+    import pyarrow.parquet as pq
+
+    ids: dict[str, list[int]] = {}
+    # Staging splits large shards into `<shard>.parquet/part-*.parquet` directories.
+    for path in sorted(p for p in Path(targets_dir).rglob("*.parquet") if p.is_file()):
+        if "teacher_ids" not in pq.read_schema(path).names:
+            continue  # a shard whose clips were all filtered out
+        table = pq.read_table(path, columns=["uid", "teacher_ids"])
+        for uid, seq in zip(table.column("uid").to_pylist(), table.column("teacher_ids").to_pylist()):
+            if str(uid) in ids:
+                raise ValueError(f"Duplicate learner teacher-target UID: {uid}")
+            ids[str(uid)] = [int(x) for x in seq]
+    return ids
+
+
 def load_corpus_entries(
     cfg: dict[str, Any],
 ) -> tuple[list[dict[str, Any]], dict[str, list[dict[str, Any]]], dict[str, Any]]:
@@ -748,12 +708,32 @@ def load_corpus_entries(
         "skipped_duration": 0,
         "skipped_empty_target": 0,
         "skipped_pseudo_label": 0,
+        "learner_teacher_labels": 0,
         "train_by_bucket": defaultdict(int),
         "train_hours_by_bucket": defaultdict(float),
     }
 
     min_s = float(cfg["min_clip_s"])
     max_s = float(cfg["max_clip_s"])
+    learner_dir = str(cfg.get("learner_targets_dir") or "")
+    learner_ids = (load_learner_teacher_ids(learner_dir)
+                   if stage == "learner_adapt" and vocab == "ref_v3" and learner_dir and Path(learner_dir).exists()
+                   else {})
+
+    def keep_target(norm: dict[str, Any]) -> bool:
+        """Swap a learner pseudo label for the teacher's as-said IDs; False drops the row."""
+        if norm.get("target_kind") != "acoustic_pseudo_label":
+            return True
+        teacher_ids = learner_ids.get(str(norm.get("uid", ""))) if is_learner_source(norm) else None
+        if teacher_ids:
+            norm.update(target_ids=teacher_ids, ref_v3_ids=teacher_ids,
+                        target_kind="super_teacher_as_said", bucket_canonical="learner_real")
+            stats["learner_teacher_labels"] += 1
+            return True
+        if bool(cfg.get("exclude_pseudo_labels", True)):
+            stats["skipped_pseudo_label"] += 1
+            return False
+        return True
 
     for entry in raw_entries:
         if entry.get("tar_path") and (vocab == "legacy_43" or cfg.get("require_legacy_targets") or "ref_v3_ids" not in entry):
@@ -791,15 +771,15 @@ def load_corpus_entries(
                 if not is_blocked_entry(norm, blocklist):
                     train_copy = dict(norm)
                     train_copy["bucket_canonical"] = "learner_real"
-                    train_entries.append(train_copy)
+                    if keep_target(train_copy):
+                        train_entries.append(train_copy)
             continue
 
         if is_blocked_entry(norm, blocklist):
             stats["blocked"] += 1
             continue
 
-        if bool(cfg.get("exclude_pseudo_labels", True)) and norm.get("target_kind") == "acoustic_pseudo_label":
-            stats["skipped_pseudo_label"] += 1
+        if not keep_target(norm):
             continue
 
         if stage == "pretrain_arabic" and b_canon not in PRETRAIN_ARABIC_BUCKET_WEIGHTS:
@@ -837,33 +817,68 @@ def load_corpus_entries(
 # Lazy Extracted Super-Teacher Target Store (`modal/v2_teacher_extract.py`)
 # ---------------------------------------------------------------------------
 
+class ChainedTargetIndex(Mapping):
+    """Several target stores searched in order as one UID index; a UID lives in exactly one."""
+
+    def __init__(self, indexes: list[Mapping[str, tuple[str, int]]]):
+        self.indexes = indexes
+        for i, extra in enumerate(indexes[1:], start=1):
+            clash = next((uid for uid in extra if any(uid in prior for prior in indexes[:i])), None)
+            if clash is not None:
+                raise ValueError(f"Duplicate teacher-target UID across stores: {clash}")
+
+    def __getitem__(self, uid: str) -> tuple[str, int]:
+        for index in self.indexes:
+            if uid in index:
+                return index[uid]
+        raise KeyError(uid)
+
+    def __contains__(self, uid: object) -> bool:
+        return any(uid in index for index in self.indexes)
+
+    def __len__(self) -> int:
+        return sum(len(index) for index in self.indexes)
+
+    def __iter__(self):
+        for index in self.indexes:
+            yield from index
+
+
+def _target_index(root: Path) -> Mapping[str, tuple[str, int]]:
+    from v2_training_data import TEACHER_INDEX, TeacherTargetIndex
+    manifest = root / "manifest.json"
+    if manifest.exists() and json.loads(manifest.read_text()).get("shards_failed", 0):
+        raise ValueError("Teacher target manifest contains failed shards")
+    if (root / TEACHER_INDEX).exists():
+        return TeacherTargetIndex(root)
+    import pyarrow.parquet as pq
+
+    index = {}
+    for pq_file in sorted(root.rglob("*.parquet")):
+        tbl = pq.read_table(pq_file, columns=["uid"])
+        for r_idx, uid in enumerate(tbl.column("uid").to_pylist()):
+            if str(uid) in index:
+                raise ValueError(f"Duplicate teacher-target UID: {uid}")
+            index[str(uid)] = (str(pq_file), r_idx)
+    return index
+
+
 class TeacherTargetStore:
-    """Lazy UID-indexed reader over `/data/teacher-targets/<tag>/**/*.parquet`."""
+    """Lazy UID-indexed reader over `/data/teacher-targets/<tag>/**/*.parquet`, plus optional
+    extra stores (e.g. Stage 2 learner targets) looked up after the primary one."""
 
-    def __init__(self, targets_dir: str | Path | None):
+    def __init__(self, targets_dir: str | Path | None, extra_dirs: list[str | Path] | None = None):
         self.root = Path(targets_dir) if targets_dir else None
-        self.index: Mapping[str, tuple[str, int]] = {}
-        if self.root is not None and self.root.exists():
-            from v2_training_data import TEACHER_INDEX, TeacherTargetIndex
-            manifest = self.root / "manifest.json"
-            if manifest.exists() and json.loads(manifest.read_text()).get("shards_failed", 0):
-                raise ValueError("Teacher target manifest contains failed shards")
-            if (self.root / TEACHER_INDEX).exists():
-                self.index = TeacherTargetIndex(self.root)
-                return
-            import pyarrow.parquet as pq
-
-            index = {}
-            for pq_file in sorted(self.root.rglob("*.parquet")):
-                tbl = pq.read_table(pq_file, columns=["uid"])
-                for r_idx, uid in enumerate(tbl.column("uid").to_pylist()):
-                    if str(uid) in index:
-                        raise ValueError(f"Duplicate teacher-target UID: {uid}")
-                    index[str(uid)] = (str(pq_file), r_idx)
-            self.index = index
+        roots = [r for r in (self.root, *(Path(d) for d in extra_dirs or () if d)) if r is not None and r.exists()]
+        indexes = [_target_index(r) for r in roots]
+        self.index: Mapping[str, tuple[str, int]] = (
+            {} if not indexes else indexes[0] if len(indexes) == 1 else ChainedTargetIndex(indexes))
 
     def __len__(self) -> int:
         return len(self.index)
+
+    def __contains__(self, uid: object) -> bool:
+        return str(uid) in self.index
 
     def get(self, uid: str) -> dict[str, Any] | None:
         loc = self.index.get(str(uid))
@@ -1833,12 +1848,15 @@ def apply_init_weights(model, cfg: dict[str, Any]) -> dict[str, Any]:
             raise FileNotFoundError(f"--init {init_mode} requires existing --init-ckpt, got '{ckpt_path}'")
         ck = torch.load(ckpt_path, map_location="cpu", weights_only=False)
         sd = ck["model"] if isinstance(ck, dict) and "model" in ck else ck
-        # In learner_adapt stage, load full model (encoder + heads); in finetune from arabic_pretrain, encoder only
-        prefixes = ("encoder_embed.", "encoder.", "ctc_output.", "inter1_", "aux_", "timing_", "gem_", "boundary_", "conf_", "tafkheem_", "ghunna_", "qalqalah_") if cfg.get("stage") == "learner_adapt" else ("encoder_embed.", "encoder.")
+        # In learner_adapt stage, load the full model (encoder + every trained head); in finetune from
+        # arabic_pretrain, encoder only. Causal-teacher projectors depend on that run's teacher.
+        prefixes = (("encoder_embed.", "encoder.", "ctc_output.", "inter1_", "aux_", "timing_", "gem_", "boundary_",
+                     "conf_", "tafkheem_", "ghunna_", "qalqalah_", "hidden_projectors.")
+                    if cfg.get("stage") == "learner_adapt" else ("encoder_embed.", "encoder."))
         info = load_encoder_weights_from_state_dict(model, sd, prefixes=prefixes)
         return {"init": init_mode, "source": ckpt_path, **info}
 
-    raise ValueError(f"Unknown --init '{init_mode}'. Expected scratch|librispeech|arabic_pretrain")
+    raise ValueError(f"Unknown --init '{init_mode}'. Expected scratch|librispeech|arabic_pretrain|checkpoint")
 
 
 def average_last_k_checkpoints(ckpt_paths: list[Path], out_path: Path) -> Path:
@@ -2112,12 +2130,14 @@ def run_ddp_worker(cfg: dict[str, Any]) -> dict[str, Any]:
     if str(cfg["stage"]).lower() != "pretrain_arabic" and str(cfg["kd_mode"]).lower() != "none":
         tdir = cfg.get("teacher_targets_dir", "")
         if tdir and Path(tdir).exists():
-            teacher_store = TeacherTargetStore(tdir)
+            ldir = str(cfg.get("learner_targets_dir") or "")
+            extra = [ldir] if str(cfg["stage"]).lower() == "learner_adapt" and ldir and Path(ldir).exists() else []
+            teacher_store = TeacherTargetStore(tdir, extra_dirs=extra)
             # Collation drops KD for any batch with one uncovered row, so a UID gap
             # (e.g. corpus regenerated after extraction) silently disables KD.
             cached = [e for e in train_entries if not e.get("_e3pp")]
-            covered = sum(str(e.get("uid", "")) in teacher_store.index for e in cached)
-            emit("teacher_targets", dir=tdir, indexed_uids=len(teacher_store),
+            covered = sum(str(e.get("uid", "")) in teacher_store for e in cached)
+            emit("teacher_targets", dir=tdir, extra_dirs=extra, indexed_uids=len(teacher_store),
                  train_rows=len(cached), covered_rows=covered, coverage=round(covered / max(1, len(cached)), 4))
 
     raw_model, criterion = build_student_and_criterion(cfg, causal_teacher=causal_teacher)
@@ -2375,8 +2395,29 @@ def run_ddp_worker(cfg: dict[str, Any]) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 if modal is not None:
-    def _launch_torchrun(cfg: dict[str, Any], nproc: int) -> dict[str, Any]:
+    def _stage_targets_once(src_dir: Path, cache_root: Path, label: str) -> str:
+        """Copy a target store onto local SSD once per warm container; returns the staged dir."""
         import shutil
+        from v2_training_data import stage_teacher_targets
+        man_file = src_dir / "manifest.json"
+        sig_src = man_file.read_bytes() if man_file.exists() else str(src_dir).encode()
+        cache_key = hashlib.sha1(str(src_dir).encode() + b"\0" + sig_src).hexdigest()[:16]
+        cache_dir = cache_root / cache_key
+        ready_flag = cache_dir / ".READY"
+        if ready_flag.exists():
+            print(json.dumps({"event": f"{label}_cache_hit", "dir": str(cache_dir)}), flush=True)
+            return str(cache_dir)
+        if cache_root.exists():
+            shutil.rmtree(cache_root, ignore_errors=True)
+        tmp_dir = cache_root / f"{cache_key}.tmp"
+        tmp_dir.mkdir(parents=True, exist_ok=True)
+        staged = stage_teacher_targets(src_dir, tmp_dir)
+        os.replace(tmp_dir, cache_dir)
+        ready_flag.write_text(cache_key, encoding="utf-8")
+        print(json.dumps({"event": f"{label}_staged", **staged, "dir": str(cache_dir)}), flush=True)
+        return str(cache_dir)
+
+    def _launch_torchrun(cfg: dict[str, Any], nproc: int) -> dict[str, Any]:
         data_vol.reload()
         student_vol.reload()
         cfg = dict(cfg)
@@ -2384,27 +2425,13 @@ if modal is not None:
         if (str(cfg.get("stage", "")).lower() != "pretrain_arabic" and
                 str(cfg.get("kd_mode", "none")).lower() != "none" and
                 cfg.get("teacher_targets_dir") and Path(cfg["teacher_targets_dir"]).exists()):
-            from v2_training_data import stage_teacher_targets
-            src_dir = Path(cfg["teacher_targets_dir"])
-            man_file = src_dir / "manifest.json"
-            sig_src = man_file.read_bytes() if man_file.exists() else str(src_dir).encode()
-            cache_key = hashlib.sha1(str(src_dir).encode() + b"\0" + sig_src).hexdigest()[:16]
-            cache_root = Path("/tmp/tilawa-teacher-targets-cache")
-            cache_dir = cache_root / cache_key
-            ready_flag = cache_dir / ".READY"
-            if ready_flag.exists():
-                cfg["teacher_targets_dir"] = str(cache_dir)
-                print(json.dumps({"event": "teacher_targets_cache_hit", "dir": str(cache_dir)}), flush=True)
-            else:
-                if cache_root.exists():
-                    shutil.rmtree(cache_root, ignore_errors=True)
-                tmp_dir = cache_root / f"{cache_key}.tmp"
-                tmp_dir.mkdir(parents=True, exist_ok=True)
-                staged = stage_teacher_targets(src_dir, tmp_dir)
-                os.replace(tmp_dir, cache_dir)
-                ready_flag.write_text(cache_key, encoding="utf-8")
-                cfg["teacher_targets_dir"] = str(cache_dir)
-                print(json.dumps({"event": "teacher_targets_staged", **staged, "dir": str(cache_dir)}), flush=True)
+            cfg["teacher_targets_dir"] = _stage_targets_once(
+                Path(cfg["teacher_targets_dir"]), Path("/tmp/tilawa-teacher-targets-cache"), "teacher_targets")
+        # Learner targets get their own cache root, so they never evict the primary cache.
+        if (str(cfg.get("stage", "")).lower() == "learner_adapt" and
+                cfg.get("learner_targets_dir") and Path(cfg["learner_targets_dir"]).exists()):
+            cfg["learner_targets_dir"] = _stage_targets_once(
+                Path(cfg["learner_targets_dir"]), Path("/tmp/tilawa-learner-targets-cache"), "learner_targets")
         return _run_torchrun(cfg, nproc)
 
     def _run_torchrun(cfg: dict[str, Any], nproc: int) -> dict[str, Any]:
@@ -2462,6 +2489,7 @@ if modal is not None:
         kd_delays: str = "0,1,2",
         hidden_kd_weight: float = 0.25,
         teacher_targets_dir: str = "/data/teacher-targets/v2-r1",
+        learner_targets_dir: str = "",
         teacher_hidden_layers: str = "12",
         teacher_hidden_dim: str = "256",
         e3pp_word_ratio: float = 0.175,
@@ -2497,6 +2525,7 @@ if modal is not None:
             "kd_delays": kd_delays,
             "hidden_kd_weight": hidden_kd_weight,
             "teacher_targets_dir": teacher_targets_dir,
+            "learner_targets_dir": learner_targets_dir,
             "teacher_hidden_layers": teacher_hidden_layers,
             "teacher_hidden_dim": teacher_hidden_dim,
             "e3pp_word_ratio": e3pp_word_ratio,
@@ -2533,7 +2562,7 @@ def _build_arg_parser() -> argparse.ArgumentParser:
     p.add_argument("--name", type=str, default=DEFAULTS["name"])
     p.add_argument("--size", choices=["full", "lite", "tiny"], default=DEFAULTS["size"])
     p.add_argument("--stage", choices=["pretrain_arabic", "finetune", "learner_adapt"], default=DEFAULTS["stage"])
-    p.add_argument("--init", choices=["scratch", "librispeech", "arabic_pretrain"], default=DEFAULTS["init"])
+    p.add_argument("--init", choices=["scratch", "librispeech", "arabic_pretrain", "checkpoint"], default=DEFAULTS["init"])
     p.add_argument("--init-ckpt", type=str, default=DEFAULTS["init_ckpt"])
     p.add_argument("--vocab", choices=["ref_v3", "legacy_43"], default=DEFAULTS["vocab"])
     p.add_argument("--use-aux-20ms", action=argparse.BooleanOptionalAction, default=True)
@@ -2544,6 +2573,7 @@ def _build_arg_parser() -> argparse.ArgumentParser:
     p.add_argument("--kd-delays", type=str, default=DEFAULTS["kd_delays"])
     p.add_argument("--hidden-kd-weight", type=float, default=DEFAULTS["hidden_kd_weight"])
     p.add_argument("--teacher-targets-dir", type=str, default=DEFAULTS["teacher_targets_dir"])
+    p.add_argument("--learner-targets-dir", type=str, default=DEFAULTS["learner_targets_dir"])
     p.add_argument("--teacher-hidden-layers", type=str, default=DEFAULTS["teacher_hidden_layers"])
     p.add_argument("--teacher-hidden-dim", type=str, default=DEFAULTS["teacher_hidden_dim"])
     p.add_argument("--e3pp-word-ratio", type=float, default=DEFAULTS["e3pp_word_ratio"])
@@ -2571,7 +2601,7 @@ def _cli() -> None:
     for k in (
         "name", "size", "stage", "init", "init_ckpt", "vocab", "use_aux_20ms", "use_inter1",
         "enable_articulatory", "kd_mode", "kd_weight", "kd_delays", "hidden_kd_weight",
-        "teacher_targets_dir", "teacher_hidden_layers", "teacher_hidden_dim",
+        "teacher_targets_dir", "learner_targets_dir", "teacher_hidden_layers", "teacher_hidden_dim",
         "e3pp_word_ratio", "phone_aug", "dynamic_chunks", "dynamic_left", "eval_chunks",
         "causal_teacher_ckpt", "max_hours", "epochs", "base_lr", "avg_last_k", "dev_manifests",
     ):

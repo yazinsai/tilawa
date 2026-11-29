@@ -550,3 +550,69 @@ def test_online_e3pp_lazy_decode_and_real_epoch_size(corpus, monkeypatch):
     pair_proxy = next(e for e in entries if e.get("_e3pp") and e["_e3pp"][1] == "consonant" and e["_e3pp"][2] == 0)
     gen.generate(pair_proxy)
     assert 1 <= len(decoded) <= 3
+
+
+def test_learner_adapt_trains_learners_on_teacher_as_said_labels_only(corpus):
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    root, _ = corpus
+    index = root / "generations/run/entries.jsonl"
+    lines = [json.loads(line) for line in index.read_text().splitlines()]
+    for row in lines:
+        if row["source"] in ("help/v1", "google/fleurs"):
+            row["target_kind"] = "acoustic_pseudo_label"
+        if row["uid"] == "phone_crowd-2":
+            row["split"] = "help-eval"
+    index.write_text("".join(json.dumps(row) + "\n" for row in lines))
+    doc = json.loads((ROOT / "tools/bench_v2_blocklist.json").read_text())
+    doc.setdefault("goldPerV1", {}).setdefault("helpClipIds", []).append("phone_crowd-3")
+    blocklist = root / "blocklist.json"
+    blocklist.write_text(json.dumps(doc))
+    # Teacher as-said IDs keep word boundaries (1); the learner store is separate from the primary one.
+    said = {f"phone_crowd-{a}": [3, 1, 24, a + 2] for a in range(1, 6)}
+    said["broad_arabic-1"] = [3, 1, 24]
+    learners = root / "teacher-targets/v2-r1-learners"
+    (learners / "phone_crowd").mkdir(parents=True)
+    pq.write_table(pa.table({"uid": list(said), "teacher_ids": list(said.values())}),
+                   learners / "phone_crowd/a.parquet")
+    cfg = {**config(student.DEFAULTS, corpus), "stage": "learner_adapt", "learner_targets_dir": str(learners),
+           "blocklist_path": str(blocklist)}
+
+    train, _, stats = student.load_corpus_entries(cfg)
+    relabelled = {e["uid"]: e for e in train if e["source"] == "help/v1"}
+    assert set(relabelled) == {"phone_crowd-1", "phone_crowd-4", "phone_crowd-5"}
+    for uid, e in relabelled.items():
+        assert e["target_ids"] == e["ref_v3_ids"] == said[uid]
+        assert e["target_kind"] == "super_teacher_as_said" and e["bucket_canonical"] == "learner_real"
+    assert not any(e["source"] == "google/fleurs" for e in train)
+    assert stats["learner_teacher_labels"] == 3
+    assert stats["skipped_pseudo_label"] == 2 + 7
+    assert stats["skipped_holdout_split"] == 1 and stats["blocked"] == 1
+
+    for overrides in ({"stage": "finetune"}, {"learner_targets_dir": ""},
+                      {"learner_targets_dir": str(root / "missing")}):
+        other, _, other_stats = student.load_corpus_entries({**cfg, **overrides})
+        assert not any(e["source"] in ("help/v1", "google/fleurs") for e in other)
+        assert other_stats["learner_teacher_labels"] == 0 and other_stats["skipped_pseudo_label"] == 5 + 7
+
+    # gold-dev recordings come from /help/v1; their clips never reach training.
+    gold_row = next(e for e in manifest_entries(cfg["manifest_path"]) if e["uid"] == "phone_crowd-1")
+    from v2_training_data import read_wave
+    gold = root / "private/phase5-inputs/gold-dev/manifest.json"
+    gold.parent.mkdir(parents=True)
+    sf.write(gold.parent / "clip.wav", read_wave(full_record(gold_row)), 16000)
+    gold.write_text(json.dumps({"suite": "gold-dev", "role": "phase2-dev", "items": [
+        {"id": "gold-dev-help", "speaker": "dev-speaker", "audio": "clip.wav",
+         "durationS": gold_row["duration_s"], "pcmSha256": gold_row["audio_sha256"],
+         "refV3": {"canonicalIds": said["phone_crowd-1"]}}]}))
+    kept, _ = prepare_training_data(train, {}, {**cfg, "dev_manifests": str(gold), "e1b_dev_pairs": 0}, e3pp=False)
+    assert {e["uid"] for e in kept if e["source"] == "help/v1"} == {"phone_crowd-4", "phone_crowd-5"}
+
+    weights = student.resolve_stage_bucket_weights(cfg)
+    present = {e["bucket_canonical"] for e in kept}
+    assert present == {"clean_mushaf", "learner_real"}
+    share = weights["learner_real"] / sum(weights.get(b, .05) for b in present)
+    sampler = student.BucketBalancedBatchSampler(kept, bucket_weights=weights, epoch_size=200, max_batch_s=30.)
+    sampled = [kept[i]["bucket_canonical"] for batch in sampler for i in batch]
+    assert abs(sampled.count("learner_real") - round(200 * share)) <= 1
