@@ -48,7 +48,7 @@ def field_dev_jobs(root: Path) -> list[dict]:
         for key in ("mode", "passage", "policy"):
             if row.get(key) != report["session"].get(key):
                 raise ValueError(f"field development session {key} mismatch")
-        jobs.append(row | {"suite": "field-dev-v2", "audio": str(audio.relative_to(root)),
+        jobs.append(row | {"suite": "field-dev-v2", "audio": str(audio.relative_to(root.resolve())),
                            "audioSha256": sha, "originalReport": report,
                            "clockOffsetMs": report["audio"]["startMs"]})
     return jobs

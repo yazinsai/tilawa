@@ -384,14 +384,14 @@ def build_juz_asr_clips(
             raise ValueError("unsafe calibration id")
         dst = triage_dir / "clips" / f"{ident}.wav"
         p0.clip_audio(p0.within(root, item["path"]), dst, item["startS"], item["endS"])
-        clips.append({"id": ident, "path": str(dst.resolve().relative_to(root))})
+        clips.append({"id": ident, "path": str(dst.resolve().relative_to(root.resolve()))})
     if not calibration_only:
         queue_path = triage_dir / "queue.json"
         if queue_path.exists():
             queue = json.loads(queue_path.read_text())
             for it in queue.get("items", []):
                 clip_path = p0.within(triage_dir, it["clip"])
-                clips.append({"id": it["id"], "path": str(clip_path.resolve().relative_to(root))})
+                clips.append({"id": it["id"], "path": str(clip_path.resolve().relative_to(root.resolve()))})
     return clips
 
 
@@ -587,7 +587,7 @@ def _suite_jobs(suite: str, data_root: Path | None = None) -> list[dict]:
         sha = p0.digest(audio)
         if e.get("sha256") and e["sha256"] != sha:
             raise ValueError(f"{suite}/{e['id']}: audio hash differs from manifest")
-        jobs.append(e | {"suite": suite, "audio": str(audio.relative_to(root)), "audioSha256": sha, "clockOffsetMs": 0})
+        jobs.append(e | {"suite": suite, "audio": str(audio.relative_to(root.resolve())), "audioSha256": sha, "clockOffsetMs": 0})
     return jobs
 
 
