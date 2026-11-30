@@ -2,7 +2,11 @@
  * `@tilawa/core/react-native`: onnxruntime-react-native. Not advertised until validated on devices (issue 03).
  * The app pushes PCM from its own recorder with `session.pushAudio(samples, sampleRate)`.
  */
+import * as ort from "onnxruntime-react-native";
 import { fetchModel, memoryStorage } from "./runtime/models.js";
+import type { ModelStorage } from "./runtime/models.js";
+import { ortBackend } from "./runtime/ort.js";
+import type { OrtModule } from "./runtime/ort.js";
 import { loadNativeModel } from "./runtime/react-native.js";
 import { MicrophoneError } from "./errors.js";
 import { createTilawaWith, fetchReference, holding, infoFor, tierKey } from "./tilawa.js";
@@ -12,7 +16,13 @@ export { loadNativeModel };
 export type { NativeModelOptions } from "./runtime/react-native.js";
 export type { Tilawa, TilawaOptions, LoadProgress, TilawaModelInfo } from "./tilawa.js";
 
+export interface NativeModelStorage extends ModelStorage {
+  /** The byte size stored at `key`, or null. With `pathOf`, a cached model then loads from its file without being read into JS. */
+  size?(key: string): Promise<number | null>;
+}
+
 export interface NativeTilawaOptions extends TilawaOptions {
+  storage?: NativeModelStorage;
   /** Path the storage keeps a key at: onnxruntime-react-native loads files faster than bytes across the bridge. */
   pathOf?: (key: string) => string;
 }
@@ -22,13 +32,24 @@ export function createTilawa(options: NativeTilawaOptions = {}): Promise<Tilawa>
   return createTilawaWith(native, options);
 }
 
-const shared = memoryStorage();
+const shared: NativeModelStorage = memoryStorage();
 
 const native: Platform<NativeTilawaOptions> = {
   // Contract §2: mobile without WebGPU runs the lite tier.
   autoTier: () => "lite",
   async loadModel(o, ctx) {
     const storage = o.storage ?? shared;
+    const tier = ctx.registry.tiers.find((t) => t.tier === ctx.tier);
+    if (tier && o.pathOf && (await storage.size?.(tierKey(tier))) === tier.bytes) {
+      // Same as loadNativeModel's cache hit (a length check), minus reading the bytes ORT never uses.
+      ctx.progress("model", tier.bytes, tier.bytes, true);
+      const backend = await ortBackend(ort as unknown as OrtModule, o.pathOf(tierKey(tier)), "onnxruntime-react-native", {
+        executionProviders: o.providers ?? ["cpu"],
+        intraOpNumThreads: o.threads ?? 1,
+      });
+      const model = { manifest: tier.manifest, backend, supported: tier.supported };
+      return { model, info: infoFor(model, ctx.registry) };
+    }
     const fetched = await fetchModel({
       tier: ctx.tier,
       registry: ctx.registry,
