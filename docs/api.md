@@ -53,7 +53,7 @@ Exported by `/web`, `/node` and `/react-native`. It loads the model and the Qura
 | `providers?: WebProvider[]` | web | `"webgpu"` and/or `"wasm"`. A provider that fails to load or run its first window falls through to the next. |
 | `cacheDir?: string` | Node | Model cache directory. Default `$TILAWA_CACHE_DIR`, else `~/.cache/tilawa`. |
 | `modelDir?: string` | Node | Load `manifest.json` and its `.onnx` file from this directory instead of the registry. Mirrors `/v1/models/<id>/<version>/`. |
-| `pathOf?: (key: string) => string` | RN | The file path where your `storage` keeps a key. onnxruntime-react-native loads a file path faster than bytes across the bridge. |
+| `pathOf?: (key: string) => string` | RN | The file path where your `storage` keeps a key. onnxruntime-react-native loads a file path faster than bytes across the bridge. Give `storage` a `size(key)` method too (`NativeModelStorage`), and a cached model is never read into JS. |
 
 The option types are exported as `WebTilawaOptions`, `NodeTilawaOptions` and `NativeTilawaOptions`.
 
@@ -324,8 +324,10 @@ Runtime-neutral: no Node built-ins, no ONNX Runtime import. Use it for types, or
 **Experimental: not yet validated on devices.** The API may change in a 1.x minor release.
 
 - `createTilawa(options?: NativeTilawaOptions)`. There is no microphone helper: record with your own module and call `session.pushAudio(samples, sampleRate)`. The default storage is in memory, so pass a persistent `storage` (and `pathOf`) or the model downloads on every launch. Without WebCrypto, downloads are length-checked only.
+- `NativeModelStorage`: a `ModelStorage` with an optional `size(key): Promise<number | null>`. With `size` and `pathOf`, a cached model whose size matches loads from its file path, without its bytes crossing into JS.
+- Building `onnxruntime-react-native` 1.24.3 on React Native 0.88, Gradle 9 or Expo needs four fixes: see [Support → Building onnxruntime-react-native](support.md#building-onnxruntime-react-native-1243).
 - `loadNativeModel(options: NativeModelOptions)`: `{ storage, tier?, registry?, pathOf?, providers?, threads?, allowOverBudget?, onProgress? }`. `providers` defaults to `["cpu"]`; for example `["coreml", "cpu"]` on iOS or `["nnapi", "cpu"]` on Android.
-- Types: `NativeTilawaOptions`, `NativeModelOptions`, and the shared `Tilawa`, `TilawaOptions`, `TilawaModelInfo`, `LoadProgress`.
+- Types: `NativeTilawaOptions`, `NativeModelOptions`, `NativeModelStorage`, and the shared `Tilawa`, `TilawaOptions`, `TilawaModelInfo`, `LoadProgress`.
 
 ## `@tilawa/core/report`
 
