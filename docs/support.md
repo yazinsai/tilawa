@@ -80,9 +80,66 @@ If you install a different onnxruntime-web version, either serve its files yours
 
 - Needs `onnxruntime-react-native` ≥ 1.20 and `BigInt64Array`.
 - No microphone helper. Record with your own module, then call `session.pushAudio(samples, sampleRate)` at the rate you record.
-- Pass a persistent `storage` (and `pathOf`, so ONNX Runtime can load from a file path). The default is in memory, so the model downloads on every launch.
-- Without WebCrypto, downloads are checked by length only.
+- Pass a persistent `storage` (and `pathOf`, so ONNX Runtime can load from a file path). The default is in memory, so the model downloads on every launch. Give the storage a `size(key)` method too, and a cached model loads from its file without being read into JS.
+- Without WebCrypto, downloads are checked by length only. `@tilawa/core/report` needs no WebCrypto or polyfill.
 - `tier: "auto"` always picks `lite`.
+
+Runs on the iOS simulator and the Android emulator with Expo SDK 58, React Native 0.88.1 (new architecture, Hermes) and `onnxruntime-react-native` 1.24.3, once the build fixes below are in.
+
+### Building onnxruntime-react-native 1.24.3
+
+`onnxruntime-react-native` 1.24.3 needs four fixes to build and load on current React Native. They are upstream problems, not `@tilawa/core`'s. Drop each one once upstream fixes it. The Tilawa reference app applies all four from one Expo config plugin (`plugins/with-ort.js`), without patching `node_modules`. The snippets below are taken from it.
+
+**1. iOS: the `onnxruntime-c` pod archive returns 404.** The pod downloads `https://download.onnxruntime.ai/pod-archive-onnxruntime-c-<version>.zip`, and on 2026-11-30 that host served a 404 for every version (and a mismatched TLS certificate). Point the pod at a podspec whose `source` is a mirror of the unmodified 1.24.3 archive, pinned by hash. Copy the upstream `onnxruntime-c` 1.24.3 podspec as JSON and replace its `source`:
+
+```json
+"source": {
+  "http": "https://github.com/a-ghorbani/pocketpal-ai/releases/download/deps-onnxruntime-c-1.24.3/pod-archive-onnxruntime-c-1.24.3.zip",
+  "sha256": "b7eedc45932bac758ffd057cac0feb3f682269e47750b159e4c865145cbf0a8e"
+}
+```
+
+Then, in the Podfile's app target: `pod 'onnxruntime-c', :podspec => '../plugins/onnxruntime-c.podspec.json'`. Two independent mirrors serve byte-identical files with that hash, and CocoaPods checks it.
+
+**2. iOS: `OnnxruntimeModule.mm` doesn't compile on React Native 0.88.** It casts the bridge to `RCTCxxBridge`, which 0.88 no longer declares (`unknown type name 'RCTCxxBridge'`). The bridgeless `RCTBridgeProxy` it receives at runtime still answers `runtime`, so declaring the class is enough. Save this as `ort-rn-compat.h`:
+
+```objc
+#ifdef __OBJC__
+#import <React/RCTBridge.h>
+@interface RCTCxxBridge : RCTBridge
+@property (nonatomic, readonly) void *runtime;
+@end
+#endif
+```
+
+and force-include it into that one pod, in the Podfile's `post_install`:
+
+```ruby
+installer.pods_project.targets.select { |t| t.name == 'onnxruntime-react-native' }.each do |t|
+  t.build_configurations.each do |c|
+    c.build_settings['OTHER_CFLAGS'] = "$(inherited) -include #{File.expand_path('../plugins/ort-rn-compat.h', __dir__)}"
+  end
+end
+```
+
+**3. Android: the build fails on Gradle 9, and ORT floats.** Its `build.gradle` uses `VersionNumber`, which Gradle 9 removed from the default imports (`Could not get unknown property 'VersionNumber'`). It also resolves `onnxruntime-android:latest.integration`, so Android can ship a different ORT from iOS. In the root `build.gradle`, before `allprojects`:
+
+```groovy
+subprojects { p ->
+  if (p.name == 'onnxruntime-react-native') {
+    p.ext.VersionNumber = org.gradle.util.internal.VersionNumber
+    p.configurations.configureEach { resolutionStrategy.force 'com.microsoft.onnxruntime:onnxruntime-android:1.24.3' }
+  }
+}
+```
+
+**4. Android with Expo: the module is never registered.** Importing it throws `Cannot read property 'install' of null`. The package ships a legacy `unimodule.json`, so Expo autolinking treats it as an Expo module and leaves it out of React Native autolinking. Add the package yourself in `MainApplication.kt`, inside `PackageList(this).packages.apply {`:
+
+```kotlin
+add(ai.onnxruntime.reactnative.OnnxruntimePackage())
+```
+
+iOS registers through `RCT_EXPORT_MODULE` and needs nothing here. Bare React Native apps without Expo autolinking aren't affected.
 
 ## Models, sizes and memory
 
