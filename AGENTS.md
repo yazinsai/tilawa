@@ -76,7 +76,7 @@ When reviewing recitation labels, missed mistakes or false warnings, follow `doc
 
 - Algorithm changes happen in `packages/core` / `packages/sdk` (usually as lab experiments). They reach the SDK only through a deliberate promotion, one commit: bump `COMMIT` in `scripts/pin.mjs` to a `main` SHA, `npm run sync-engine`, `npm run parity:golden`, and a CHANGELOG line. Folds on `main` don't change the SDK by themselves. Local behaviour goes in wrapper modules outside `src/engine` and `src/runtime`.
 - The root entry stays runtime-neutral: no `node:` or `onnxruntime-*` imports outside `src/web.ts`, `src/node.ts`, `src/react-native.ts` and their vendored loaders.
-- The public contract is `@tilawa/core` 1.x: additive changes only.
+- The public contract is `@tilawa/core` 2.x: additive changes only.
 
 ## Build & test the SDK
 
@@ -100,7 +100,7 @@ The demo is the SDK's regression guard: if it still recognizes recitation agains
 cd web/frontend
 npm ci
 npm run build                                   # tsc && vite build (/ and /help)
-npm run assets:v1 -- --models-dir <exports>     # dist/v1: models, reference, ORT runtime (after the build)
+npm run assets:v2 -- --models-dir <exports>     # dist/v2: models, reference, ORT runtime (after the build; assets:v1 for /v1/)
 npm run build:server && npm run start           # bundled node server (dist-server/index.mjs)
 npx vitest run                                  # deterministic tests
 TILAWA_MODELS_DIR=<exports> npx playwright test # opt-in: recites a real clip into the built demo
