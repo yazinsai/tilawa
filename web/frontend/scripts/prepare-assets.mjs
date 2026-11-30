@@ -1,25 +1,29 @@
 #!/usr/bin/env node
-// Builds the immutable /v1/ asset tree that server/assets.ts serves (ASSETS_V1_DIR, default dist/v1):
+// Builds an immutable asset tree that server/assets.ts serves: /v2/ (the default, ASSETS_V2_DIR, dist/v2) or, with
+// --set v1, /v1/ (ASSETS_V1_DIR, dist/v1):
 //
-//   models/<id>/<version>/model.onnx      every tier in packages/tilawa-core/src/runtime/models-v1.json
+//   models/<id>/<version>/model.onnx      every tier in the set's registry (@tilawa/core MODEL_REGISTRY for v2,
+//                                         MODEL_REGISTRY_V1 for v1)
 //   models/<id>/<version>/manifest.json   that tier's manifest, from the registry
-//   reference/ref-v2.json                 packages/tilawa-core/assets/ref-v2.json
+//   reference/ref-v3.json (v2)            the set's reference, from packages/tilawa-core/assets
+//   reference/ref-v2.json (v1)
 //   runtime/ort/<version>/ort-wasm-*      the onnxruntime-web files @tilawa/core/web loads, for the
 //                                         onnxruntime-web version in this package's lock file
 //   manifest.json                         every file above: path, bytes, sha256
 //
 // Model sources (one of):
 //   --models-dir <dir>   local exports laid out as <dir>/<id>-<suffix>/model.onnx, e.g.
-//                        spliced-clean-int8/ for spliced-clean@1-int8. Only model.onnx is read.
+//                        spliced-clean-int8/ for spliced-clean@1-int8, or <dir>/<id>/<version>/model.onnx.
+//                        Only model.onnx is read.
 //   --models-url <url>   downloads. With {id} / {version} placeholders the URL is a template
-//                        (e.g. a GitHub release: .../download/models-v1/{id}-{version}.onnx);
-//                        otherwise it is a mirror of the /v1/ layout (<url>/models/<id>/<version>/model.onnx).
+//                        (e.g. a GitHub release: .../download/models-v2/{id}-{version}.onnx);
+//                        otherwise it is a mirror of the set's layout (<url>/models/<id>/<version>/model.onnx).
 //
 // Every model and the reference are checked against the sha256 in the registry; a mismatch fails the run.
 // Files already in --out are never overwritten: the same bytes are kept, different bytes fail (they're immutable).
 //
 // Run after `vite build` (which empties dist/). Usage:
-//   node scripts/prepare-v1-assets.mjs --models-dir ../../.scratch/models [--out dist/v1] [--tiers full,lite]
+//   node scripts/prepare-assets.mjs [--set v2|v1] --models-dir ../../.scratch/models [--out dist/v2] [--tiers full,lite]
 import { createHash } from "node:crypto";
 import { createReadStream, createWriteStream, existsSync } from "node:fs";
 import { copyFile, mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
@@ -102,7 +106,7 @@ async function place(out, rel, src, expected, written) {
   const sha256 = expected?.sha256 ?? (await sha256File(src));
   if (existsSync(dest)) {
     const have = await sha256File(dest);
-    if (have !== sha256) throw new AssetError(`${rel} already exists with different bytes (${have}); /v1/ files are immutable`);
+    if (have !== sha256) throw new AssetError(`${rel} already exists with different bytes (${have}); asset files are immutable`);
   } else {
     await mkdir(dirname(dest), { recursive: true });
     await copyFile(src, `${dest}.part`);
@@ -129,30 +133,34 @@ async function verify(path, want, what) {
   if (got !== want.sha256) throw new AssetError(`${what}: sha256 mismatch for ${path}\n  expected ${want.sha256}\n  got      ${got}`);
 }
 
-export async function defaults() {
-  const registry = JSON.parse(await readFile(join(core, "src/runtime/models-v1.json"), "utf8"));
-  // The reference's expected size and digest, from the built package (packages/tilawa-core/src/defaults.ts).
-  const { REFERENCE, MODEL_REGISTRY } = await import("@tilawa/core");
-  for (const t of registry.tiers) {
-    const built = MODEL_REGISTRY.tiers.find((x) => x.tier === t.tier);
-    if (built?.sha256 !== t.sha256) throw new AssetError(`packages/tilawa-core/dist is stale: rebuild it (tier ${t.tier})`);
-  }
+/** Each set's registry in the SDK source, to catch a stale packages/tilawa-core/dist. */
+const SOURCES = { v2: "src/models-v2.json", v1: "src/runtime/models-v1.json" };
+
+export async function defaults(set = "v2") {
+  if (!SOURCES[set]) throw new AssetError(`Unknown --set ${set}: use v2 or v1`);
+  const registry = JSON.parse(await readFile(join(core, SOURCES[set]), "utf8"));
+  // The registry and the reference's expected size and digest, from the built package.
+  const { REFERENCES, MODEL_REGISTRY, MODEL_REGISTRY_V1 } = await import("@tilawa/core");
+  const built = set === "v1" ? MODEL_REGISTRY_V1 : MODEL_REGISTRY;
+  for (const t of registry.tiers)
+    if (built.tiers.find((x) => x.tier === t.tier)?.sha256 !== t.sha256) throw new AssetError(`packages/tilawa-core/dist is stale: rebuild it (tier ${t.tier})`);
+  const ref = REFERENCES[registry.tiers[0].manifest.inventory];
   return {
     registry,
-    reference: { path: join(core, "assets", REFERENCE.path.split("/").pop()), rel: REFERENCE.path, bytes: REFERENCE.bytes, sha256: REFERENCE.sha256 },
+    reference: { path: join(core, "assets", ref.path.split("/").pop()), rel: ref.path, bytes: ref.bytes, sha256: ref.sha256 },
     ort: await lockedOrtVersion(),
   };
 }
 
 /**
- * @param {{ out: string, modelsDir?: string, modelsUrl?: string, tiers?: string[], registry?: any,
+ * @param {{ out: string, set?: "v1" | "v2", modelsDir?: string, modelsUrl?: string, tiers?: string[], registry?: any,
  *           reference?: { path: string, rel: string, bytes: number, sha256: string },
  *           ort?: { version: string, dist: string }, log?: (s: string) => void }} o
  */
 export async function prepare(o) {
   const log = o.log ?? ((s) => console.log(s));
   if (!o.modelsDir === !o.modelsUrl) throw new AssetError("Pass exactly one of --models-dir or --models-url");
-  const d = o.registry && o.reference && o.ort ? o : { ...(await defaults()), ...o };
+  const d = o.registry && o.reference && o.ort ? o : { ...(await defaults(o.set)), ...o };
   const out = resolve(o.out);
   const written = [];
 
@@ -196,19 +204,21 @@ export async function prepare(o) {
 }
 
 function parseArgs(argv) {
-  const o = { out: join(frontend, "dist/v1") };
+  const o = { set: "v2" };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     const v = () => {
       if (i + 1 >= argv.length) throw new AssetError(`${a} needs a value`);
       return argv[++i];
     };
-    if (a === "--models-dir") o.modelsDir = v();
+    if (a === "--set") o.set = v();
+    else if (a === "--models-dir") o.modelsDir = v();
     else if (a === "--models-url") o.modelsUrl = v();
     else if (a === "--out") o.out = v();
     else if (a === "--tiers") o.tiers = v().split(",");
     else throw new AssetError(`Unknown argument ${a}`);
   }
+  o.out ??= join(frontend, "dist", o.set);
   return o;
 }
 
@@ -216,7 +226,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
   try {
     await prepare(parseArgs(process.argv.slice(2)));
   } catch (e) {
-    console.error(`prepare-v1-assets: ${e instanceof AssetError ? e.message : e?.stack ?? e}`);
+    console.error(`prepare-assets: ${e instanceof AssetError ? e.message : e?.stack ?? e}`);
     process.exit(1);
   }
 }
