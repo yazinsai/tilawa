@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 // @ts-expect-error plain .mjs script
-import { prepare } from "../scripts/prepare-v1-assets.mjs";
+import { defaults, prepare } from "../scripts/prepare-assets.mjs";
 
 const sha = (b: Buffer | string) => createHash("sha256").update(b).digest("hex");
 let dir: string;
@@ -67,4 +67,14 @@ it("refuses to overwrite an immutable file with different bytes", async () => {
   await mkdir(join(o.out, "reference"), { recursive: true });
   await writeFile(join(o.out, "reference/ref-v2.json"), "older");
   await expect(prepare(o)).rejects.toThrow(/immutable/);
+});
+
+it("takes each set's registry and reference from the built SDK", async () => {
+  const v2 = await defaults("v2");
+  expect(v2.reference.rel).toBe("reference/ref-v3.json");
+  expect(v2.registry.tiers.map((t: { manifest: { inventory: string } }) => t.manifest.inventory)).toEqual(["tilawa-atomic-v3", "tilawa-atomic-v3"]);
+  const v1 = await defaults("v1");
+  expect(v1.reference.rel).toBe("reference/ref-v2.json");
+  expect(v1.registry.tiers.map((t: { id: string }) => t.id)).toEqual(["spliced-clean-lite", "spliced-clean"]);
+  await expect(defaults("v3")).rejects.toThrow(/Unknown --set/);
 });
