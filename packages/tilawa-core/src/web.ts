@@ -2,7 +2,9 @@
 import * as ort from "onnxruntime-web/all";
 import { fetchModel, memoryStorage } from "./runtime/models.js";
 import type { ModelStorage, TierName } from "./runtime/models.js";
-import { cacheStorage, loadWebModel } from "./runtime/web.js";
+import { cacheStorage, loadWebModel as loadRuntimeWebModel } from "./runtime/web.js";
+import type { WebModelOptions } from "./runtime/web.js";
+import { MODEL_REGISTRY } from "./registry.js";
 import { Resampler, Vad } from "./runtime/audio.js";
 import type { WebProvider } from "./runtime/web.js";
 import { MicrophoneError, SessionEndedError } from "./errors.js";
@@ -11,8 +13,12 @@ import type { Microphone, MicrophoneOptions, Platform, PreparedMicrophone, Tilaw
 import { internals } from "./session.js";
 import type { EngineEvent, TilawaSession } from "./session.js";
 import { DEFAULTS } from "./defaults.js";
+import { autoWebTier } from "./web-device.js";
 
-export { cacheStorage, loadWebModel };
+export { cacheStorage };
+
+/** Loads a tier with onnxruntime-web and warms it up. `registry` defaults to `MODEL_REGISTRY` (v2). */
+export const loadWebModel = (o: WebModelOptions = {}) => loadRuntimeWebModel({ ...o, registry: o.registry ?? MODEL_REGISTRY });
 export type { WebModelOptions, WebProvider } from "./runtime/web.js";
 export { decodeWav } from "./runtime/wav.js";
 export type { Microphone, MicrophoneOptions, PreparedMicrophone, Tilawa, TilawaOptions, LoadProgress, TilawaModelInfo } from "./tilawa.js";
@@ -30,12 +36,7 @@ const defaultStorage = (): ModelStorage =>
   typeof caches !== "undefined" ? cacheStorage(DEFAULTS.cacheName) : memoryStorage();
 
 const web: Platform<WebTilawaOptions> = {
-  autoTier(): TierName {
-    const nav = (globalThis.navigator ?? {}) as Navigator & { deviceMemory?: number; userAgentData?: { mobile?: boolean } };
-    if (typeof nav.deviceMemory === "number" && nav.deviceMemory < 4) return "lite";
-    const mobile = nav.userAgentData?.mobile ?? /Android|iPhone|iPad|iPod|Mobile/i.test(nav.userAgent ?? "");
-    return mobile && !("gpu" in nav) ? "lite" : "full";
-  },
+  autoTier: (): TierName => autoWebTier(globalThis.navigator ?? {}),
   async loadModel(o, ctx) {
     const storage = o.storage ?? defaultStorage();
     const fetched = await fetchModel({
@@ -52,7 +53,9 @@ const web: Platform<WebTilawaOptions> = {
       tier: ctx.tier,
       registry: ctx.registry,
       storage: holding(tierKey(fetched.tier), fetched.bytes),
-      providers: o.providers,
+      // WASM only by default: onnxruntime-web's WebGPU (JSEP) Slice kernel mishandles the models' reversed-mask Slice,
+      // so the warm-up always failed there and fell back to WASM anyway (#39).
+      providers: o.providers ?? ["wasm"],
       threads: o.threads,
       wasmPaths: o.wasmPaths ?? (version ? `${ctx.assetBase}runtime/ort/${version}/` : undefined),
     });
@@ -63,7 +66,7 @@ const web: Platform<WebTilawaOptions> = {
       info: { id: t.id, version: t.version, sha256: t.sha256, tier: t.tier, backend: model.backend.name, fallbacks: model.fallbacks },
     };
   },
-  loadReference: (o, ctx) => fetchReference(ctx, o.storage ?? defaultStorage()),
+  loadReference: (o, ctx, ref) => fetchReference(ctx, o.storage ?? defaultStorage(), ref),
   listen: startMicrophone,
 };
 

@@ -4,7 +4,7 @@ import { disambiguationWords } from "../src/disambiguation.js";
 import type { CheckerEvent, EngineEvent, PositionEvent, WordRef } from "../src/events.js";
 import { loadReferenceIndex } from "../src/reference.js";
 import { COMPONENTS, EARLY_S, VARIANTS, editDistance, exclusionsFor, labReport, listenerErrors, markDataChecks, mergeReports, oracleEvidence, recitedIntervals,
-  refIndex, saidItems, scoreLabSession, scoreTracker, shardEntries, totals, trackerEntries } from "../src/bench/lab.js";
+  normalizeSessionForReference, refIndex, runTracker, runTruePosition, saidItems, scoreLabSession, scoreTracker, shardEntries, totals, trackerEntries } from "../src/bench/lab.js";
 import type { LabArms, LabExclusions, LabMeta, SessionResult } from "../src/bench/lab.js";
 import { buildSession, wordPhonemes } from "../src/bench/lab-fixture.js";
 import type { FixturePart } from "../src/bench/lab-fixture.js";
@@ -71,6 +71,45 @@ describe("lab truth", () => {
   it("measures edit distance", () => {
     expect(editDistance("kitten", "sitting")).toBe(3);
     expect(editDistance("", "abc")).toBe(3);
+  });
+});
+
+describe("ref-v3 lab replay", () => {
+  const atomic = loadReferenceIndex(JSON.parse(readFileSync(new URL("../assets/ref-v3.json", import.meta.url), "utf8")));
+
+  it("locks during recitation when an older export put the entire recording in one cell", () => {
+    const s = buildSession(atomic, "flat", [{ from: W(26, 105, 1), to: W(26, 125, 3) }]);
+    const evidence = oracleEvidence(s, atomic);
+    const cell = { inventory: evidence.inventory, frameMs: evidence.frameMs, phonemes: evidence.phonemes,
+      posteriors: { ...evidence.posteriors, nFrames: evidence.nFrames, startFrame: 0 } };
+    const events = runTracker(s, { ...evidence, cells: [cell] }, atomic, phrases);
+    const lock = events.find((e): e is PositionEvent => e.type === "position" && e.state === "locked");
+    expect(lock?.expected?.surah).toBe(26);
+    expect(lock?.timeMs).toBeLessThan(10_000);
+    expect(s.durationS).toBeGreaterThan(30);
+  });
+
+  it("scores legacy planted labels as atomic identities and excludes boundary and foreign tokens", () => {
+    const s = buildSession(atomic, "atomic", [{ from: W(94, 1, 1), to: W(94, 1, 4),
+      wrong: [{ at: W(94, 1, 3), said: W(112, 1, 2) }] }]);
+    s.events[0].said = "قُللَاا";
+    const normalized = normalizeSessionForReference(s, atomic);
+    expect(normalized.events[0].said).toBe("قuلA");
+    const e = oracleEvidence(normalized, atomic);
+    const phones = [{ p: "~", start: 0, end: 0, conf: 1 }, ...e.phonemes, { p: "|", start: e.nFrames - 1, end: e.nFrames - 1, conf: 1 }];
+    expect(listenerErrors(normalized, { ...e, phonemes: phones }, atomic)).toEqual({ edits: 0, phonemes: e.phonemes.length });
+  });
+
+  it("uses the posterior end frame for a native final cell without decodedTo", () => {
+    const s = buildSession(atomic, "tail", [{ from: W(94, 1, 1), to: W(94, 1, 4) }]);
+    const evidence = oracleEvidence(s, atomic);
+    const cell = { inventory: evidence.inventory, frameMs: evidence.frameMs, phonemes: evidence.phonemes,
+      heads: { startFrame: 0, nFrames: evidence.nFrames, vocab: 38 },
+      posteriors: { ...evidence.posteriors, nFrames: evidence.nFrames, startFrame: 0 } };
+    const events = runTruePosition(s, { ...evidence, cells: [cell] }, atomic);
+    expect(events.find(e => e.type === "position")).toMatchObject({
+      timeMs: evidence.nFrames * evidence.frameMs, expected: W(94, 1, 4),
+    });
   });
 });
 

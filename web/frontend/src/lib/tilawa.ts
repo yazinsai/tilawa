@@ -1,8 +1,8 @@
 import type { LoadProgress, Tilawa } from "@tilawa/core/web";
 import { indexQuran, type QuranText, type QuranVerse } from "./quran-words";
 
-/** Same-origin mirror of https://tilawa.dev/v1/ (served by server/assets.ts from dist/v1). */
-export const ASSET_BASE = new URL(import.meta.env.VITE_TILAWA_ASSET_BASE ?? "/v1/", location.href).href;
+/** Same-origin mirror of https://tilawa.dev/v2/ (served by server/assets.ts from dist/v2). */
+export const ASSET_BASE = new URL(import.meta.env.VITE_TILAWA_ASSET_BASE ?? "/v2/", location.href).href;
 
 const params = new URLSearchParams(location.search);
 // Not in the UI: lets tests and developers pin a tier (?tier=lite).

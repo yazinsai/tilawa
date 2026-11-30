@@ -3,7 +3,7 @@
  * tracker lock, with the written words, what the listener decoded for each, and where to seek in the audio.
  */
 import type { CheckerEvent, WordRef } from "../events.js";
-import type { ReferenceAsset, ReferenceIndex } from "../reference.js";
+import type { ReferenceAsset, ReferenceAssetV3, ReferenceIndex } from "../reference.js";
 import { alignRef, attribute } from "./acceptance.js";
 import type { AcceptanceClip, ClipScore, LabelEvent, StartGate } from "./acceptance.js";
 import type { Segment } from "./jumps.js";
@@ -102,14 +102,14 @@ const EMIT_LEAD_S = 2.5;
 const PRE_ROLL_S = 1;
 
 /** The clip's written words with the greedy decode aligned to them. */
-export function clipWords(index: ReferenceIndex, asset: ReferenceAsset, clip: AcceptanceClip): DumpWord[] {
+export function clipWords(index: ReferenceIndex, asset: ReferenceAsset | ReferenceAssetV3, clip: AcceptanceClip): DumpWord[] {
   const text = new Map<string, string>();
   for (const a of asset.ayahs) a.w.forEach((w, i) => text.set(`${a.s}:${a.a}:${i + 1}`, w));
   const ws = index.words.filter((w) => clip.ayahs.includes(ayahOf(w)));
   if (!ws.length) return [];
   const lo = ws[0].start;
   const ref = index.phonemes.slice(lo, ws.at(-1)!.end);
-  const ph = clip.evidence.phonemes;
+  const ph = index.boundary ? clip.evidence.phonemes.filter((p) => p.p !== index.boundary) : clip.evidence.phonemes;
   const aligned = alignRef(ref, ph.map((p) => p.p).join(""));
   const sec = (f: number) => (f * clip.evidence.frameMs) / 1000;
   return ws.map((w) => {

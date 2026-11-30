@@ -2,14 +2,28 @@
 
 This repository's code is MIT-licensed (`LICENSE`). The notices below cover the data, models and libraries `@tilawa/core` is built from or ships, plus the 0.x assets. The old Python harness `lab/` was removed from the tree; it is in the history at [`2a29b3b`](https://github.com/yazinsai/tilawa/tree/2a29b3b/lab).
 
-## `@tilawa/core` 1.x
+## `@tilawa/core` 1.x and 2.x
 
-The engine (`packages/tilawa-core/src/engine/`, `packages/tilawa-core/src/runtime/`) is copied from the research engine in this repository (`packages/core/`, `packages/sdk/`) at a pinned commit, unmodified apart from import paths, and released here under this repository's MIT licence. `packages/tilawa-core/src/engine/SOURCE.json` records the source commit and file hashes. The listener model it downloads (`spliced-clean`, `spliced-clean-lite`) and its reference data are built from the works below. Their attribution terms apply to redistributions of the models and assets. The `spliced-clean` and `spliced-clean-lite` weights themselves are released under **CC BY 4.0** (see `docs/model-card.md`).
+The engine (`packages/tilawa-core/src/engine/`, `packages/tilawa-core/src/runtime/`) is copied from the research engine in this repository (`packages/core/`, `packages/sdk/`) at a pinned commit, unmodified apart from import paths, and released here under this repository's MIT licence. `packages/tilawa-core/src/engine/SOURCE.json` records the source commit and file hashes.
+
+### The v2 models (the default in 2.x)
+
+The v2 listener models (`tilawa-v2-full-c16-l128-int8`, `tilawa-v2-lite-c16-l128-int8`) are trained on the sources below, as listed in each model's manifest (`trainingSources` in `packages/tilawa-core/src/models-v2.json`). Their attribution terms apply to redistributions of the models. The weights are released under **CC BY 4.0** (see `docs/model-card.md`). Their reference, `assets/ref-v3.json`, is phonemized from the Tanzil text with quran-transcript (both credited below).
+
+- **tlog** (`tarteel-ai/tlog`), by Tarteel, licensed **CC-BY-4.0**.
+- `Salama1429/tarteel-ai-everyayah-Quran`, `azizbekphd/ikhlas_recitations`, `obadx/muaalem-annotated-v3`, `obadx/qdat` and `sobolev210/quran-recitation-errors`, licensed **MIT**.
+- `fawazahmed0/quran-audio`, licensed **CC0-1.0**.
+- `rabah2026/Quran-Ayah-Corpus` and `zaibihassan/Quranic-Recitation-Data`, licensed **Apache-2.0**.
+- Consented contributor recordings from tilawa.dev (`help/v1`, `field-dev-v2`), not redistributed.
+
+### The 1.0 models (`models: "v1"` in 2.x)
+
+The 1.0 listener models (`spliced-clean`, `spliced-clean-lite`) and their reference data are built from the works below. Their attribution terms apply to redistributions of the models and assets. The `spliced-clean` and `spliced-clean-lite` weights themselves are released under **CC BY 4.0** (see `docs/model-card.md`).
 
 - **tlog** (`tarteel-ai/tlog`), by Tarteel, licensed **CC-BY**: training and evaluation audio. The test clip `packages/tilawa-core/test/fixtures/tlog-clean-00010-630.wav` (not shipped in the package) comes from tlog.
 - **Quranic Universal Ayahs** and the **QUD alignment benchmark** (`QUD-Technologies/quranic-universal-ayahs`), by QUD Technologies, licensed **CC-BY**: training and evaluation audio and alignments.
 - **muaalem** (`obadx/muaalem-model-v3_2`), licensed **MIT**: the teacher the listener is distilled from, and its phoneme inventory (`muaalem-v3_2-phonemes`).
-- **quran-transcript** (`obadx/quran-transcript`, 0.6.4), licensed **MIT**: the phonemization behind `assets/ref-v2.json` and `assets/phrases-v1.json`.
+- **quran-transcript** (`obadx/quran-transcript`, 0.6.4), licensed **MIT**: the phonemization behind `assets/ref-v3.json`, `assets/ref-v2.json` and `assets/phrases-v1.json`.
 - **k2-fsa icefall** (`k2-fsa/icefall`), licensed **Apache-2.0**: the streaming Zipformer architecture, training recipe and ONNX export. The full tier is initialised from icefall's LibriSpeech streaming Zipformer.
 - **Tanzil** (tanzil.net): the Uthmani Quran text the reference is derived from. Tanzil's terms ask that the text be reproduced verbatim, with Tanzil credited as its source and a link to tanzil.net.
 - **ONNX Runtime** (`microsoft/onnxruntime`, MIT): inference. It is a peer dependency, installed by the app.
@@ -18,9 +32,9 @@ The engine (`packages/tilawa-core/src/engine/`, `packages/tilawa-core/src/runtim
 
 - **Tanzil Quran Metadata** ([tanzil.net](https://tanzil.net), `quran-data.js` 1.0), licensed **CC BY 3.0**: the 604-page Madani mushaf page boundaries (`web/frontend/src/lib/madani-pages.json`, also in `packages/core/assets/madani-pages-v1.json`).
 
-## 0.x engine and the old `lab/` harness (not part of `@tilawa/core` 1.x)
+## 0.x engine and the old `lab/` harness (not part of `@tilawa/core` 1.x or 2.x)
 
-The 0.x package and the Python harness in `lab/` (removed; see [`2a29b3b`](https://github.com/yazinsai/tilawa/tree/2a29b3b/lab)) used the models and data below. Nothing from them ships in `@tilawa/core` 1.x.
+The 0.x package and the Python harness in `lab/` (removed; see [`2a29b3b`](https://github.com/yazinsai/tilawa/tree/2a29b3b/lab)) used the models and data below. Nothing from them ships in `@tilawa/core` 1.x or 2.x.
 
 ### Acknowledgements
 
