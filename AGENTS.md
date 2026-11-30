@@ -9,6 +9,10 @@ This repo is public. It holds the research engine and its lab, and ships two thi
 
 Never commit user audio, /help server data or anything from `.scratch/help-v2/`.
 
+## Talking with the user
+
+The user is non-technical. By default, explain updates, tradeoffs, and decisions in plain, simple language and keep messages as brief as possible. Avoid jargon, internal file/function names, commit hashes, or low-level implementation details unless the user explicitly asks for a technical explanation.
+
 ## Layout
 
 ```

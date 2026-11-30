@@ -1,6 +1,6 @@
 // Whole-app wiring: legacy /help/api untouched, v2 mounted, headers and /v1 assets.
 import { afterAll, beforeAll, expect, test } from "vitest";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -82,6 +82,20 @@ test("v2 is mounted under /help/api/v2 with data headers; legacy and v2 do not c
   }
   expect((await app.request("/help/api/v2/reports")).status).toBe(401);
   expect((await readFile(join(helpDir, "v2", "index.jsonl"), "utf8"))).toContain(report.reportId);
+});
+
+test("retired 0.x upload routes reject anonymous POSTs through the whole app and store nothing", async () => {
+  for (const path of ["/api/reports", "/api/reports/", "/api/diagnostics", "/api/diagnostics/"]) {
+    const form = new FormData();
+    form.set("audio", new Blob([makeWav(100)], { type: "audio/wav" }), "a.wav");
+    form.set("metadata", '{"notes":"probe"}'); form.set("events", "[]"); form.set("trigger", "x");
+    const r = await app.request(path, { method: "POST", body: form, headers: { origin: "https://tilawa.dev" } });
+    expect(r.status, path).toBe(404);
+  }
+  await expect(readdir(join(root, "reports"))).rejects.toThrow();
+  await expect(readdir(join(root, "diagnostics"))).rejects.toThrow();
+  expect((await app.request("/help/api/config")).status).toBe(200);
+  expect((await app.request("/help/api/v2/reports")).status).toBe(401);
 });
 
 test("admin and data routes are no-store; /help isolation is opt-in", async () => {
