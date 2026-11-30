@@ -1,6 +1,6 @@
 # API reference
 
-`@tilawa/core` 1.0.0-rc.0 (Preview, npm tag `next`).
+`@tilawa/core` 2.0.0 (npm tag `next`). Upgrading from 1.0: see [Upgrading from 1.0 to 2.0](migration-1.0-to-2.0.md).
 
 Start with the [quickstart](quickstart.md). This page lists every public export, by import path.
 
@@ -11,7 +11,7 @@ Start with the [quickstart](quickstart.md). This page lists every public export,
 | [`@tilawa/core/node`](#tilawacorenode) | `createTilawa` for Node, WAV input | `onnxruntime-node` ≥ 1.20, Node ≥ 20.12 |
 | [`@tilawa/core/react-native`](#tilawacorereact-native) | `createTilawa` for React Native. **Experimental, not yet validated on devices** | `onnxruntime-react-native` ≥ 1.20 |
 | [`@tilawa/core/report`](#tilawacorereport) | Opt-in problem reports | nothing |
-| [`@tilawa/core/assets/*`](#tilawacoreassets) | `ref-v2.json`, `phrases-v1.json` | nothing |
+| [`@tilawa/core/assets/*`](#tilawacoreassets) | `ref-v3.json`, `ref-v2.json`, `phrases-v1.json` | nothing |
 
 The package is ESM only. Every subpath ships its own type declarations.
 
@@ -32,8 +32,9 @@ Exported by `/web`, `/node` and `/react-native`. It loads the model and the Qura
 | Option | Type | Default | Meaning |
 |---|---|---|---|
 | `tier` | `"full" \| "lite" \| "auto"` | `"auto"` | Which model. See [tiers](#model-tiers). |
-| `assetBase` | `string` | `"https://tilawa.dev/v1/"` | Where models, the reference and (web) the ONNX Runtime files are fetched from. Point it at a mirror to [self-host](self-hosting.md). A trailing `/` is added if missing. |
-| `reference` | `ReferenceAsset` | fetched (web, RN) or bundled (Node) | The reference, for offline use: import `@tilawa/core/assets/ref-v2.json`. |
+| `models` | `"v2" \| "v1"` | `"v2"` | Which model set. `"v1"` loads the 1.0 models (`spliced-clean`, with `ref-v2`), and `assetBase` then defaults to `https://tilawa.dev/v1/`. |
+| `assetBase` | `string` | `"https://tilawa.dev/v2/"` (`/v1/` with `models: "v1"`) | Where models, the reference and (web) the ONNX Runtime files are fetched from. Point it at a mirror to [self-host](self-hosting.md). A trailing `/` is added if missing. |
+| `reference` | `ReferenceAsset \| ReferenceAssetV3` | fetched (web, RN) or bundled (Node) | The reference, for offline use. It must match the model: import `@tilawa/core/assets/ref-v3.json` for the v2 models, `ref-v2.json` for the 1.0 models. Without it, `createTilawa` picks the reference from the model's manifest (`REFERENCES`). |
 | `phrases` | `PhraseAsset` | the bundled `phrases-v1` | Non-Quran phrases said around a recitation (isti'adha, takbir, amin…). |
 | `model` | `LoadedModel` | loaded from the registry | A model you loaded yourself (`loadWebModel`, `loadNodeModel`, `loadNativeModel`). You keep ownership: `tilawa.dispose()` won't release it. |
 | `storage` | `ModelStorage` | Cache API (web), `fsStorage(cacheDir)` (Node), in memory (RN) | Where downloaded model bytes (and, on web and RN, the reference) are kept. |
@@ -52,7 +53,7 @@ Exported by `/web`, `/node` and `/react-native`. It loads the model and the Qura
 |---|---|---|
 | `providers?: WebProvider[]` | web | `"webgpu"` and/or `"wasm"`. A provider that fails to load or run its first window falls through to the next. |
 | `cacheDir?: string` | Node | Model cache directory. Default `$TILAWA_CACHE_DIR`, else `~/.cache/tilawa`. |
-| `modelDir?: string` | Node | Load `manifest.json` and its `.onnx` file from this directory instead of the registry. Mirrors `/v1/models/<id>/<version>/`. |
+| `modelDir?: string` | Node | Load `manifest.json` and its `.onnx` file from this directory instead of the registry. Mirrors `/v2/models/<id>/<version>/` (or `/v1/`). The reference follows the model's inventory. |
 | `pathOf?: (key: string) => string` | RN | The file path where your `storage` keeps a key. onnxruntime-react-native loads a file path faster than bytes across the bridge. Give `storage` a `size(key)` method too (`NativeModelStorage`), and a cached model is never read into JS. |
 
 The option types are exported as `WebTilawaOptions`, `NodeTilawaOptions` and `NativeTilawaOptions`.
@@ -61,10 +62,10 @@ The option types are exported as `WebTilawaOptions`, `NodeTilawaOptions` and `Na
 
 | Tier | Model | Download | `tier: "auto"` picks it |
 |---|---|---|---|
-| `full` | `spliced-clean@1-int8` | 67,759,744 bytes (67.8 MB) | Otherwise. Always on Node. |
-| `lite` | `spliced-clean-lite@1-int8` | 24,650,054 bytes (24.7 MB) | Web: `navigator.deviceMemory` under 4, iPhone and iPad, or another mobile browser without WebGPU (`navigator.gpu`). React Native: always. |
+| `full` | `tilawa-v2-full-c16-l128-int8@1` | 67,805,289 bytes (67.8 MB) | Otherwise. Always on Node. |
+| `lite` | `tilawa-v2-lite-c16-l128-int8@1` | 24,684,101 bytes (24.7 MB) | Web: `navigator.deviceMemory` under 4, iPhone and iPad, or another mobile browser without WebGPU (`navigator.gpu`). React Native: always. |
 
-Both detect the same four error classes. See the [model card](model-card.md).
+With `models: "v1"`, the tiers are the 1.0 models `spliced-clean@1-int8` (67,759,744 bytes) and `spliced-clean-lite@1-int8` (24,650,054 bytes), picked by the same rules. All four models check the same four error classes. See the [model card](model-card.md).
 
 ---
 
@@ -190,10 +191,10 @@ Sent first to every subscriber.
 
 | Field | Type | Meaning |
 |---|---|---|
-| `modelVersion` | `string` | The model's id, for example `spliced-clean` (name kept from schema v1). |
-| `modelRelease` | `string?` | The model's registry version, for example `1-int8`. Absent for an injected model outside the registry. |
-| `referenceVersion` | `string` | The reference, for example `ref-v2`. |
-| `supported` | `ErrorClass[]` | Error classes this model checks. In 1.0: `wrong_word`, `omitted_word`, `added_word`, `skipped_passage`. |
+| `modelVersion` | `string` | The model's id, for example `tilawa-v2-full-c16-l128-int8` (name kept from schema v1). |
+| `modelRelease` | `string?` | The model's registry version, for example `1`. Absent for an injected model outside the registry. |
+| `referenceVersion` | `string` | The reference, for example `ref-v3`. |
+| `supported` | `ErrorClass[]` | Error classes this model checks. In 1.0 and 2.0: `wrong_word`, `omitted_word`, `added_word`, `skipped_passage`. |
 | `unsupported` | `ErrorClass[]` | Every other class. Never emitted. |
 | `sdkVersion?` | `string` | The SDK version, `SDK_VERSION`. Added in 1.0. |
 | `modelSha256?` | `string` | The model's sha256. Added in 1.0. |
@@ -214,6 +215,7 @@ Where the reader is.
 | `hold?` | `"start"` | Set on the locked event that starts a misfit hold: the heard words stopped fitting and the tracker is waiting before it moves. |
 | `relocated?` | `{ from: WordRef; to: WordRef }` | A passage that appears in near-identical copies resolved to one copy. `from` equal to `to` means the current copy was confirmed. |
 | `spanHold?` | `true` | The first lock is inside such a passage and is still waiting for a word that tells the copies apart. |
+| `hypotheses?` | `PositionCandidate[]` | While `ambiguous`: the competing places the tracker is holding, best first. Added in 2.0. |
 | `trace?` | `TrackerTrace` | Tracker internals. Not set by `createTilawa` sessions. |
 
 `PositionCandidate`:
@@ -245,11 +247,12 @@ A possible mistake.
 | `expected?` | `string` | The phonemes expected there. |
 | `observed?` | `string` | The phonemes heard. |
 | `confidence` | `number` | Mean decoder confidence over the mistake's phonemes. |
+| `occurrence?` | `number` | For a word recited more than once, which recitation this decision belongs to, from 1. Added in 2.0. |
 
 Error classes (`ErrorClass` = `MemorizationErrorClass | PronunciationErrorClass`):
 
-- **Supported in 1.0** (`MEMORIZATION_CLASSES`): `wrong_word`, `omitted_word`, `added_word`, `skipped_passage`.
-- **Not supported**: every `PronunciationErrorClass` (`short_vowel`, `missing_shadda`, `madd_natural` and the `consonant_*` pairs). They are in the type so the schema can grow without a breaking change. 1.0 never emits them, and it does not judge pronunciation or tajweed.
+- **Supported in 1.0 and 2.0** (`MEMORIZATION_CLASSES`): `wrong_word`, `omitted_word`, `added_word`, `skipped_passage`.
+- **Not supported**: every `PronunciationErrorClass` (`short_vowel`, `missing_shadda`, `madd_natural` and the `consonant_*` pairs). They are in the type so the schema can grow without a breaking change. The SDK never emits them, and it does not judge pronunciation or tajweed.
 
 `ALL_CLASSES` lists every class.
 
@@ -284,11 +287,12 @@ Runtime-neutral: no Node built-ins, no ONNX Runtime import. Use it for types, or
 
 **Evidence** (types): `PhonemeEvidence` `{ inventory, frameMs, phonemes: DecodedPhoneme[], posteriors?: TopKPosteriors, decodedTo? }`, `DecodedPhoneme`, `TopKPosteriors`.
 
-**Reference**: `loadReferenceIndex(asset: ReferenceAsset): ReferenceIndex`; types `ReferenceAsset`, `ReferenceIndex`, `PhraseAsset`, `AyahRef` (`{ surah, ayah }`).
+**Reference**: `loadReferenceIndex(asset: ReferenceAsset | ReferenceAssetV3): ReferenceIndex`; types `ReferenceAsset` (`ref-v2`), `ReferenceAssetV3` (`ref-v3`), `ReferenceIndex`, `PhraseAsset`, `AyahRef` (`{ surah, ayah }`).
 
 **Models**
 
-- `MODEL_REGISTRY: ModelRegistry`: the shipped tiers, with relative `base` paths, sizes, sha256 and manifests.
+- `MODEL_REGISTRY: ModelRegistry`: the v2 tiers (the default), with relative `base` paths, sizes, sha256 and manifests.
+- `MODEL_REGISTRY_V1: ModelRegistry`: the 1.0 tiers (`spliced-clean`), served from `https://tilawa.dev/v1/`. Type `ModelSet` is `"v1" | "v2"`.
 - `withBase(registry, base)`: the registry with every relative `base` resolved against `base`.
 - `fetchModel(options: FetchModelOptions): Promise<FetchedModel>`: downloads (or reads from `storage`) one tier's bytes. Checks length and sha256 on download; a cache hit is only length-checked. Deletes older versions of the same model id from `storage` once the new one is stored. Throws `ModelBudgetError` before downloading when the tier plus other cached tiers exceed `budgetBytes` (default `MODEL_BUDGET_BYTES`, 200 MiB), unless `allowOverBudget`.
 - `memoryStorage(): ModelStorage`: an in-memory store.
@@ -296,7 +300,7 @@ Runtime-neutral: no Node built-ins, no ONNX Runtime import. Use it for types, or
 - `MODEL_BUDGET_BYTES`.
 - Types: `ModelRegistry`, `ModelTier`, `TierName` (`"full" | "lite"`), `ModelStorage` (`get`, `put`, `delete`, `keys`, all async), `FetchModelOptions`, `FetchedModel`, `LoadedModel`, `ModelManifest`, `InferenceBackend`, `Tensor`, `StateSpec`, `OrtModule`.
 
-**Constants**: `DEFAULTS` (the defaults in the tables above, frozen), `REFERENCE` (`{ version: "ref-v2", path, bytes, sha256 }`), `SDK_VERSION`.
+**Constants**: `DEFAULTS` (the defaults in the tables above, frozen), `REFERENCE` (the default models' reference: `{ version: "ref-v3", path, bytes, sha256 }`), `REFERENCES` (each model inventory's reference: `tilawa-atomic-v3` → `ref-v3`, `muaalem-v3_2-phonemes` → `ref-v2`), `SDK_VERSION`. Type `ReferenceFile` is the shape of a `REFERENCE` entry.
 
 **Errors**: see [Errors](#errors).
 
@@ -305,28 +309,28 @@ Runtime-neutral: no Node built-ins, no ONNX Runtime import. Use it for types, or
 - `createTilawa(options?: WebTilawaOptions)`.
 - `prepareMicrophone(): PreparedMicrophone`: call synchronously inside a tap handler. It creates and resumes an `AudioContext` and requests the microphone while the user gesture is fresh, which iOS Safari needs. Pass the result to `listen(session, { prepared })`. `PreparedMicrophone` is `{ context, stream, release() }`; call `release()` if you never call `listen()`. Throws `MicrophoneError` synchronously when there is no microphone API.
 - `startMicrophone(session, options?)`: what `tilawa.listen` calls.
-- `loadWebModel(options?: WebModelOptions)`: loads a tier with onnxruntime-web and warms it up. Options: `tier` (default `"full"`), `registry` (default `MODEL_REGISTRY`, whose relative paths resolve against the page; use `withBase`), `storage` (default `cacheStorage()`), `providers`, `threads`, `wasmPaths`, `allowOverBudget`, `onProgress(loaded, total)`. Resolves with the `LoadedModel` plus `fromCache` and `fallbacks`.
+- `loadWebModel(options?: WebModelOptions)`: loads a tier with onnxruntime-web and warms it up. Options: `tier` (default `"full"`), `registry` (default `MODEL_REGISTRY`, the v2 tiers, whose relative paths resolve against the page; use `withBase`, or `MODEL_REGISTRY_V1` for a 1.0 tier), `storage` (default `cacheStorage()`), `providers`, `threads`, `wasmPaths`, `allowOverBudget`, `onProgress(loaded, total)`. Resolves with the `LoadedModel` plus `fromCache` and `fallbacks`.
 - `cacheStorage(name = "tilawa-models"): ModelStorage`: the Cache API store `createTilawa` uses.
 - `decodeWav(bytes: Uint8Array): { sampleRate, samples }`: PCM WAV (8/16/24/32-bit integer or 32-bit float) to mono floats.
 - Types: `WebTilawaOptions`, `WebModelOptions`, `WebProvider`, `PreparedMicrophone`, and the shared `Tilawa`, `TilawaOptions`, `TilawaModelInfo`, `LoadProgress`, `Microphone`, `MicrophoneOptions`.
 
 ## `@tilawa/core/node`
 
-- `createTilawa(options?: NodeTilawaOptions)`. The reference is read from the package; only the model is downloaded.
+- `createTilawa(options?: NodeTilawaOptions)`. The reference (`ref-v3.json`, or `ref-v2.json` for a 1.0 model) is read from the package; only the model is downloaded.
 - `readWav(path): Promise<{ sampleRate, samples }>` and `decodeWav(bytes)`.
 - `loadNodeModel(dir, { threads? }): Promise<LoadedModel>`: loads `manifest.json` and its ONNX file from a directory.
-- `loadNodeTier({ tier, cacheDir, registry?, threads?, ... })`: downloads a registry tier into `cacheDir` on first use, then loads it.
+- `loadNodeTier({ tier, cacheDir, registry?, threads?, ... })`: downloads a registry tier into `cacheDir` on first use, then loads it. `registry` defaults to `MODEL_REGISTRY` (v2).
 - `fsStorage(dir): ModelStorage`: files under `dir`, one per versioned key (`<id>@<version>/model.onnx`).
 - Types: `NodeTilawaOptions`, and the shared `Tilawa`, `TilawaOptions`, `TilawaModelInfo`, `LoadProgress`, `Microphone`, `MicrophoneOptions`.
 
 ## `@tilawa/core/react-native`
 
-**Experimental: not yet validated on devices.** The API may change in a 1.x minor release.
+**Experimental: not yet validated on devices.** The API may change in a 2.x minor release.
 
 - `createTilawa(options?: NativeTilawaOptions)`. There is no microphone helper: record with your own module and call `session.pushAudio(samples, sampleRate)`. The default storage is in memory, so pass a persistent `storage` (and `pathOf`) or the model downloads on every launch. Without WebCrypto, downloads are length-checked only.
 - `NativeModelStorage`: a `ModelStorage` with an optional `size(key): Promise<number | null>`. With `size` and `pathOf`, a cached model whose size matches loads from its file path, without its bytes crossing into JS.
 - Building `onnxruntime-react-native` 1.24.3 on React Native 0.88, Gradle 9 or Expo needs four fixes: see [Support → Building onnxruntime-react-native](support.md#building-onnxruntime-react-native-1243).
-- `loadNativeModel(options: NativeModelOptions)`: `{ storage, tier?, registry?, pathOf?, providers?, threads?, allowOverBudget?, onProgress? }`. `providers` defaults to `["cpu"]`; for example `["coreml", "cpu"]` on iOS or `["nnapi", "cpu"]` on Android.
+- `loadNativeModel(options: NativeModelOptions)`: `{ storage, tier?, registry?, pathOf?, providers?, threads?, allowOverBudget?, onProgress? }`. `registry` defaults to `MODEL_REGISTRY` (v2). `providers` defaults to `["cpu"]`; for example `["coreml", "cpu"]` on iOS or `["nnapi", "cpu"]` on Android.
 - Types: `NativeTilawaOptions`, `NativeModelOptions`, `NativeModelStorage`, and the shared `Tilawa`, `TilawaOptions`, `TilawaModelInfo`, `LoadProgress`.
 
 ## `@tilawa/core/report`
@@ -347,10 +351,11 @@ Plain JSON files, for bundling and self-hosting.
 
 | File | Size | sha256 |
 |---|---|---|
+| `@tilawa/core/assets/ref-v3.json` | 8,517,218 bytes | `e99a307aec4fd5d5d5bf8f3ad0d9dcb7f6f92c92f3e98c56a0ece874482d1c37` |
 | `@tilawa/core/assets/ref-v2.json` | 4,749,281 bytes | `f236384ea91e81ad554ba2777bc4073c3ff41e34120343a8a474571c577b7727` |
 | `@tilawa/core/assets/phrases-v1.json` | 1,452 bytes | `0277d8dd78d6042795c1332b5a322d08eb71e262a79ce8887b6d66b08c53f688` |
 
-`ref-v2.json` is the Quran reference (Hafs, Uthmani text from Tanzil, phonemized with quran-transcript 0.6.4). `phrases-v1.json` is bundled into the SDK already.
+`ref-v3.json` is the Quran reference for the v2 models (inventory `tilawa-atomic-v3`), and `ref-v2.json` for the 1.0 models. Both are Hafs, Uthmani text from Tanzil, phonemized with quran-transcript 0.6.4, with the same word segmentation. `phrases-v1.json` is bundled into the SDK already.
 
 ---
 
@@ -360,13 +365,13 @@ Each part is versioned on its own:
 
 | Thing | Versioned by | Rule |
 |---|---|---|
-| SDK | npm semver | 1.x keeps this API. Changes are additive only. |
-| Model | `<id>@<version>` plus sha256 in the bundled registry | The default model changes only in an SDK minor release, with a changelog line. Old model URLs stay up. |
+| SDK | npm semver | 2.x keeps this API. Changes are additive only. |
+| Model | `<id>@<version>` plus sha256 in the bundled registry | The default model changes only in a new SDK minor or major version, with a changelog line. Old model URLs stay up. |
 | Reference | `ref-vN` | A new reference is a new file name. A model's phoneme inventory must match its reference. |
-| Events | the `v` field (`EVENT_SCHEMA_VERSION`) | Stays `1` for all of 1.x. New optional fields may be added. |
+| Events | the `v` field (`EVENT_SCHEMA_VERSION`) | `1` in 1.x and 2.x. New optional fields may be added. |
 | Report | `schema: "tilawa.report/1"` | Readers reject an unknown major. New optional fields may be added (`tilawa.report/1.<minor>` is accepted). |
-| Asset URLs | the `/v1/` path prefix | Files are immutable and never overwritten: `Cache-Control: public, max-age=31536000, immutable`. |
+| Asset URLs | the `/v2/` path prefix (`/v1/` for the 1.0 models) | Files are immutable and never overwritten: `Cache-Control: public, max-age=31536000, immutable`. |
 
 What counts as additive: new exports, new optional options, new optional event or report fields, new values in `unsupported`. Handle unknown fields and unknown future error classes gracefully.
 
-Exceptions: `@tilawa/core/react-native` is experimental until it is validated on devices. Pre-release versions (`1.0.0-rc.x`) may still change before 1.0.0.
+Exceptions: `@tilawa/core/react-native` is experimental until it is validated on devices.

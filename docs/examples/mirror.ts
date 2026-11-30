@@ -1,4 +1,4 @@
-// docs/self-hosting.md: "Mirror tilawa.dev/v1 with its manifest". Node 20+.
+// docs/self-hosting.md: "Mirror tilawa.dev/v2 with its manifest". Node 20+.
 import { createHash } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
@@ -9,8 +9,8 @@ interface AssetManifest {
   files: { path: string; bytes: number; sha256: string }[];
 }
 
-const source = "https://tilawa.dev/v1/";
-const out = "public/tilawa/v1"; // served by your app as /tilawa/v1/
+const source = "https://tilawa.dev/v2/";
+const out = "public/tilawa/v2"; // served by your app as /tilawa/v2/
 
 const manifest = (await (await fetch(source + "manifest.json")).json()) as AssetManifest;
 for (const file of manifest.files) {
