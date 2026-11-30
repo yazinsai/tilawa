@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import type { ReferenceAsset } from "../src/engine/index.js";
+import type { ReferenceAssetV3 } from "../src/engine/index.js";
 import { asset } from "./helpers.js";
 
 const created: unknown[] = [];
@@ -9,10 +9,10 @@ vi.mock("onnxruntime-react-native", () => ({
 }));
 
 const { createTilawa } = await import("../src/react-native.js");
-const { MODEL_REGISTRY } = await import("../src/runtime/registry.js");
+const { MODEL_REGISTRY } = await import("../src/registry.js");
 const lite = MODEL_REGISTRY.tiers.find((t) => t.tier === "lite")!;
 const key = `${lite.id}@${lite.version}/${lite.manifest.file}`;
-const reference = asset<ReferenceAsset>("ref-v2.json");
+const reference = asset<ReferenceAssetV3>("ref-v3.json");
 
 describe("@tilawa/core/react-native", () => {
   it("loads a cached model from its path without reading it into JS", async () => {

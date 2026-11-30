@@ -1,12 +1,15 @@
 /** Shared `createTilawa` plumbing (contract §2); each platform entry supplies its loaders. Runtime-neutral. */
 import { loadReferenceIndex } from "./engine/index.js";
-import type { PhraseAsset, ReferenceAsset } from "./engine/index.js";
+import type { PhraseAsset, ReferenceAsset, ReferenceAssetV3 } from "./engine/index.js";
 import phrasesV1 from "./engine/phrases-v1.json" with { type: "json" };
 import type { VadOptions } from "./runtime/audio.js";
 import type { LoadedModel } from "./runtime/model.js";
-import { MODEL_REGISTRY, withBase } from "./runtime/registry.js";
+import { withBase } from "./runtime/registry.js";
 import type { ModelRegistry, ModelStorage, TierName } from "./runtime/models.js";
-import { DEFAULTS, REFERENCE } from "./defaults.js";
+import { MODEL_SETS } from "./registry.js";
+import type { ModelSet } from "./registry.js";
+import { DEFAULTS, REFERENCES } from "./defaults.js";
+import type { ReferenceFile } from "./defaults.js";
 import { ModelBudgetError, ModelIntegrityError, TilawaLoadError, abortError, isAbortError } from "./errors.js";
 import type { LoadStage } from "./errors.js";
 import { createEngine, internals } from "./session.js";
@@ -27,10 +30,15 @@ export interface LoadProgress {
 export interface TilawaOptions {
   /** Default "auto": `full`, unless the device reports under 4 GB of memory, or is mobile without WebGPU (`lite`). */
   tier?: TierName | "auto";
-  /** Mirror of `https://tilawa.dev/v1/` (the default). */
+  /** Default "v2". "v1" loads the 1.0 models (`ref-v2`), with `assetBase` defaulting to `https://tilawa.dev/v1/`. */
+  models?: ModelSet;
+  /** Mirror of `https://tilawa.dev/v2/` (the default; `/v1/` with `models: "v1"`). */
   assetBase?: string;
-  /** The reference asset (`@tilawa/core/assets/ref-v2.json`), for offline use; otherwise fetched from `assetBase`. */
-  reference?: ReferenceAsset;
+  /**
+   * The reference asset for the model's inventory (`@tilawa/core/assets/ref-v3.json` for the v2 models, `ref-v2.json`
+   * for v1), for offline use; otherwise fetched from `assetBase` (bundled on Node).
+   */
+  reference?: ReferenceAsset | ReferenceAssetV3;
   /** Default: the bundled `phrases-v1`. */
   phrases?: PhraseAsset;
   /** A model you loaded yourself. The app keeps ownership: `dispose()` won't release it. */
@@ -114,7 +122,7 @@ export interface LoadContext {
 export interface Platform<O extends TilawaOptions> {
   autoTier(): TierName;
   loadModel(o: O, ctx: LoadContext): Promise<{ model: LoadedModel; info: TilawaModelInfo }>;
-  loadReference(o: O, ctx: LoadContext): Promise<ReferenceAsset>;
+  loadReference(o: O, ctx: LoadContext, ref: ReferenceFile): Promise<ReferenceAsset | ReferenceAssetV3>;
   listen(session: TilawaSession, options?: MicrophoneOptions): Promise<Microphone>;
 }
 
@@ -122,9 +130,10 @@ const passThrough = (e: unknown) =>
   isAbortError(e) || e instanceof ModelIntegrityError || e instanceof ModelBudgetError || e instanceof TilawaLoadError;
 const asLoadError = (stage: LoadStage, e: unknown) => (passThrough(e) ? e : new TilawaLoadError(stage, e));
 
-/** The registry entry a model came from, when it came from one. */
+/** The registry entry a model came from (`registry`, or either shipped set), when it came from one. */
 export function infoFor(model: LoadedModel, registry: ModelRegistry, fallbacks: string[] = []): TilawaModelInfo {
-  const t = registry.tiers.find((x) => x.id === model.manifest.id && x.sha256 === model.manifest.sha256);
+  const t = [registry, ...Object.values(MODEL_SETS).map((s) => s.registry)].flatMap((r) => r.tiers)
+    .find((x) => x.id === model.manifest.id && x.sha256 === model.manifest.sha256);
   return {
     id: model.manifest.id,
     version: t?.version ?? null,
@@ -138,11 +147,13 @@ export function infoFor(model: LoadedModel, registry: ModelRegistry, fallbacks: 
 export async function createTilawaWith<O extends TilawaOptions>(platform: Platform<O>, o: O): Promise<Tilawa> {
   const signal = o.signal;
   if (signal?.aborted) throw abortError(signal);
-  const assetBase = (o.assetBase ?? DEFAULTS.assetBase).replace(/\/?$/, "/");
+  const set = MODEL_SETS[o.models ?? DEFAULTS.models];
+  if (!set) throw new TypeError(`Unknown models "${o.models}": use "v2" or "v1"`);
+  const assetBase = (o.assetBase ?? set.assetBase).replace(/\/?$/, "/");
   const requested = o.tier ?? DEFAULTS.tier;
   const ctx: LoadContext = {
     assetBase,
-    registry: withBase(MODEL_REGISTRY, assetBase),
+    registry: withBase(set.registry, assetBase),
     tier: requested === "auto" ? platform.autoTier() : requested,
     signal,
     fetch: (url) => fetch(url, signal ? { signal } : undefined),
@@ -156,9 +167,21 @@ export async function createTilawaWith<O extends TilawaOptions>(platform: Platfo
       throw asLoadError(name, e);
     }
   };
-  const [m, r] = await Promise.allSettled([
+  // The reference follows the model's inventory. It loads alongside the model from the inventory the model should have,
+  // and again if the loaded model has another (a Node `modelDir`).
+  const loadReference = (inventory: string | undefined) =>
+    o.reference ? Promise.resolve(o.reference) : stage("reference", async () => {
+      const ref = inventory === undefined ? undefined : REFERENCES[inventory];
+      if (!ref) throw new Error(`No reference for model inventory ${inventory}`);
+      return platform.loadReference(o, ctx, ref);
+    });
+  const expected = o.model?.manifest.inventory ?? ctx.registry.tiers.find((t) => t.tier === ctx.tier)?.manifest.inventory;
+  // Fail before downloading a model the given reference can't serve (a 1.0 app passing ref-v2 without `models: "v1"`).
+  if (o.reference && expected && o.reference.inventory.id !== expected)
+    throw new TilawaLoadError("reference", new Error(`The reference is for ${o.reference.inventory.id}, the model for ${expected}: pass the matching reference, or models: "v1" for ref-v2`));
+  const [m, first] = await Promise.allSettled([
     o.model ? Promise.resolve({ model: o.model, info: infoFor(o.model, ctx.registry) }) : stage("model", () => platform.loadModel(o, ctx)),
-    o.reference ? Promise.resolve(o.reference) : stage("reference", () => platform.loadReference(o, ctx)),
+    loadReference(expected),
   ]);
   const owned = !o.model && m.status === "fulfilled" ? m.value.model : null;
   const fail = async (e: unknown) => {
@@ -166,9 +189,10 @@ export async function createTilawaWith<O extends TilawaOptions>(platform: Platfo
     throw e;
   };
   if (m.status === "rejected") return fail(m.reason);
+  const { model, info } = m.value;
+  const r = model.manifest.inventory === expected ? first : (await Promise.allSettled([loadReference(model.manifest.inventory)]))[0];
   if (r.status === "rejected") return fail(r.reason);
   if (signal?.aborted) return fail(abortError(signal));
-  const { model, info } = m.value;
 
   let engine;
   try {
@@ -215,25 +239,25 @@ export async function createTilawaWith<O extends TilawaOptions>(platform: Platfo
   };
 }
 
-/** The reference from `<assetBase>reference/ref-v2.json`, kept in `storage` once verified. */
-export async function fetchReference(ctx: LoadContext, storage: ModelStorage): Promise<ReferenceAsset> {
-  const key = REFERENCE.path;
+/** The reference from `<assetBase><ref.path>`, kept in `storage` once verified. */
+export async function fetchReference(ctx: LoadContext, storage: ModelStorage, ref: ReferenceFile): Promise<ReferenceAsset | ReferenceAssetV3> {
+  const key = ref.path;
   let bytes = await storage.get(key);
   let fromCache = true;
-  if (!bytes || bytes.length !== REFERENCE.bytes) {
+  if (!bytes || bytes.length !== ref.bytes) {
     if (bytes) await storage.delete(key);
     fromCache = false;
-    const url = ctx.assetBase + REFERENCE.path;
+    const url = ctx.assetBase + ref.path;
     const res = await ctx.fetch(url);
     if (!res.ok) throw new Error(`${res.status} fetching ${url}`);
-    bytes = await readBody(res, REFERENCE.bytes, (n) => ctx.progress("reference", n, REFERENCE.bytes, false));
-    if (bytes.length !== REFERENCE.bytes) throw new ModelIntegrityError(`Truncated ${key}: ${bytes.length} of ${REFERENCE.bytes} bytes`);
+    bytes = await readBody(res, ref.bytes, (n) => ctx.progress("reference", n, ref.bytes, false));
+    if (bytes.length !== ref.bytes) throw new ModelIntegrityError(`Truncated ${key}: ${bytes.length} of ${ref.bytes} bytes`);
     const digest = await sha256Hex(bytes);
-    if (digest !== null && digest !== REFERENCE.sha256) throw new ModelIntegrityError(`Checksum mismatch for ${key}`);
+    if (digest !== null && digest !== ref.sha256) throw new ModelIntegrityError(`Checksum mismatch for ${key}`);
     await storage.put(key, bytes);
   }
   ctx.progress("reference", bytes.length, bytes.length, fromCache);
-  return JSON.parse(new TextDecoder().decode(bytes)) as ReferenceAsset;
+  return JSON.parse(new TextDecoder().decode(bytes)) as ReferenceAsset | ReferenceAssetV3;
 }
 
 async function readBody(res: Response, total: number, onProgress: (n: number) => void): Promise<Uint8Array> {

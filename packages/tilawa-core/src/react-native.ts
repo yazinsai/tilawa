@@ -7,12 +7,15 @@ import { fetchModel, memoryStorage } from "./runtime/models.js";
 import type { ModelStorage } from "./runtime/models.js";
 import { ortBackend } from "./runtime/ort.js";
 import type { OrtModule } from "./runtime/ort.js";
-import { loadNativeModel } from "./runtime/react-native.js";
+import { loadNativeModel as loadRuntimeNativeModel } from "./runtime/react-native.js";
+import type { NativeModelOptions } from "./runtime/react-native.js";
+import { MODEL_REGISTRY } from "./registry.js";
 import { MicrophoneError } from "./errors.js";
 import { createTilawaWith, fetchReference, holding, infoFor, tierKey } from "./tilawa.js";
 import type { Platform, Tilawa, TilawaOptions } from "./tilawa.js";
 
-export { loadNativeModel };
+/** Loads a tier with onnxruntime-react-native. `registry` defaults to `MODEL_REGISTRY` (v2). */
+export const loadNativeModel = (o: NativeModelOptions) => loadRuntimeNativeModel({ ...o, registry: o.registry ?? MODEL_REGISTRY });
 export type { NativeModelOptions } from "./runtime/react-native.js";
 export type { Tilawa, TilawaOptions, LoadProgress, TilawaModelInfo } from "./tilawa.js";
 
@@ -68,7 +71,7 @@ const native: Platform<NativeTilawaOptions> = {
     });
     return { model, info: infoFor(model, ctx.registry) };
   },
-  loadReference: (o, ctx) => fetchReference(ctx, o.storage ?? shared),
+  loadReference: (o, ctx, ref) => fetchReference(ctx, o.storage ?? shared, ref),
   async listen() {
     throw new MicrophoneError("unavailable", "No microphone helper on React Native: push PCM with session.pushAudio(samples, sampleRate)");
   },
