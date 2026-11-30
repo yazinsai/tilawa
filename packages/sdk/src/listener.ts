@@ -1,13 +1,29 @@
-import type { DecodedPhoneme, PhonemeEvidence } from "@tilawa/core";
+import { HeadsBuffer } from "@tilawa/core";
+import type { DecodedPhoneme, MultiHeadPosteriors, PhonemeEvidence } from "@tilawa/core";
 import { Resampler } from "./audio.js";
 import { Fbank } from "./fbank.js";
 import type { LoadedModel, Tensor } from "./model.js";
+import { SnrEstimator } from "./snr.js";
 
 export interface ListenerOptions {
   /** Attach per-frame top-k posteriors to each chunk: the checker's local-window check reads them. Default false; sessions turn it on. */
   posteriors?: boolean;
   topK?: number;
+  /**
+   * Attach a Tilawa-v2 multi-head model's extra outputs (`inter1_log_probs`, `timing_log_probs`, `gem`, `boundary`,
+   * `conf`, articulatory heads) plus a per-frame local SNR as `evidence.heads`. Default: with `posteriors`. A
+   * single-head model has none, and its evidence is unchanged.
+   */
+  heads?: boolean;
 }
+
+/** Tilawa-v2 head names in one streaming graph (`modal/v2_student_export.py`). */
+export const V2_HEADS = ["inter1_log_probs", "timing_log_probs", "gem", "boundary", "conf", "tafkheem", "ghunna", "qalqalah"] as const;
+
+/** Whether a graph's outputs include any Tilawa-v2 head. */
+export const isMultiHead = (outputs: Record<string, unknown>) => V2_HEADS.some((h) => h in outputs);
+
+const sigmoid = (x: number) => 1 / (1 + Math.exp(-x));
 
 export interface Listener {
   /** Audio at any sample rate; returns the evidence that became final, or null when none did. */
@@ -52,6 +68,57 @@ export function createListener(model: LoadedModel, options: ListenerOptions = {}
   let done: DecodedPhoneme[] = [];
   let ids: number[] = [];
   let probs: number[] = [];
+  const wantHeads = options.heads ?? !!options.posteriors;
+  /** Set at the first window whose outputs carry a v2 head. */
+  let multi = false;
+  const heads = new HeadsBuffer();
+  const snr = new SnrEstimator();
+  /** SNR of every fbank frame not yet folded into a 40 ms frame. */
+  let snrFrames: number[] = [];
+  let snrFrom = 0;
+
+  /** The v2 rows of the `n` 40 ms frames this window keeps, at 40 ms frame `at`. */
+  function collectHeads(out: Record<string, Tensor>, n: number, at: number) {
+    const h: MultiHeadPosteriors = { startFrame: at, nFrames: n, vocab };
+    const rows = (name: string, w: number, frames: number, map?: (v: Float32Array) => number[]) => {
+      const t = out[name];
+      if (!t) return undefined;
+      const d = (t.data as Float32Array).subarray(0, frames * w);
+      return map ? map(d) : Array.from(d);
+    };
+    h.inter1 = rows("inter1_log_probs", vocab, n);
+    // Output frame t covers fbank frames 4t..4t+3; a frame past the audio reads 0 dB.
+    h.snr = Array.from({ length: n }, (_, t) => {
+      const a = 4 * (at + t) - snrFrom;
+      const xs = snrFrames.slice(Math.max(0, a), Math.max(0, a + 4));
+      return xs.length ? xs.reduce((x, y) => x + y, 0) / xs.length : 0;
+    });
+    const drop = 4 * (at + n) - snrFrom;
+    if (drop > 0) (snrFrames = snrFrames.slice(drop), (snrFrom += drop));
+    const nAux = 2 * n;
+    const softmax3 = (d: Float32Array) => {
+      const o: number[] = [];
+      for (let i = 0; i + 3 <= d.length; i += 3) {
+        const m = Math.max(d[i], d[i + 1], d[i + 2]);
+        const e = [Math.exp(d[i] - m), Math.exp(d[i + 1] - m), Math.exp(d[i + 2] - m)];
+        const z = e[0] + e[1] + e[2];
+        o.push(e[0] / z, e[1] / z, e[2] / z);
+      }
+      return o;
+    };
+    const aux: NonNullable<MultiHeadPosteriors["aux"]> = { startFrame: 2 * at, nFrames: nAux };
+    aux.timing = rows("timing_log_probs", vocab, nAux);
+    aux.gem = rows("gem", 2, nAux, (d) => { const o: number[] = []; for (let i = 0; i + 2 <= d.length; i += 2) o.push(sigmoid(d[i + 1] - d[i])); return o; });
+    aux.boundary = rows("boundary", 1, nAux, (d) => Array.from(d, sigmoid));
+    aux.conf = rows("conf", 1, nAux, (d) => Array.from(d, sigmoid));
+    aux.tafkheem = rows("tafkheem", 3, nAux, softmax3);
+    aux.ghunna = rows("ghunna", 3, nAux, softmax3);
+    aux.qalqalah = rows("qalqalah", 3, nAux, softmax3);
+    for (const k of Object.keys(aux) as (keyof typeof aux)[]) if (aux[k] === undefined) delete aux[k];
+    if (Object.keys(aux).length > 2) h.aux = aux;
+    if (!h.inter1) delete h.inter1;
+    heads.add(h);
+  }
 
   async function step(window: Float32Array[], keep: number) {
     const x = new Float32Array(m.window * m.fbank.mels);
@@ -60,6 +127,9 @@ export function createListener(model: LoadedModel, options: ListenerOptions = {}
     states = Object.fromEntries(m.states.map((s) => [s.name, out[`new_${s.name}`]]));
     const lp = out.log_probs.data as Float32Array;
     const n = Math.min(keep, lp.length / vocab);
+    multi ||= isMultiHead(out);
+    if (multi && wantHeads) collectHeads(out, n, outFrames);
+    else snrFrames = [];
     for (let t = 0; t < n; t++) {
       const row = lp.subarray(t * vocab, (t + 1) * vocab);
       const top = topK(row, k);
@@ -100,6 +170,10 @@ export function createListener(model: LoadedModel, options: ListenerOptions = {}
       ids = ids.slice(n * k);
       probs = probs.slice(n * k);
     }
+    if (multi && wantHeads) {
+      const h = heads.take(until - emitted);
+      if (h) e.heads = h;
+    }
     done = [];
     emitted = until;
     return e;
@@ -133,6 +207,7 @@ export function createListener(model: LoadedModel, options: ListenerOptions = {}
       const f = fbank.push(samples);
       fbankFrames += f.length;
       feats.push(...f);
+      if (wantHeads && (multi || outFrames === 0)) for (const x of f) snrFrames.push(snr.push(x));
       await drain();
       return flush(false);
     },
@@ -141,6 +216,7 @@ export function createListener(model: LoadedModel, options: ListenerOptions = {}
         const f = fbank.push(resampler.flush());
         fbankFrames += f.length;
         feats.push(...f);
+        if (wantHeads && (multi || outFrames === 0)) for (const x of f) snrFrames.push(snr.push(x));
       }
       const total = outputsFor(fbankFrames);
       const pad = new Float32Array(m.fbank.mels).fill(m.fbank.padValue);

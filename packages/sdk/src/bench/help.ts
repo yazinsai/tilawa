@@ -4,7 +4,7 @@
  */
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import type { CheckerEvent, DecodedPhoneme, EngineEvent, PhraseAsset, ReferenceIndex, WordRef } from "@tilawa/core";
+import type { CheckerEvent, DecodedPhoneme, EngineEvent, PhonemeEvidence, PhraseAsset, ReferenceIndex, WordRef } from "@tilawa/core";
 import type { LoadedModel } from "../model.js";
 import { measureLatency } from "../latency.js";
 import { createEngine } from "../session.js";
@@ -27,6 +27,7 @@ export interface HelpBenchClip {
   audioS: number;
   phonemes: DecodedPhoneme[];
   nFrames: number;
+  cells?: PhonemeEvidence[];
   /** The listener's top-k posteriors over the clip, as `<clip>.evidence.json` carries them. */
   posteriors?: { k: number; ids: number[]; probs: number[] };
   free: ClipScore;
@@ -74,10 +75,11 @@ export async function runHelpBench(o: {
   pushMs?: number;
   evidenceMs?: number;
   limit?: number;
+  split?: "train" | "eval";
   onClip?: (c: HelpBenchClip, done: number, total: number) => void;
 }): Promise<HelpBenchResult> {
   const jsonl = (f: string) => readFileSync(resolve(o.helpDir, f), "utf8").trim().split("\n").map((s) => JSON.parse(s));
-  const labels = (jsonl("labels.jsonl") as Label[]).filter((l) => l.split === "eval" && l.scored).slice(0, o.limit);
+  const labels = (jsonl("labels.jsonl") as Label[]).filter((l) => l.split === (o.split ?? "eval") && l.scored).slice(0, o.limit);
   const submissions = resolve(o.helpDir, "raw/submissions.jsonl");
   const letterPairs = new Set<string>(existsSync(submissions)
     ? jsonl("raw/submissions.jsonl").filter((r) => (r.mistakes ?? []).some((m: any) => m.rule === "letter_confusion")).map((r) => r.id)
@@ -111,6 +113,7 @@ export async function runHelpBench(o: {
     const repeats = new Set(l.non_errors.filter((n) => n.kind === "repeat").map((n) => key(n.location)));
     const clip: HelpBenchClip = {
       id: l.id, kind: l.kind, audioS: wav.samples.length / wav.sampleRate, phonemes, nFrames, posteriors,
+      ...(free.evidence().some(e => e.heads) && { cells: free.evidence() }),
       free: score(freeEvents, expected, repeats), declared: score(declaredEvents, expected, repeats),
     };
     clips.push(clip);

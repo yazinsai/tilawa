@@ -27,7 +27,7 @@ export interface AcceptanceClip {
   events: LabelEvent[];
   /** Planted repeats: correct recitation, so a confirmed event here is a false positive. */
   nonErrors: WordRef[];
-  evidence: Pick<QudRecording, "inventory" | "frameMs" | "nFrames" | "phonemes" | "posteriors">;
+  evidence: Pick<QudRecording, "inventory" | "frameMs" | "nFrames" | "phonemes" | "posteriors" | "cells">;
 }
 
 export interface ClipScore {
@@ -186,7 +186,7 @@ export function visibleInEvidence(index: ReferenceIndex, clip: AcceptanceClip, a
   const ws = index.words.filter((w) => clip.ayahs.includes(ayahKey(w)));
   const lo = ws[0].start;
   const ref = index.phonemes.slice(lo, ws.at(-1)!.end);
-  const obs = clip.evidence.phonemes.map((p) => p.p).join("");
+  const obs = clip.evidence.phonemes.filter((p) => p.p !== index.boundary).map((p) => p.p).join("");
   const aligned = alignRef(ref, obs);
   const w = ws.find((x) => key(x) === key(at));
   if (!w) return true;

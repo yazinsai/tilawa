@@ -77,5 +77,6 @@ packages/sample/public/clips/
 # Raw /help server data and user audio: never public
 .scratch/help-v2/
 !packages/sdk/test/fixtures/tiny/model.onnx
+!packages/sdk/test/fixtures/tiny-v2/model.onnx
 !packages/sdk/test/fixtures/*.wav
 !web/frontend/e2e/fixtures/*.wav
