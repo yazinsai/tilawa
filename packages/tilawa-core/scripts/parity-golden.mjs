@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 /**
  * Writes test/fixtures/parity/golden.json: the research session's events, at the pinned commit, for the parity
- * scenarios (test/fixtures/parity/scenarios.ts).
+ * scenarios (test/fixtures/parity/scenarios.ts), once per model set: the tiny v1 model on ref-v2, and the tiny v2
+ * (multi-head) model on ref-v3, under "v2:"-prefixed names.
  *
  *   node scripts/parity-golden.mjs [--repo <checkout>] [--commit <sha>]
  *
@@ -38,14 +39,18 @@ import { createEngine } from "${r("packages/sdk/src/session.ts")}";
 import { loadNodeModel, readWav } from "${r("packages/sdk/src/node.ts")}";
 import { runScenarios } from "${join(pkg, "test/fixtures/parity/scenarios.ts").replaceAll("\\", "/")}";
 const asset = (p: string) => JSON.parse(readFileSync("${r("packages/core/assets")}/" + p, "utf8"));
-const index = loadReferenceIndex(asset("ref-v2.json"));
-const engine = createEngine({ reference: index, phrases: asset("phrases-v1.json"), model: await loadNodeModel("${r("packages/sdk/test/fixtures/tiny")}"), recordEvidence: true });
 const wav = await readWav("${r("packages/sdk/test/fixtures/tlog-clean-00010-630.wav")}");
-const results = await runScenarios({
-  start: (p, policy) => (p ? engine.startMemorization(p, policy) : engine.startFreeRecitation(policy)) as never,
-  wav, index,
-  synthetic: (spec) => syntheticFixture(index, spec as never).evidence,
-});
+const results: Record<string, unknown> = {};
+for (const [prefix, ref, dir] of [["", "ref-v2.json", "tiny"], ["v2:", "ref-v3.json", "tiny-v2"]]) {
+  const index = loadReferenceIndex(asset(ref));
+  const engine = createEngine({ reference: index, phrases: asset("phrases-v1.json"), model: await loadNodeModel("${r("packages/sdk/test/fixtures")}/" + dir), recordEvidence: true });
+  const got = await runScenarios({
+    start: (p, policy) => (p ? engine.startMemorization(p, policy) : engine.startFreeRecitation(policy)) as never,
+    wav, index,
+    synthetic: (spec) => syntheticFixture(index, spec as never).evidence,
+  });
+  for (const [name, v] of Object.entries(got)) results[prefix + name] = v;
+}
 writeFileSync(process.argv[2], JSON.stringify({ commit: "${commit}", results }) + "\\n");
 `);
   const outDir = join(pkg, "node_modules/.cache/tilawa-parity");

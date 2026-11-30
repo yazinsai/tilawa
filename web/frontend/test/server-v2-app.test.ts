@@ -32,9 +32,12 @@ await writeFile(join(assets, "ort.wasm"), Buffer.from([0, 0x61, 0x73, 0x6d]));
 await writeFile(join(assets, "ort.mjs"), "export {}");
 await writeFile(join(assets, "ref-v1.json"), "{}");
 await writeFile(join(assets, "manifest.json"), "{}");
+const assetsV2 = join(root, "assets-v2");
+await mkdir(join(assetsV2, "reference"), { recursive: true });
+await writeFile(join(assetsV2, "reference", "ref-v3.json"), '{"version":"ref-v3"}');
 
 const { createApp } = await import("../server/app");
-const { app } = createApp({ ...process.env, ASSETS_V1_DIR: assets });
+const { app } = createApp({ ...process.env, ASSETS_V1_DIR: assets, ASSETS_V2_DIR: assetsV2 });
 const isolated = createApp({ ...process.env, ASSETS_V1_DIR: assets, HELP_ISOLATION: "1" }).app;
 const admin = { authorization: "Bearer app-admin-token" };
 
@@ -115,6 +118,16 @@ test("admin and data routes are no-store; /help isolation is opt-in", async () =
   expect(helpIso.headers.get("cross-origin-embedder-policy")).toBe("require-corp");
   const home = await app.request("/api/health");
   expect(home.headers.get("cross-origin-embedder-policy")).toBe("require-corp");
+});
+
+test("/v2 assets come from ASSETS_V2_DIR, with the same headers", async () => {
+  const r = await app.request("/v2/reference/ref-v3.json");
+  expect(r.status).toBe(200);
+  expect(await r.text()).toBe('{"version":"ref-v3"}');
+  expect(r.headers.get("cache-control")).toBe("public, max-age=31536000, immutable");
+  expect(r.headers.get("access-control-allow-origin")).toBe("*");
+  expect(r.headers.get("cross-origin-embedder-policy")).toBeNull();
+  expect((await app.request("/v2/models/m.onnx")).status).toBe(404);
 });
 
 test("/v1 assets: immutable, CORS *, CORP cross-origin, MIME, Range", async () => {

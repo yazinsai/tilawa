@@ -1,0 +1,2021 @@
+{
+ "schema": 1,
+ "tiers": [
+  {
+   "tier": "lite",
+   "id": "tilawa-v2-lite-c16-l128-int8",
+   "version": "1",
+   "base": "models/tilawa-v2-lite-c16-l128-int8/1/",
+   "bytes": 24684101,
+   "sha256": "46a9eb19dd20174dd7236364202f98d6f35027c6aba9e1c550d4ad69f34557af",
+   "supported": [
+    "wrong_word",
+    "omitted_word",
+    "added_word",
+    "skipped_passage"
+   ],
+   "manifest": {
+    "schema": 2,
+    "id": "tilawa-v2-lite-c16-l128-int8",
+    "profile": "lite",
+    "format": "onnx-int8-full",
+    "arch": "zipformer2-streaming-v2-multihead",
+    "vocab": "tilawa-atomic-v3",
+    "inventory": "tilawa-atomic-v3",
+    "vocabSize": 38,
+    "tokens": "|ءبتثجحخدذرزسشصضطظعغفقكلمنهويںaiuAIU~",
+    "symbols": [
+     "blank",
+     "|",
+     "ء",
+     "ب",
+     "ت",
+     "ث",
+     "ج",
+     "ح",
+     "خ",
+     "د",
+     "ذ",
+     "ر",
+     "ز",
+     "س",
+     "ش",
+     "ص",
+     "ض",
+     "ط",
+     "ظ",
+     "ع",
+     "غ",
+     "ف",
+     "ق",
+     "ك",
+     "ل",
+     "م",
+     "ن",
+     "ه",
+     "و",
+     "ي",
+     "ں",
+     "a",
+     "i",
+     "u",
+     "aa",
+     "ii",
+     "uu",
+     "foreign"
+    ],
+    "blank": 0,
+    "wordBoundary": 1,
+    "sampleRate": 16000,
+    "frameMs": 40,
+    "auxFrameMs": 20,
+    "fbank": {
+     "mels": 80,
+     "frameShiftMs": 10,
+     "frameLengthMs": 25,
+     "highFreq": -400,
+     "snipEdges": true,
+     "padValue": -23.0259
+    },
+    "window": 45,
+    "shift": 32,
+    "chunkSize": 16,
+    "chunk": 16,
+    "leftContext": 128,
+    "heads": {
+     "log_probs": {
+      "name": "log_probs",
+      "shape": [
+       1,
+       8,
+       38
+      ],
+      "dtype": "float32",
+      "frameMs": 40,
+      "kind": "log_probs"
+     },
+     "inter1_log_probs": {
+      "name": "inter1_log_probs",
+      "shape": [
+       1,
+       8,
+       38
+      ],
+      "dtype": "float32",
+      "frameMs": 40,
+      "kind": "log_probs"
+     },
+     "timing_log_probs": {
+      "name": "timing_log_probs",
+      "shape": [
+       1,
+       16,
+       38
+      ],
+      "dtype": "float32",
+      "frameMs": 20,
+      "kind": "log_probs"
+     },
+     "gem": {
+      "name": "gem",
+      "shape": [
+       1,
+       16,
+       2
+      ],
+      "dtype": "float32",
+      "frameMs": 20,
+      "kind": "logits"
+     },
+     "boundary": {
+      "name": "boundary",
+      "shape": [
+       1,
+       16
+      ],
+      "dtype": "float32",
+      "frameMs": 20,
+      "kind": "logit"
+     },
+     "conf": {
+      "name": "conf",
+      "shape": [
+       1,
+       16
+      ],
+      "dtype": "float32",
+      "frameMs": 20,
+      "kind": "logit"
+     }
+    },
+    "states": [
+     {
+      "name": "cached_key_0",
+      "shape": [
+       128,
+       1,
+       128
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_nonlin_attn_0",
+      "shape": [
+       1,
+       1,
+       128,
+       144
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_val1_0",
+      "shape": [
+       128,
+       1,
+       48
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_val2_0",
+      "shape": [
+       128,
+       1,
+       48
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_conv1_0",
+      "shape": [
+       1,
+       192,
+       15
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_conv2_0",
+      "shape": [
+       1,
+       192,
+       15
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_key_1",
+      "shape": [
+       128,
+       1,
+       128
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_nonlin_attn_1",
+      "shape": [
+       1,
+       1,
+       128,
+       144
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_val1_1",
+      "shape": [
+       128,
+       1,
+       48
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_val2_1",
+      "shape": [
+       128,
+       1,
+       48
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_conv1_1",
+      "shape": [
+       1,
+       192,
+       15
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_conv2_1",
+      "shape": [
+       1,
+       192,
+       15
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_key_2",
+      "shape": [
+       64,
+       1,
+       128
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_nonlin_attn_2",
+      "shape": [
+       1,
+       1,
+       64,
+       192
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_val1_2",
+      "shape": [
+       64,
+       1,
+       48
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_val2_2",
+      "shape": [
+       64,
+       1,
+       48
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_conv1_2",
+      "shape": [
+       1,
+       256,
+       15
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_conv2_2",
+      "shape": [
+       1,
+       256,
+       15
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_key_3",
+      "shape": [
+       64,
+       1,
+       128
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_nonlin_attn_3",
+      "shape": [
+       1,
+       1,
+       64,
+       192
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_val1_3",
+      "shape": [
+       64,
+       1,
+       48
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_val2_3",
+      "shape": [
+       64,
+       1,
+       48
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_conv1_3",
+      "shape": [
+       1,
+       256,
+       15
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_conv2_3",
+      "shape": [
+       1,
+       256,
+       15
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_key_4",
+      "shape": [
+       32,
+       1,
+       128
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_nonlin_attn_4",
+      "shape": [
+       1,
+       1,
+       32,
+       192
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_val1_4",
+      "shape": [
+       32,
+       1,
+       48
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_val2_4",
+      "shape": [
+       32,
+       1,
+       48
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_conv1_4",
+      "shape": [
+       1,
+       256,
+       7
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_conv2_4",
+      "shape": [
+       1,
+       256,
+       7
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_key_5",
+      "shape": [
+       32,
+       1,
+       128
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_nonlin_attn_5",
+      "shape": [
+       1,
+       1,
+       32,
+       192
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_val1_5",
+      "shape": [
+       32,
+       1,
+       48
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_val2_5",
+      "shape": [
+       32,
+       1,
+       48
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_conv1_5",
+      "shape": [
+       1,
+       256,
+       7
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_conv2_5",
+      "shape": [
+       1,
+       256,
+       7
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_key_6",
+      "shape": [
+       16,
+       1,
+       256
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_nonlin_attn_6",
+      "shape": [
+       1,
+       1,
+       16,
+       192
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_val1_6",
+      "shape": [
+       16,
+       1,
+       96
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_val2_6",
+      "shape": [
+       16,
+       1,
+       96
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_conv1_6",
+      "shape": [
+       1,
+       256,
+       7
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_conv2_6",
+      "shape": [
+       1,
+       256,
+       7
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_key_7",
+      "shape": [
+       16,
+       1,
+       256
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_nonlin_attn_7",
+      "shape": [
+       1,
+       1,
+       16,
+       192
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_val1_7",
+      "shape": [
+       16,
+       1,
+       96
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_val2_7",
+      "shape": [
+       16,
+       1,
+       96
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_conv1_7",
+      "shape": [
+       1,
+       256,
+       7
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_conv2_7",
+      "shape": [
+       1,
+       256,
+       7
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_key_8",
+      "shape": [
+       32,
+       1,
+       128
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_nonlin_attn_8",
+      "shape": [
+       1,
+       1,
+       32,
+       192
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_val1_8",
+      "shape": [
+       32,
+       1,
+       48
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_val2_8",
+      "shape": [
+       32,
+       1,
+       48
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_conv1_8",
+      "shape": [
+       1,
+       256,
+       7
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_conv2_8",
+      "shape": [
+       1,
+       256,
+       7
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_key_9",
+      "shape": [
+       32,
+       1,
+       128
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_nonlin_attn_9",
+      "shape": [
+       1,
+       1,
+       32,
+       192
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_val1_9",
+      "shape": [
+       32,
+       1,
+       48
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_val2_9",
+      "shape": [
+       32,
+       1,
+       48
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_conv1_9",
+      "shape": [
+       1,
+       256,
+       7
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_conv2_9",
+      "shape": [
+       1,
+       256,
+       7
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_key_10",
+      "shape": [
+       64,
+       1,
+       128
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_nonlin_attn_10",
+      "shape": [
+       1,
+       1,
+       64,
+       192
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_val1_10",
+      "shape": [
+       64,
+       1,
+       48
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_val2_10",
+      "shape": [
+       64,
+       1,
+       48
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_conv1_10",
+      "shape": [
+       1,
+       256,
+       15
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_conv2_10",
+      "shape": [
+       1,
+       256,
+       15
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_key_11",
+      "shape": [
+       64,
+       1,
+       128
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_nonlin_attn_11",
+      "shape": [
+       1,
+       1,
+       64,
+       192
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_val1_11",
+      "shape": [
+       64,
+       1,
+       48
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_val2_11",
+      "shape": [
+       64,
+       1,
+       48
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_conv1_11",
+      "shape": [
+       1,
+       256,
+       15
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_conv2_11",
+      "shape": [
+       1,
+       256,
+       15
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "embed_states",
+      "shape": [
+       1,
+       128,
+       3,
+       19
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "processed_lens",
+      "shape": [
+       1
+      ],
+      "dtype": "int64"
+     }
+    ],
+    "file": "model.onnx",
+    "bytes": 24684101,
+    "sha256": "46a9eb19dd20174dd7236364202f98d6f35027c6aba9e1c550d4ad69f34557af",
+    "trainStep": 4080,
+    "supported": [
+     "wrong_word",
+     "omitted_word",
+     "added_word",
+     "skipped_passage"
+    ],
+    "trainingSources": [
+     {
+      "id": "Salama1429/tarteel-ai-everyayah-Quran",
+      "license": "mit",
+      "manifestSha256": "e9b535995dc1807e18edd5a6dbb372e566ef4c704265faf29aa5cbe228150110"
+     },
+     {
+      "id": "azizbekphd/ikhlas_recitations",
+      "license": "mit",
+      "manifestSha256": "e9b535995dc1807e18edd5a6dbb372e566ef4c704265faf29aa5cbe228150110"
+     },
+     {
+      "id": "fawazahmed0/quran-audio",
+      "license": "cc0-1.0",
+      "manifestSha256": "e9b535995dc1807e18edd5a6dbb372e566ef4c704265faf29aa5cbe228150110"
+     },
+     {
+      "id": "field-dev-v2",
+      "license": "consented",
+      "manifestSha256": "e9b535995dc1807e18edd5a6dbb372e566ef4c704265faf29aa5cbe228150110"
+     },
+     {
+      "id": "help/v1",
+      "license": "consented",
+      "manifestSha256": "e9b535995dc1807e18edd5a6dbb372e566ef4c704265faf29aa5cbe228150110"
+     },
+     {
+      "id": "obadx/muaalem-annotated-v3",
+      "license": "mit",
+      "manifestSha256": "e9b535995dc1807e18edd5a6dbb372e566ef4c704265faf29aa5cbe228150110"
+     },
+     {
+      "id": "obadx/qdat",
+      "license": "mit",
+      "manifestSha256": "e9b535995dc1807e18edd5a6dbb372e566ef4c704265faf29aa5cbe228150110"
+     },
+     {
+      "id": "rabah2026/Quran-Ayah-Corpus",
+      "license": "apache-2.0",
+      "manifestSha256": "e9b535995dc1807e18edd5a6dbb372e566ef4c704265faf29aa5cbe228150110"
+     },
+     {
+      "id": "sobolev210/quran-recitation-errors",
+      "license": "mit",
+      "manifestSha256": "e9b535995dc1807e18edd5a6dbb372e566ef4c704265faf29aa5cbe228150110"
+     },
+     {
+      "id": "tarteel-ai/tlog",
+      "license": "cc-by-4.0",
+      "manifestSha256": "e9b535995dc1807e18edd5a6dbb372e566ef4c704265faf29aa5cbe228150110"
+     },
+     {
+      "id": "zaibihassan/Quranic-Recitation-Data",
+      "license": "apache-2.0",
+      "manifestSha256": "e9b535995dc1807e18edd5a6dbb372e566ef4c704265faf29aa5cbe228150110"
+     }
+    ],
+    "quantizedFrom": "f9157f92866206d1117cf5bb19af3316411c7b7839545efd07a4cb8c1cfa356e",
+    "excludedNodes": []
+   },
+   "note": "Tilawa v2 lite, 16-frame chunks, dynamic int8. Phase 5 holdout (p5-tilawa-v2-final)."
+  },
+  {
+   "tier": "full",
+   "id": "tilawa-v2-full-c16-l128-int8",
+   "version": "1",
+   "base": "models/tilawa-v2-full-c16-l128-int8/1/",
+   "bytes": 67805289,
+   "sha256": "755f72bd74d7a1867823ad1a5849c04439454a0fbf571713a49168a01c157f8a",
+   "supported": [
+    "wrong_word",
+    "omitted_word",
+    "added_word",
+    "skipped_passage"
+   ],
+   "manifest": {
+    "schema": 2,
+    "id": "tilawa-v2-full-c16-l128-int8",
+    "profile": "full",
+    "format": "onnx-int8-full",
+    "arch": "zipformer2-streaming-v2-multihead",
+    "vocab": "tilawa-atomic-v3",
+    "inventory": "tilawa-atomic-v3",
+    "vocabSize": 38,
+    "tokens": "|ءبتثجحخدذرزسشصضطظعغفقكلمنهويںaiuAIU~",
+    "symbols": [
+     "blank",
+     "|",
+     "ء",
+     "ب",
+     "ت",
+     "ث",
+     "ج",
+     "ح",
+     "خ",
+     "د",
+     "ذ",
+     "ر",
+     "ز",
+     "س",
+     "ش",
+     "ص",
+     "ض",
+     "ط",
+     "ظ",
+     "ع",
+     "غ",
+     "ف",
+     "ق",
+     "ك",
+     "ل",
+     "م",
+     "ن",
+     "ه",
+     "و",
+     "ي",
+     "ں",
+     "a",
+     "i",
+     "u",
+     "aa",
+     "ii",
+     "uu",
+     "foreign"
+    ],
+    "blank": 0,
+    "wordBoundary": 1,
+    "sampleRate": 16000,
+    "frameMs": 40,
+    "auxFrameMs": 20,
+    "fbank": {
+     "mels": 80,
+     "frameShiftMs": 10,
+     "frameLengthMs": 25,
+     "highFreq": -400,
+     "snipEdges": true,
+     "padValue": -23.0259
+    },
+    "window": 45,
+    "shift": 32,
+    "chunkSize": 16,
+    "chunk": 16,
+    "leftContext": 128,
+    "heads": {
+     "log_probs": {
+      "name": "log_probs",
+      "shape": [
+       1,
+       8,
+       38
+      ],
+      "dtype": "float32",
+      "frameMs": 40,
+      "kind": "log_probs"
+     },
+     "inter1_log_probs": {
+      "name": "inter1_log_probs",
+      "shape": [
+       1,
+       8,
+       38
+      ],
+      "dtype": "float32",
+      "frameMs": 40,
+      "kind": "log_probs"
+     },
+     "timing_log_probs": {
+      "name": "timing_log_probs",
+      "shape": [
+       1,
+       16,
+       38
+      ],
+      "dtype": "float32",
+      "frameMs": 20,
+      "kind": "log_probs"
+     },
+     "gem": {
+      "name": "gem",
+      "shape": [
+       1,
+       16,
+       2
+      ],
+      "dtype": "float32",
+      "frameMs": 20,
+      "kind": "logits"
+     },
+     "boundary": {
+      "name": "boundary",
+      "shape": [
+       1,
+       16
+      ],
+      "dtype": "float32",
+      "frameMs": 20,
+      "kind": "logit"
+     },
+     "conf": {
+      "name": "conf",
+      "shape": [
+       1,
+       16
+      ],
+      "dtype": "float32",
+      "frameMs": 20,
+      "kind": "logit"
+     }
+    },
+    "states": [
+     {
+      "name": "cached_key_0",
+      "shape": [
+       128,
+       1,
+       128
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_nonlin_attn_0",
+      "shape": [
+       1,
+       1,
+       128,
+       144
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_val1_0",
+      "shape": [
+       128,
+       1,
+       48
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_val2_0",
+      "shape": [
+       128,
+       1,
+       48
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_conv1_0",
+      "shape": [
+       1,
+       192,
+       15
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_conv2_0",
+      "shape": [
+       1,
+       192,
+       15
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_key_1",
+      "shape": [
+       128,
+       1,
+       128
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_nonlin_attn_1",
+      "shape": [
+       1,
+       1,
+       128,
+       144
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_val1_1",
+      "shape": [
+       128,
+       1,
+       48
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_val2_1",
+      "shape": [
+       128,
+       1,
+       48
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_conv1_1",
+      "shape": [
+       1,
+       192,
+       15
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_conv2_1",
+      "shape": [
+       1,
+       192,
+       15
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_key_2",
+      "shape": [
+       64,
+       1,
+       128
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_nonlin_attn_2",
+      "shape": [
+       1,
+       1,
+       64,
+       192
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_val1_2",
+      "shape": [
+       64,
+       1,
+       48
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_val2_2",
+      "shape": [
+       64,
+       1,
+       48
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_conv1_2",
+      "shape": [
+       1,
+       256,
+       15
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_conv2_2",
+      "shape": [
+       1,
+       256,
+       15
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_key_3",
+      "shape": [
+       64,
+       1,
+       128
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_nonlin_attn_3",
+      "shape": [
+       1,
+       1,
+       64,
+       192
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_val1_3",
+      "shape": [
+       64,
+       1,
+       48
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_val2_3",
+      "shape": [
+       64,
+       1,
+       48
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_conv1_3",
+      "shape": [
+       1,
+       256,
+       15
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_conv2_3",
+      "shape": [
+       1,
+       256,
+       15
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_key_4",
+      "shape": [
+       32,
+       1,
+       128
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_nonlin_attn_4",
+      "shape": [
+       1,
+       1,
+       32,
+       288
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_val1_4",
+      "shape": [
+       32,
+       1,
+       48
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_val2_4",
+      "shape": [
+       32,
+       1,
+       48
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_conv1_4",
+      "shape": [
+       1,
+       384,
+       7
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_conv2_4",
+      "shape": [
+       1,
+       384,
+       7
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_key_5",
+      "shape": [
+       32,
+       1,
+       128
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_nonlin_attn_5",
+      "shape": [
+       1,
+       1,
+       32,
+       288
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_val1_5",
+      "shape": [
+       32,
+       1,
+       48
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_val2_5",
+      "shape": [
+       32,
+       1,
+       48
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_conv1_5",
+      "shape": [
+       1,
+       384,
+       7
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_conv2_5",
+      "shape": [
+       1,
+       384,
+       7
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_key_6",
+      "shape": [
+       32,
+       1,
+       128
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_nonlin_attn_6",
+      "shape": [
+       1,
+       1,
+       32,
+       288
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_val1_6",
+      "shape": [
+       32,
+       1,
+       48
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_val2_6",
+      "shape": [
+       32,
+       1,
+       48
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_conv1_6",
+      "shape": [
+       1,
+       384,
+       7
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_conv2_6",
+      "shape": [
+       1,
+       384,
+       7
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_key_7",
+      "shape": [
+       16,
+       1,
+       256
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_nonlin_attn_7",
+      "shape": [
+       1,
+       1,
+       16,
+       384
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_val1_7",
+      "shape": [
+       16,
+       1,
+       96
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_val2_7",
+      "shape": [
+       16,
+       1,
+       96
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_conv1_7",
+      "shape": [
+       1,
+       512,
+       7
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_conv2_7",
+      "shape": [
+       1,
+       512,
+       7
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_key_8",
+      "shape": [
+       16,
+       1,
+       256
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_nonlin_attn_8",
+      "shape": [
+       1,
+       1,
+       16,
+       384
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_val1_8",
+      "shape": [
+       16,
+       1,
+       96
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_val2_8",
+      "shape": [
+       16,
+       1,
+       96
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_conv1_8",
+      "shape": [
+       1,
+       512,
+       7
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_conv2_8",
+      "shape": [
+       1,
+       512,
+       7
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_key_9",
+      "shape": [
+       16,
+       1,
+       256
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_nonlin_attn_9",
+      "shape": [
+       1,
+       1,
+       16,
+       384
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_val1_9",
+      "shape": [
+       16,
+       1,
+       96
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_val2_9",
+      "shape": [
+       16,
+       1,
+       96
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_conv1_9",
+      "shape": [
+       1,
+       512,
+       7
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_conv2_9",
+      "shape": [
+       1,
+       512,
+       7
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_key_10",
+      "shape": [
+       16,
+       1,
+       256
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_nonlin_attn_10",
+      "shape": [
+       1,
+       1,
+       16,
+       384
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_val1_10",
+      "shape": [
+       16,
+       1,
+       96
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_val2_10",
+      "shape": [
+       16,
+       1,
+       96
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_conv1_10",
+      "shape": [
+       1,
+       512,
+       7
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_conv2_10",
+      "shape": [
+       1,
+       512,
+       7
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_key_11",
+      "shape": [
+       32,
+       1,
+       128
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_nonlin_attn_11",
+      "shape": [
+       1,
+       1,
+       32,
+       288
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_val1_11",
+      "shape": [
+       32,
+       1,
+       48
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_val2_11",
+      "shape": [
+       32,
+       1,
+       48
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_conv1_11",
+      "shape": [
+       1,
+       384,
+       7
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_conv2_11",
+      "shape": [
+       1,
+       384,
+       7
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_key_12",
+      "shape": [
+       32,
+       1,
+       128
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_nonlin_attn_12",
+      "shape": [
+       1,
+       1,
+       32,
+       288
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_val1_12",
+      "shape": [
+       32,
+       1,
+       48
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_val2_12",
+      "shape": [
+       32,
+       1,
+       48
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_conv1_12",
+      "shape": [
+       1,
+       384,
+       7
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_conv2_12",
+      "shape": [
+       1,
+       384,
+       7
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_key_13",
+      "shape": [
+       32,
+       1,
+       128
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_nonlin_attn_13",
+      "shape": [
+       1,
+       1,
+       32,
+       288
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_val1_13",
+      "shape": [
+       32,
+       1,
+       48
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_val2_13",
+      "shape": [
+       32,
+       1,
+       48
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_conv1_13",
+      "shape": [
+       1,
+       384,
+       7
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_conv2_13",
+      "shape": [
+       1,
+       384,
+       7
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_key_14",
+      "shape": [
+       64,
+       1,
+       128
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_nonlin_attn_14",
+      "shape": [
+       1,
+       1,
+       64,
+       192
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_val1_14",
+      "shape": [
+       64,
+       1,
+       48
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_val2_14",
+      "shape": [
+       64,
+       1,
+       48
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_conv1_14",
+      "shape": [
+       1,
+       256,
+       15
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_conv2_14",
+      "shape": [
+       1,
+       256,
+       15
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_key_15",
+      "shape": [
+       64,
+       1,
+       128
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_nonlin_attn_15",
+      "shape": [
+       1,
+       1,
+       64,
+       192
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_val1_15",
+      "shape": [
+       64,
+       1,
+       48
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_val2_15",
+      "shape": [
+       64,
+       1,
+       48
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_conv1_15",
+      "shape": [
+       1,
+       256,
+       15
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "cached_conv2_15",
+      "shape": [
+       1,
+       256,
+       15
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "embed_states",
+      "shape": [
+       1,
+       128,
+       3,
+       19
+      ],
+      "dtype": "float32"
+     },
+     {
+      "name": "processed_lens",
+      "shape": [
+       1
+      ],
+      "dtype": "int64"
+     }
+    ],
+    "file": "model.onnx",
+    "bytes": 67805289,
+    "sha256": "755f72bd74d7a1867823ad1a5849c04439454a0fbf571713a49168a01c157f8a",
+    "trainStep": 4080,
+    "supported": [
+     "wrong_word",
+     "omitted_word",
+     "added_word",
+     "skipped_passage"
+    ],
+    "trainingSources": [
+     {
+      "id": "Salama1429/tarteel-ai-everyayah-Quran",
+      "license": "mit",
+      "manifestSha256": "e9b535995dc1807e18edd5a6dbb372e566ef4c704265faf29aa5cbe228150110"
+     },
+     {
+      "id": "azizbekphd/ikhlas_recitations",
+      "license": "mit",
+      "manifestSha256": "e9b535995dc1807e18edd5a6dbb372e566ef4c704265faf29aa5cbe228150110"
+     },
+     {
+      "id": "fawazahmed0/quran-audio",
+      "license": "cc0-1.0",
+      "manifestSha256": "e9b535995dc1807e18edd5a6dbb372e566ef4c704265faf29aa5cbe228150110"
+     },
+     {
+      "id": "field-dev-v2",
+      "license": "consented",
+      "manifestSha256": "e9b535995dc1807e18edd5a6dbb372e566ef4c704265faf29aa5cbe228150110"
+     },
+     {
+      "id": "help/v1",
+      "license": "consented",
+      "manifestSha256": "e9b535995dc1807e18edd5a6dbb372e566ef4c704265faf29aa5cbe228150110"
+     },
+     {
+      "id": "obadx/muaalem-annotated-v3",
+      "license": "mit",
+      "manifestSha256": "e9b535995dc1807e18edd5a6dbb372e566ef4c704265faf29aa5cbe228150110"
+     },
+     {
+      "id": "obadx/qdat",
+      "license": "mit",
+      "manifestSha256": "e9b535995dc1807e18edd5a6dbb372e566ef4c704265faf29aa5cbe228150110"
+     },
+     {
+      "id": "rabah2026/Quran-Ayah-Corpus",
+      "license": "apache-2.0",
+      "manifestSha256": "e9b535995dc1807e18edd5a6dbb372e566ef4c704265faf29aa5cbe228150110"
+     },
+     {
+      "id": "sobolev210/quran-recitation-errors",
+      "license": "mit",
+      "manifestSha256": "e9b535995dc1807e18edd5a6dbb372e566ef4c704265faf29aa5cbe228150110"
+     },
+     {
+      "id": "tarteel-ai/tlog",
+      "license": "cc-by-4.0",
+      "manifestSha256": "e9b535995dc1807e18edd5a6dbb372e566ef4c704265faf29aa5cbe228150110"
+     },
+     {
+      "id": "zaibihassan/Quranic-Recitation-Data",
+      "license": "apache-2.0",
+      "manifestSha256": "e9b535995dc1807e18edd5a6dbb372e566ef4c704265faf29aa5cbe228150110"
+     }
+    ],
+    "quantizedFrom": "f004240242a8fa24d901ce61b11d2b5ee9f1eba82a6fc2a43256c92e0f7e3be1",
+    "excludedNodes": []
+   },
+   "note": "Tilawa v2 full, 16-frame chunks, dynamic int8. Phase 5 holdout (p5-tilawa-v2-final)."
+  }
+ ]
+}

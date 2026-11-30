@@ -6,12 +6,25 @@ export interface StateSpec {
   dtype: "float32" | "int64";
 }
 
-/** `manifest.json` next to each exported model (written by `modal/student_export.py`). */
+/** One output head of a Tilawa-v2 multi-head graph (`modal/v2_student_export.py`). */
+export interface HeadSpec {
+  name: string;
+  shape: number[];
+  dtype: "float32";
+  /** 40 for the CTC heads, 20 for the aux heads. */
+  frameMs: number;
+  kind: "log_probs" | "logits" | "logit";
+}
+
+/**
+ * `manifest.json` next to each exported model: schema 1 from `modal/student_export.py` (single head), schema 2 from
+ * `modal/v2_student_export.py` (multi-head, `ref-v3`). The listener detects the extra heads from the graph's outputs.
+ */
 export interface ModelManifest {
-  schema: 1;
+  schema: 1 | 2;
   id: string;
   format: string;
-  arch: "zipformer2-streaming-ctc";
+  arch: "zipformer2-streaming-ctc" | "zipformer2-streaming-v2-multihead";
   /** Must equal the reference index inventory id. */
   inventory: string;
   /** Token `i + 1` is `tokens[i]`; 0 is the CTC blank. */
@@ -24,6 +37,14 @@ export interface ModelManifest {
   window: number;
   shift: number;
   states: StateSpec[];
+  /** Schema 2: the `|` word-boundary id (1 in `tilawa-atomic-v3`). */
+  wordBoundary?: number;
+  /** Schema 2: stride of the 20 ms aux heads. */
+  auxFrameMs?: number;
+  /** Schema 2: every output head, by name. */
+  heads?: Record<string, HeadSpec>;
+  /** Schema 2: verified clean-room training source provenance carried from `corpus-v2.json`. */
+  trainingSources?: (string | { id: string; license?: string; manifestSha256?: string | null })[];
   file: string;
   bytes: number;
   sha256: string;
