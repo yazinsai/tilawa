@@ -1,10 +1,10 @@
 import { createHash } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createRecorder, encodeReport, validateReport } from "../../src/report/index.js";
+import { createRecorder, encodeReport, sendReport, validateReport } from "../../src/report/index.js";
 import { sha256Hex } from "../../src/report/crypto.js";
 import { CONSENT, FakeSession } from "./fake-session.js";
 
-// Hermes on React Native has no `globalThis.crypto`.
+// Hermes on React Native has no `globalThis.crypto`, and its `Blob` refuses binary data.
 afterEach(() => void vi.unstubAllGlobals());
 const nodeSha = (b: Uint8Array) => createHash("sha256").update(b).digest("hex");
 
@@ -31,5 +31,28 @@ describe("@tilawa/core/report on React Native", () => {
     expect(report.audio.sha256).toBe(nodeSha(wav));
     expect(report.reportId).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
     expect((await validateReport(json, wav)).ok).toBe(true);
+  });
+
+  it("sends a report where Blob refuses binary data", async () => {
+    const report = await makeReport();
+    const reply = new Response(JSON.stringify({ reportId: report.reportId }), { status: 201 });
+    let sent: RequestInit | undefined;
+    vi.stubGlobal(
+      "Blob",
+      class {
+        constructor() {
+          throw new Error("Creating blobs from 'ArrayBuffer' and 'ArrayBufferView' are not supported");
+        }
+      },
+    );
+    const receipt = await sendReport(report, { endpoint: "https://example.test/reports", fetch: (async (_u: string, init: RequestInit) => ((sent = init), reply)) as never });
+    vi.unstubAllGlobals();
+    expect(receipt.status).toBe(201);
+    expect(sent!.body).toBeInstanceOf(Uint8Array);
+    const form = await new Response(sent!.body, { headers: sent!.headers }).formData();
+    const audio = new Uint8Array(await (form.get("audio") as File).arrayBuffer());
+    const { json, wav } = encodeReport(report);
+    expect(await (form.get("report") as File).text()).toBe(json);
+    expect(nodeSha(audio)).toBe(nodeSha(wav));
   });
 });
