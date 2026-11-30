@@ -2,7 +2,7 @@ import type { ReferenceIndex } from "./reference.js";
 import { letterSkeleton } from "./parallel-phrases.js";
 
 /** Madd letters in the reference inventory. A run of these at a word end is the long vowel. */
-const MADD = new Set(["ا", "ۦ", "ۥ"]);
+const MADD = new Set(["ا", "ۦ", "ۥ", "A", "I", "U"]);
 const CONSONANTS = new Set("ءبتثجحخدذرزسشصضطظعغفقكلمنهوي");
 
 export const isMaddLetter = (p: string): boolean => MADD.has(p);

@@ -48,11 +48,12 @@ for (const f of ls("packages/sdk/src")) {
 // The shipped config passes the phrase asset to every engine; the wrappers bundle it from here.
 plan.push(["packages/core/assets/phrases-v1.json", "src/engine/phrases-v1.json", null]);
 plan.push(["packages/core/assets/ref-v2.json", "assets/ref-v2.json", null]);
+plan.push(["packages/core/assets/ref-v3.json", "assets/ref-v3.json", null]);
 plan.push(["packages/core/assets/phrases-v1.json", "assets/phrases-v1.json", null]);
 // Deterministic test inputs (not shipped).
 plan.push(["packages/core/src/fixtures/index.ts", "test/fixtures/synthetic.ts",
   (s) => s.replaceAll(/from "\.\.\/([a-z-]+\.js)"/g, 'from "../../src/engine/$1"')]);
-for (const f of ["tiny/manifest.json", "tiny/model.onnx", "tiny/reference.json", "tlog-clean-00010-630.wav"])
+for (const f of ["tiny/manifest.json", "tiny/model.onnx", "tiny/reference.json", "tiny-v2/manifest.json", "tiny-v2/model.onnx", "tlog-clean-00010-630.wav"])
   plan.push([`packages/sdk/test/fixtures/${f}`, `test/fixtures/${f}`, null]);
 
 

@@ -4,15 +4,20 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import * as ort from "onnxruntime-node";
 import { fetchModel } from "./runtime/models.js";
-import { fsStorage, loadNodeModel, loadNodeTier, readWav } from "./runtime/node.js";
+import { fsStorage, loadNodeModel, loadNodeTier as loadRuntimeNodeTier, readWav } from "./runtime/node.js";
+import { MODEL_REGISTRY } from "./registry.js";
 import { ortBackend } from "./runtime/ort.js";
 import type { OrtModule } from "./runtime/ort.js";
-import type { ReferenceAsset } from "./engine/index.js";
+import type { ReferenceAsset, ReferenceAssetV3 } from "./engine/index.js";
 import { MicrophoneError } from "./errors.js";
 import { createTilawaWith, infoFor } from "./tilawa.js";
 import type { Platform, Tilawa, TilawaOptions } from "./tilawa.js";
 
-export { fsStorage, loadNodeModel, loadNodeTier, readWav };
+export { fsStorage, loadNodeModel, readWav };
+
+/** Downloads a registry tier into `cacheDir` on first use, then loads it. `registry` defaults to `MODEL_REGISTRY` (v2). */
+export const loadNodeTier = (o: Parameters<typeof loadRuntimeNodeTier>[0]) =>
+  loadRuntimeNodeTier({ ...o, registry: o.registry ?? MODEL_REGISTRY });
 export { decodeWav } from "./runtime/wav.js";
 export type { Microphone, MicrophoneOptions, Tilawa, TilawaOptions, LoadProgress, TilawaModelInfo } from "./tilawa.js";
 
@@ -54,10 +59,10 @@ const node: Platform<NodeTilawaOptions> = {
     const model = await loadNodeTier({ tier: ctx.tier, registry: ctx.registry, cacheDir, threads: o.threads });
     return { model, info: infoFor(model, ctx.registry) };
   },
-  async loadReference(_o, ctx) {
-    const bytes = await readFile(new URL("../assets/ref-v2.json", import.meta.url));
+  async loadReference(_o, ctx, ref) {
+    const bytes = await readFile(new URL(`../assets/${ref.path.split("/").pop()}`, import.meta.url));
     ctx.progress("reference", bytes.length, bytes.length, true);
-    return JSON.parse(bytes.toString("utf8")) as ReferenceAsset;
+    return JSON.parse(bytes.toString("utf8")) as ReferenceAsset | ReferenceAssetV3;
   },
   async listen() {
     throw new MicrophoneError("unavailable", "No microphone helper on Node: push PCM with session.pushAudio(samples, sampleRate)");
