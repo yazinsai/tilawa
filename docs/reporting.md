@@ -196,6 +196,7 @@ const receipt = await sendReport(report, {
 
 - It POSTs `multipart/form-data` with two parts: `report` (`report.json`, `application/json`) and `audio` (`audio.wav`, `audio/wav`).
 - Every retry sends the exact same bytes. Servers deduplicate on `reportId`.
+- The body is built as bytes, not `Blob` parts, so it works with React Native's `fetch` too. Reports need no WebCrypto: without `crypto.subtle` (Hermes) the audio hash falls back to a built-in SHA-256.
 - A `2xx` reply is success. `201` means stored; `200` means the server already had this report (`duplicate: true`). `409` (same id, different bytes, or a deleted id) and other `4xx` replies throw `ReportSendError` with `status` and `body`, without retrying.
 - It reads `receivedAt` and `deleteToken` from a JSON reply, if present. Show the delete token to the reader once if your server issues one.
 - It throws `ConsentError` if `consent.send` isn't true, and `ReportSendError` (with `status: null`) for an invalid report.
