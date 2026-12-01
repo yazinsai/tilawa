@@ -57,8 +57,27 @@ function preloadFonts(): Plugin {
   };
 }
 
+/** Dev server only: answer GET /api/transliteration/:surah from the same module the production server uses. */
+function transliterationRoute(): Plugin {
+  return {
+    name: "tilawa-transliteration",
+    apply: "serve",
+    configureServer(server) {
+      server.middlewares.use("/api/transliteration", async (req, res, next) => {
+        const m = /^\/([^/?]+)\/?(?:\?.*)?$/.exec(req.url ?? "");
+        if (!m || req.method !== "GET") return next();
+        const { transliterationReply } = await server.ssrLoadModule("/server/transliteration.ts");
+        const r = transliterationReply(decodeURIComponent(m[1]), req.headers["if-none-match"]);
+        res.statusCode = r.status;
+        for (const [k, v] of Object.entries(r.headers)) res.setHeader(k, v as string);
+        res.end(r.body);
+      });
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [sdkAssets("v2"), sdkAssets("v1"), preloadFonts()],
+  plugins: [sdkAssets("v2"), sdkAssets("v1"), preloadFonts(), transliterationRoute()],
   resolve: {
     // No alias: @tilawa/core and its subpaths resolve to the built package (file:../../packages/tilawa-core → dist).
     // packages/tilawa-core has its own dev copy of onnxruntime-web: use this app's.
