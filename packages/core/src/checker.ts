@@ -119,6 +119,7 @@ const LEAD = 1;
 /**
  * Per phoneme of a non-Quran phrase, far below any edit: where the written words fit the same phonemes as well, they
  * are the words. A waqf ending like ٱلْعَـٰلَمِينَ passes for آمين, and a free phrase there lets a skip take the word.
+ * Only between words: a phrase inside a word would let a false start and a clipped retake share one visit around it.
  */
 const PHRASE = 1 / 64;
 /** A word is wrong above this weighted cost per reference phoneme it covers, with at least `MIN_WRONG_EDITS` plain edits. */
@@ -1137,6 +1138,9 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
     const jumpFrom = new Int32Array(m + 1);
     const starts: number[] = [];
     for (let i = 0; i <= n; i++) if (wordStarts.has(lo + i)) starts.push(i);
+    const between = new Uint8Array(n + 1);
+    for (const s of starts) between[s] = 1;
+    between[n] = 1;
     const jumps = (j: number) => {
       const row = j * w;
       let k = 0;
@@ -1171,7 +1175,7 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
           best = d[prev + i - 1] + sub[i - 1];
           o = OP_DIAG;
         }
-        const ins = d[prev + i] + (obs[j - 1].junk ? PHRASE : j <= lead && i === a0 ? LEAD : Math.min(insCost[i], noise));
+        const ins = d[prev + i] + (obs[j - 1].junk && between[i] ? PHRASE : j <= lead && i === a0 ? LEAD : Math.min(insCost[i], noise));
         if (ins < best) {
           best = ins;
           o = j <= lead && i === a0 ? OP_LEAD : OP_INS;
