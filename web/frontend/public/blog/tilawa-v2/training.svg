@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 420" role="img" aria-label="How Tilawa v2 was trained: 2,601 hours of clean audio teach a 600M-parameter offline teacher, which distills into the 65M full model; the 22M lite model learns from both.">
+<title>How Tilawa v2 was trained: 2,601 hours of clean audio teach a 600M-parameter offline teacher, which distills into the 65M full model; the 22M lite model learns from both.</title>
+<defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2536F5"/><stop offset=".5" stop-color="#1B29E0"/><stop offset="1" stop-color="#0F1899"/></linearGradient></defs>
+<style>
+text{font-family:"Bricolage Grotesque",ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;fill:#FCFBF7;font-weight:600}
+.k{font-size:16px;font-weight:600;letter-spacing:.08em;fill-opacity:.7}
+.m{fill-opacity:.7;font-weight:500}
+.c{text-anchor:middle}
+.ink{fill:#14151A}
+.flow{fill:none;stroke-linecap:round;animation:flow 1s linear infinite}
+@keyframes flow{to{stroke-dashoffset:-16}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}}
+</style>
+<rect width="720" height="420" fill="url(#bg)"/>
+<text class="k" x="32" y="46">HOW V2 WAS TRAINED</text>
+<rect x="32" y="92" width="176" height="34" rx="8" fill="#FCFBF7" fill-opacity="0.92"/><text class="ink" x="46" y="115" font-size="16">phone + crowd</text>
+<rect x="32" y="132" width="176" height="34" rx="8" fill="#FCFBF7" fill-opacity="0.78"/><text class="ink" x="46" y="155" font-size="16">studio reciters</text>
+<rect x="32" y="172" width="176" height="34" rx="8" fill="#FCFBF7" fill-opacity="0.64"/><text class="ink" x="46" y="195" font-size="16">learners</text>
+<rect x="32" y="212" width="176" height="34" rx="8" fill="#FCFBF7" fill-opacity="0.50"/><text class="ink" x="46" y="235" font-size="16">scrambled words</text>
+<text x="32" y="276" font-size="22">2,601 hours</text><text class="m" x="32" y="300" font-size="16">clean audio, no test voices</text>
+<rect x="262" y="88" width="168" height="168" rx="22" fill="#FCFBF7" fill-opacity=".12" stroke="#FCFBF7" stroke-opacity=".5" stroke-width="2"/>
+<text class="c m" x="346" y="128" font-size="17">teacher</text><text class="c" x="346" y="178" font-size="40">600M</text><text class="c m" x="346" y="210" font-size="16">w2v-BERT 2.0</text><text class="c m" x="346" y="232" font-size="16">offline, big</text>
+<text class="c" x="346" y="282" font-size="17">0.73% error</text><text class="c m" x="346" y="304" font-size="16">long phone sessions</text>
+<rect x="504" y="80" width="184" height="96" rx="18" fill="#FCFBF7" fill-opacity=".9"/><text class="ink" x="522" y="114" font-size="17">full</text><text class="ink" x="522" y="152" font-size="30">65M</text><text class="ink" x="600" y="152" font-size="16" fill-opacity=".6">68 MB</text>
+<rect x="538" y="212" width="130" height="72" rx="16" fill="#FFA34D"/><text class="ink" x="554" y="240" font-size="17">lite</text><text class="ink" x="554" y="270" font-size="24">22M</text><text class="ink" x="610" y="270" font-size="15" fill-opacity=".6">25 MB</text>
+<path class="flow" d="M214 172H256" stroke="#FCFBF7" stroke-width="6" stroke-dasharray="0.1 16"/>
+<path class="flow" d="M436 140C470 140 470 128 498 128" stroke="#FFA34D" stroke-width="6" stroke-dasharray="0.1 16"/>
+<path class="flow" d="M436 210C480 210 490 248 532 248" stroke="#FFA34D" stroke-width="6" stroke-dasharray="0.1 16"/>
+<path class="flow" d="M603 182V206" stroke="#FFA34D" stroke-width="6" stroke-dasharray="0.1 16"/>
+<circle cx="40" cy="352" r="6" fill="#FFA34D"/><text x="56" y="358" font-size="17">every 40 ms: all 38 sound probabilities + the teacher's hidden layers</text>
+<circle cx="40" cy="386" r="6" fill="#FCFBF7"/><text class="m" x="56" y="392" font-size="17">lite learns from both: the teacher and the finished full model</text>
+</svg>

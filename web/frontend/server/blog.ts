@@ -11,16 +11,20 @@ const SITE = "https://tilawa.dev";
 const TTL_MS = 10 * 60 * 1000;
 
 type Summary = { slug: string; headline: string; excerpt: string; coverImage: string | null; publishedAt: string | null };
-type Article = Summary & { content: string; images?: { url?: string; alt?: string; originalPrompt?: string; status?: string }[]; updatedAt: string };
+type Article = Summary & { content: string; images?: { url?: string; alt?: string; originalPrompt?: string; status?: string }[]; updatedAt: string; keyword?: string | null; wordCount?: number | null };
 
 export type BlogConfig = { apiKey?: string; webhookSecret?: string; apiUrl?: string; fetch?: typeof fetch };
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
-// Raw HTML in the model's markdown is shown as text, never run.
-const marked = new Marked({ renderer: { html: ({ text }) => esc(text) } });
+export const slugify = (s: string) =>
+  s.toLowerCase().replace(/<[^>]+>|&[#\w]+;/g, "").replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-|-$/g, "") || "section";
 
-/** RankFirst writes image prompts as markdown image sources; swap each for its generated URL. */
+/**
+ * RankFirst writes image prompts as markdown image sources; swap each for its generated URL. Raw HTML in the markdown is
+ * shown as text, never run. h2/h3 get ids and a link, an image alone in its paragraph becomes a figure (its title is the
+ * caption), and a post with four or more h2 sections gets a contents list before the first one.
+ */
 export function renderMarkdown(article: Pick<Article, "content" | "images">): string {
   const urls = new Map((article.images ?? []).filter((i) => i.url && i.originalPrompt && (!i.status || i.status === "ready")).map((i) => [i.originalPrompt!.trim(), i]));
   const md = article.content
@@ -30,8 +34,61 @@ export function renderMarkdown(article: Pick<Article, "content" | "images">): st
       const img = urls.get(src.trim());
       return img ? `![${img.alt || alt}](${img.url})` : ""; // drop images that failed to generate
     });
-  return marked.parse(md, { async: false });
+  const seen = new Map<string, number>();
+  const sections: { id: string; html: string }[] = [];
+  const img = (href: string, alt: string) => `<img src="${esc(href)}" alt="${esc(alt)}" loading="lazy" decoding="async" />`;
+  const marked = new Marked({
+    renderer: {
+      html: ({ text }) => esc(text),
+      heading({ tokens, depth, text }) {
+        const inner = this.parser.parseInline(tokens);
+        if (depth > 3) return `<h${depth}>${inner}</h${depth}>`;
+        const base = slugify(text);
+        const n = seen.get(base) ?? 0;
+        seen.set(base, n + 1);
+        const id = n ? `${base}-${n + 1}` : base;
+        if (depth === 2) sections.push({ id, html: inner });
+        return `<h${depth} id="${id}">${inner}<a class="anchor" href="#${id}" aria-label="Link to this section">#</a></h${depth}>`;
+      },
+      paragraph({ tokens }) {
+        const only = tokens.filter((t) => !(t.type === "text" && !t.raw.trim()));
+        if (only.length === 1 && only[0].type === "image") {
+          const { href, text, title } = only[0] as { href: string; text: string; title?: string | null };
+          return `<figure>${img(href, text)}${title ? `<figcaption>${esc(title)}</figcaption>` : ""}</figure>`;
+        }
+        return `<p>${this.parser.parseInline(tokens)}</p>`;
+      },
+      image: ({ href, text }) => img(href, text),
+    },
+  });
+  const html = marked.parse(md, { async: false });
+  if (sections.length < 4) return html;
+  const toc = `<nav class="toc" aria-label="Contents"><p>Contents</p><ol>${sections.map((s) => `<li><a href="#${s.id}">${s.html.replace(/<a [^>]*>|<\/a>/g, "")}</a></li>`).join("")}</ol></nav>`;
+  const at = html.indexOf("<h2");
+  return html.slice(0, at) + toc + html.slice(at);
 }
+
+/** Question/answer pairs from a "## FAQ" (or "Frequently asked questions") section, up to the next h2 or rule: each h3 a question, the text under it the answer. */
+export function faqFromMarkdown(content: string): { q: string; a: string }[] {
+  const out: { q: string; a: string }[] = [];
+  let inFaq = false;
+  let cur: { q: string; a: string[] } | null = null;
+  const flush = () => cur && cur.a.length && out.push({ q: cur.q, a: cur.a.join(" ") });
+  for (const t of new Marked().lexer(content)) {
+    if (t.type === "hr" || (t.type === "heading" && t.depth <= 2)) {
+      flush();
+      cur = null;
+      inFaq = t.type === "heading" && t.depth === 2 && /^(faq|frequently asked questions)\b/i.test(t.text);
+    } else if (inFaq && t.type === "heading" && t.depth === 3) {
+      flush();
+      cur = { q: plain(t.text), a: [] };
+    } else if (inFaq && cur && t.type !== "space") cur.a.push(plain(t.raw));
+  }
+  flush();
+  return out;
+}
+
+const plain = (md: string) => md.replace(/```[\s\S]*?```/g, " ").replace(/!\[[^\]]*\]\([^)]*\)/g, "").replace(/\[([^\]]+)\]\([^)]+\)/g, "$1").replace(/[*_`#>]/g, "").replace(/\s+/g, " ").trim();
 
 /** Same scheme as RankFirst's hmac.ts: sha256 over `${timestamp}.${deliveryId}.${body}`, 5-minute skew. */
 export function verifySignature(secret: string, body: string, sig: string | undefined, ts: string | undefined, id: string | undefined, now = Date.now()): boolean {
@@ -51,7 +108,7 @@ const CSS = `
 @font-face{font-family:"Bricolage Grotesque Variable";font-style:normal;font-display:swap;font-weight:200 800;font-stretch:75% 100%;src:url(/fonts/bricolage-grotesque-latin.woff2) format("woff2-variations")}
 @font-face{font-family:"IBM Plex Sans Arabic";font-style:normal;font-display:swap;font-weight:500;src:url(/fonts/ibm-plex-sans-arabic-500.ttf) format("truetype")}
 :root{--blue:#1b29e0;--blue-lit:#2536f5;--blue-deep:#0f1899;--white:#fcfbf7;--black:#101114;--paper:var(--white);--ink:#14151a;--ink-2:#55565e;--rule:#cfcfca;--panel:#efefeb;--link:var(--blue);--pad:clamp(20px,5vw,72px);--sans:"Bricolage Grotesque Variable",system-ui,sans-serif;--mono:ui-monospace,SFMono-Regular,Menlo,monospace;color-scheme:light}
-@media (prefers-color-scheme:dark){:root{--paper:var(--black);--ink:#f1f0ec;--ink-2:#a5a6ad;--rule:#2a2b32;--panel:#1d1e24;--link:#9aa1ff;color-scheme:dark}}
+@media (prefers-color-scheme:dark){:root{--paper:var(--black);--ink:#f1f0ec;--ink-2:#a5a6ad;--rule:#2a2b32;--panel:#1d1e24;--link:#9aa1ff;color-scheme:dark}.prose pre{background:var(--panel)!important}}
 *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
 html{-webkit-text-size-adjust:100%}
 body{background:var(--black);color:var(--white);font:16px/1.5 var(--sans);-webkit-font-smoothing:antialiased}
@@ -84,11 +141,20 @@ nav a:hover,.release:hover .release-more,.kicker a:hover{text-decoration:underli
 .prose a{color:var(--link);text-decoration:underline;text-underline-offset:4px;font-weight:550}
 .prose ul,.prose ol{padding-inline-start:1.3em}.prose li+li{margin-top:.35em}.prose li::marker{color:var(--blue)}
 .prose img{display:block;width:100%;height:auto;border-radius:16px;margin-block:1.8em;background:var(--panel)}
+.prose figure{margin-block:2em}.prose figure img{margin:0}
+.prose figcaption{margin-top:12px;font-size:14px;line-height:1.5;color:var(--ink-2);text-align:center;text-wrap:balance}
+.prose h2,.prose h3{scroll-margin-top:24px}
+.anchor{margin-inline-start:.3em;color:var(--ink-2)!important;font-weight:500!important;text-decoration:none!important;opacity:0;transition:opacity .15s}
+.prose :is(h2,h3):hover .anchor,.anchor:focus-visible{opacity:1}
+.toc{display:block;border:1px solid var(--rule);border-radius:14px;padding:18px 22px;margin-top:2em}
+.toc p{font-size:13px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--ink-2)}
+.toc ol{margin-top:8px;padding-inline-start:1.4em;font-size:16px;line-height:1.5;columns:2 15em;column-gap:32px}
+.toc li{break-inside:avoid}.toc a{color:var(--ink)!important;text-decoration:none!important;font-weight:500!important}.toc a:hover{text-decoration:underline!important}
 .prose blockquote{border-inline-start:3px solid var(--blue);padding:2px 0 2px 18px;color:var(--ink-2)}
 .prose code{font-family:var(--mono);font-size:.86em;background:var(--panel);padding:2px 6px;border-radius:6px}
-.prose pre{background:var(--panel);color:var(--ink);border-radius:14px;padding:18px 20px;overflow-x:auto;font-size:15px;line-height:1.8}.prose pre code{background:none;padding:0}
+.prose pre{background:#14151a;color:#ececf0;border-radius:14px;padding:18px 20px;overflow-x:auto;font-size:14px;line-height:1.7;tab-size:2}.prose pre code{background:none;padding:0}
 .prose table{width:100%;border-collapse:collapse;font-size:16px;display:block;overflow-x:auto}
-.prose th,.prose td{padding:12px 16px 12px 0;border-top:1px solid var(--rule);text-align:start;vertical-align:top}
+.prose th,.prose td{padding:12px 16px 12px 0;border-top:1px solid var(--rule);text-align:start;vertical-align:top;font-variant-numeric:tabular-nums}
 .prose thead th{border-top:0;font-size:14px;font-weight:600;color:var(--ink-2)}
 .prose hr{border:0;border-top:1px solid var(--rule);margin-block:2.4em}
 .cta{max-width:1040px;margin:clamp(56px,8vw,112px) auto 0;padding:clamp(28px,5vw,56px);border-radius:clamp(16px,2vw,24px);color:var(--white);background:radial-gradient(120% 140% at 0 0,var(--blue-lit),var(--blue) 45%,var(--blue-deep));display:grid;gap:14px;justify-items:start}
@@ -201,18 +267,22 @@ export function createBlog(cfg: BlogConfig) {
     const path = `/blog/${encodeURIComponent(a.slug)}`;
     const hero = `<p class="kicker"><a href="/blog">Blog</a>${a.publishedAt ? ` · <time datetime="${esc(a.publishedAt)}">${date(a.publishedAt)}</time>` : ""}</p><h1>${esc(a.headline)}</h1>`; // the excerpt is the first paragraph, so the hero leaves it to the post
     const body = `<article>${a.coverImage ? `<img class="cover" src="${esc(a.coverImage)}" alt="" />` : ""}<div class="prose">${renderMarkdown(a)}</div></article>`;
-    const jsonLd = {
-      "@context": "https://schema.org",
+    const posting = {
       "@type": "BlogPosting",
       headline: a.headline,
       description: a.excerpt,
       image: a.coverImage ?? undefined,
       datePublished: a.publishedAt ?? undefined,
       dateModified: a.updatedAt,
+      keywords: a.keyword ?? undefined,
+      wordCount: a.wordCount ?? undefined,
       mainEntityOfPage: SITE + path,
       author: { "@type": "Organization", name: "Tilawa", url: SITE },
       publisher: { "@type": "Organization", name: "Tilawa", url: SITE, logo: { "@type": "ImageObject", url: `${SITE}/icon-512.png` } },
     };
+    const faq = faqFromMarkdown(a.content);
+    const faqPage = faq.length > 1 && { "@type": "FAQPage", mainEntity: faq.map((f) => ({ "@type": "Question", name: f.q, acceptedAnswer: { "@type": "Answer", text: f.a } })) };
+    const jsonLd = { "@context": "https://schema.org", "@graph": faqPage ? [posting, faqPage] : [posting] };
     return c.html(page({ title: `${a.headline} · Tilawa`, description: a.excerpt, path, image: a.coverImage, hero, body, cover: !!a.coverImage, jsonLd }));
   });
 
