@@ -10,6 +10,7 @@ import { helpApi } from "./help/index.js";
 import { createLegal } from "./legal.js";
 import { configFromEnv, createHelpV2 } from "./help/v2.js";
 import { reportsApp } from "./reports.js";
+import { transliterationReply } from "./transliteration.js";
 
 // Stored user data and admin pages: never cached, never embeddable cross-origin.
 const DATA_PATH = /^\/(?:api\/(?:reports|diagnostics)|admin|help\/api)(?:\/|$)/;
@@ -69,6 +70,12 @@ export function createApp(env = process.env) {
   app.get("/api/clear-cache", (c) => {
     c.header("Clear-Site-Data", '"cache", "storage"');
     return c.json({ cleared: true });
+  });
+
+  // One surah's transliteration, as display words (see server/transliteration.ts).
+  app.get("/api/transliteration/:surah", (c) => {
+    const r = transliterationReply(c.req.param("surah"), c.req.header("if-none-match"));
+    return new Response(r.status === 304 ? null : r.body, { status: r.status, headers: r.headers });
   });
 
   app.route("/api/reports", reportsApp);

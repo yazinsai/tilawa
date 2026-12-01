@@ -32,6 +32,11 @@
 }
 .mushaf:focus-visible { outline: 2px solid var(--white); outline-offset: -4px; border-radius: 12px; }
 
+/* Below the wide layout the book starts a gap under the header, which may wrap to several rows (--head is measured in mushaf.ts). */
+@media (max-width: 1099px) {
+  .mushaf { top: max(40px, calc(var(--head, 0px) + 10px)); }
+}
+
 /* Wide screens: the words on the left, the mushaf as large as the hero allows on the right. */
 @media (min-width: 1100px) {
   .hero-mushaf .hero {
@@ -70,4 +75,29 @@
   .mushaf.leaning canvas {
     mask-image: linear-gradient(transparent calc(var(--lift, 0px) + 22px), #000 calc(var(--lift, 0px) + 58px), #000 calc(100% - 46px), transparent);
   }
+}
+
+/* Lyrics subtitle: the transliteration of the current ayah slides so the current word stays at one point (mushaf stage only). */
+.tr-subtitle { display: none; }
+.hero-mushaf .tr-subtitle:not([hidden]) {
+  display: block; position: relative; height: 44px; overflow: hidden; pointer-events: none;
+  font: 500 22px / 44px "Bricolage Grotesque Variable", system-ui, sans-serif; color: var(--white);
+  width: min(100%, 720px); justify-self: center; border-radius: 22px;
+  background: rgb(8 12 90 / 0.94); text-shadow: 0 1px 6px rgb(5 8 60 / 0.8);
+}
+.tr-track { position: absolute; inset: 0 auto 0 0; display: flex; gap: 0.5em; white-space: nowrap; transition: transform 350ms ease; will-change: transform; }
+.tr-track.leaving { transition: none; animation: tr-out 300ms ease forwards; }
+.tr-track.entering { animation: tr-in 300ms ease both; }
+.tr-track.still { transition: none; }
+.tr-w { display: inline-block; opacity: var(--o, 0); transform-origin: 50% 60%; transition: opacity 350ms ease, transform 350ms ease, color 0.18s; }
+.tr-w.current { transform: scale(1.18); font-weight: 650; }
+.tr-w.mark { color: var(--heat); }
+@keyframes tr-in { from { opacity: 0; translate: 0 14px; } to { opacity: 1; translate: 0 0; } }
+@keyframes tr-out { from { opacity: 1; translate: 0 0; } to { opacity: 0; translate: 0 -14px; } }
+@media (max-width: 799px) {
+  .hero-mushaf .tr-subtitle:not([hidden]) { font-size: 18px; height: 38px; line-height: 38px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tr-track, .tr-w { transition: none !important; }
+  .tr-track.entering, .tr-track.leaving { animation: none; }
 }

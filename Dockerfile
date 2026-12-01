@@ -71,6 +71,8 @@ COPY --from=builder /app/web/frontend/node_modules ./node_modules
 
 COPY --from=builder /app/web/frontend/dist ./dist
 COPY --from=builder /app/web/frontend/dist-server ./dist-server
+# The transliteration database; dist-server/index.mjs reads it from ../data.
+COPY --from=builder /app/web/frontend/data ./data
 
 # Static, immutable assets live under /app/dist (dist/v1 and dist/v2 are served only by the /v1 and /v2 routes). User
 # data (reports, /help submissions) lives under /app/storage, which is never served statically: mount a volume there.

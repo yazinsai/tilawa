@@ -69,10 +69,16 @@
               <div class="place-row">
                 <p id="place" class="place">Listening</p>
                 <span id="level" class="level" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span></span>
+                <button id="tr-switch" class="tr-switch" type="button" aria-pressed="false"></button>
+                <button id="tr-book-switch" class="tr-switch" type="button" aria-pressed="false"></button>
+                <button id="tr-book-smaller" class="tr-switch tr-size" type="button" hidden>−</button>
+                <button id="tr-book-larger" class="tr-switch tr-size" type="button" hidden>+</button>
+                <span id="tr-error" class="place" hidden></span>
               </div>
               <div class="verse-wrap">
                 <p id="ayah" class="verse ayah" dir="rtl" lang="ar" aria-live="off"></p>
                 <p id="hint" class="hint">Recite a few words. Tilawa will find your place.</p>
+                <div id="tr-subtitle" class="tr-subtitle" dir="ltr" lang="ar-Latn" aria-hidden="true" hidden><div class="tr-track"></div></div>
               </div>
             </div>
             <span id="status">On-device</span>

@@ -77,6 +77,14 @@ body:not([data-view="idle"]) #example { display: none; }
 .place-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; min-height: 30px; padding-inline-end: 96px; }
 .place { font-size: 15px; font-weight: 500; font-variant-numeric: tabular-nums; }
 .tag { font-size: 12px; font-weight: 500; border: 1px solid rgb(252 251 247 / 0.5); border-radius: 999px; padding: 1px 9px; }
+.tr-switch {
+  pointer-events: auto; cursor: pointer; font: inherit; font-size: 12px; font-weight: 500; color: inherit; background: none;
+  border: 1px solid rgb(252 251 247 / 0.5); border-radius: 999px; padding: 1px 9px; min-height: 26px;
+}
+.tr-switch:disabled { opacity: 0.4; cursor: default; }
+.tr-size { min-width: 28px; padding: 1px 6px; font-size: 15px; line-height: 1; position: relative; z-index: 2; background: var(--blue); border-color: var(--white); color: var(--white); }
+.tr-size:disabled { opacity: 0.55; }
+.tr-switch[aria-pressed="true"] { background: var(--white); border-color: var(--white); color: var(--blue); }
 .chip { font-size: 13px; font-weight: 600; color: var(--blue-deep); background: var(--heat); border-radius: 999px; padding: 2px 11px; }
 .chip [lang="ar"] { font: 400 16px/1 var(--quran); }
 #status {
@@ -146,6 +154,14 @@ body[data-input="silent"] .level::before, body[data-input="muted"] .level::befor
 .verse.forming .ayah-number { opacity: 0; transition: none; }
 .verse.resolving .word, .verse.resolving .ayah-number { transition: color 0.4s, opacity 0.4s; transition-delay: calc(var(--i, 0) * 40ms); }
 .verse.resolving .word::before { transition: opacity 0.4s; transition-delay: calc(var(--i, 0) * 40ms); }
+/* Transliteration: under its Arabic word, in the Latin font (the Arabic page's own font may lack ḥ, ʿ and the rest). */
+.verse .tr {
+  display: block; font: 400 max(0.33em, 11px) / 1.3 "Bricolage Grotesque Variable", system-ui, sans-serif;
+  text-align: center; white-space: nowrap; margin-top: 0.4em; padding-bottom: 0.3em;
+}
+.verse .word:has(.tr)::before { top: 1.32em; bottom: auto; height: 0.29em; }
+.verse.forming .tr { opacity: 0; }
+.verse.resolving .tr { transition: opacity 0.4s; transition-delay: calc(var(--i, 0) * 40ms); }
 .verse .said { opacity: 1; }
 .verse .current { opacity: 1; background: var(--white); color: var(--blue); }
 .verse .mark { opacity: 1; color: var(--heat); }
