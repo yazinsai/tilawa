@@ -130,7 +130,6 @@ DEFAULTS: dict[str, Any] = {
     "blocklist_path": "/root/tools/bench_v2_blocklist.json",
     "ref_v3_path": "/root/ref-v3.json",
     "aug_bank_dir": "/student/aug",  # tilawa-student:/aug/{noise,rir}.npz
-    "codec_backend": "auto",  # v2_phone_aug codecs: real ffmpeg when available, else the numpy sim
     "distill_layers": [12, 24],
     "enable_articulatory_heads": True,
     "enable_speech_state": True,
@@ -1303,7 +1302,7 @@ def run_ddp_worker(cfg: dict[str, Any]) -> dict[str, Any]:
 
     ds = CorpusV2Dataset(train_entries, cfg, train=True, synthetic=use_synthetic)
     emit("aug", bank_dir=cfg.get("aug_bank_dir"), hook="v2_phone_aug" if ds.augmenter.phone_aug is not None else "builtin",
-         source_aware=ds.augmenter.phone_aug_takes_bucket, **ds.augmenter.bank_counts)
+         source_aware=ds.augmenter.phone_aug_source_kw is not None, **ds.augmenter.bank_counts)
     collate_fn = make_collate_fn(feature_extractor)
     use_bf16 = device.type == "cuda"
     freeze_steps = int(cfg["freeze_backbone_steps"])
