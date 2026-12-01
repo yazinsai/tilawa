@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 400" role="img" aria-label="Tilawa runs on the device. The audio is heard and matched on the phone; nothing is uploaded, and it needs no account or API key.">
+<title>Tilawa runs on the device. The audio is heard and matched on the phone; nothing is uploaded, and it needs no account or API key.</title>
+<defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2536F5"/><stop offset=".5" stop-color="#1B29E0"/><stop offset="1" stop-color="#0F1899"/></linearGradient></defs>
+<style>
+text{font-family:"Bricolage Grotesque",ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;fill:#FCFBF7;font-weight:600}
+.k{font-size:16px;font-weight:600;letter-spacing:.08em;fill-opacity:.7}
+.m{fill-opacity:.7;font-weight:500}
+.c{text-anchor:middle}
+.ink{fill:#14151A}
+.flow{fill:none;stroke-linecap:round;animation:flow 1s linear infinite}
+@keyframes flow{to{stroke-dashoffset:-16}}
+.wv{transform-box:fill-box;transform-origin:center;animation:wv .6s ease-in-out infinite alternate}@keyframes wv{from{transform:scaleY(.3)}}
+.chip{animation:chip 1.6s ease-in-out infinite}@keyframes chip{0%,100%{fill-opacity:1}50%{fill-opacity:.7}}
+.t0{animation:t0 7s infinite}@keyframes t0{0%,6.00%{fill-opacity:.2;fill:#FCFBF7}8.00%{fill-opacity:1;fill:#FFA34D}14.00%,92%{fill-opacity:.85;fill:#FCFBF7}100%{fill-opacity:.2}}
+.t1{animation:t1 7s infinite}@keyframes t1{0%,14.00%{fill-opacity:.2;fill:#FCFBF7}16.00%{fill-opacity:1;fill:#FFA34D}22.00%,92%{fill-opacity:.85;fill:#FCFBF7}100%{fill-opacity:.2}}
+.t2{animation:t2 7s infinite}@keyframes t2{0%,22.00%{fill-opacity:.2;fill:#FCFBF7}24.00%{fill-opacity:1;fill:#FFA34D}30.00%,92%{fill-opacity:.85;fill:#FCFBF7}100%{fill-opacity:.2}}
+.t3{animation:t3 7s infinite}@keyframes t3{0%,30.00%{fill-opacity:.2;fill:#FCFBF7}32.00%{fill-opacity:1;fill:#FFA34D}38.00%,92%{fill-opacity:.85;fill:#FCFBF7}100%{fill-opacity:.2}}
+.t4{animation:t4 7s infinite}@keyframes t4{0%,38.00%{fill-opacity:.2;fill:#FCFBF7}40.00%{fill-opacity:1;fill:#FFA34D}46.00%,92%{fill-opacity:.85;fill:#FCFBF7}100%{fill-opacity:.2}}
+.t5{animation:t5 7s infinite}@keyframes t5{0%,46.00%{fill-opacity:.2;fill:#FCFBF7}48.00%{fill-opacity:1;fill:#FFA34D}54.00%,92%{fill-opacity:.85;fill:#FCFBF7}100%{fill-opacity:.2}}
+.t6{animation:t6 7s infinite}@keyframes t6{0%,54.00%{fill-opacity:.2;fill:#FCFBF7}56.00%{fill-opacity:1;fill:#FFA34D}62.00%,92%{fill-opacity:.85;fill:#FCFBF7}100%{fill-opacity:.2}}
+.t7{animation:t7 7s infinite}@keyframes t7{0%,62.00%{fill-opacity:.2;fill:#FCFBF7}64.00%{fill-opacity:1;fill:#FFA34D}70.00%,92%{fill-opacity:.85;fill:#FCFBF7}100%{fill-opacity:.2}}
+.t8{animation:t8 7s infinite}@keyframes t8{0%,70.00%{fill-opacity:.2;fill:#FCFBF7}72.00%{fill-opacity:1;fill:#FFA34D}78.00%,92%{fill-opacity:.85;fill:#FCFBF7}100%{fill-opacity:.2}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}}
+</style>
+<rect width="720" height="400" fill="url(#bg)"/>
+<text class="k" x="32" y="46">ON YOUR DEVICE</text>
+<rect x="270" y="40" width="180" height="320" rx="30" fill="#FCFBF7" fill-opacity=".1" stroke="#FCFBF7" stroke-width="3"/><rect x="335" y="54" width="50" height="8" rx="4" fill="#FCFBF7" fill-opacity=".5"/>
+<rect class="wv" x="298.0" y="89.0" width="6" height="30" rx="3" fill="#FCFBF7" style="animation-duration:0.55s;animation-delay:-0.36s"/>
+<rect class="wv" x="309.5" y="94.0" width="6" height="20" rx="3" fill="#FCFBF7" style="animation-duration:0.83s;animation-delay:-0.74s"/>
+<rect class="wv" x="321.0" y="89.0" width="6" height="30" rx="3" fill="#FCFBF7" style="animation-duration:0.46s;animation-delay:-0.47s"/>
+<rect class="wv" x="332.5" y="91.0" width="6" height="26" rx="3" fill="#FCFBF7" style="animation-duration:0.71s;animation-delay:-0.90s"/>
+<rect class="wv" x="344.0" y="96.0" width="6" height="16" rx="3" fill="#FCFBF7" style="animation-duration:0.60s;animation-delay:-0.87s"/>
+<rect class="wv" x="355.5" y="82.0" width="6" height="44" rx="3" fill="#FCFBF7" style="animation-duration:0.67s;animation-delay:-0.57s"/>
+<rect class="wv" x="367.0" y="96.0" width="6" height="16" rx="3" fill="#FCFBF7" style="animation-duration:0.74s;animation-delay:-0.41s"/>
+<rect class="wv" x="378.5" y="91.0" width="6" height="26" rx="3" fill="#FCFBF7" style="animation-duration:0.82s;animation-delay:-0.77s"/>
+<rect class="wv" x="390.0" y="91.0" width="6" height="26" rx="3" fill="#FCFBF7" style="animation-duration:0.75s;animation-delay:-0.07s"/>
+<rect class="wv" x="401.5" y="89.0" width="6" height="30" rx="3" fill="#FCFBF7" style="animation-duration:0.70s;animation-delay:-0.13s"/>
+<rect class="wv" x="413.0" y="96.0" width="6" height="16" rx="3" fill="#FCFBF7" style="animation-duration:0.84s;animation-delay:-0.01s"/>
+<rect class="chip" x="306" y="146" width="108" height="56" rx="12" fill="#FFA34D"/><text class="c ink" x="360" y="180" font-size="17">tilawa</text>
+<rect class="t0" x="382" y="226" width="50" height="16" rx="8" fill="#FCFBF7"/>
+<rect class="t1" x="340" y="226" width="34" height="16" rx="8" fill="#FCFBF7"/>
+<rect class="t2" x="286" y="226" width="46" height="16" rx="8" fill="#FCFBF7"/>
+<rect class="t3" x="402" y="256" width="30" height="16" rx="8" fill="#FCFBF7"/>
+<rect class="t4" x="336" y="256" width="58" height="16" rx="8" fill="#FCFBF7"/>
+<rect class="t5" x="288" y="256" width="40" height="16" rx="8" fill="#FCFBF7"/>
+<rect class="t6" x="388" y="286" width="44" height="16" rx="8" fill="#FCFBF7"/>
+<rect class="t7" x="340" y="286" width="40" height="16" rx="8" fill="#FCFBF7"/>
+<rect class="t8" x="288" y="286" width="44" height="16" rx="8" fill="#FCFBF7"/>
+<text x="32" y="172" font-size="20">audio stays here</text><text class="m" x="32" y="198" font-size="16">heard, matched, forgotten</text><path d="M206 214h52" stroke="#FCFBF7" stroke-opacity=".6" stroke-width="2.5" stroke-dasharray="2 6" stroke-linecap="round" class="flow"/>
+<path d="M548 150a26 26 0 0 1 50-10a20 20 0 0 1 24 30h-82a18 18 0 0 1 8-20z" fill="none" stroke="#FCFBF7" stroke-opacity=".45" stroke-width="3" stroke-linejoin="round"/><path d="M546 120l84 64" stroke="#FFA34D" stroke-width="4" stroke-linecap="round"/>
+<text class="c" x="588" y="224" font-size="20">no upload</text><text class="c m" x="588" y="250" font-size="16">no account, no API key</text><text class="c m" x="588" y="272" font-size="16">works offline</text>
+</svg>

@@ -1,6 +1,6 @@
 import { createHmac } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { createBlog, renderMarkdown, verifySignature } from "../server/blog";
+import { createBlog, faqFromMarkdown, renderMarkdown, verifySignature } from "../server/blog";
 
 const article = {
   slug: "memorize-faster",
@@ -33,7 +33,38 @@ describe("renderMarkdown", () => {
   it("escapes raw HTML and drops the duplicate leading headline", () => {
     expect(html).not.toContain("<script>");
     expect(html).not.toContain("<h1>");
-    expect(html).toContain("<h2>Step one</h2>");
+    expect(html).toContain(`<h2 id="step-one">Step one<a class="anchor"`);
+  });
+});
+
+describe("technical posts", () => {
+  const content = [
+    "# Title", "", "Intro.", "",
+    "![A pipeline](/blog/x/pipeline.svg \"Audio in, phonemes out.\")", "",
+    "## What it is", "", "Text.", "",
+    "## The numbers", "", "| a | b |", "|---|---|", "| 1 | 2 |", "",
+    "## How it *works*", "", "```ts", "const x = 1;", "```", "",
+    "## FAQ", "", "### Is it free?", "", "Yes, MIT.", "", "### Does it work [offline](https://x)?", "", "Yes.", "", "It never uploads.", "", "---", "", "Try it.", "",
+    "## The numbers", "", "Again.",
+  ].join("\n");
+  const html = renderMarkdown({ content });
+  it("turns a lone image into a captioned figure and keeps site-relative images", () => {
+    expect(html).toContain('<figure><img src="/blog/x/pipeline.svg" alt="A pipeline" loading="lazy" decoding="async" /><figcaption>Audio in, phonemes out.</figcaption></figure>');
+  });
+  it("gives headings unique ids and a contents list before the first section", () => {
+    expect(html).toContain('<h2 id="how-it-works">How it <em>works</em><a class="anchor" href="#how-it-works"');
+    expect(html).toContain('id="the-numbers-2"');
+    expect(html.indexOf('<nav class="toc"')).toBeLessThan(html.indexOf("<h2"));
+    expect(html).toContain('<li><a href="#how-it-works">How it <em>works</em></a></li>');
+  });
+  it("skips the contents list on short posts", () => {
+    expect(renderMarkdown({ content: "Intro\n\n## One\n\nx" })).not.toContain('class="toc"');
+  });
+  it("reads FAQ pairs from the FAQ section only", () => {
+    expect(faqFromMarkdown(content)).toEqual([
+      { q: "Is it free?", a: "Yes, MIT." },
+      { q: "Does it work offline?", a: "Yes. It never uploads." },
+    ]);
   });
 });
 
@@ -53,6 +84,7 @@ describe("blog routes", () => {
     expect(await (await app.request("/blog")).text()).toContain('href="/blog/memorize-faster"');
     const post = await (await app.request("/blog/memorize-faster")).text();
     expect(post).toContain('"@type":"BlogPosting"');
+    expect(post).not.toContain('"@type":"FAQPage"');
     expect(post).toContain('<link rel="canonical" href="https://tilawa.dev/blog/memorize-faster" />');
     expect(post).toContain('<img class="cover" src="https://cdn.example/cover.png"');
     expect(post).toContain('href="/ar/"'); // the site header, not a blog-only one
