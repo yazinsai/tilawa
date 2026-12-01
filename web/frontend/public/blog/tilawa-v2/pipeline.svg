@@ -125,11 +125,11 @@ text{font-family:"Bricolage Grotesque",ui-sans-serif,system-ui,-apple-system,"Se
 <path d="M184 140l10 10-10 10" fill="none" stroke="#FCFBF7" stroke-opacity=".6" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
 <path d="M344 140l10 10-10 10" fill="none" stroke="#FCFBF7" stroke-opacity=".6" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
 <path d="M504 140l10 10-10 10" fill="none" stroke="#FCFBF7" stroke-opacity=".6" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
-<text class="c" x="102" y="246" font-size="20">audio</text><text class="c m" x="102" y="270" font-size="16">16 kHz, any mic</text>
-<text class="c" x="272" y="246" font-size="20">features</text><text class="c m" x="272" y="270" font-size="16">80 mel bins, 10 ms</text>
-<text class="c" x="432" y="246" font-size="20">model</text><text class="c m" x="432" y="270" font-size="16">320 ms chunks</text>
-<text class="c" x="611" y="246" font-size="20">phonemes</text><text class="c m" x="611" y="270" font-size="16">38 sounds, 40 ms</text>
+<text class="c" x="102" y="246" font-size="20">Your voice</text><text class="c m" x="102" y="270" font-size="16">Any mic</text>
+<text class="c" x="272" y="246" font-size="20">Sound map</text><text class="c m" x="272" y="270" font-size="16">100 slices a second</text>
+<text class="c" x="432" y="246" font-size="20">Model</text><text class="c m" x="432" y="270" font-size="16">Listens in 1/3 s steps</text>
+<text class="c" x="611" y="246" font-size="20">Sounds</text><text class="c m" x="611" y="270" font-size="16">38 kinds, every 40 ms</text>
 <path class="flow" d="M611 284V300H192V318M528 300V318" stroke="#FCFBF7" stroke-opacity=".55" stroke-width="2.5" stroke-dasharray="2 6"/>
-<rect x="32" y="318" width="320" height="84" rx="14" fill="#FCFBF7" fill-opacity=".1" stroke="#FCFBF7" stroke-opacity=".35"/><text x="52" y="352" font-size="21">tracker</text><text class="m" x="52" y="380" font-size="17">finds your place, word by word</text>
-<rect x="368" y="318" width="320" height="84" rx="14" fill="#FCFBF7" fill-opacity=".1" stroke="#FCFBF7" stroke-opacity=".35"/><text x="388" y="352" font-size="21">checker</text><text class="m" x="388" y="380" font-size="17">flags missed, extra, wrong words</text>
+<rect x="32" y="318" width="320" height="84" rx="14" fill="#FCFBF7" fill-opacity=".1" stroke="#FCFBF7" stroke-opacity=".35"/><text x="52" y="352" font-size="21">Tracker</text><text class="m" x="52" y="380" font-size="17">Finds your place, word by word</text>
+<rect x="368" y="318" width="320" height="84" rx="14" fill="#FCFBF7" fill-opacity=".1" stroke="#FCFBF7" stroke-opacity=".35"/><text x="388" y="352" font-size="21">Checker</text><text class="m" x="388" y="380" font-size="17">Flags missed, extra and wrong words</text>
 </svg>

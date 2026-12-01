@@ -17,13 +17,13 @@ text{font-family:"Bricolage Grotesque",ui-sans-serif,system-ui,-apple-system,"Se
 </style>
 <rect width="720" height="410" fill="url(#bg)"/>
 <text class="k" x="32" y="46">TWO SIZES</text>
-<rect x="32" y="74" width="150" height="150" rx="16" fill="#FCFBF7" fill-opacity=".9"/><text class="ink" x="50" y="106" font-size="18">full</text>
-<rect x="206" y="134" width="90" height="90" rx="12" fill="#FFA34D"/><text class="ink" x="220" y="164" font-size="18">lite</text>
+<rect x="32" y="74" width="150" height="150" rx="16" fill="#FCFBF7" fill-opacity=".9"/><text class="ink" x="50" y="106" font-size="18">Full</text>
+<rect x="206" y="134" width="90" height="90" rx="12" fill="#FFA34D"/><text class="ink" x="220" y="164" font-size="18">Lite</text>
 <text x="32" y="258" font-size="22">68 MB</text><text x="206" y="258" font-size="22">25 MB</text>
 <text class="m" x="32" y="282" font-size="16">65M parameters</text><text class="m" x="206" y="282" font-size="16">22M</text>
-<text class="m" x="352" y="92" font-size="17">one minute of recitation, one CPU thread</text>
-<text x="352" y="134" font-size="18">lite</text><rect x="404" y="112" width="284" height="30" rx="8" fill="#FCFBF7" fill-opacity=".14"/><rect class="b0" x="404" y="112" width="284" height="30" rx="8" fill="#FFA34D"/><text class="m" x="404" y="168" font-size="16">28–32× real time</text><text class="d0" x="688" y="168" font-size="16" text-anchor="end">≈2 s</text>
-<text x="352" y="226" font-size="18">full</text><rect x="404" y="204" width="284" height="30" rx="8" fill="#FCFBF7" fill-opacity=".14"/><rect class="b1" x="404" y="204" width="284" height="30" rx="8" fill="#FCFBF7"/><text class="m" x="404" y="260" font-size="16">19–24× real time</text><text class="d1" x="688" y="260" font-size="16" text-anchor="end">≈3 s</text>
+<text class="m" x="352" y="92" font-size="17">One minute of recitation, one CPU thread</text>
+<text x="352" y="134" font-size="18">Lite</text><rect x="404" y="112" width="284" height="30" rx="8" fill="#FCFBF7" fill-opacity=".14"/><rect class="b0" x="404" y="112" width="284" height="30" rx="8" fill="#FFA34D"/><text class="m" x="404" y="168" font-size="16">28–32× real time</text><text class="d0" x="688" y="168" font-size="16" text-anchor="end">≈2 s</text>
+<text x="352" y="226" font-size="18">Full</text><rect x="404" y="204" width="284" height="30" rx="8" fill="#FCFBF7" fill-opacity=".14"/><rect class="b1" x="404" y="204" width="284" height="30" rx="8" fill="#FCFBF7"/><text class="m" x="404" y="260" font-size="16">19–24× real time</text><text class="d1" x="688" y="260" font-size="16" text-anchor="end">≈3 s</text>
 <line x1="32" x2="688" y1="318" y2="318" stroke="#FCFBF7" stroke-opacity=".25"/>
-<text x="32" y="356" font-size="18">both stream in 320 ms steps on a plain CPU</text><text class="m" x="32" y="382" font-size="16">no GPU, no server; lite is the default on iPhone and low-memory phones</text>
+<text x="32" y="356" font-size="18">Both run on a plain CPU as you recite</text><text class="m" x="32" y="382" font-size="16">No GPU, no server. Lite is the default on iPhone and low-memory phones.</text>
 </svg>
