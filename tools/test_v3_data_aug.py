@@ -421,3 +421,25 @@ def test_auto_codec_raises_on_ffmpeg_failure(monkeypatch):
         A.codec(speechlike(0.5), "opus", 24)
     monkeypatch.setattr(A, "encoders", lambda: frozenset())
     assert A.codec(speechlike(0.5), "opus", 24)[1] == "sim"  # stand-in only when the encoder is missing
+
+
+def test_paired_bucket_sample_respects_e3pp_mode_weights():
+    import random
+    from collections import Counter
+    import v2_training_data as TD
+
+    entries = []
+    for h in range(4):
+        for mode in TD.E3_MODES_V3:
+            for role in range(2 if mode in TD.PAIRED_MODES else 1):
+                entries.append({"uid": f"e3:{h}:{mode}:{role}", "_e3pp": (f"h{h}", mode, role)})
+    sampled = TD.paired_bucket_sample(entries, list(range(len(entries))), 1000, random.Random(0),
+                                      mode_weights=TD.E3_V3_MODE_WEIGHTS)
+    counts = Counter(entries[i]["_e3pp"][1] for i in sampled)
+    assert 220 <= counts["random"] <= 280
+    assert 220 <= counts["consonant"] <= 280
+    assert 130 <= counts["vowel"] <= 170
+    for mode in TD.PAIRED_MODES:
+        roles = [entries[i]["_e3pp"][2] for i in sampled if entries[i]["_e3pp"][1] == mode]
+        assert roles.count(0) == roles.count(1) and len(roles) > 0
+

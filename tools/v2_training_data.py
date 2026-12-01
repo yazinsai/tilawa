@@ -431,8 +431,61 @@ def online_entries(entries: list[dict], cfg: dict) -> list[dict]:
     return entries + proxies
 
 
-def paired_bucket_sample(entries, indices, count, rng):
-    """Sample online error/control pairs as units, retaining their 1:1 count."""
+# Anti-LM mode weights for E3+++ (keeps random + consonant/vowel strong instead of diluted by shadda/madd).
+E3_V3_MODE_WEIGHTS: dict[str, float] = {
+    "random": 0.25,
+    "consonant": 0.25,
+    "vowel": 0.15,
+    "shadda_drop": 0.07,
+    "shadda_add": 0.06,
+    "madd_short": 0.07,
+    "foreign": 0.06,
+    "concat": 0.03,
+    "word": 0.03,
+    "restart": 0.03,
+}
+
+
+def paired_bucket_sample(entries, indices, count, rng, mode_weights: dict[str, float] | None = None):
+    """Sample online error/control pairs as units, retaining their 1:1 count.
+
+    When `mode_weights` is given (e.g. `E3_V3_MODE_WEIGHTS`), E3++ modes are sampled
+    according to their relative weights while keeping paired (error, control) units intact.
+    """
+    if mode_weights:
+        by_mode: dict[str, list[list[int]]] = defaultdict(list)
+        other: list[list[int]] = []
+        for idx in indices:
+            proxy = entries[idx].get("_e3pp")
+            if proxy:
+                mode, role = proxy[1], proxy[2]
+                if mode in PAIRED_MODES:
+                    if role == 0:
+                        by_mode[mode].append([idx, idx + 1])
+                else:
+                    by_mode[mode].append([idx])
+            else:
+                other.append([idx])
+        if by_mode:
+            present = sorted(by_mode)
+            raw_w = {m: float(mode_weights.get(m, 0.05)) for m in present}
+            total_w = sum(raw_w.values())
+            sampled: list[int] = []
+            for mode in present:
+                units = by_mode[mode]
+                target = max(2 if mode in PAIRED_MODES else 1, int(round(count * (raw_w[mode] / total_w))))
+                if mode in PAIRED_MODES and target % 2 == 1:
+                    target += 1
+                got: list[int] = []
+                while len(got) < target:
+                    rng.shuffle(units)
+                    for unit in units:
+                        got.extend(unit)
+                        if len(got) >= target:
+                            break
+                sampled.extend(got)
+            return sampled
+
     units = []
     for idx in indices:
         proxy = entries[idx].get("_e3pp")
