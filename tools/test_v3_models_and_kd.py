@@ -477,3 +477,39 @@ def test_trainers_wire_v3_phone_aug_source_and_e3pp_modes() -> None:
             for forbidden in ("eq", "band", "codec", "clip", "agc", "noise", "rir", "dropout"):
                 assert forbidden not in params
 
+
+def test_teacher_run_ddp_worker_v3_smoke(tmp_path: Path) -> None:
+    from v2_teacher_train import DEFAULTS as TEACHER_DEFAULTS, run_ddp_worker
+
+    cfg = {
+        **TEACHER_DEFAULTS,
+        "name": "smoke-v3-unit",
+        "out_root": str(tmp_path),
+        "manifest_path": str(tmp_path / "missing.json"),
+        "dev_manifests": "",
+        "blocklist_path": str(ROOT / "tools/bench_v2_blocklist.json"),
+        "ref_v3_path": str(ROOT / "packages/core/assets/ref-v3.json"),
+        "smoke": True,
+        "tiny_backbone": True,
+        "gradient_checkpointing": False,
+        "phone_aug_preset": "v3",
+        "codec_backend": "sim",
+        "enable_speech_state": True,
+        "epochs": 1,
+        "max_steps": 2,
+        "grad_accum": 1,
+        "aux_warmup_steps": 1,
+        "aux_ramp_steps": 1,
+        "freeze_backbone_steps": 1,
+        "warmup_steps": 1,
+        "ckpt_every": 2,
+        "eval_every": 2,
+        "log_every": 1,
+        "avg_last_k": 2,
+        "max_batch_s_per_gpu": 10.0,
+    }
+    summary = run_ddp_worker(cfg)
+    assert summary["step"] == 2
+    assert "gold-dev" in summary["dev_eval"]
+
+
