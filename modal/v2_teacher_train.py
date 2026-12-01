@@ -1107,11 +1107,9 @@ def run_ddp_worker(cfg: dict[str, Any]) -> dict[str, Any]:
     random.seed(int(cfg["seed"]) + rank)
 
     run_dir = Path(cfg["out_root"]) / cfg["name"]
+    log_path = run_dir / "log.jsonl"
     if is_main:
         run_dir.mkdir(parents=True, exist_ok=True)
-        log_f = open(run_dir / "log.jsonl", "a", encoding="utf-8")
-    else:
-        log_f = None
 
     wandb_run = None
     if is_main and cfg.get("wandb_project") and os.environ.get("WANDB_API_KEY"):
@@ -1132,10 +1130,10 @@ def run_ddp_worker(cfg: dict[str, Any]) -> dict[str, Any]:
         if not is_main:
             return
         rec = {"event": event, "t": round(time.time(), 3), **kw}
-        print(json.dumps(rec, ensure_ascii=False), flush=True)
-        if log_f is not None:
-            log_f.write(json.dumps(rec, ensure_ascii=False) + "\n")
-            log_f.flush()
+        line = json.dumps(rec, ensure_ascii=False)
+        print(line, flush=True)
+        with open(log_path, "a", encoding="utf-8") as lf:
+            lf.write(line + "\n")
         if wandb_run is not None and event in ("train", "eval"):
             prefix = f"{event}/"
             wandb_run.log({f"{prefix}{k}": v for k, v in kw.items() if isinstance(v, (int, float))})
@@ -1453,8 +1451,6 @@ def run_ddp_worker(cfg: dict[str, Any]) -> dict[str, Any]:
         (run_dir / "summary.json").write_text(json.dumps(summary, indent=2, ensure_ascii=False), encoding="utf-8")
         commit_vol()
         emit("final", **summary)
-        if log_f is not None:
-            log_f.close()
         if wandb_run is not None:
             wandb_run.finish()
     else:

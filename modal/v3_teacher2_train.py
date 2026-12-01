@@ -157,17 +157,16 @@ def run_ddp_worker(cfg: dict[str, Any]) -> dict[str, Any]:
         seed_fn(int(cfg["seed"]) + rank)
 
     run_dir = Path(cfg["out_root"]) / cfg["name"]
-    log_f = None
+    log_path = run_dir / "log.jsonl"
     if is_main:
         run_dir.mkdir(parents=True, exist_ok=True)
-        log_f = open(run_dir / "log.jsonl", "a", encoding="utf-8")
 
     def emit(event: str, **kw: Any) -> None:
         if is_main:
             line = json.dumps({"event": event, "t": round(time.time(), 3), **kw}, ensure_ascii=False)
             print(line, flush=True)
-            log_f.write(line + "\n")
-            log_f.flush()
+            with open(log_path, "a", encoding="utf-8") as lf:
+                lf.write(line + "\n")
 
     if Path(cfg.get("ref_v3_path", "")).exists():
         verify_ref_v3_json(cfg["ref_v3_path"])
@@ -342,7 +341,6 @@ def run_ddp_worker(cfg: dict[str, Any]) -> dict[str, Any]:
         if modal is not None and not modal.is_local():
             v2.teacher_vol.commit()
         emit("final", **summary)
-        log_f.close()
     if is_distributed:
         dist.barrier()
         dist.destroy_process_group()
