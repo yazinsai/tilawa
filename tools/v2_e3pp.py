@@ -1,4 +1,4 @@
-"""E3++ anti-LM and context generators on `ref-v3` (PLAN-v2 Phase 1.3).
+"""E3+++ anti-LM, pronunciation-contrast and context generators on `ref-v3` (PLAN-v2 Phase 1.3, PLAN-v3 §3.B).
 
 Works on 16 kHz float32 waveforms (numpy, or CPU torch tensors via `np.asarray`) with per-word `word_cuts_ms`, and
 `packages/core/assets/ref-v3.json`. Deterministic for a given `np.random.Generator`; fast enough to run inside a
@@ -7,6 +7,8 @@ PyTorch DataLoader worker (build one `ReciterPool` per reciter per worker, then 
     pool = ReciterPool(clips)                      # all clips of ONE reciter
     ex = pool.random_stream(rng)                   # (a) random-order same-reciter word stream
     err, ctl = pool.minimal_pair(i, "consonant", rng)   # (b) edit + same-seam clean control (or None)
+    err, ctl = pool.minimal_pair(i, "shadda_drop", rng) # (b) duration edit (shadda_drop/add, madd_short) + control
+    ex = pool.non_speech(i, rng, events=breaths)   # breaths / coughs as `~` words, room-tone silences unlabelled
     ex = pool.concat(i, 3, rng)                    # (c) consecutive-ayah concatenation
     ex = pool.repeat(i, "restart", rng)            # (c) learner self-correction repeat
     ex = continuous_example(wav, keys, word_cuts)  # (c) real continuous multi-ayah audio, wasl/waqf from pauses
@@ -43,10 +45,19 @@ CHAR_ID = {c: i + 1 for i, c in enumerate(COMPACT)}
 LONG = {"A": "a", "I": "i", "U": "u"}
 VOWELS = frozenset("aiuAIU")
 QALQALAH = frozenset("قطبجد")
-CONSONANT_SWAPS = {"ق": "ك", "ك": "ق", "ص": "س", "س": "ص", "ض": "د", "د": "ض",
-                   "ط": "ت", "ت": "ط", "ح": "ه", "ه": "ح", "ع": "ء", "ء": "ع"}
+# High-frequency learner makharij confusions (PLAN-v3 §3.B.1), each pair swapped both ways.
+CONFUSIONS = ("قك", "صس", "ضد", "ضظ", "طت", "حه", "حخ", "عء", "ثس", "ثت", "ذز", "ذد", "ظز", "ظذ",
+              "خغ", "غق", "غر", "جش", "جز", "فب", "نم")
+CONSONANT_SWAPS = {c: "".join(b if a == c else a for a, b in CONFUSIONS if c in (a, b)) for c in "".join(CONFUSIONS)}
 VOWEL_SWAPS = {"a": "Aiu", "A": "a", "i": "Iau", "I": "i", "u": "Uai", "U": "u"}
-SWAPS = {"consonant": {k: (v,) for k, v in CONSONANT_SWAPS.items()}, "vowel": {k: tuple(v) for k, v in VOWEL_SWAPS.items()}}
+SWAPS = {"consonant": {k: tuple(v) for k, v in CONSONANT_SWAPS.items()}, "vowel": {k: tuple(v) for k, v in VOWEL_SWAPS.items()}}
+# Duration edits: kind -> WSOLA scale range of the edited phone. Controls are rescaled by CONTROL_SCALE.
+DURATION_EDITS = {"shadda_drop": (0.45, 0.60), "shadda_add": (1.8, 2.3), "madd_short": (0.30, 0.45)}
+CONTROL_SCALE = (0.9, 1.1)
+CONTINUANTS = frozenset("ثحخذزسشصظعغفهلمنوير")  # consonants that can be held longer (added-shadda hosts)
+LONG_MADD = frozenset("23457")  # munfasil, muttasil, lazim, aarid, muttasil_waqf: 4-6 harakat
+FOREIGN = ("~", ("0",) * 5)  # ref-v3 id 37: breath / cough / filler, as its own word
+STATE_FRAME = 320  # speech_state frame (20 ms): 0 silence, 1 speech, 2 non_speech
 
 Form = tuple[str, tuple[str, ...]]  # (compact chars, one aux digit string per AUX key, same length)
 
@@ -124,6 +135,7 @@ class Example:
     splices: list[tuple[int, int]]  # (left speech end, right speech start) output samples of every splice
     kind: str
     meta: dict = field(default_factory=dict)
+    speech_state: np.ndarray | None = None  # int8 per 20 ms frame: 0 silence, 1 speech, 2 non_speech (`~` words)
 
 
 # ---------------------------------------------------------------- ref-v3 forms
@@ -321,8 +333,39 @@ class _Out:
         m = int(cfg.kd_margin_ms * SR / 1000)
         for lo, hi in mask:
             kd[max(0, (lo - m) // fs) : max(0, -(-(hi + m) // fs))] = 0.0
+        state = speech_state(len(self.wav), [w for f, w in zip(self.forms, self.word_ms) if f[0] != "~"],
+                             [w for f, w in zip(self.forms, self.word_ms) if f[0] == "~"])
         return Example(self.wav, text, token_ids(text), aux, np.asarray(self.word_ms, float).reshape(-1, 2),
-                       list(self.src), kd, list(self.splices), kind, meta or {})
+                       list(self.src), kd, list(self.splices), kind, meta or {}, state)
+
+
+def speech_state(n_samples: int, speech_ms: Sequence[tuple[float, float]],
+                 non_speech_ms: Sequence[tuple[float, float]] = ()) -> np.ndarray:
+    """int8 per 20 ms frame of an `n_samples` clip: 1 if the frame centre is in a speech span, 2 in a non-speech
+    span (wins over speech), else 0 (silence / room tone)."""
+    centres = (np.arange(-(-n_samples // STATE_FRAME)) + 0.5) * STATE_FRAME * 1000 / SR
+    out = np.zeros(len(centres), np.int8)
+    for value, spans in ((1, speech_ms), (2, non_speech_ms)):
+        for t0, t1 in spans:
+            out[np.searchsorted(centres, t0) : np.searchsorted(centres, t1)] = value
+    return out
+
+
+def noise_burst(rng: np.random.Generator, ms: tuple[float, float] = (150.0, 600.0)) -> np.ndarray:
+    """Synthetic breath / filler noise: a random band of noise under a smooth envelope, unit RMS.
+    ponytail: a stand-in for real breaths and coughs; pass a recorded bank as `ReciterPool.non_speech(events=...)`."""
+    n = _ms(rng, ms)
+    f = np.fft.rfftfreq(n, 1 / SR)
+    band = np.exp(-0.5 * ((f - rng.uniform(300, 3000)) / rng.uniform(300, 2500)) ** 2)
+    x = np.fft.irfft(np.fft.rfft(rng.standard_normal(n)) * band, n) * np.hanning(n) ** rng.uniform(0.5, 2.0)
+    return (x / max(rms(x), 1e-9)).astype(np.float32)
+
+
+def stretch(x: np.ndarray, scale: float) -> np.ndarray:
+    """x made `scale` times as long, pitch kept (WSOLA with a 16 ms window)."""
+    from v2_phone_aug import tempo  # scipy-backed module; only duration edits need it
+
+    return tempo(x, 1 / scale, win=256, tol=64)[0]
 
 
 def _floor(x: np.ndarray) -> float:
@@ -496,7 +539,8 @@ class ReciterPool:
     # -- (b) minimal pairs with same-seam clean controls
 
     def minimal_pair(self, ci: int, kind: str, rng: np.random.Generator) -> tuple[Example, Example] | None:
-        """(error, control) for clip `ci`; `kind` in consonant / vowel / omission / addition. None if no candidate.
+        """(error, control) for clip `ci`; `kind` in consonant / vowel / omission / addition or a `DURATION_EDITS`
+        kind (needs `phone_cuts_ms`). None if no candidate.
 
         Both share every seam decision (cut positions, crossfade, gap lengths); KD is masked over the edit's
         seams +- margin in both, so the student cannot tell an edit from its control by splice artifacts or mask."""
@@ -504,6 +548,8 @@ class ReciterPool:
             if self.clips[ci].phone_cuts_ms is not None and self.phone_index():
                 return self._phone_sub(ci, kind, rng)
             return self._word_sub(ci, kind, rng)
+        if kind in DURATION_EDITS:
+            return self._duration(ci, kind, rng)
         if kind == "omission":
             return self._omission(ci, rng)
         if kind == "addition":
@@ -517,6 +563,70 @@ class ReciterPool:
             exs.append(out.finish(f"minimal_pair_{tag}", self.cfg, [(min(s[0] for s in sp), max(s[1] for s in sp))],
                                   meta | {"role": tag}))
         return exs[0], exs[1]
+
+    def _host_span(self, ci: int, j: int) -> tuple[int, int]:
+        """Zero-crossing-snapped sample span of phone j (position in the `|`-joined label) of clip ci."""
+        host = self.clips[ci].wav
+        a, b = (max(0, min(len(host), snap(host, x))) for x in self._phone_cut(ci, j))
+        return a, max(a, b)
+
+    def _replace(self, ci: int, a: int, b: int, h: int, piece: np.ndarray, forms: Sequence[Form]) -> _Out:
+        """Clip ci with samples [a, b) replaced by `piece` (which carries h samples of crossfade margin on each
+        side), every word re-timed through the edit (exactly `splice.replace`, 2h crossfades)."""
+        host, c = self.clips[ci].wav, self.clips[ci]
+        out = _Out(2 * h)
+        out.add(host[: a + h])
+        out.add(piece)
+        s3 = out.add(host[b - h :])
+        new = len(piece) - 2 * h
+        for wi, form in enumerate(forms):
+            tm = [x if x <= a else s3 + h + x - b if x >= b else a + (x - a) * new / max(1, b - a) for x in self._cut(ci, wi)]
+            out.word(form, tm[0], tm[1], (c.s, c.a, wi))
+        return out
+
+    def _duration(self, ci: int, kind: str, rng: np.random.Generator):
+        """Shadda / madd duration edit of one phone: WSOLA-rescale it by a `DURATION_EDITS[kind]` factor and relabel
+        (shadda_drop: gem 1 -> 0, held ghunna -> nasal; shadda_add: gem 0 -> 1 on a continuant between vowels;
+        madd_short: a 4-6 harakat madd -> tabii). The control rescales the same phone by `CONTROL_SCALE`, labels kept."""
+        if self.clips[ci].phone_cuts_ms is None:
+            return None
+        self.phone_index()  # validates the phone cuts against the labels
+        labels, cands, j = self.labels[ci], [], 0
+        for wi, (chars, aux) in enumerate(labels):
+            for k, ch in enumerate(chars):
+                gem, madd = aux[0][k], aux[1][k]
+                if (kind == "shadda_drop" and gem == "1"
+                        or kind == "shadda_add" and gem == "0" and ch in CONTINUANTS and 0 < k < len(chars) - 1
+                        and chars[k - 1] in VOWELS and chars[k + 1] in VOWELS
+                        or kind == "madd_short" and ch in LONG and madd in LONG_MADD):
+                    cands.append((j + k, wi, k, ch))
+            j += len(chars) + 1
+        if not cands:
+            return None
+        j, wi, k, ch = cands[int(rng.integers(len(cands)))]
+        scale, ctl_scale = float(rng.uniform(*DURATION_EDITS[kind])), float(rng.uniform(*CONTROL_SCALE))
+        chars, aux = labels[wi]
+        if kind == "madd_short":
+            aux = _set(aux, "madd", k, 1)
+        else:
+            gem = int(kind == "shadda_add")
+            aux = _set(aux, "gem", k, gem)
+            if ch in "نم":
+                aux = _set(aux, "ghunna", k, 2 if gem else 1)
+        edited = labels[:wi] + [(chars, aux)] + labels[wi + 1 :]
+        host = self.clips[ci].wav
+        a, b = self._host_span(ci, j)
+        if b - a < SR // 100:  # under 10 ms: nothing to rescale
+            return None
+        h = max(0, min(int(self.cfg.fade_ms * SR / 1000) // 2, a, len(host) - b))
+        cores = [stretch(host[a:b], sc) for sc in (scale, ctl_scale)]
+        outs = tuple(self._replace(ci, a, b, h, np.concatenate([host[a - h : a], core, host[b : b + h]]), forms)
+                     for core, forms in zip(cores, (edited, labels)))
+        pair = self._pair(outs, {"edit": kind, "word": wi, "char": ch, "scale": scale, "control_scale": ctl_scale,
+                                 "level": "phone"})
+        for ex, core in zip(pair, cores):  # the rescaled phone in output ms
+            ex.meta["edit_span_ms"] = (a * 1000 / SR, (a + len(core)) * 1000 / SR)
+        return pair
 
     def _phone_sub(self, ci: int, kind: str, rng: np.random.Generator):
         idx, labels = self.phone_index(), self.labels[ci]
@@ -533,8 +643,7 @@ class ReciterPool:
         j, ch, to, ctl = cands[int(rng.integers(len(cands)))]
         donors = (idx[to][int(rng.integers(len(idx[to])))], ctl[int(rng.integers(len(ctl)))])
         host = self.clips[ci].wav
-        a, b = (max(0, min(len(host), snap(host, x))) for x in self._phone_cut(ci, j))
-        b = max(a, b)
+        a, b = self._host_span(ci, j)
         cuts = []
         for di, dj in donors:
             dw = self.clips[di].wav
@@ -546,20 +655,14 @@ class ReciterPool:
         for (di, dj), (dw, d0, d1), new in zip(donors, cuts, (to, ch)):
             src, dst = rms(dw[d0:d1]), rms(host[a:b])
             g = float(np.clip(dst / src, 0.5, 2.0)) if src > 0 and dst > 0 else 1.0
-            out = _Out(2 * h)  # exactly splice.replace: host[:a] | donor[d0:d1] | host[b:], 2h crossfades
-            out.add(host[: a + h])
-            out.add(dw[d0 - h : d1 + h] * g)
-            s3 = out.add(host[b - h :])
             dw_i, dk = _locate(self.labels[di], dj)
             dform = self.labels[di][dw_i]
-            for wi, form in enumerate(labels):
-                if wi == word_of and new != ch:
-                    form = (form[0][:k] + new + form[0][k + 1 :],
-                            tuple(x[:k] + dform[1][q][dk] + x[k + 1 :] for q, x in enumerate(form[1])))
-                c0, c1 = self._cut(ci, wi)
-                tm = [x if x <= a else s3 + h + x - b if x >= b else a + (x - a) * (d1 - d0) / max(1, b - a) for x in (c0, c1)]
-                out.word(form, tm[0], tm[1], (self.clips[ci].s, self.clips[ci].a, wi))
-            outs.append(out)
+            forms = list(labels)
+            if new != ch:
+                form = labels[word_of]
+                forms[word_of] = (form[0][:k] + new + form[0][k + 1 :],
+                                  tuple(x[:k] + dform[1][q][dk] + x[k + 1 :] for q, x in enumerate(form[1])))
+            outs.append(self._replace(ci, a, b, h, dw[d0 - h : d1 + h] * g, forms))
         return self._pair(tuple(outs), {"edit": kind, "word": word_of, "from": ch, "to": to, "level": "phone"})
 
     def _word_sub(self, ci: int, kind: str, rng: np.random.Generator):
@@ -630,6 +733,40 @@ class ReciterPool:
             outs.append(out)
         d = self.clips[di]
         return self._pair(tuple(outs), {"edit": "addition", "word": wi + 1, "donor": (d.s, d.a, dwi)})
+
+    # -- non-speech hard negatives
+
+    def non_speech(self, ci: int, rng: np.random.Generator, events: Sequence[np.ndarray] = (),
+                   n_events: tuple[int, int] = (1, 2), p_silence: float = 0.25) -> Example:
+        """Clip ci with 1-2 non-speech events inserted at its start, end or real pauses (>= `pause_threshold_ms`, so
+        every word keeps its true label). An event is a breath / cough / filler from `events` (else `noise_burst`)
+        at -20..0 dB re the clip, labelled as its own `~` (foreign) word with speech_state non_speech and KD masked;
+        with `p_silence` it is a 0.5-2 s room-tone silence instead (no label, speech_state silence)."""
+        cfg, n = self.cfg, len(self.labels[ci])
+        slots = [0] + [w for w in range(1, n) if self.ctx[ci][w][0]] + [n]  # insert before word `slot`
+        picks = sorted(rng.choice(len(slots), min(len(slots), int(rng.integers(n_events[0], n_events[1] + 1))), replace=False))
+        a, b = self.bounds[ci][0][0], self.bounds[ci][-1][1]
+        level, floor = rms(self.clips[ci].wav[a:b]), self.floors[ci]
+        out, mask, prev, kinds = self._out(), [], 0, []
+        for slot in (slots[i] for i in picks):
+            if slot > prev:
+                self._span(out, ci, prev, slot - 1)
+            out.gap(_ms(rng, cfg.micro_pause_ms), floor, rng)
+            if rng.random() < p_silence:
+                out.gap(_ms(rng, (500.0, 2000.0)), floor, rng)
+                kinds.append("silence")
+            else:
+                ev = events[int(rng.integers(len(events)))] if len(events) else noise_burst(rng)
+                ev = np.asarray(ev, np.float32) * (level / max(rms(ev), 1e-9) * 10 ** (rng.uniform(-20, 0) / 20))
+                start = out.add(ev, speech=False)
+                out.word(FOREIGN, start, start + len(ev), (0, 0, -1))
+                mask.append((start, start + len(ev)))
+                kinds.append("event" if len(events) else "burst")
+            out.gap(_ms(rng, cfg.micro_pause_ms), floor, rng)
+            prev = slot
+        if prev < n:
+            self._span(out, ci, prev, n - 1)
+        return out.finish("non_speech", cfg, mask, {"events": kinds})
 
     # -- (c) multi-ayah concatenation and learner repeats
 
