@@ -49,4 +49,8 @@
 @media (max-width: 799px) {
   body.hero-mushaf h1 { font-size: clamp(26px, 7.6vw, 34px); padding-block: 4px 10px; }
   .hero-mushaf .stage { min-height: 52svh; }
+  /* Reading in close, the lines fade in below the place and the missed-word note, not under them. */
+  .mushaf.leaning canvas {
+    mask-image: linear-gradient(transparent calc(var(--lift, 0px) + 22px), #000 calc(var(--lift, 0px) + 58px), #000 calc(100% - 46px), transparent);
+  }
 }
