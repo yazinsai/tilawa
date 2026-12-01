@@ -201,6 +201,7 @@ def run_ddp_worker(cfg: dict[str, Any]) -> dict[str, Any]:
                 find_unused_parameters=True) if is_distributed else raw_model
 
     sampler = v2.BucketBalancedBatchSampler(train_entries, bucket_weights=cfg["bucket_weights"],
+                                            e3pp_mode_weights=cfg.get("e3pp_mode_weights"),
                                             max_batch_s=float(cfg["max_batch_s_per_gpu"]), rank=rank,
                                             world_size=world_size, seed=int(cfg["seed"]), shuffle=True)
     grad_accum = max(1, int(cfg["grad_accum"]))

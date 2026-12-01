@@ -172,6 +172,7 @@ DEFAULTS: dict[str, Any] = {
     "codec_backend": "auto",
     "codec_cache_dir": "",
     "e3pp_modes": "",
+    "e3pp_mode_weights": None,
     "phone_aug_p": 0.45,
     "noise_p": 0.50,
     "snr_db_min": 0.0,
@@ -468,6 +469,7 @@ class BucketBalancedBatchSampler:
         entries: list[dict[str, Any]],
         *,
         bucket_weights: dict[str, float] = DEFAULT_BUCKET_WEIGHTS,
+        e3pp_mode_weights: dict[str, float] | None = None,
         max_batch_s: float = 160.0,
         epoch_size: int | None = None,
         rank: int = 0,
@@ -478,6 +480,7 @@ class BucketBalancedBatchSampler:
     ):
         self.entries = entries
         self.bucket_weights = dict(bucket_weights)
+        self.e3pp_mode_weights = dict(e3pp_mode_weights) if e3pp_mode_weights else None
         self.max_batch_s = float(max_batch_s)
         default_epoch_size = sum(1 for e in entries if not e.get("_e3pp")) or len(entries)
         self.epoch_size = epoch_size or default_epoch_size
@@ -518,7 +521,8 @@ class BucketBalancedBatchSampler:
         sampled: list[int] = []
         for b in present:
             target_n = max(1, int(round(self.epoch_size * probs[b])))
-            sampled.extend(paired_bucket_sample(self.entries, self.by_bucket[b], target_n, rng))
+            mw = self.e3pp_mode_weights if b == "e3pp" else None
+            sampled.extend(paired_bucket_sample(self.entries, self.by_bucket[b], target_n, rng, mode_weights=mw))
         rng.shuffle(sampled)
         return sampled
 
@@ -1216,6 +1220,7 @@ def run_ddp_worker(cfg: dict[str, Any]) -> dict[str, Any]:
     sampler = BucketBalancedBatchSampler(
         train_entries,
         bucket_weights=cfg["bucket_weights"],
+        e3pp_mode_weights=cfg.get("e3pp_mode_weights"),
         max_batch_s=float(cfg["max_batch_s_per_gpu"]),
         rank=rank,
         world_size=world_size,
