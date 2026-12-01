@@ -442,3 +442,38 @@ def test_onnx_export_speech_state_and_adapter_parity(tmp_path: Path) -> None:
                                      chunk=16, left=64, export_articulatory=True)
     assert parity["per_onnx_vs_torch"] == 0.0
     assert parity["max_abs_diff_overall"] < 1e-4, parity["worst_abs_diff_by_head"]
+
+
+# ---------------------------------------------------------------------------
+# 6. Integration seam: source-aware PhoneAug + V3 preset + E3+++ modes
+# ---------------------------------------------------------------------------
+
+def test_trainers_wire_v3_phone_aug_source_and_e3pp_modes() -> None:
+    from v2_student_train import StudentPhoneAugmenter, resolve_config
+    from v2_teacher_train import DEFAULTS as TEACHER_DEFAULTS, TeacherAugmenter
+    from v2_training_data import E3_MODES_V3, e3pp_modes
+
+    assert e3pp_modes({"e3pp_modes": "v3"}) == E3_MODES_V3
+
+    scfg = resolve_config({"phone_aug_preset": "v3", "codec_backend": "sim", "e3pp_modes": "v3"})
+    saug = StudentPhoneAugmenter(scfg)
+    assert saug.v2_phone_aug is not None
+    assert saug.v2_phone_aug_source_kw == "source"
+    assert saug.v2_phone_aug.p_vtlp > 0.0 and saug.v2_phone_aug.p_dropout > 0.0
+
+    tcfg = {**TEACHER_DEFAULTS, "phone_aug_preset": "v3", "codec_backend": "sim", "lead_trail_sil_p": 0.0}
+    taug = TeacherAugmenter(tcfg)
+    assert taug.phone_aug is not None
+    assert taug.phone_aug_source_kw == "source"
+    assert taug.phone_aug.p_vtlp > 0.0 and taug.phone_aug.p_dropout > 0.0
+
+    wav = np.sin(2 * np.pi * 220 * np.arange(SR, dtype=np.float32) / SR) * 0.25
+    # Under source="phone_crowd", neither trainer should apply heavy studio-only degradations (EQ/band/codec/clip).
+    for seed in range(12):
+        _, _, _, sp = saug(wav, np.random.default_rng(seed), bucket="phone_crowd")
+        _, _, tp = taug(wav, "phone_crowd", np.random.default_rng(seed))
+        for params in (sp, tp):
+            assert params.get("source") == "phone_crowd"
+            for forbidden in ("eq", "band", "codec", "clip", "agc", "noise", "rir", "dropout"):
+                assert forbidden not in params
+
