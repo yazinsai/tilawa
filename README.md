@@ -16,8 +16,8 @@ Offline, streaming Quran recitation engine. It follows a reciter word by word an
 ## Install
 
 ```bash
-npm i @tilawa/core@next onnxruntime-web    # browser
-npm i @tilawa/core@next onnxruntime-node   # Node
+npm i @tilawa/core onnxruntime-web   # browser
+npm i @tilawa/core onnxruntime-node  # Node
 ```
 
 `onnxruntime-web` ≥ 1.19, `onnxruntime-node` ≥ 1.20. Node ≥ 20.12.

@@ -9,8 +9,8 @@ Every snippet on this page is also in [`docs/examples/`](examples/) and typechec
 ## Install
 
 ```bash
-npm i @tilawa/core@next onnxruntime-web     # browser
-npm i @tilawa/core@next onnxruntime-node    # Node 20.12 or newer
+npm i @tilawa/core onnxruntime-web   # browser
+npm i @tilawa/core onnxruntime-node  # Node 20.12 or newer
 ```
 
 ONNX Runtime runs the model. You install the one for your platform; `@tilawa/core` has no other dependencies.

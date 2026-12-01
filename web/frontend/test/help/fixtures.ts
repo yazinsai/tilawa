@@ -8,7 +8,7 @@ export function pos(timeMs: number, at: WordRef | null, state: PositionEvent["st
     type: "position",
     v: 1,
     timeMs,
-    referenceVersion: "ref-v2",
+    referenceVersion: "ref-v3",
     expected: null,
     observed: at ? [{ word: at, span: { start: at, end: at }, confidence: 0.9, cost: 0, per: 0 }] : [],
     state,
