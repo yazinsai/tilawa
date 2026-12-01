@@ -540,7 +540,7 @@ def test_blocklist_firewall_and_dev_holdout_disjointness() -> None:
     assert not is_blocked_entry({"source": "obadx/muaalem-annotated-v3", "uid": "ok_1", "reciter_id": "non_holdout_xyz"}, bl)
 
 
-def test_snr_to_conf_monotonicity_and_augmenter() -> None:
+def test_snr_to_conf_monotonicity_and_augmenter(monkeypatch) -> None:
     c_clean = snr_to_conf_target(None, is_clean_source=True)
     c_high_snr = snr_to_conf_target(25.0, is_clean_source=True)
     c_mid_snr = snr_to_conf_target(10.0, is_clean_source=True)
@@ -549,19 +549,33 @@ def test_snr_to_conf_monotonicity_and_augmenter() -> None:
     assert c_clean > c_high_snr > c_mid_snr > c_low_snr > 0.0
     assert c_clipped < c_mid_snr
 
-    aug = TeacherAugmenter({
-        "aug_module": "",
+    cfg = {
         "aug_bank_dir": "/nonexistent",
+        "codec_backend": "sim",
+        "lead_trail_sil_p": 0.0,
         "rir_p": 0.0,
         "phone_aug_p": 1.0,
         "noise_p": 1.0,
         "snr_db_min": 5.0,
         "snr_db_max": 15.0,
         "clip_p": 1.0,
-    })
-    rng = np.random.default_rng(0)
+    }
     wave = np.sin(2 * np.pi * 300.0 * np.arange(16_000, dtype=np.float32) / 16_000).astype(np.float32)
-    w_aug, conf, meta = aug(wave, "clean_mushaf", rng)
+
+    # The Super-Teacher runs tools/v2_phone_aug.PhoneAug and keeps its per-20 ms conf.
+    aug = TeacherAugmenter(cfg)
+    assert aug.phone_aug is not None
+    w_aug, conf, meta = aug(wave, "clean_mushaf", np.random.default_rng(0))
+    assert meta["hook"] == "v2_phone_aug"
+    assert np.isfinite(w_aug).all()
+    assert conf.shape == (-(-len(w_aug) // 320),)
+    assert 0.0 <= conf.min() <= conf.max() <= 1.0
+
+    # Built-in chain (scalar conf) only when v2_phone_aug cannot be imported.
+    monkeypatch.setitem(sys.modules, "v2_phone_aug", None)
+    aug = TeacherAugmenter(cfg)
+    assert aug.phone_aug is None
+    w_aug, conf, meta = aug(wave, "clean_mushaf", np.random.default_rng(0))
     assert w_aug.shape == wave.shape
     assert np.isfinite(w_aug).all()
     assert 0.05 <= conf <= 0.98
