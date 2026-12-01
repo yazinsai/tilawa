@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.0.1
 
 - **Android phones get the lite model.** `tier: "auto"` gave the full model to Android phones that expose WebGPU, a rule from when the web ran on WebGPU. Since 2.0.0 it runs on WASM, where the full model is slow and heavy on a phone, so every phone and tablet now gets `lite`. Passing `tier` still overrides this.
 
