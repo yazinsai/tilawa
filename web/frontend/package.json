@@ -19,7 +19,8 @@
   },
   "dependencies": {
     "@hono/node-server": "^1.19.9",
-    "hono": "^4.12.3"
+    "hono": "^4.12.3",
+    "marked": "^18.3.0"
   },
   "devDependencies": {
     "@axe-core/playwright": "^4.14.0",
