@@ -24,7 +24,7 @@
     height: calc(100svh - 35px); min-height: 680px;
   }
   .hero-mushaf .top { grid-column: 1 / -1; }
-  .hero-mushaf h1 { grid-column: 1; grid-row: 2; align-self: end; font-size: clamp(44px, 4.4vw, 76px); padding-bottom: 28px; }
+  body.hero-mushaf h1 { grid-column: 1; grid-row: 2; align-self: end; font-size: clamp(44px, 4.4vw, 76px); padding-bottom: 28px; }
   .hero-mushaf .stage { grid-column: 2; grid-row: 2 / 5; margin-block: 0; margin-inline: 0 calc(var(--pad) * -1); min-height: 0; }
   .hero-mushaf .notes-wrap { grid-column: 1; grid-row: 3; }
   .hero-mushaf .dock { grid-column: 1; grid-row: 4; padding-bottom: 8px; }
@@ -47,6 +47,6 @@
 
 /* Phones: a smaller headline, so the page can take the width of the screen. */
 @media (max-width: 799px) {
-  .hero-mushaf h1 { font-size: clamp(26px, 7.6vw, 34px); padding-block: 4px 10px; }
+  body.hero-mushaf h1 { font-size: clamp(26px, 7.6vw, 34px); padding-block: 4px 10px; }
   .hero-mushaf .stage { min-height: 52svh; }
 }
