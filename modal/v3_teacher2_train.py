@@ -371,7 +371,15 @@ if modal is not None:
         v2.teacher_vol.reload()
         return _launch_torchrun({**DEFAULTS, **args}, nproc=8)
 
-    @app.function(gpu=["L40S", "L4", "A100-80GB"], cpu=8, memory=32768, volumes=_volumes,
+    @app.function(gpu=["H200:4", "H100:4", "B200:4", "A100-80GB:4"], cpu=24, memory=131072, volumes=_volumes,
+                  secrets=[v2.hf_secret], timeout=24 * 60 * 60)
+    def train_ddp_4gpu(args: dict[str, Any]) -> dict[str, Any]:
+        """4-GPU DDP Teacher 2 training (runs in parallel with Teacher 1 under a 10-GPU quota)."""
+        v2.data_vol.reload()
+        v2.teacher_vol.reload()
+        return _launch_torchrun({**DEFAULTS, "grad_accum": 4, **args}, nproc=4)
+
+    @app.function(gpu=["L40S", "A100-80GB", "H100"], cpu=8, memory=49152, volumes=_volumes,
                   secrets=[v2.hf_secret], timeout=60 * 60)
     def train_smoke(args: dict[str, Any]) -> dict[str, Any]:
         """1-GPU smoke: real backbone forward/backward, online Viterbi, checkpoint, averaging, eval."""

@@ -399,3 +399,63 @@ def test_ensemble_extract_local_smoke() -> None:
     T40 = s["log_probs_shape"][0]
     assert s["log_probs_shape"] == [T40, VOCAB_SIZE] and s["hidden_shapes"] == {"2": [T40, 16], "4": [T40, 16]}
     assert s["checkpoint1"]["gates"]["go"] is False
+
+
+def test_tlog_reclaim_loads_wav2vec2_with_wave_feature_extractor(tmp_path: Path) -> None:
+    import importlib.util
+    from v3_teacher_ensemble import WaveFeatureExtractor
+
+    spec = importlib.util.spec_from_file_location("modal_v3_tlog_reclaim", ROOT / "modal/v3_tlog_reclaim.py")
+    assert spec is not None and spec.loader is not None
+    reclaim_modal = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(reclaim_modal)
+
+    m2 = _tiny_t2()
+    ckpt = tmp_path / "t2.pt"
+    torch.save({
+        "model": m2.state_dict(),
+        "model_config": m2.config.to_dict(),
+        "backbone_config": m2.backbone.config.to_dict(),
+        "cfg": {"tiny_backbone": True},
+    }, ckpt)
+    loaded, fe = reclaim_modal.load_teacher(str(ckpt), torch.device("cpu"))
+    assert isinstance(loaded, Wav2Vec2SuperTeacher)
+    assert isinstance(fe, WaveFeatureExtractor)
+
+
+def test_pronun_bench_report_scores_contrastive_head_aucs() -> None:
+    from v3_ensemble_extract import pronun_bench_report
+    from v3_pronun_bench import Case, Category
+
+    def make_case(cid: str, cat: Category, sub: str, kind: str, pair_id: str) -> Case:
+        return Case(
+            id=cid, split="dev", category=cat, subtype=sub, kind=kind, pair_id=pair_id,
+            source="lab-practice", origin="synthetic", upstream="lab", speaker="lab:1",
+            clip_id="lab:1:c", audio=f"{cid}.wav", sha256="0" * 64, duration_s=1.0,
+            canonical="بa", as_said="بa",
+        )
+
+    specs = [
+        (Category.SHADDA, "dropped", "gem", 2, 0, 1),
+        (Category.TAFKHEEM, "lightened", "tafkheem", 3, 0, 2),
+        (Category.GHUNNA, "shortened", "ghunna", 3, 1, 2),
+        (Category.QALQALAH, "missing:sughra", "qalqalah", 3, 0, 1),
+    ]
+    cases, post, spans = [], {}, {}
+    lp = torch.zeros((10, VOCAB_SIZE))
+    lp[:, 3] = 5.0
+    for cat, sub, head, ncls, err_cls, ctl_cls in specs:
+        pid = f"p-{cat}"
+        for kind, cls_idx in (("error", err_cls), ("control", ctl_cls)):
+            c = make_case(f"{pid}.{kind[0]}", cat, sub, kind, pid)
+            cases.append(c)
+            logits = torch.full((20, ncls), -3.0)
+            logits[4:8, cls_idx] = 4.0
+            post[c.id] = {"lp1": lp, "lp2": lp, "heads": {"ensemble": {head: logits}}}
+            spans[c.id] = [80.0, 160.0]
+
+    rep = pronun_bench_report(cases, post, lambda it: [3], system_name="ensemble", case_spans_ms=spans)
+    for cat in ("shadda", "tafkheem", "ghunna", "qalqalah"):
+        assert rep["categories"][cat]["auc"] == pytest.approx(1.0)
+        assert rep["categories"][cat]["headScored"] == 2
+

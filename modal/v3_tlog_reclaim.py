@@ -111,18 +111,22 @@ def default_feature_extractor():
 
 
 def load_teacher(ckpt: str, device, *, distill_layers: tuple[int, ...] | None = None):
-    """`(model, feature_extractor)`, preferring the v3 ensemble loader once it is merged."""
+    """`(model, feature_extractor)`, preferring the v3 ensemble loader for w2v-bert and wav2vec2."""
     try:
-        from v3_teacher_ensemble import load_any_teacher
+        from v3_teacher_ensemble import feature_extractor_for, load_any_teacher
     except ImportError:
         load_any_teacher = None
+        feature_extractor_for = None
     if load_any_teacher is not None:
-        loaded = load_any_teacher(ckpt, device)
+        loaded = load_any_teacher(ckpt, device, distill_layers=distill_layers)
     else:
         from v2_teacher_extract import load_teacher_from_checkpoint
         loaded = load_teacher_from_checkpoint(ckpt, device, distill_layers=distill_layers)
     model = loaded[0] if isinstance(loaded, tuple) else loaded
-    return model.eval(), getattr(model, "feature_extractor", None) or default_feature_extractor()
+    fe = getattr(model, "feature_extractor", None) or (
+        feature_extractor_for(model) if feature_extractor_for is not None else default_feature_extractor()
+    )
+    return model.eval(), fe
 
 
 def teacher_outputs(model, feature_extractor, waves, *, device, keep_hidden: bool) -> list[dict[str, Any]]:
