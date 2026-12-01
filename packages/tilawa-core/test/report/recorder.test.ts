@@ -215,6 +215,23 @@ describe("createRecorder: events and incidents", () => {
     await expectValid(take);
   });
 
+  it("takes a contribution whose last mark falls between two milliseconds", async () => {
+    const s = new FakeSession();
+    const rec = createRecorder(s, { source: "test", consent: CONSENT });
+    s.pushMs(10_000);
+    s.pushSamples(8); // the session clock now reads 10000.5 ms
+    s.end();
+    const clean = await rec.contribution();
+    expect(clean.audio).toMatchObject({ startMs: 0, durationMs: 10_000, truncatedEnd: false, requested: { startMs: 0, endMs: 10_000 } });
+    const m = rec.mark({ kind: "stumble" });
+    expect(m).toMatchObject({ startMs: 10_000.5, endMs: 10_000.5 });
+    await expect(rec.contribution({ incidents: [rec.mark({ kind: "stumble", atMs: 10_002 })] })).rejects.toThrow("ends after the audio");
+    const take = await rec.contribution({ incidents: [m] });
+    expect(take.audio).toMatchObject({ startMs: 0, durationMs: 10_000, truncatedEnd: true, requested: { startMs: 0, endMs: 10_001 } });
+    expectRamp(take);
+    await expectValid(take);
+  });
+
   it("caps incidents at 100", () => {
     const s = new FakeSession();
     const rec = createRecorder(s, { source: "test", consent: CONSENT });
