@@ -32,7 +32,7 @@ const CAPS: CapabilityEvent = {
   type: "capabilities",
   v: 1,
   modelVersion: "mock-engine@0.0.0",
-  referenceVersion: "ref-v2",
+  referenceVersion: "ref-v3",
   supported: ["wrong_word", "omitted_word", "added_word", "skipped_passage"],
   unsupported: [],
   sdkVersion: "mock",
