@@ -24,19 +24,19 @@ text{font-family:"Bricolage Grotesque",ui-sans-serif,system-ui,-apple-system,"Se
 @media (prefers-reduced-motion:reduce){*{animation:none!important}}
 </style>
 <rect width="720" height="620" fill="url(#bg)"/>
-<text class="k" x="32" y="46">PHONEME ERROR RATE, UNSEEN CLIPS</text><text class="m" x="688" y="46" font-size="16" text-anchor="end">lower is better</text>
-<text class="m" x="32" y="92" font-size="17">real phone recitations, 191 clips</text>
-<text x="32" y="127" font-size="18">lite</text><rect class="g g0" x="88" y="106" width="408" height="28" rx="6" fill="#FFA34D" fill-opacity="1"/><text class="v v0" x="506" y="127" font-size="18">3.92%</text>
-<text x="32" y="165" font-size="18">full</text><rect class="g g1" x="88" y="144" width="459" height="28" rx="6" fill="#FCFBF7" fill-opacity=".55"/><text class="v v1" x="557" y="165" font-size="18">4.41%</text>
-<text class="m" x="32" y="212" font-size="17">learners, 159 clips</text>
-<text x="32" y="247" font-size="18">lite</text><rect class="g g2" x="88" y="226" width="352" height="28" rx="6" fill="#FCFBF7" fill-opacity=".55"/><text class="v v2" x="450" y="247" font-size="18">3.38%</text>
-<text x="32" y="285" font-size="18">full</text><rect class="g g3" x="88" y="264" width="312" height="28" rx="6" fill="#FFA34D" fill-opacity="1"/><text class="v v3" x="410" y="285" font-size="18">3.00%</text>
+<text class="k" x="32" y="46">SOUNDS GOT WRONG, UNSEEN CLIPS</text><text class="m" x="688" y="46" font-size="16" text-anchor="end">Lower is better</text>
+<text class="m" x="32" y="92" font-size="17">Real phone recitations, 191 clips</text>
+<text x="32" y="127" font-size="18">Lite</text><rect class="g g0" x="88" y="106" width="408" height="28" rx="6" fill="#FFA34D" fill-opacity="1"/><text class="v v0" x="506" y="127" font-size="18">3.92%</text>
+<text x="32" y="165" font-size="18">Full</text><rect class="g g1" x="88" y="144" width="459" height="28" rx="6" fill="#FCFBF7" fill-opacity=".55"/><text class="v v1" x="557" y="165" font-size="18">4.41%</text>
+<text class="m" x="32" y="212" font-size="17">Learners, 159 clips</text>
+<text x="32" y="247" font-size="18">Lite</text><rect class="g g2" x="88" y="226" width="352" height="28" rx="6" fill="#FCFBF7" fill-opacity=".55"/><text class="v v2" x="450" y="247" font-size="18">3.38%</text>
+<text x="32" y="285" font-size="18">Full</text><rect class="g g3" x="88" y="264" width="312" height="28" rx="6" fill="#FFA34D" fill-opacity="1"/><text class="v v3" x="410" y="285" font-size="18">3.00%</text>
 <line x1="32" x2="688" y1="326" y2="326" stroke="#FCFBF7" stroke-opacity=".25"/>
 <text class="k" x="32" y="368">FALSE ALARMS, V1 → V2</text>
-<text class="m" x="32" y="402" font-size="17">warnings users had marked wrong, 84 unseen users</text>
+<text class="m" x="32" y="402" font-size="17">Warnings users had marked wrong, 84 unseen users</text>
 <text x="32" y="437" font-size="18">v1</text><rect class="g g4" x="88" y="416" width="199" height="28" rx="6" fill="#FCFBF7" fill-opacity=".4"/><text class="v v4" x="297" y="437" font-size="18">49</text>
 <text x="32" y="475" font-size="18">v2</text><rect class="g g5" x="88" y="454" width="6" height="28" rx="6" fill="#FFA34D" fill-opacity="1"/><text class="v v5" x="104" y="475" font-size="18">1</text>
-<text class="m" x="32" y="516" font-size="17">warnings in 7.5 h of continuous recitation (lite)</text>
+<text class="m" x="32" y="516" font-size="17">Warnings in 7.5 h of continuous recitation (Lite)</text>
 <text x="32" y="551" font-size="18">v1</text><rect class="g g6" x="88" y="530" width="520" height="28" rx="6" fill="#FCFBF7" fill-opacity=".4"/><text class="v v6" x="618" y="551" font-size="18">128</text>
 <text x="32" y="589" font-size="18">v2</text><rect class="g g7" x="88" y="568" width="85" height="28" rx="6" fill="#FFA34D" fill-opacity="1"/><text class="v v7" x="183" y="589" font-size="18">21</text>
 </svg>

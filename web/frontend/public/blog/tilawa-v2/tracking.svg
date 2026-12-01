@@ -35,7 +35,7 @@ text{font-family:"Bricolage Grotesque",ui-sans-serif,system-ui,-apple-system,"Se
 </style>
 <rect width="720" height="384" fill="url(#bg)"/>
 <text class="k" x="32" y="46">FOLLOWING ALONG, RIGHT TO LEFT</text>
-<rect x="580" y="26" width="108" height="30" rx="15" fill="#FCFBF7"/><circle cx="600" cy="41" r="5" fill="#FFA34D"/><text class="ink" x="612" y="47" font-size="16">locked</text>
+<rect x="580" y="26" width="108" height="30" rx="15" fill="#FCFBF7"/><circle cx="600" cy="41" r="5" fill="#FFA34D"/><text class="ink" x="612" y="47" font-size="16">Locked</text>
 <rect class="w0" x="602" y="90" width="86" height="26" rx="13" fill="#FCFBF7" fill-opacity=".8"/>
 <rect class="w1" x="488" y="90" width="100" height="26" rx="13" fill="#FCFBF7" fill-opacity=".8"/>
 <rect class="w2" x="388" y="90" width="86" height="26" rx="13" fill="#FCFBF7" fill-opacity=".8"/>
@@ -61,6 +61,6 @@ text{font-family:"Bricolage Grotesque",ui-sans-serif,system-ui,-apple-system,"Se
 <rect x="368" y="324" width="120" height="26" rx="13" fill="#FCFBF7" fill-opacity=".2"/>
 <rect x="234" y="324" width="120" height="26" rx="13" fill="#FCFBF7" fill-opacity=".2"/>
 <rect x="120" y="324" width="100" height="26" rx="13" fill="#FCFBF7" fill-opacity=".2"/>
-<g class="lc"><path d="M459.0 197v7" stroke="#FFA34D" stroke-width="2.5"/><rect x="361.0" y="204" width="196" height="28" rx="14" fill="#FFA34D"/><text class="c ink" x="459.0" y="223" font-size="15">missed word, confirmed</text></g>
-<g class="ls"><path d="M459.0 197v7" stroke="#FFA34D" stroke-width="2.5"/><rect x="403.0" y="205" width="112" height="26" rx="13" fill="none" stroke="#FFA34D" stroke-width="2.5" stroke-dasharray="6 4"/><text class="c" x="459.0" y="223" font-size="15" style="fill:#FFA34D">suspected</text></g>
+<g class="lc"><path d="M459.0 197v7" stroke="#FFA34D" stroke-width="2.5"/><rect x="361.0" y="204" width="196" height="28" rx="14" fill="#FFA34D"/><text class="c ink" x="459.0" y="223" font-size="15">Missed word, confirmed</text></g>
+<g class="ls"><path d="M459.0 197v7" stroke="#FFA34D" stroke-width="2.5"/><rect x="403.0" y="205" width="112" height="26" rx="13" fill="none" stroke="#FFA34D" stroke-width="2.5" stroke-dasharray="6 4"/><text class="c" x="459.0" y="223" font-size="15" style="fill:#FFA34D">Suspected</text></g>
 </svg>
