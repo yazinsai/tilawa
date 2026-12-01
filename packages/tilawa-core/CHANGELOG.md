@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **Android phones get the lite model.** `tier: "auto"` gave the full model to Android phones that expose WebGPU, a rule from when the web ran on WebGPU. Since 2.0.0 it runs on WASM, where the full model is slow and heavy on a phone, so every phone and tablet now gets `lite`. Passing `tier` still overrides this.
+
 ## 2.0.0
 
 The Tilawa v2 engine and models (engine re-vendored at `a9065643`). Apps that pass nothing new get the v2 models; the event schema, session API and the 1.0 models are unchanged and still load.
