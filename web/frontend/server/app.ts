@@ -1,6 +1,7 @@
 import { serveStatic } from "@hono/node-server/serve-static";
 import { Hono } from "hono";
 import { adminApp } from "./admin.js";
+import { createBlog } from "./blog.js";
 import { createAssets } from "./assets.js";
 import { diagnosticsApp } from "./diagnostics.js";
 import { helpApi } from "./help/index.js";
@@ -24,6 +25,11 @@ export function createApp(env = process.env) {
     if (data) {
       c.header("Cache-Control", "no-store");
       c.header("Cross-Origin-Resource-Policy", "same-origin");
+    }
+    if (path === "/blog" || path.startsWith("/blog/")) {
+      // No COEP: posts embed images from RankFirst's CDN.
+      c.header("Cache-Control", "public, max-age=300");
+      return;
     }
     if (isHelp(path)) {
       if (!data) c.header("Cache-Control", "no-cache");
@@ -71,6 +77,8 @@ export function createApp(env = process.env) {
 
   app.get("/help", (c) => c.redirect("/help/", 301));
   app.get("/help/", serveStatic({ root: "./dist", path: "help/index.html" }));
+
+  app.route("/", createBlog({ apiKey: env.RANKFIRST_API_KEY, webhookSecret: env.RANKFIRST_WEBHOOK_SECRET, apiUrl: env.RANKFIRST_API_URL }));
 
   // Serve static files from Vite build
   app.use("/*", serveStatic({ root: "./dist" }));
