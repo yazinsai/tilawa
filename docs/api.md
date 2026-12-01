@@ -63,7 +63,7 @@ The option types are exported as `WebTilawaOptions`, `NodeTilawaOptions` and `Na
 | Tier | Model | Download | `tier: "auto"` picks it |
 |---|---|---|---|
 | `full` | `tilawa-v2-full-c16-l128-int8@1` | 67,805,289 bytes (67.8 MB) | Otherwise. Always on Node. |
-| `lite` | `tilawa-v2-lite-c16-l128-int8@1` | 24,684,101 bytes (24.7 MB) | Web: `navigator.deviceMemory` under 4, iPhone and iPad, or another mobile browser without WebGPU (`navigator.gpu`). React Native: always. |
+| `lite` | `tilawa-v2-lite-c16-l128-int8@1` | 24,684,101 bytes (24.7 MB) | Web: `navigator.deviceMemory` under 4, iPhone and iPad, or another mobile browser. React Native: always. |
 
 With `models: "v1"`, the tiers are the 1.0 models `spliced-clean@1-int8` (67,759,744 bytes) and `spliced-clean-lite@1-int8` (24,650,054 bytes), picked by the same rules. All four models check the same four error classes. See the [model card](model-card.md).
 
