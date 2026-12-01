@@ -1516,6 +1516,22 @@ if modal is not None:
         return _launch_torchrun(cfg, nproc=8)
 
     @app.function(
+        gpu=["H200:4", "H100:4", "B200:4", "A100-80GB:4"],
+        cpu=24,
+        memory=131072,
+        volumes={"/data": data_vol, "/teacher": teacher_vol, "/cache": cache_vol, "/private": private_vol,
+                 "/student": student_vol},
+        secrets=[hf_secret],
+        timeout=24 * 60 * 60,
+    )
+    def train_ddp_4gpu(args: dict[str, Any]) -> dict[str, Any]:
+        """4-GPU DDP Super-Teacher training (allows Teacher 1 + Teacher 2 in parallel under a 10-GPU quota)."""
+        data_vol.reload()
+        teacher_vol.reload()
+        cfg = {**DEFAULTS, "grad_accum": 4, **args}
+        return _launch_torchrun(cfg, nproc=4)
+
+    @app.function(
         gpu=["L40S", "L4", "A100-80GB"],  # Fallbacks: a single scarce type can queue for minutes.
         cpu=8,
         memory=32768,

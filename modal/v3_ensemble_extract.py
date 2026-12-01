@@ -149,17 +149,125 @@ def system_metrics(items: list[dict[str, Any]], decode) -> dict[str, Any]:
     return res
 
 
-def pronun_bench_report(cases, posteriors: dict[str, tuple[Any, Any]], decode) -> dict[str, Any]:
-    """Raw-mode pronun-bench-v3 dev score. `inter1` is the final CTC decode (teachers have no inter1 head). `heads`
-    stay empty: per-site P(mistake) needs the bench's site harness, so the head AUC gates fail closed until it exists."""
+PRONUN_AUX_HEADS = ("gem", "tafkheem", "ghunna", "qalqalah")
+
+
+def site_head_error_prob(category: str, subtype: str, logits_20ms: Any, edit_span_ms: list[float] | tuple[float, float]) -> float | None:
+    """Mean per-site P(mistake) from a 20 ms auxiliary head over `[start_ms, end_ms]`."""
+    import math
+    import torch
+
+    if logits_20ms is None or len(logits_20ms) == 0 or not edit_span_ms or len(edit_span_ms) != 2:
+        return None
+    t20 = int(logits_20ms.shape[0])
+    s = max(0, min(t20 - 1, int(math.floor(float(edit_span_ms[0]) / 20.0))))
+    e = max(s + 1, min(t20, int(math.ceil(float(edit_span_ms[1]) / 20.0))))
+    probs = torch.softmax(logits_20ms[s:e].float(), dim=-1).mean(dim=0)
+    if category == "shadda":
+        return float(probs[1].item()) if subtype == "added" else float(probs[0].item())
+    if category == "tafkheem":
+        return float(1.0 - probs[0].item()) if subtype == "heavied" else float(1.0 - probs[2].item())
+    if category == "ghunna":
+        return float(1.0 - probs[2].item())
+    if category == "qalqalah":
+        return float(probs[0].item())
+    return None
+
+
+def ensemble_pronun_outputs(ens, waves: list[Any], device, *, chunk_s: float = CHUNK_S) -> list[dict[str, Any]]:
+    """Per wave: 40 ms `lp1`/`lp2` plus 20 ms contrastive head logits for teacher1, teacher2, and ensemble."""
+    import torch
+    from v3_teacher_ensemble import SAMPLE_RATE, _prob_average, _regrid
+
+    pieces, owner = [], []
+    for i, w in enumerate(waves):
+        starts = chunk_starts(len(w), int(chunk_s * SR))
+        for s, e in zip(starts, starts[1:] + [len(w)]):
+            pieces.append(w[s:e])
+            owner.append(i)
+
+    got: list[dict[str, Any] | None] = [None] * len(pieces)
+    order = v2x.build_duration_batches([len(w) / SR for w in pieces])
+    with torch.no_grad():
+        for indices in order:
+            batch_waves = [pieces[i] for i in indices]
+            outs = []
+            for model, fe in ((ens.teacher1, ens.fe1), (ens.teacher2, ens.fe2)):
+                enc = fe(batch_waves, sampling_rate=SAMPLE_RATE, return_tensors="pt", padding=True)
+                with torch.autocast("cuda", dtype=torch.bfloat16, enabled=device.type == "cuda"):
+                    outs.append(model(enc["input_features"].to(device), enc["attention_mask"].to(device),
+                                      return_hidden_states=False, apply_spec_aug=False))
+            o1, o2 = outs
+            l40_1, l20_1 = o1["lengths_40ms"].cpu(), o1["lengths_20ms"].cpu()
+            l40_2, l20_2 = o2["lengths_40ms"].cpu(), o2["lengths_20ms"].cpu()
+            lp1_b = o1["log_probs"].float().cpu()
+            lp2_b = _regrid(o2["log_probs"].float().cpu(), l40_2, l40_1, lp1_b.shape[1])
+            h1_b, h2_b, he_b = {}, {}, {}
+            for name in PRONUN_AUX_HEADS:
+                key = f"{name}_logits"
+                if key in o1:
+                    h1_b[name] = o1[key].float().cpu()
+                if key in o2:
+                    h2_b[name] = _regrid(o2[key].float().cpu(), l20_2, l20_1, l20_1.max().item())
+                if name in h1_b and name in h2_b:
+                    p = _prob_average(h1_b[name].softmax(-1), h2_b[name].softmax(-1), ens.w1, ens.w2)
+                    he_b[name] = torch.log(p.clamp_min(1e-8))
+                elif name in h1_b:
+                    he_b[name] = h1_b[name]
+                elif name in h2_b:
+                    he_b[name] = h2_b[name]
+            for j, p_idx in enumerate(indices):
+                t40, t20 = int(l40_1[j]), int(l20_1[j])
+                got[p_idx] = {
+                    "lp1": lp1_b[j, :t40],
+                    "lp2": lp2_b[j, :t40],
+                    "heads": {
+                        "teacher1": {k: v[j, :t20] for k, v in h1_b.items()},
+                        "teacher2": {k: v[j, :t20] for k, v in h2_b.items()},
+                        "ensemble": {k: v[j, :t20] for k, v in he_b.items()},
+                    },
+                }
+
+    parts: list[list[dict[str, Any]]] = [[] for _ in waves]
+    for g, o in zip(got, owner):
+        assert g is not None
+        parts[o].append(g)
+    stitched: list[dict[str, Any]] = []
+    for p in parts:
+        stitched.append({
+            "lp1": torch.cat([x["lp1"] for x in p]),
+            "lp2": torch.cat([x["lp2"] for x in p]),
+            "heads": {
+                sys_name: {k: torch.cat([x["heads"][sys_name][k] for x in p]) for k in p[0]["heads"][sys_name]}
+                for sys_name in ("teacher1", "teacher2", "ensemble")
+            },
+        })
+    return stitched
+
+
+def pronun_bench_report(cases, posteriors: dict[str, Any], decode, *, system_name: str = "ensemble",
+                        case_spans_ms: dict[str, list[float]] | None = None) -> dict[str, Any]:
+    """Raw-mode pronun-bench-v3 dev score with per-site contrastive head AUCs when `renderMeta.editSpanMs` is available."""
     from v2_teacher_model import decode_ref_v3_compact
-    from v3_pronun_bench import PREDICTIONS_SCHEMA, score
+    from v3_pronun_bench import HEADS, PREDICTIONS_SCHEMA, score
 
     items = {}
     for c in cases:
-        lp1, lp2 = posteriors[c.id]
+        rec = posteriors[c.id]
+        if isinstance(rec, tuple):
+            lp1, lp2, sys_heads = rec[0], rec[1], {}
+        else:
+            lp1, lp2 = rec["lp1"], rec["lp2"]
+            sys_heads = (rec.get("heads") or {}).get(system_name, {})
         phones = decode_ref_v3_compact(decode({"lp1": lp1, "lp2": lp2}))
-        items[c.id] = {"phones": phones, "inter1": phones, "heads": {}}
+        head_scores: dict[str, float] = {}
+        head_name = HEADS.get(c.category)
+        span_ms = (case_spans_ms or {}).get(c.id)
+        if head_name in PRONUN_AUX_HEADS and head_name in sys_heads and span_ms:
+            p_err = site_head_error_prob(str(c.category), c.subtype, sys_heads[head_name], span_ms)
+            if p_err is not None:
+                head_scores[head_name] = round(p_err, 6)
+        items[c.id] = {"phones": phones, "inter1": phones, "heads": head_scores}
     return score(cases, {"schema": PREDICTIONS_SCHEMA, "mode": "raw", "items": items})
 
 
@@ -193,9 +301,13 @@ def checkpoint1_report(
                for name, dec in decoders.items()}
 
     if pronun is not None:
-        cases, post = pronun
+        if len(pronun) == 3:
+            cases, post, case_spans_ms = pronun
+        else:
+            cases, post, case_spans_ms = pronun[0], pronun[1], None
         for name, dec in decoders.items():
-            systems[name][PRONUN_DEV] = pronun_bench_report(cases, post, dec)
+            systems[name][PRONUN_DEV] = pronun_bench_report(cases, post, dec, system_name=name,
+                                                            case_spans_ms=case_spans_ms)
 
     ens = systems["ensemble"]
     values = {"studio_per": ens["studio"]["per_phone"], "phone_per": ens["phone"]["per_phone"],
@@ -440,12 +552,18 @@ if modal is not None:
         split_items = {s: collect_split_items(ens, rows, cfg, device) for s, rows in load_checkpoint1_dev(cfg).items()}
         pronun = None
         if Path(PRONUN_DEV_MANIFEST).exists():
+            raw_doc = json.loads(Path(PRONUN_DEV_MANIFEST).read_text(encoding="utf-8"))
             cases = load_manifest(Path(PRONUN_DEV_MANIFEST))
             if {c.split for c in cases} != {"dev"}:
                 raise ValueError(f"{PRONUN_DEV_MANIFEST} holds non-dev cases")
+            case_spans_ms = {
+                row["id"]: row["renderMeta"]["editSpanMs"]
+                for row in raw_doc.get("cases", [])
+                if isinstance(row.get("renderMeta"), dict) and row["renderMeta"].get("editSpanMs")
+            }
             root = Path(PRONUN_DEV_MANIFEST).parent
             waves = [v2x.decode_audio_row({"audio_path": str(root / c.audio)}) for c in cases]
-            pronun = (cases, dict(zip([c.id for c in cases], ensemble_posteriors(ens, waves, device))))
+            pronun = (cases, dict(zip([c.id for c in cases], ensemble_pronun_outputs(ens, waves, device))), case_spans_ms)
         report = checkpoint1_report(split_items, w1=w1, w2=w2, pronun=pronun)
         report.update(ckpt1=ckpt1, ckpt2=ckpt2, splits={s: len(v) for s, v in split_items.items()})
         name = report_name or f"{Path(ckpt1).parent.name}+{Path(ckpt2).parent.name}"
