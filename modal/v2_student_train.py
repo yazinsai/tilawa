@@ -200,7 +200,11 @@ DEFAULTS: dict[str, Any] = {
     "teacher_hidden_dim": "256",       # "256" or "128,128"
     # Ablation 4: E3++ Anti-LM & Phone/WebRTC Augmentation
     "e3pp_word_ratio": 0.175,          # 0.0 | 0.10 | 0.20 (random-order word stream share)
+    "e3pp_modes": "",                  # "" = v2 E3_MODES; "v3" = E3_MODES_V3; or comma-separated modes
     "phone_aug": "on",                 # on | off
+    "phone_aug_preset": "v2",          # v2 | v3 (v3 enables VTLP, WebRTC NS dropouts, 12-48 kbps real codecs)
+    "codec_backend": "",               # "" = auto under v3 / sim under v2; or explicit "auto" | "ffmpeg" | "sim"
+    "codec_cache_dir": "",
     "phone_aug_p": 0.45,
     "noise_p": 0.50,
     "snr_db_min": 0.0,
@@ -555,6 +559,7 @@ def resolve_config(overrides: dict[str, Any] | None = None) -> dict[str, Any]:
         "init": {"scratch", "librispeech", "arabic_pretrain", "checkpoint"},
         "vocab": {"ref_v3", "legacy_43"},
         "kd_mode": {"none", "posterior", "posterior_hidden"},
+        "phone_aug_preset": {"v2", "v3"},
         "phone_aug": {"on", "off"},
         "kd_temp_schedule": {"cosine", "linear"},
     }.items():
@@ -920,7 +925,7 @@ class StudentPhoneAugmenter:
         self.cfg = cfg
         self.enabled = str(cfg.get("phone_aug", "on")).lower() not in ("off", "false", "0", "none")
         self.v2_phone_aug = None
-        self.v2_phone_aug_takes_bucket = False
+        self.v2_phone_aug_source_kw: str | None = None
         self.noise_bank = None
         self.rir_bank = None
         self.bank_counts = {"noise": 0, "rir": 0}
@@ -930,21 +935,23 @@ class StudentPhoneAugmenter:
 
         aug_dir = Path(cfg.get("aug_bank_dir", "/student/aug"))
         try:
-            from v2_phone_aug import PhoneAug, load_bank  # type: ignore
+            from v2_phone_aug import PhoneAug, V3 as PHONE_AUG_V3, load_bank  # type: ignore
 
             noises = load_bank(aug_dir / "noise.npz") if (aug_dir / "noise.npz").exists() else []
             rirs = load_bank(aug_dir / "rir.npz") if (aug_dir / "rir.npz").exists() else []
-            self.v2_phone_aug = PhoneAug(
-                noises,
-                rirs,
-                tempo_range=(float(cfg.get("tempo_min", 0.85)), float(cfg.get("tempo_max", 1.25))),
-                snr_db=(float(cfg.get("snr_db_min", 0.0)), float(cfg.get("snr_db_max", 25.0))),
-                kbps=(16, 64),
-                codec_backend=str(cfg.get("codec_backend", "sim")),
-            )
+            is_v3 = str(cfg.get("phone_aug_preset", "v2")).lower() == "v3"
+            extra = dict(PHONE_AUG_V3) if is_v3 else {"kbps": (16, 64)}
+            backend = str(cfg.get("codec_backend") or "").strip() or ("auto" if is_v3 else "sim")
+            extra["tempo_range"] = (float(cfg.get("tempo_min", 0.85)), float(cfg.get("tempo_max", 1.25)))
+            extra["snr_db"] = (float(cfg.get("snr_db_min", 0.0)), float(cfg.get("snr_db_max", 25.0)))
+            extra["codec_backend"] = backend
+            if cfg.get("codec_cache_dir"):
+                extra["cache_dir"] = str(cfg["codec_cache_dir"])
+            self.v2_phone_aug = PhoneAug(noises, rirs, **extra)
             self.bank_counts = {"noise": len(noises), "rir": len(rirs)}
             # Source-aware augmentation (light chain on already-degraded buckets) when PhoneAug offers it.
-            self.v2_phone_aug_takes_bucket = "bucket" in inspect.signature(self.v2_phone_aug.__call__).parameters
+            sig_params = inspect.signature(self.v2_phone_aug.__call__).parameters
+            self.v2_phone_aug_source_kw = "source" if "source" in sig_params else ("bucket" if "bucket" in sig_params else None)
             return
         except ImportError:
             pass
@@ -982,7 +989,7 @@ class StudentPhoneAugmenter:
             return np.ascontiguousarray(wave, dtype=np.float32), t_in, c, {"phone_aug": False}
 
         if self.v2_phone_aug is not None:
-            kw = {"bucket": bucket} if self.v2_phone_aug_takes_bucket else {}
+            kw = {self.v2_phone_aug_source_kw: bucket} if self.v2_phone_aug_source_kw else {}
             res = self.v2_phone_aug(wave, rng, t_in, **kw)
             return (
                 np.ascontiguousarray(res.wav, dtype=np.float32),

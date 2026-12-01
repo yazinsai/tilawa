@@ -169,6 +169,10 @@ DEFAULTS: dict[str, Any] = {
     "spec_aug_time_len": 10,
     "spec_aug_feat_prob": 0.02,
     "spec_aug_feat_len": 16,
+    "phone_aug_preset": "v2",
+    "codec_backend": "auto",
+    "codec_cache_dir": "",
+    "e3pp_modes": "",
     "phone_aug_p": 0.45,
     "noise_p": 0.50,
     "snr_db_min": 0.0,
@@ -580,21 +584,26 @@ class TeacherAugmenter:
 
         self.cfg = cfg
         self.phone_aug = None
-        self.phone_aug_takes_bucket = False
+        self.phone_aug_source_kw: str | None = None
         self.noise_bank = None
         self.rir_bank = None
         aug_dir = Path(cfg.get("aug_bank_dir", "/student/aug"))
         try:
-            from v2_phone_aug import PhoneAug, load_bank  # type: ignore
+            from v2_phone_aug import PhoneAug, V3 as PHONE_AUG_V3, load_bank  # type: ignore
 
+            extra = dict(PHONE_AUG_V3) if str(cfg.get("phone_aug_preset", "v2")).lower() == "v3" else {}
+            extra["snr_db"] = (float(cfg["snr_db_min"]), float(cfg["snr_db_max"]))
+            extra["codec_backend"] = str(cfg.get("codec_backend", extra.get("codec_backend", "auto")))
+            if cfg.get("codec_cache_dir"):
+                extra["cache_dir"] = str(cfg["codec_cache_dir"])
             self.phone_aug = PhoneAug(
                 load_bank(aug_dir / "noise.npz") if (aug_dir / "noise.npz").exists() else [],
                 load_bank(aug_dir / "rir.npz") if (aug_dir / "rir.npz").exists() else [],
-                snr_db=(float(cfg["snr_db_min"]), float(cfg["snr_db_max"])),
-                codec_backend=str(cfg.get("codec_backend", "auto")),
+                **extra,
             )
             # Source-aware augmentation (light chain on already-degraded buckets) when PhoneAug offers it.
-            self.phone_aug_takes_bucket = "bucket" in inspect.signature(self.phone_aug.__call__).parameters
+            sig_params = inspect.signature(self.phone_aug.__call__).parameters
+            self.phone_aug_source_kw = "source" if "source" in sig_params else ("bucket" if "bucket" in sig_params else None)
             self.bank_counts = {"noise": len(self.phone_aug.noises), "rir": len(self.phone_aug.rirs)}
             return
         except ImportError:
@@ -641,7 +650,7 @@ class TeacherAugmenter:
         w = self._pad_silence(np.asarray(wave, dtype=np.float32).copy(), rng)
 
         if self.phone_aug is not None:
-            kw = {"bucket": bucket} if self.phone_aug_takes_bucket else {}
+            kw = {self.phone_aug_source_kw: bucket} if self.phone_aug_source_kw else {}
             res = self.phone_aug(w, rng, None, **kw)
             return np.ascontiguousarray(res.wav, dtype=np.float32), res.conf, {"hook": "v2_phone_aug", **res.params}
 

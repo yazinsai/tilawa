@@ -383,8 +383,10 @@ _E3_DUR_MULT = {"random": 1.25, "consonant": 1.0, "vowel": 1.0, "concat": 2.0, "
 
 
 def e3pp_modes(cfg: dict) -> tuple[str, ...]:
-    """`cfg["e3pp_modes"]` (list or comma string) validated against `E3_MODES_V3`; default `E3_MODES`."""
+    """`cfg["e3pp_modes"]` (`"v3"`, list, or comma string) validated against `E3_MODES_V3`; default `E3_MODES`."""
     modes = cfg.get("e3pp_modes") or E3_MODES
+    if isinstance(modes, str) and modes.strip().lower() == "v3":
+        return E3_MODES_V3
     modes = tuple(m.strip() for m in modes.split(",")) if isinstance(modes, str) else tuple(modes)
     unknown = set(modes) - set(E3_MODES_V3)
     if unknown:
