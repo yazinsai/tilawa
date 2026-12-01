@@ -36,7 +36,7 @@ text{font-family:"Bricolage Grotesque",ui-sans-serif,system-ui,-apple-system,"Se
 <rect class="wv" x="390.0" y="91.0" width="6" height="26" rx="3" fill="#FCFBF7" style="animation-duration:0.75s;animation-delay:-0.07s"/>
 <rect class="wv" x="401.5" y="89.0" width="6" height="30" rx="3" fill="#FCFBF7" style="animation-duration:0.70s;animation-delay:-0.13s"/>
 <rect class="wv" x="413.0" y="96.0" width="6" height="16" rx="3" fill="#FCFBF7" style="animation-duration:0.84s;animation-delay:-0.01s"/>
-<rect class="chip" x="306" y="146" width="108" height="56" rx="12" fill="#FFA34D"/><text class="c ink" x="360" y="180" font-size="17">tilawa</text>
+<rect class="chip" x="306" y="146" width="108" height="56" rx="12" fill="#FFA34D"/><text class="c ink" x="360" y="180" font-size="17">Tilawa</text>
 <rect class="t0" x="382" y="226" width="50" height="16" rx="8" fill="#FCFBF7"/>
 <rect class="t1" x="340" y="226" width="34" height="16" rx="8" fill="#FCFBF7"/>
 <rect class="t2" x="286" y="226" width="46" height="16" rx="8" fill="#FCFBF7"/>
@@ -46,7 +46,7 @@ text{font-family:"Bricolage Grotesque",ui-sans-serif,system-ui,-apple-system,"Se
 <rect class="t6" x="388" y="286" width="44" height="16" rx="8" fill="#FCFBF7"/>
 <rect class="t7" x="340" y="286" width="40" height="16" rx="8" fill="#FCFBF7"/>
 <rect class="t8" x="288" y="286" width="44" height="16" rx="8" fill="#FCFBF7"/>
-<text x="32" y="172" font-size="20">audio stays here</text><text class="m" x="32" y="198" font-size="16">heard, matched, forgotten</text><path d="M206 214h52" stroke="#FCFBF7" stroke-opacity=".6" stroke-width="2.5" stroke-dasharray="2 6" stroke-linecap="round" class="flow"/>
+<text x="32" y="172" font-size="20">Audio stays here</text><text class="m" x="32" y="198" font-size="16">Heard, matched, forgotten</text><path d="M206 214h52" stroke="#FCFBF7" stroke-opacity=".6" stroke-width="2.5" stroke-dasharray="2 6" stroke-linecap="round" class="flow"/>
 <path d="M548 150a26 26 0 0 1 50-10a20 20 0 0 1 24 30h-82a18 18 0 0 1 8-20z" fill="none" stroke="#FCFBF7" stroke-opacity=".45" stroke-width="3" stroke-linejoin="round"/><path d="M546 120l84 64" stroke="#FFA34D" stroke-width="4" stroke-linecap="round"/>
-<text class="c" x="588" y="224" font-size="20">no upload</text><text class="c m" x="588" y="250" font-size="16">no account, no API key</text><text class="c m" x="588" y="272" font-size="16">works offline</text>
+<text class="c" x="588" y="224" font-size="20">No upload</text><text class="c m" x="588" y="250" font-size="16">No account, no API key</text><text class="c m" x="588" y="272" font-size="16">Works offline</text>
 </svg>
