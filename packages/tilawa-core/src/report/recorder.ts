@@ -528,7 +528,10 @@ export function createRecorder(session: RecordableSession, options: RecorderOpti
       if (incidents.length > REPORT_LIMITS.maxIncidents)
         throw new ReportValidationError([`at most ${REPORT_LIMITS.maxIncidents} incidents`]);
       await settle();
-      const endMs = Math.floor(store && !store.empty ? Math.max(session.now(), store.range.end / PER_MS) : session.now());
+      const end = store && !store.empty ? Math.max(session.now(), store.range.end / PER_MS) : session.now();
+      // The clip ends on a whole millisecond. A mark in the last partial millisecond still belongs to the take, so ask
+      // for that millisecond too (the report then says truncatedEnd) rather than reject the mark.
+      const endMs = incidents.some((i) => i.endMs > Math.floor(end) && i.endMs <= end) ? Math.ceil(end) : Math.floor(end);
       return build({ startMs: 0, endMs }, incidents, consent);
     },
     incidents() {
