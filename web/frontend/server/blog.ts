@@ -43,52 +43,118 @@ export function verifySignature(secret: string, body: string, sig: string | unde
 
 const date = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString("en-GB", { year: "numeric", month: "long", day: "numeric" }) : "");
 
-function page(o: { title: string; description: string; path: string; image?: string | null; body: string; jsonLd?: object }): string {
+const GITHUB = "https://github.com/yazinsai/tilawa";
+
+// The look of tilawa.dev (src/site.css): a cobalt hero with the site header, then a paper column, then the black colophon.
+// Paper turns ink-dark when the reader's system is dark; the hero and the CTA stay cobalt either way.
+const CSS = `
+@font-face{font-family:"Bricolage Grotesque Variable";font-style:normal;font-display:swap;font-weight:200 800;font-stretch:75% 100%;src:url(/fonts/bricolage-grotesque-latin.woff2) format("woff2-variations")}
+@font-face{font-family:"IBM Plex Sans Arabic";font-style:normal;font-display:swap;font-weight:500;src:url(/fonts/ibm-plex-sans-arabic-500.ttf) format("truetype")}
+:root{--blue:#1b29e0;--blue-lit:#2536f5;--blue-deep:#0f1899;--white:#fcfbf7;--black:#101114;--paper:var(--white);--ink:#14151a;--ink-2:#55565e;--rule:#cfcfca;--panel:#efefeb;--link:var(--blue);--pad:clamp(20px,5vw,72px);--sans:"Bricolage Grotesque Variable",system-ui,sans-serif;--mono:ui-monospace,SFMono-Regular,Menlo,monospace;color-scheme:light}
+@media (prefers-color-scheme:dark){:root{--paper:var(--black);--ink:#f1f0ec;--ink-2:#a5a6ad;--rule:#2a2b32;--panel:#1d1e24;--link:#9aa1ff;color-scheme:dark}}
+*,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+html{-webkit-text-size-adjust:100%}
+body{background:var(--black);color:var(--white);font:16px/1.5 var(--sans);-webkit-font-smoothing:antialiased}
+a{color:inherit;text-decoration:none}
+:focus-visible{outline:2px solid currentColor;outline-offset:3px}
+h1,h2,h3{font-weight:650;font-stretch:86%;letter-spacing:-.02em;text-wrap:balance}
+.release{display:flex;justify-content:center;align-items:baseline;gap:14px;background:var(--white);color:var(--blue);padding:9px var(--pad);font-size:13px;font-weight:600;line-height:1.3;text-align:center}
+.release-more{display:none;text-decoration:underline;text-underline-offset:3px;font-weight:500}
+.hero{background:radial-gradient(130% 900px at 50% 0,var(--blue-lit) 0,var(--blue) 380px,var(--blue-deep) 900px) var(--blue-deep);padding:0 var(--pad) clamp(48px,7vw,96px)}
+.top{display:flex;align-items:center;justify-content:space-between;height:64px}
+.wordmark{display:flex;align-items:baseline;gap:10px}
+.wordmark>:first-child{font-size:24px;font-weight:700;letter-spacing:-.04em;font-stretch:85%}
+.wordmark [lang=ar]{font:500 20px/1 "IBM Plex Sans Arabic",sans-serif;opacity:.7}
+nav{display:flex;gap:22px;font-size:15px;font-weight:500}nav a{padding-block:10px}
+nav a:hover,.release:hover .release-more,.kicker a:hover{text-decoration:underline;text-underline-offset:4px}
+.wide-only{display:none}
+.hero-body{max-width:1040px;margin:0 auto;padding-top:clamp(32px,6vw,72px)}
+.kicker{font-size:14px;font-weight:500;opacity:.85;font-variant-numeric:tabular-nums}
+.kicker a,.hero .lede a{text-decoration:underline;text-underline-offset:4px}
+.hero h1{font-size:clamp(36px,6.4vw,80px);line-height:.98;max-width:14em;padding-block:14px 18px}
+.hero .lede{font-size:clamp(17px,1.6vw,21px);line-height:1.45;max-width:36em;opacity:.88}
+.with-cover .hero{padding-bottom:clamp(110px,16vw,220px)}
+.paper{background:var(--paper);color:var(--ink);padding:clamp(40px,7vw,96px) var(--pad)}
+.cover{display:block;width:100%;max-width:1040px;aspect-ratio:16/9;object-fit:cover;margin:calc(clamp(110px,16vw,220px)*-1 - clamp(40px,7vw,96px) + 24px) auto clamp(40px,6vw,72px);border-radius:clamp(14px,2vw,24px);background:var(--blue-deep);box-shadow:0 30px 60px -30px rgb(15 24 153/.55)}
+.prose{max-width:680px;margin:0 auto;font-size:18px;line-height:1.7}
+.prose>*+*{margin-top:1.1em}
+.prose h2{font-size:clamp(26px,3vw,34px);line-height:1.1;margin-top:2em}
+.prose h3{font-size:22px;line-height:1.2;margin-top:1.6em}
+.prose h2+*,.prose h3+*{margin-top:.6em}
+.prose a{color:var(--link);text-decoration:underline;text-underline-offset:4px;font-weight:550}
+.prose ul,.prose ol{padding-inline-start:1.3em}.prose li+li{margin-top:.35em}.prose li::marker{color:var(--blue)}
+.prose img{display:block;width:100%;height:auto;border-radius:16px;margin-block:1.8em;background:var(--panel)}
+.prose blockquote{border-inline-start:3px solid var(--blue);padding:2px 0 2px 18px;color:var(--ink-2)}
+.prose code{font-family:var(--mono);font-size:.86em;background:var(--panel);padding:2px 6px;border-radius:6px}
+.prose pre{background:var(--panel);color:var(--ink);border-radius:14px;padding:18px 20px;overflow-x:auto;font-size:15px;line-height:1.8}.prose pre code{background:none;padding:0}
+.prose table{width:100%;border-collapse:collapse;font-size:16px;display:block;overflow-x:auto}
+.prose th,.prose td{padding:12px 16px 12px 0;border-top:1px solid var(--rule);text-align:start;vertical-align:top}
+.prose thead th{border-top:0;font-size:14px;font-weight:600;color:var(--ink-2)}
+.prose hr{border:0;border-top:1px solid var(--rule);margin-block:2.4em}
+.cta{max-width:1040px;margin:clamp(56px,8vw,112px) auto 0;padding:clamp(28px,5vw,56px);border-radius:clamp(16px,2vw,24px);color:var(--white);background:radial-gradient(120% 140% at 0 0,var(--blue-lit),var(--blue) 45%,var(--blue-deep));display:grid;gap:14px;justify-items:start}
+.cta h2{font-size:clamp(28px,4vw,52px);line-height:1;max-width:14em}
+.cta p{max-width:34em;opacity:.88}
+.btn{display:inline-flex;align-items:center;gap:10px;height:56px;border-radius:999px;padding-inline:28px;background:var(--white);color:var(--blue);font-size:17px;font-weight:650;margin-top:8px;transition:transform .15s}.btn:hover{transform:scale(1.03)}
+.posts{list-style:none;display:grid;gap:clamp(40px,5vw,56px) clamp(24px,3vw,48px);max-width:1040px;margin:0 auto}
+.posts a{display:grid;gap:10px;align-content:start}
+.thumb{display:block;width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:14px;background:radial-gradient(120% 140% at 0 0,var(--blue-lit),var(--blue-deep))}
+.posts time{font-size:13px;color:var(--ink-2);font-variant-numeric:tabular-nums;padding-top:6px}
+.posts h2{font-size:clamp(22px,2.2vw,28px);line-height:1.1}
+.posts p{color:var(--ink-2);font-size:15px;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}
+.posts a:hover h2{text-decoration:underline;text-underline-offset:4px}
+.empty{max-width:1040px;margin:0 auto;color:var(--ink-2)}
+.colophon{display:grid;gap:14px;padding:40px var(--pad) max(40px,env(safe-area-inset-bottom));background:var(--black);border-top:1px solid #2a2b32;font-size:14px}
+.colophon nav{flex-wrap:wrap;gap:4px 22px;font-size:14px}.colophon p{opacity:.8}
+@media (min-width:800px){
+.release{font-size:14px}.release-more,.wide-only{display:inline}.top{height:84px}
+.posts{grid-template-columns:repeat(3,minmax(0,1fr))}
+.posts li:first-child{grid-column:1/-1}.posts li:first-child a{grid-template-columns:minmax(0,7fr) minmax(0,5fr);gap:12px 48px;align-items:center}
+.posts li:first-child .thumb{grid-row:1/span 4}.posts li:first-child h2{font-size:clamp(30px,3.4vw,46px);line-height:1}.posts li:first-child p{font-size:17px}
+.colophon{grid-template-columns:auto 1fr auto;align-items:center;gap:32px}
+}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+`;
+
+function page(o: { title: string; description: string; path: string; image?: string | null; hero: string; body: string; cover?: boolean; jsonLd?: object }): string {
   const url = SITE + o.path;
   return `<!doctype html>
 <html lang="en">
 <head>
-<meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <title>${esc(o.title)}</title>
 <meta name="description" content="${esc(o.description)}" />
+<meta name="theme-color" content="#1B29E0" />
 <link rel="canonical" href="${url}" /><link rel="icon" href="/icon-192.png" />
+<link rel="preload" href="/fonts/bricolage-grotesque-latin.woff2" as="font" type="font/woff2" crossorigin />
 <link rel="alternate" type="application/rss+xml" title="Tilawa blog" href="${SITE}/blog/rss.xml" />
 <meta property="og:type" content="${o.jsonLd ? "article" : "website"}" /><meta property="og:site_name" content="Tilawa" />
 <meta property="og:title" content="${esc(o.title)}" /><meta property="og:description" content="${esc(o.description)}" />
 <meta property="og:url" content="${url}" /><meta property="og:image" content="${esc(o.image ?? `${SITE}/meta-image.png`)}" />
 <meta name="twitter:card" content="summary_large_image" />
 ${o.jsonLd ? `<script type="application/ld+json">${JSON.stringify(o.jsonLd).replace(/</g, "\\u003c")}</script>` : ""}
-<style>
-@font-face{font-family:"Bricolage Grotesque Variable";font-style:normal;font-display:swap;font-weight:200 800;font-stretch:75% 100%;src:url(/fonts/bricolage-grotesque-latin.woff2) format("woff2-variations")}
-:root{--paper:#fcfbf7;--ink:#14151a;--muted:#55565e;--rule:#cfcfca;--surface:#efefeb;--link:#1b29e0;color-scheme:light dark}
-@media (prefers-color-scheme:dark){:root{--paper:#101114;--ink:#fcfbf7;--muted:#a5a6ad;--rule:#2a2b32;--surface:#1d1e24;--link:#8f97ff}}
-*{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink);font:17px/1.7 "Bricolage Grotesque Variable",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
-a{color:var(--link);text-underline-offset:4px}header.top,main,footer{max-width:720px;margin:0 auto;padding:0 20px}
-header.top{display:flex;justify-content:space-between;align-items:center;height:64px;font-size:15px;font-weight:500}
-header.top a{color:inherit;text-decoration:none}header.top nav a{margin-left:22px}header.top nav a:hover{text-decoration:underline}
-.mark{font-size:24px;font-weight:700;letter-spacing:-.04em;font-stretch:85%}
-h1,h2,h3{font-weight:650;font-stretch:86%;letter-spacing:-.02em;text-wrap:balance}
-h1{font-size:clamp(32px,6vw,48px);line-height:1.05;margin:32px 0 12px}
-h2{font-size:26px;line-height:1.2;margin:40px 0 8px}h3{font-size:20px;margin:28px 0 4px}
-.meta{color:var(--muted);font-size:14px}.prose img,.cover{width:100%;height:auto;border-radius:14px;display:block;margin:24px 0}
-.prose table{border-collapse:collapse;width:100%;font-size:15px;display:block;overflow-x:auto}.prose th,.prose td{border-bottom:1px solid var(--rule);padding:8px;text-align:left}
-.prose blockquote{margin:24px 0;padding:4px 16px;border-left:3px solid var(--rule);color:var(--muted)}
-.prose code{background:var(--surface);padding:1px 5px;border-radius:4px;font-size:.9em}
-.cta{margin:48px 0;padding:20px;background:var(--surface);border-radius:14px}.cta a{font-weight:600}
-ul.posts{list-style:none;padding:0;margin-top:28px}ul.posts li{border-top:1px solid var(--rule)}ul.posts a{display:block;padding:20px 0;color:inherit;text-decoration:none}
-ul.posts h2{margin:0 0 4px;font-size:clamp(21px,2.2vw,28px);line-height:1.12}ul.posts a:hover h2{text-decoration:underline}ul.posts p{margin:4px 0;color:var(--muted);font-size:15px}
-footer{padding-top:32px;padding-bottom:48px;color:var(--muted);font-size:14px;border-top:1px solid var(--rule)}
-</style>
+<style>${CSS}</style>
 </head>
-<body>
-<header class="top"><a class="mark" href="/">tilawa</a><nav><a href="/blog">Blog</a><a href="/">Try it</a></nav></header>
-<main>${o.body}</main>
-<footer>Tilawa follows your Quran recitation word by word, on your device. <a href="/">Try it free</a>.</footer>
+<body${o.cover ? ` class="with-cover"` : ""}>
+${o.path === RELEASE ? "" : `<a class="release" href="${RELEASE}"><span>Tilawa V2 is out. State of the art, on your device.</span><span class="release-more">Read the release</span></a>`}
+<header class="hero">
+<div class="top">
+<a class="wordmark" href="/" aria-label="Tilawa"><span>tilawa</span><span lang="ar">تلاوة</span></a>
+<nav aria-label="Main navigation"><a class="wide-only" href="/#developers">Developers</a><a href="/blog">Blog</a><a href="${GITHUB}" target="_blank" rel="noopener">GitHub</a><a href="/ar/" lang="ar" hreflang="ar">العربية</a></nav>
+</div>
+<div class="hero-body">${o.hero}</div>
+</header>
+<main class="paper">${o.body}${CTA}</main>
+<footer class="colophon">
+<a class="wordmark" href="/" aria-label="Tilawa"><span>tilawa</span><span lang="ar">تلاوة</span></a>
+<p>Free and open source. Runs on your device; your audio is never uploaded.</p>
+<nav aria-label="Footer"><a href="/help/">Help improve Tilawa</a><a href="/blog">Blog</a><a href="https://www.npmjs.com/package/@tilawa/core" target="_blank" rel="noopener">npm</a><a href="${GITHUB}" target="_blank" rel="noopener">GitHub</a></nav>
+</footer>
 </body>
 </html>`;
 }
 
-const CTA = `<aside class="cta"><strong>Recite and be followed, word by word.</strong><br />Tilawa listens on your device, finds your place anywhere in the Quran and notes missed, added or different words. Nothing is uploaded. <a href="/">Try it in your browser</a>.</aside>`;
+const RELEASE = "/blog/tilawa-v2";
+const CTA = `<aside class="cta"><h2>Recite, and be followed word by word.</h2><p>Tilawa listens on your device, finds your place anywhere in the Quran and notes missed, added or different words. Nothing is uploaded.</p><a class="btn" href="/">Start reciting</a></aside>`;
 
 export function createBlog(cfg: BlogConfig) {
   const app = new Hono();
@@ -114,9 +180,11 @@ export function createBlog(cfg: BlogConfig) {
 
   app.get("/blog", async (c) => {
     const items = await list();
-    const body = `<h1>Blog</h1><p class="meta">Notes on memorizing the Quran, reciting with confidence and the technology that listens.</p>
-${items.length ? "" : `<p>The first posts are on their way.</p>`}<ul class="posts">${items.map((a) => `<li><a href="/blog/${encodeURIComponent(a.slug)}"><h2>${esc(a.headline)}</h2><p>${esc(a.excerpt)}</p><span class="meta">${date(a.publishedAt)}</span></a></li>`).join("")}</ul>`;
-    return c.html(page({ title: "Blog · Tilawa", description: "Guides on Quran memorization, recitation practice and on-device recitation tracking.", path: "/blog", body }));
+    const hero = `<p class="kicker">Blog</p><h1>Notes on reciting and memorizing the Quran.</h1><p class="lede">Guides on hifz and revision, and how the technology that listens to you works.</p>`;
+    const body = items.length
+      ? `<ol class="posts">${items.map((a) => `<li><a href="/blog/${encodeURIComponent(a.slug)}">${a.coverImage ? `<img class="thumb" src="${esc(a.coverImage)}" alt="" loading="lazy" />` : `<span class="thumb"></span>`}<time${a.publishedAt ? ` datetime="${esc(a.publishedAt)}"` : ""}>${date(a.publishedAt)}</time><h2>${esc(a.headline)}</h2><p>${esc(a.excerpt)}</p></a></li>`).join("")}</ol>`
+      : `<p class="empty">The first posts are on their way.</p>`;
+    return c.html(page({ title: "Blog · Tilawa", description: "Guides on Quran memorization, recitation practice and on-device recitation tracking.", path: "/blog", hero, body }));
   });
 
   app.get("/blog/rss.xml", async (c) => {
@@ -129,9 +197,10 @@ ${items.length ? "" : `<p>The first posts are on their way.</p>`}<ul class="post
 
   app.get("/blog/:slug", async (c) => {
     const a = await api<Article>(`/articles/${encodeURIComponent(c.req.param("slug"))}`);
-    if (!a) return c.html(page({ title: "Not found · Tilawa", description: "", path: c.req.path, body: `<h1>Not found</h1><p><a href="/blog">All posts</a></p>` }), 404);
+    if (!a) return c.html(page({ title: "Not found · Tilawa", description: "", path: c.req.path, hero: `<p class="kicker"><a href="/blog">Blog</a></p><h1>This post isn't here.</h1><p class="lede">It may have moved. <a href="/blog">See all posts</a>.</p>`, body: "" }), 404);
     const path = `/blog/${encodeURIComponent(a.slug)}`;
-    const body = `<article><h1>${esc(a.headline)}</h1><p class="meta">${date(a.publishedAt)}</p>${a.coverImage ? `<img class="cover" src="${esc(a.coverImage)}" alt="" />` : ""}<div class="prose">${renderMarkdown(a)}</div>${CTA}</article>`;
+    const hero = `<p class="kicker"><a href="/blog">Blog</a>${a.publishedAt ? ` · <time datetime="${esc(a.publishedAt)}">${date(a.publishedAt)}</time>` : ""}</p><h1>${esc(a.headline)}</h1>`; // the excerpt is the first paragraph, so the hero leaves it to the post
+    const body = `<article>${a.coverImage ? `<img class="cover" src="${esc(a.coverImage)}" alt="" />` : ""}<div class="prose">${renderMarkdown(a)}</div></article>`;
     const jsonLd = {
       "@context": "https://schema.org",
       "@type": "BlogPosting",
@@ -144,7 +213,7 @@ ${items.length ? "" : `<p>The first posts are on their way.</p>`}<ul class="post
       author: { "@type": "Organization", name: "Tilawa", url: SITE },
       publisher: { "@type": "Organization", name: "Tilawa", url: SITE, logo: { "@type": "ImageObject", url: `${SITE}/icon-512.png` } },
     };
-    return c.html(page({ title: `${a.headline} · Tilawa`, description: a.excerpt, path, image: a.coverImage, body, jsonLd }));
+    return c.html(page({ title: `${a.headline} · Tilawa`, description: a.excerpt, path, image: a.coverImage, hero, body, cover: !!a.coverImage, jsonLd }));
   });
 
   app.get("/sitemap.xml", async (c) => {

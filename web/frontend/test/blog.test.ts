@@ -54,6 +54,10 @@ describe("blog routes", () => {
     const post = await (await app.request("/blog/memorize-faster")).text();
     expect(post).toContain('"@type":"BlogPosting"');
     expect(post).toContain('<link rel="canonical" href="https://tilawa.dev/blog/memorize-faster" />');
+    expect(post).toContain('<img class="cover" src="https://cdn.example/cover.png"');
+    expect(post).toContain('href="/ar/"'); // the site header, not a blog-only one
+    expect(post).toContain('class="cta"');
+    expect(post).toContain('href="/blog/tilawa-v2"'); // release banner
     expect((await app.request("/blog/nope")).status).toBe(404);
     expect(await (await app.request("/sitemap.xml")).text()).toContain("<loc>https://tilawa.dev/blog/memorize-faster</loc>");
   });
