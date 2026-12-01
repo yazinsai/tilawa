@@ -1,9 +1,14 @@
-# tilawa.dev: the V1 demo (/), /help, the server, and the immutable /v1/ assets.
+# tilawa.dev: the demo (/), /help, the server, and the immutable /v2/ (SDK 2.x, the demo's) and /v1/ (SDK 1.0) assets.
 #
-#   docker build --build-arg TILAWA_ASSETS_URL=<source> -t tilawa-web .
+#   docker build --build-arg TILAWA_ASSETS_URL=<v1 source> --build-arg TILAWA_ASSETS_V2_URL=<v2 source> -t tilawa-web .
 #   docker run -p 5000:5000 -v tilawa-storage:/app/storage tilawa-web
 #
-# TILAWA_ASSETS_URL is where web/frontend/scripts/prepare-v1-assets.mjs downloads the models (see that script):
+# TILAWA_ASSETS_V2_URL is where web/frontend/scripts/prepare-assets.mjs --set v2 downloads the v2 models. Default: the
+# immutable GitHub release models-v2 ({id}/{version} per tier: tilawa-v2-full-c16-l128-int8 1,
+# tilawa-v2-lite-c16-l128-int8 1). It takes the same forms as TILAWA_ASSETS_URL below, and "none" skips /v2/
+# (mount it and set ASSETS_V2_DIR).
+#
+# TILAWA_ASSETS_URL is where web/frontend/scripts/prepare-assets.mjs --set v1 downloads the 1.0 models:
 #   - Default: the immutable GitHub release models-v1, i.e.
 #       https://github.com/yazinsai/tilawa/releases/download/models-v1/{id}-{version}.onnx
 #     ({id}/{version} are filled in per registry tier: spliced-clean 1-int8, spliced-clean-lite 1-int8).
@@ -33,16 +38,20 @@ RUN npm ci
 COPY web/frontend/ ./
 RUN npm run build && npm run build:server
 
-# 3. The immutable /v1/ tree (models, reference, onnxruntime-web runtime for the locked version, manifest.json).
-#    After `vite build`, which empties dist/.
+# 3. The immutable /v1/ and /v2/ trees (models, reference, onnxruntime-web runtime for the locked version,
+#    manifest.json). After `vite build`, which empties dist/.
 ARG TILAWA_ASSETS_URL=https://github.com/yazinsai/tilawa/releases/download/models-v1/{id}-{version}.onnx
-RUN if [ -z "$TILAWA_ASSETS_URL" ]; then \
-      echo "Set --build-arg TILAWA_ASSETS_URL=<url> (or =none to mount the assets at runtime)" >&2; exit 1; \
-    elif [ "$TILAWA_ASSETS_URL" = "none" ]; then \
-      echo "TILAWA_ASSETS_URL=none: no /v1 assets in the image"; \
-    else \
-      node scripts/prepare-v1-assets.mjs --models-url "$TILAWA_ASSETS_URL"; \
-    fi
+ARG TILAWA_ASSETS_V2_URL=https://github.com/yazinsai/tilawa/releases/download/models-v2/{id}-{version}.onnx
+RUN for pair in "v1 $TILAWA_ASSETS_URL" "v2 $TILAWA_ASSETS_V2_URL"; do \
+      set -- $pair; \
+      if [ -z "$2" ]; then \
+        echo "Set the $1 assets URL build arg (or =none to mount the assets at runtime)" >&2; exit 1; \
+      elif [ "$2" = "none" ]; then \
+        echo "$1 assets URL is none: no /$1 assets in the image"; \
+      else \
+        node scripts/prepare-assets.mjs --set "$1" --models-url "$2" || exit 1; \
+      fi; \
+    done
 
 # 4. Production dependencies only, for the runtime stage.
 RUN npm prune --omit=dev && rm -rf node_modules/.cache
@@ -63,9 +72,10 @@ COPY --from=builder /app/web/frontend/node_modules ./node_modules
 COPY --from=builder /app/web/frontend/dist ./dist
 COPY --from=builder /app/web/frontend/dist-server ./dist-server
 
-# Static, immutable assets live under /app/dist (dist/v1 is served only by the /v1 route). User data (reports,
-# /help submissions) lives under /app/storage, which is never served statically: mount a volume there.
+# Static, immutable assets live under /app/dist (dist/v1 and dist/v2 are served only by the /v1 and /v2 routes). User
+# data (reports, /help submissions) lives under /app/storage, which is never served statically: mount a volume there.
 ENV ASSETS_V1_DIR=/app/dist/v1
+ENV ASSETS_V2_DIR=/app/dist/v2
 RUN mkdir -p /app/storage/reports /app/storage/help
 
 EXPOSE 5000

@@ -1,7 +1,7 @@
-// Immutable V1 assets (models, reference corpora, runtime) under /v1/.
+// Immutable SDK assets (models, reference corpora, runtime) under /v1/ and /v2/.
 // Files are never overwritten: a new version gets a new name (contract §5).
-// They come from ASSETS_V1_DIR (default ./dist/v1), populated at build/deploy
-// time, never from git.
+// They come from ASSETS_V1_DIR / ASSETS_V2_DIR (default ./dist/v1, ./dist/v2),
+// populated at build/deploy time, never from git.
 import { createReadStream, statSync } from "node:fs";
 import { extname, join, resolve, sep } from "node:path";
 import { Readable } from "node:stream";
@@ -39,14 +39,15 @@ function parseRange(header: string, size: number): { start: number; end: number 
   return start > end || start >= size ? "bad" : { start, end };
 }
 
-export function createAssetsV1(dir = process.env.ASSETS_V1_DIR ?? "./dist/v1") {
+/** Serves `dir` under whichever `/vN/` prefix the app mounts it at. */
+export function createAssets(dir: string) {
   const root = resolve(dir);
   const app = new Hono();
 
   const serve = (c: Context) => {
     let rel: string;
     try {
-      rel = decodeURIComponent(c.req.path.replace(/^\/v1\//, ""));
+      rel = decodeURIComponent(c.req.path.replace(/^\/v\d+\//, ""));
     } catch {
       return c.body(null, 404, { ...SHARED, "Cache-Control": "no-store" });
     }

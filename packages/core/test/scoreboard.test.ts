@@ -1,14 +1,17 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { loadReferenceIndex } from "../src/index.js";
-import type { PhraseAsset, ReferenceAsset } from "../src/index.js";
+import type { PhraseAsset, ReferenceAsset, ReferenceAssetV3 } from "../src/index.js";
 import { scoreClip } from "../src/bench/acceptance.js";
-import { gap, goldPerMetrics, moves, oracleClip, parentOf, renderScoreboard, scored, upsertRow, verdict } from "../src/bench/scoreboard.js";
+import { normalizeSaidForReference } from "../src/bench/lab.js";
+import { gap, goldPerMetrics, moves, oracleClip, parentOf, renderScoreboard, scored, substitutionFalseReds, upsertRow, verdict } from "../src/bench/scoreboard.js";
 import type { ScoreRow } from "../src/bench/scoreboard.js";
 
 const asset: ReferenceAsset = JSON.parse(readFileSync(new URL("../assets/ref-v2.json", import.meta.url), "utf8"));
+const assetV3: ReferenceAssetV3 = JSON.parse(readFileSync(new URL("../assets/ref-v3.json", import.meta.url), "utf8"));
 const phrases: PhraseAsset = JSON.parse(readFileSync(new URL("../assets/phrases-v1.json", import.meta.url), "utf8"));
 const index = loadReferenceIndex(asset);
+const indexV3 = loadReferenceIndex(assetV3);
 const declared = (c: ReturnType<typeof oracleClip>) => scoreClip(index, c!, { arm: "declared", phrases });
 
 describe("oracle evidence from labels", () => {
@@ -123,5 +126,38 @@ describe("gold PER", () => {
   it("is pending for a listener that was never decoded on the gold set", () => {
     const [m] = goldPerMetrics(scores, target, "combo");
     expect([m.value, m.status]).toEqual([null, "pending"]);
+  });
+});
+
+describe("ref-v3 oracle, substitution falseReds, and legacy lab said normalization", () => {
+  it("builds oracleClip on ref-v3 for omissions and wrong_word substitutions", () => {
+    const c = oracleClip(indexV3, assetV3, {
+      id: "v3-sub", ayahs: ["26:106", "26:107", "26:108"], non_errors: [],
+      events: [{ errorClass: "wrong_word", state: "confirmed", location: { surah: 26, ayah: 106, word: 5 }, observed: "هُودٌ" }],
+    });
+    expect(c).not.toBeNull();
+    expect(c!.evidence.inventory).toBe("tilawa-atomic-v3");
+    expect(scoreClip(indexV3, c!, { arm: "declared", phrases }).hits).toBe(1);
+  });
+
+  it("counts subs.falseReds across clean controls and non-target words", () => {
+    const fp = (errorClass: "wrong_word" | "omitted_word" | "added_word" | "skipped_passage") => ({
+      type: "checker" as const, v: 1 as const, id: "e", timeMs: 1000, referenceVersion: "ref-v3",
+      errorClass, state: "confirmed" as const, location: { surah: 1, ayah: 1, word: 1 }, confidence: 0.9,
+    });
+    const res = substitutionFalseReds([
+      { kind: "none", positives: [], score: { falsePositives: [fp("wrong_word"), fp("omitted_word")] } },
+      { kind: "wrong_word", positives: ["wrong_word"], score: { falsePositives: [fp("added_word")] } },
+      { kind: "omitted_word", positives: ["omitted_word"], score: { falsePositives: [fp("wrong_word"), fp("omitted_word")] } },
+      { kind: "none", positives: [], score: { falsePositives: [] } },
+    ]);
+    expect(res).toEqual({ total: 4, clean: 2, nonTarget: 2 });
+  });
+
+  it("normalizes legacy ref-v2 said phonemes for ref-v3 lab sessions", () => {
+    const v3Said = normalizeSaidForReference("ءَلحَمدُ", indexV3);
+    expect([...v3Said].every((c) => indexV3.tokens.has(c))).toBe(true);
+    expect(v3Said).toBe("ءaلحaمدu");
+    expect(normalizeSaidForReference("ءaلحaمدu", indexV3)).toBe("ءaلحaمدu");
   });
 });

@@ -2,7 +2,9 @@
 import * as ort from "onnxruntime-web/all";
 import { fetchModel, memoryStorage } from "./runtime/models.js";
 import type { ModelStorage, TierName } from "./runtime/models.js";
-import { cacheStorage, loadWebModel } from "./runtime/web.js";
+import { cacheStorage, loadWebModel as loadRuntimeWebModel } from "./runtime/web.js";
+import type { WebModelOptions } from "./runtime/web.js";
+import { MODEL_REGISTRY } from "./registry.js";
 import { Resampler, Vad } from "./runtime/audio.js";
 import type { WebProvider } from "./runtime/web.js";
 import { MicrophoneError, SessionEndedError } from "./errors.js";
@@ -13,7 +15,10 @@ import type { EngineEvent, TilawaSession } from "./session.js";
 import { DEFAULTS } from "./defaults.js";
 import { autoWebTier } from "./web-device.js";
 
-export { cacheStorage, loadWebModel };
+export { cacheStorage };
+
+/** Loads a tier with onnxruntime-web and warms it up. `registry` defaults to `MODEL_REGISTRY` (v2). */
+export const loadWebModel = (o: WebModelOptions = {}) => loadRuntimeWebModel({ ...o, registry: o.registry ?? MODEL_REGISTRY });
 export type { WebModelOptions, WebProvider } from "./runtime/web.js";
 export { decodeWav } from "./runtime/wav.js";
 export type { Microphone, MicrophoneOptions, PreparedMicrophone, Tilawa, TilawaOptions, LoadProgress, TilawaModelInfo } from "./tilawa.js";
@@ -61,7 +66,7 @@ const web: Platform<WebTilawaOptions> = {
       info: { id: t.id, version: t.version, sha256: t.sha256, tier: t.tier, backend: model.backend.name, fallbacks: model.fallbacks },
     };
   },
-  loadReference: (o, ctx) => fetchReference(ctx, o.storage ?? defaultStorage()),
+  loadReference: (o, ctx, ref) => fetchReference(ctx, o.storage ?? defaultStorage(), ref),
   listen: startMicrophone,
 };
 

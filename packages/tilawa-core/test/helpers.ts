@@ -4,6 +4,8 @@ import type { NodeTilawaOptions } from "../src/node.js";
 import { readWav } from "../src/runtime/node.js";
 
 export const tinyDir = new URL("./fixtures/tiny", import.meta.url).pathname;
+/** A tiny random multi-head (schema 2, `tilawa-atomic-v3`) model. */
+export const tinyV2Dir = new URL("./fixtures/tiny-v2", import.meta.url).pathname;
 export const wavPath = new URL("./fixtures/tlog-clean-00010-630.wav", import.meta.url).pathname;
 export const wav = () => readWav(wavPath);
 export const asset = <T>(p: string): T => JSON.parse(readFileSync(new URL(`../assets/${p}`, import.meta.url), "utf8")) as T;

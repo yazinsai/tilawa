@@ -29,10 +29,10 @@ try {
   const [packed] = JSON.parse(run("npm", ["pack", "--json", "--pack-destination", tmp], pkgDir));
   const tarball = join(tmp, packed.filename);
   const files = packed.files.map((f) => f.path).sort();
-  const allowed = /^(dist\/.+\.(js|d\.ts|json)|assets\/(ref-v2|phrases-v1)\.json|README\.md|LICENSE|NOTICE\.md|CHANGELOG\.md|package\.json)$/;
+  const allowed = /^(dist\/.+\.(js|d\.ts|json)|assets\/(ref-v2|ref-v3|phrases-v1)\.json|README\.md|LICENSE|NOTICE\.md|CHANGELOG\.md|package\.json)$/;
   const stray = files.filter((f) => !allowed.test(f) || /(^|\/)(test|bench|relabel|review|e2e|buckets|fixtures)\//.test(f));
   if (stray.length) fail(`unexpected files in the tarball:\n  ${stray.join("\n  ")}`);
-  for (const need of ["dist/index.js", "dist/web.js", "dist/node.js", "dist/react-native.js", "dist/report/index.js", "assets/ref-v2.json", "LICENSE", "NOTICE.md", "README.md", "CHANGELOG.md"])
+  for (const need of ["dist/index.js", "dist/web.js", "dist/node.js", "dist/react-native.js", "dist/report/index.js", "assets/ref-v2.json", "assets/ref-v3.json", "LICENSE", "NOTICE.md", "README.md", "CHANGELOG.md"])
     if (!files.includes(need)) fail(`missing ${need}`);
 
   // 2. A consumer project.
@@ -52,6 +52,7 @@ try {
   for (const dep of Object.keys(installed.dependencies ?? {})) fail(`unexpected runtime dependency ${dep}`);
 
   cpSync(join(pkgDir, "test/fixtures/tiny"), join(app, "tiny"), { recursive: true });
+  cpSync(join(pkgDir, "test/fixtures/tiny-v2"), join(app, "tiny-v2"), { recursive: true });
   cpSync(join(pkgDir, "test/fixtures/tlog-clean-00010-630.wav"), join(app, "clip.wav"));
 
   // 3. Runtime: every subpath, then a Node session.
@@ -63,16 +64,18 @@ import * as node from "@tilawa/core/node";
 import * as rn from "@tilawa/core/react-native";
 import * as report from "@tilawa/core/report";
 import ref from "@tilawa/core/assets/ref-v2.json" with { type: "json" };
+import refV3 from "@tilawa/core/assets/ref-v3.json" with { type: "json" };
 import phrases from "@tilawa/core/assets/phrases-v1.json" with { type: "json" };
 import manifest from "@tilawa/core/package.json" with { type: "json" };
 
-for (const k of ["createEngine", "loadReferenceIndex", "ayahsRecited", "DEFAULTS", "MODEL_REGISTRY", "fetchModel", "withBase", "SessionEndedError", "TilawaLoadError"])
+for (const k of ["createEngine", "loadReferenceIndex", "ayahsRecited", "DEFAULTS", "MODEL_REGISTRY", "MODEL_REGISTRY_V1", "REFERENCES", "fetchModel", "withBase", "SessionEndedError", "TilawaLoadError"])
   assert.ok(k in root, "root." + k);
 for (const k of ["createTilawa", "loadWebModel", "startMicrophone", "cacheStorage", "decodeWav"]) assert.equal(typeof web[k], "function", "web." + k);
 for (const k of ["createTilawa", "loadNodeModel", "loadNodeTier", "fsStorage", "readWav"]) assert.equal(typeof node[k], "function", "node." + k);
 for (const k of ["createTilawa", "loadNativeModel"]) assert.equal(typeof rn[k], "function", "react-native." + k);
 for (const name of ["createRecorder", "encodeReport", "decodeReport", "validateReport", "sendReport", "REPORT_SCHEMA"]) assert.ok(name in report, "report export missing: " + name);
 assert.equal(ref.version, "ref-v2");
+assert.equal(refV3.version, "ref-v3");
 assert.equal(phrases.version, "phrases-v1");
 assert.equal(manifest.version, root.SDK_VERSION);
 
@@ -90,6 +93,16 @@ assert.equal(session.state, "ended");
 assert.ok(session.now() > 5000);
 await tilawa.dispose();
 console.log("runtime ok: " + events.length + " events, " + Math.round(session.now()) + " ms of audio");
+
+// A v2 (multi-head) model picks the bundled ref-v3.
+const v2 = await node.createTilawa({ modelDir: new URL("./tiny-v2", import.meta.url).pathname });
+assert.equal(v2.capabilities.referenceVersion, "ref-v3");
+const s2 = v2.startFreeRecitation();
+for (let a = 0; a < wav.samples.length; a += 8000) s2.pushAudio(wav.samples.subarray(a, a + 8000), wav.sampleRate);
+await s2.end();
+assert.equal(s2.state, "ended");
+await v2.dispose();
+console.log("v2 runtime ok");
 `);
   process.stdout.write(run(process.execPath, ["smoke.mjs"], app));
 

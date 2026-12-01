@@ -1,7 +1,7 @@
 import { serveStatic } from "@hono/node-server/serve-static";
 import { Hono } from "hono";
 import { adminApp } from "./admin.js";
-import { createAssetsV1 } from "./assets.js";
+import { createAssets } from "./assets.js";
 import { diagnosticsApp } from "./diagnostics.js";
 import { helpApi } from "./help/index.js";
 import { configFromEnv, createHelpV2 } from "./help/v2.js";
@@ -19,7 +19,7 @@ export function createApp(env = process.env) {
     await next();
     const path = c.req.path;
     c.header("X-Content-Type-Options", "nosniff");
-    if (path.startsWith("/v1/")) return; // assets set their own cache/CORP/CORS headers
+    if (/^\/v[12]\//.test(path)) return; // assets set their own cache/CORP/CORS headers
     const data = DATA_PATH.test(path);
     if (data) {
       c.header("Cache-Control", "no-store");
@@ -58,8 +58,9 @@ export function createApp(env = process.env) {
   app.route("/api/diagnostics", diagnosticsApp);
   app.route("/admin", adminApp);
 
-  // Immutable V1 assets (models / reference / runtime).
-  app.route("/v1", createAssetsV1(env.ASSETS_V1_DIR ?? "./dist/v1"));
+  // Immutable SDK assets (models / reference / runtime): the 1.0 set and the v2 set the demo uses.
+  app.route("/v1", createAssets(env.ASSETS_V1_DIR ?? "./dist/v1"));
+  app.route("/v2", createAssets(env.ASSETS_V2_DIR ?? "./dist/v2"));
 
   // Mistake-recording site: static page in dist/help, API here. v2 first.
   app.route("/help/api/v2", helpV2.app);

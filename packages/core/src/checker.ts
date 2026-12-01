@@ -7,6 +7,7 @@ import { UNIT, alignSubstring, collapseHeld, deletionCost, insertionCost, subCos
 import { channelFromCounts, spanLogP, type Channel, type ChannelCounts } from "./noisy-channel.js";
 import { LISTENER_CHANNEL } from "./listener-channel.js";
 import { insertionDropFit, issueDropFit } from "./tracker.js";
+import { normalizePhonemesForReference } from "./reference.js";
 import type { PhraseAsset, ReferenceIndex } from "./reference.js";
 import { lexicalWords } from "./checker-lexical.js";
 import { swapTailUnion } from "./checker-swap-tail.js";
@@ -18,6 +19,12 @@ import { PHRASE_PEAK, PHRASE_SWITCH, letterSkeleton, parallelPaths } from "./par
 import { isMaddLetter, maddSites, stemConsonant } from "./madd-drops.js";
 import { formulaSlots } from "./formula-slots.js";
 import { spanId, slotSpans } from "./slot-spans.js";
+import { HeadFrames, rowEntropy, splitBoundaries } from "./multihead.js";
+import { boundaryWindows, legalReadings } from "./boundary-windows.js";
+import { gate } from "./gating.js";
+import type { GatingConfig } from "./gating.js";
+import { DelayedDurations } from "./duration.js";
+import type { DurationConfig, DurationRatio } from "./duration.js";
 
 export interface CheckerPolicy {
   /** When a suspected wrong or added word is confirmed: after `ms` (2–3 s), or once the next word has begun. Default 2500 ms. */
@@ -50,7 +57,32 @@ export interface SeamInsertionCandidate {
   prefixFrame?: number;
 }
 
+/**
+ * Tilawa-v2 engine features. Each defaults on with a `ref-v3` index (or, for the evidence-driven ones, once the
+ * evidence carries the heads they read) and off on `ref-v2`, so a v1 session is unchanged. `false` turns one off.
+ */
+export interface CheckerV2Options {
+  /** Dual-head LLR fusion and uncertainty-adaptive margins. See {@link GatingConfig}. */
+  gating?: GatingConfig;
+  /**
+   * Score `supported()` over up to `maxWindows` flank windows, the decoded one plus those snapped to heard `|`
+   * boundaries within `snapFrames`, and against each flank's legal waqf / wasl / isolated forms. The error stands only
+   * if it wins in every window against the best legal reading. Default on with `ref-v3`; `snapFrames` 3, `maxWindows` 3.
+   */
+  boundaryWindows?: boolean | { snapFrames?: number; maxWindows?: number };
+  /** Posterior-verify `skipped_passage`: the frames between the flanks must not carry the skipped words. */
+  verifySkips?: boolean;
+  /** Declared mode without a tracker lock: confirm only an error with a heard flank. */
+  declaredFlankAnchor?: boolean;
+  /** Key decisions by recitation occurrence, so a later pass over the same words is judged afresh. */
+  occurrences?: boolean;
+  /** Speaker-rate-normalized delayed madd / gemination ratios from the 20 ms heads; read via `durations()`. */
+  durations?: boolean | DurationConfig;
+}
+
 export interface CheckerOptions {
+  /** Tilawa-v2 features; see {@link CheckerV2Options}. */
+  v2?: CheckerV2Options;
   /** Auxiliary listener evidence may veto only posterior-certified seam spellings. */
   seamInsertion?: (candidate: SeamInsertionCandidate) => boolean;
   policy?: CheckerPolicy;
@@ -76,6 +108,8 @@ export interface Checker {
   end(events?: EngineEvent[]): CheckerEvent[];
   /** Confirmed errors, plus resolved ones when the policy counts them. */
   mistakes(): CheckerEvent[];
+  /** Tilawa-v2: duration ratios measured so far (empty unless enabled and the evidence carries `timing`). */
+  durations(): readonly DurationRatio[];
 }
 
 /** Leaving the current place for any word start in the window: a restart or repeat (back) or a skip (ahead). */
@@ -241,15 +275,36 @@ interface Open {
   id: string;
   issue: Issue;
   sinceMs: number;
+  /** Occurrence-aware checker: the recitation pass the issue was opened in. */
+  occurrence?: number;
 }
 
 export function createChecker(index: ReferenceIndex, options: CheckerOptions = {}): Checker {
   const policy = options.policy ?? {};
   const confirm = policy.confirm ?? { after: "delay", ms: 2500 };
   const minConfidence = policy.minConfidence ?? 0.6;
-  const frames = (policy.localWindow ?? true) ? new PosteriorFrames(index.tokens.size) : null;
-  const support = typeof policy.localWindow === "object" ? policy.localWindow.nats : SUPPORT;
   const tokenId = new Map([...index.tokens].map((t, i) => [t, i + 1]));
+  /** `ref-v3`: `|` is split out of the phonemes and merged into blank wherever identity is scored. */
+  const boundaryToken = index.boundary;
+  const boundaryId = boundaryToken ? tokenId.get(boundaryToken) : undefined;
+  const frames = (policy.localWindow ?? true) ? new PosteriorFrames(index.tokens.size, boundaryId) : null;
+  const support = typeof policy.localWindow === "object" ? policy.localWindow.nats : SUPPORT;
+  const v2 = options.v2 ?? {};
+  const v3 = !!boundaryToken;
+  const heads = new HeadFrames(boundaryId);
+  const gating = { ...v2.gating, absenceSpanQuality: v2.gating?.absenceSpanQuality ?? v3 };
+  const gatingOn = () => gating.enabled === true || ((gating.enabled ?? "auto") === "auto" && heads.hasAny);
+  const windowsCfg = v2.boundaryWindows ?? v3;
+  const snapFrames = typeof windowsCfg === "object" ? (windowsCfg.snapFrames ?? 3) : 3;
+  const maxWindows = typeof windowsCfg === "object" ? (windowsCfg.maxWindows ?? 3) : 3;
+  const verifySkips = () => v2.verifySkips ?? (v3 || heads.hasAny);
+  const flankAnchor = v2.declaredFlankAnchor ?? v3;
+  const occurrencesOn = v2.occurrences ?? v3;
+  const durationsCfg = v2.durations ?? v3;
+  const durations = durationsCfg && index.aux ? new DelayedDurations(heads, typeof durationsCfg === "object" ? durationsCfg : {}) : null;
+  /** Frames where a heard `|` run started, ascending. */
+  let boundaryFrames: number[] = [];
+  let occurrence = 1;
   const omissionChannel: Channel = channelFromCounts(options.channel ?? LISTENER_CHANNEL);
   const rankOmission = omissionChannel.phones.length > 0;
   const ref = index.phonemes;
@@ -312,7 +367,8 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
     ayahLast[ayahFirst.length - 1] = i;
   });
   const fatiha = words.filter((w) => w.surah === 1 && w.ayah === 1);
-  const phrases = [...(options.phrases?.phrases.map((p) => p.p) ?? []), ref.slice(fatiha[0].start, fatiha.at(-1)!.end)];
+  const phrases = [...(options.phrases?.phrases.map(({ p }) => normalizePhonemesForReference(p, index)) ?? []),
+    ref.slice(fatiha[0].start, fatiha.at(-1)!.end)];
   const nextWord = (wi: number) => {
     let k = wi + 1;
     while (k < words.length && words[k].end === words[k].start) k++;
@@ -460,6 +516,7 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
       expected: ref.slice(words[issue.word].start, words[issue.last].end),
       ...(issue.heardUnion ? { observed: issue.heardUnion.observed } : issue.observed !== undefined ? { observed: issue.observed } : {}),
       confidence: conf,
+      ...(occurrencesOn ? { occurrence: o.occurrence ?? occurrence } : {}),
     };
     emitted.push(e);
     return e;
@@ -476,7 +533,7 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
   const decide = (o: Open, out: CheckerEvent[], state?: "uncertain") => {
     open.delete(o.issue.word);
     decided.add(o.issue.word);
-    const sure = ((declared && !latched) || trackerLocked) && heardSure(o.issue) && supported(o.issue) !== false;
+    const sure = sureOf(o);
     const finalState = state ?? (sure ? "confirmed" : "uncertain");
     if (o.issue.cls === "skipped_passage" && finalState === "confirmed") {
       confirmedSkips.push({ word: o.issue.word, last: o.issue.last });
@@ -495,7 +552,7 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
     if (issue.lexicon) return null;
     // The madd's length was already compared with this reciter's own. One vowel does not move the forward sum.
     if (issue.madd) return null;
-    if (!frames || frames.startFrame < 0 || issue.cls === "skipped_passage") return null;
+    if (!frames || frames.startFrame < 0 || (issue.cls === "skipped_passage" && !verifySkips())) return null;
     const heardAt = (wi: number) => steps.filter((s): s is Extract<Step, { op: "diag" }> => s.op === "diag" && index.wordAt(s.ref) === wi).map((s) => s.obs);
     const before = prevWord(issue.word);
     const after = issue.cls === "added_word" ? issue.word : nextWord(issue.last);
@@ -516,7 +573,7 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
       const need = supportNeed(issue);
       const expectedNll = frames.nll(ids(word), a0, b0), observedNll = frames.nll(ids(issue.observed ?? ""), a0, b0);
       if (requireFinite && (!Number.isFinite(expectedNll) || !Number.isFinite(observedNll))) return null;
-      return expectedNll - observedNll >= need;
+      return clears(issue, [ids(word)], [ids(issue.observed ?? "")], a0, b0, expectedNll - observedNll, need);
     }
     // Same joint span as the edit comparison. A wide window that leaves the next word out lets its onset consonant
     // explain the ending a second time.
@@ -528,7 +585,7 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
       const need = supportNeed(issue);
       const expectedNll = frames.nll(ids(writtenPair), a0, b0), observedNll = frames.nll(ids(issue.pair), a0, b0);
       if (requireFinite && (!Number.isFinite(expectedNll) || !Number.isFinite(observedNll))) return null;
-      return expectedNll - observedNll >= need;
+      return clears(issue, [ids(writtenPair)], [ids(issue.pair)], a0, b0, expectedNll - observedNll, need);
     }
     if (!at.length) return null;
     const f0 = obs[Math.min(...at)].start;
@@ -540,7 +597,8 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
       // A written phrase the frames cannot carry at all still loses to a finite parallel. NaN (both impossible)
       // is not evidence either way.
       if (!Number.isFinite(altNll)) return requireFinite ? null : false;
-      return frames.nll(ids(collapse(issue.phrase.written)), f0, f1) - altNll >= issue.phrase.need;
+      const writtenIds = ids(collapse(issue.phrase.written));
+      return clears(issue, [writtenIds], [ids(collapse(issue.phrase.alt))], f0, f1, frames.nll(writtenIds, f0, f1) - altNll, issue.phrase.need);
     }
     const span = (a: number, b: number) => (a < b ? ref.slice(words[a].start, words[b - 1].end) : "");
     const written = ref.slice(words[from].start, words[to].end);
@@ -550,9 +608,77 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
         ? span(from, issue.word) + observed + span(issue.word, to + 1)
         : span(from, issue.word) + (issue.cls === "wrong_word" ? observed : "") + span(issue.last + 1, to + 1);
     const need = supportNeed(issue);
-    const expectedNll = frames.nll(ids(written), f0, f1), observedNll = frames.nll(ids(decoded), f0, f1);
+    // A skip's written labels can outnumber the frames between its flanks: CTC cannot read them there at all.
+    const nll = (labels: number[], a: number, b: number) =>
+      issue.cls === "skipped_passage" && labels.length > b - a ? Infinity : frames.nll(labels, a, b);
+    const expectedNll = nll(ids(written), f0, f1), observedNll = nll(ids(decoded), f0, f1);
     if (requireFinite && (!Number.isFinite(expectedNll) || !Number.isFinite(observedNll))) return null;
-    return expectedNll - observedNll >= need;
+    if (!windowsCfg) return clears(issue, [ids(written)], [ids(decoded)], f0, f1, expectedNll - observedNll, need);
+    // Boundary-robust: every plausible window, against the best legal reading of the flanks (and the word itself).
+    const leftWords = wordRange(from, issue.word);
+    const rightWords = issue.cls === "added_word" ? wordRange(issue.word, to + 1) : wordRange(issue.last + 1, to + 1);
+    const middle = issue.cls === "added_word" ? [] : wordRange(issue.word, issue.last + 1);
+    const writtenForms = legalReadings(index, [...leftWords, ...middle, ...rightWords], new Set([...leftWords, ...rightWords, ...(middle.length === 1 ? middle : [])]), 8).map(ids);
+    const leftForms = legalReadings(index, leftWords, new Set(leftWords), 3);
+    const rightForms = legalReadings(index, rightWords, new Set(rightWords), 3);
+    const middleSaid = issue.cls === "omitted_word" || issue.cls === "skipped_passage" ? "" : observed;
+    const decodedForms = [...new Set(leftForms.flatMap((l) => rightForms.map((r) => l + middleSaid + r)))].map(ids);
+    for (const [a, b] of boundaryWindows(f0, f1, boundaryFrames, snapFrames, maxWindows, frames.startFrame, frames.endFrame)) {
+      const e = Math.min(...writtenForms.map((w) => nll(w, a, b)));
+      const o = Math.min(...decodedForms.map((d) => nll(d, a, b)));
+      if (!clears(issue, writtenForms, decodedForms, a, b, e - o, need)) return false;
+    }
+    return true;
+  };
+
+  const wordRange = (a: number, b: number) => Array.from({ length: Math.max(0, b - a) }, (_, i) => a + i);
+  /** Mean final-head entropy over `[f0, f1)`. */
+  const meanEntropy = (f0: number, f1: number): number | undefined => {
+    if (!frames || f1 <= f0) return undefined;
+    let h = 0;
+    for (let f = f0; f < f1; f++) h += rowEntropy(frames.row(f));
+    return h / (f1 - f0);
+  };
+  /**
+   * Whether an LLR (`nll(written) - nll(decoded)` on the final head, each the best of its readings) clears the margin. Without Tilawa-v2 evidence
+   * this is the static `llr >= need`; with it, the dual-head fused LLR against an uncertainty-raised margin.
+   */
+  const clears = (issue: Issue, written: number[][], decoded: number[][], f0: number, f1: number, llr: number, need: number): boolean => {
+    if (!gatingOn()) return llr >= need;
+    // The early head scores the same readings: the best written one against the best decoded one.
+    const best = (xs: number[][]) => {
+      let m: number | null = null;
+      for (const x of xs) {
+        const v = heads.inter1Nll(x, f0, f1);
+        if (v === null) return null;
+        m = m === null ? v : Math.min(m, v);
+      }
+      return m;
+    };
+    const w = best(written), d = best(decoded);
+    const llrInter1 = w !== null && d !== null ? w - d : null;
+    const stats = { ...heads.stats(f0, f1), entropy: meanEntropy(f0, f1) };
+    return gate({ cls: issue.cls, llrFinal: llr, llrInter1, need, stats }, gating).pass;
+  };
+
+  /**
+   * Declared-mode flank anchoring: with no tracker lock, every flank word the passage has must be heard locally, at
+   * least `ONSET` (or all, if shorter) of its phonemes matched exactly. An error between unanchored flanks is the
+   * alignment drifting over other audio, not a mistake.
+   */
+  const flankHeld = (issue: Issue): boolean => {
+    if (!flankAnchor || trackerLocked || !declared || !passage) return true;
+    const anchored = (wi: number) => {
+      const need = Math.min(ONSET, words[wi].end - words[wi].start);
+      let n = 0;
+      for (const s of steps) if (s.op === "diag" && index.wordAt(s.ref) === wi && ref[s.ref] === obs[s.obs]?.p) n++;
+      return n >= need;
+    };
+    const before = prevWord(issue.word);
+    const after = issue.cls === "added_word" ? issue.word : nextWord(issue.last);
+    const inside = (wi: number) => wi >= passage!.from && wi <= passage!.to;
+    const flanks = [before < issue.word ? before : -1, after < words.length ? after : -1].filter((wi) => wi >= 0 && inside(wi));
+    return flanks.length > 0 && flanks.every(anchored);
   };
 
   /** Waqf and pause marks at the edges of a heard span. They are not part of the word. */
@@ -700,7 +826,7 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
   };
 
   const sureOf = (o: Open) =>
-    ((declared && !latched) || trackerLocked) && heardSure(o.issue) && supported(o.issue) !== false;
+    ((declared && !latched) || trackerLocked) && heardSure(o.issue) && supported(o.issue) !== false && flankHeld(o.issue);
 
   /** Confirm frozen slot accusations, or drop the ones that named the copy the continuation rejected. */
   const releaseFrozen = (out: CheckerEvent[], drop: boolean, from = -1, end = Infinity) => {
@@ -2324,7 +2450,7 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
     for (const [wi, issue] of issues) {
       if (open.has(wi) || decided.has(wi)) continue;
       if (issue.cls === "skipped_passage" && overlapsConfirmedSkip(issue.word, issue.last)) continue;
-      const o: Open = { id: `${words[wi].surah}:${words[wi].ayah}:${words[wi].word}#${++seq}`, issue, sinceMs: nowMs };
+      const o: Open = { id: `${words[wi].surah}:${words[wi].ayah}:${words[wi].word}#${++seq}`, issue, sinceMs: nowMs, ...(occurrencesOn ? { occurrence } : {}) };
       open.set(wi, o);
       out.push(event(o, "suspected"));
     }
@@ -2466,6 +2592,35 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
     return next;
   };
 
+  /**
+   * Occurrence-aware: an anchor at or before words already decided starts a new recitation of them (a repeat pass,
+   * a review loop in a long session). Those words are judged afresh, and their old skip spans no longer dedupe.
+   */
+  const newPass = (from: number) => {
+    let again = false;
+    for (const wi of [...decided]) if (wi >= from) (decided.delete(wi), (again = true));
+    if (!again) return;
+    occurrence++;
+    for (let i = confirmedSkips.length - 1; i >= 0; i--) if (confirmedSkips[i].last >= from) confirmedSkips.splice(i, 1);
+    for (const a of [...ledgerDone]) if (a >= ayahOf[from]) ledgerDone.delete(a);
+  };
+
+  /** Queue the aligned phones' duration sites; measure those whose right context has landed. */
+  const measureDurations = () => {
+    if (!durations || !heads.hasTiming || !index.aux) return;
+    const aux = index.aux;
+    for (const s of steps) {
+      if (s.op !== "diag" || ref[s.ref] !== obs[s.obs]?.p || s.obs + 1 >= obs.length) continue;
+      const p = ref[s.ref];
+      const token = tokenId.get(p);
+      if (!token) continue;
+      const from = 2 * obs[s.obs].start, to = 2 * obs[s.obs + 1].start;
+      const kind = "aiu".includes(p) && aux.madd[s.ref] === "0" ? "short" : "AIU".includes(p) && aux.madd[s.ref] !== "0" ? "madd" : aux.gem[s.ref] === "1" ? "gem" : null;
+      if (kind) durations.add({ kind, ref: s.ref, token, from, to, ...(kind === "madd" ? { maddClass: Number(aux.madd[s.ref]) } : {}) });
+    }
+    durations.flush();
+  };
+
   /** Start aligning: from the declared passage, or where the tracker locked. */
   const anchorOn = (next: number | null, events: EngineEvent[]) => {
     if (anchor === null && next === null && declared && obs.length) {
@@ -2474,17 +2629,25 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
       fromLock = false;
       furthest = -1;
     } else if (anchor === null && next !== null) {
+      if (occurrencesOn) newPass(next);
       anchor = next;
       const end = events.filter((e): e is PositionEvent => e.type === "position").at(-1)!.observed[0].word;
-      const span = words[wordIndex(end)].end - words[next].start;
+      const endWord = wordIndex(end);
+      const span = words[endWord].end - words[next].start;
       lead = Math.max(0, obs.length - span - 4);
       fromLock = true;
-      furthest = -1;
+      furthest = v3 ? Math.max(next, endWord) : -1;
     }
   };
 
   return {
     push(evidence, events) {
+      if (boundaryToken) {
+        const split = splitBoundaries(evidence, boundaryToken);
+        evidence = split.evidence;
+        if (split.boundaries.length) boundaryFrames = [...boundaryFrames, ...split.boundaries].slice(-512);
+      }
+      if (evidence.heads) heads.append(evidence.heads);
       for (const p of evidence.phonemes) for (const m of p.seamInsertions ?? []) {
         if (Number.isFinite(m.marginal) && m.marginal >= 0 && m.marginal <= 1 &&
           Number.isInteger(m.fromFrame) && m.toFrame > m.fromFrame) {
@@ -2505,10 +2668,14 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
       anchorOn(next, events);
       if (anchor === null) {
         if (obs.length > HISTORY) obs = obs.slice(-HISTORY);
-      } else evaluate(out, false);
+      } else {
+        evaluate(out, false);
+        measureDurations();
+      }
       if (frames && obs.length) {
         const floor = ledgerFloor();
         frames.dropBefore(floor === null ? obs[0].start : Math.min(obs[0].start, floor));
+        if (heads.hasAny) heads.dropBefore(floor === null ? obs[0].start : Math.min(obs[0].start, floor));
       }
       return out;
     },
@@ -2520,6 +2687,9 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
     },
     mistakes() {
       return emitted.filter((e) => e.state === "confirmed" || (policy.countResolved && e.state === "resolved"));
+    },
+    durations() {
+      return durations?.all() ?? [];
     },
   };
 }

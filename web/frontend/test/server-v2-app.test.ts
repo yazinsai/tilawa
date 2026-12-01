@@ -1,6 +1,6 @@
 // Whole-app wiring: legacy /help/api untouched, v2 mounted, headers and /v1 assets.
 import { afterAll, beforeAll, expect, test } from "vitest";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -32,9 +32,12 @@ await writeFile(join(assets, "ort.wasm"), Buffer.from([0, 0x61, 0x73, 0x6d]));
 await writeFile(join(assets, "ort.mjs"), "export {}");
 await writeFile(join(assets, "ref-v1.json"), "{}");
 await writeFile(join(assets, "manifest.json"), "{}");
+const assetsV2 = join(root, "assets-v2");
+await mkdir(join(assetsV2, "reference"), { recursive: true });
+await writeFile(join(assetsV2, "reference", "ref-v3.json"), '{"version":"ref-v3"}');
 
 const { createApp } = await import("../server/app");
-const { app } = createApp({ ...process.env, ASSETS_V1_DIR: assets });
+const { app } = createApp({ ...process.env, ASSETS_V1_DIR: assets, ASSETS_V2_DIR: assetsV2 });
 const isolated = createApp({ ...process.env, ASSETS_V1_DIR: assets, HELP_ISOLATION: "1" }).app;
 const admin = { authorization: "Bearer app-admin-token" };
 
@@ -84,6 +87,20 @@ test("v2 is mounted under /help/api/v2 with data headers; legacy and v2 do not c
   expect((await readFile(join(helpDir, "v2", "index.jsonl"), "utf8"))).toContain(report.reportId);
 });
 
+test("retired 0.x upload routes reject anonymous POSTs through the whole app and store nothing", async () => {
+  for (const path of ["/api/reports", "/api/reports/", "/api/diagnostics", "/api/diagnostics/"]) {
+    const form = new FormData();
+    form.set("audio", new Blob([makeWav(100)], { type: "audio/wav" }), "a.wav");
+    form.set("metadata", '{"notes":"probe"}'); form.set("events", "[]"); form.set("trigger", "x");
+    const r = await app.request(path, { method: "POST", body: form, headers: { origin: "https://tilawa.dev" } });
+    expect(r.status, path).toBe(404);
+  }
+  await expect(readdir(join(root, "reports"))).rejects.toThrow();
+  await expect(readdir(join(root, "diagnostics"))).rejects.toThrow();
+  expect((await app.request("/help/api/config")).status).toBe(200);
+  expect((await app.request("/help/api/v2/reports")).status).toBe(401);
+});
+
 test("admin and data routes are no-store; /help isolation is opt-in", async () => {
   for (const path of ["/api/reports", "/api/diagnostics", "/help/api/export"]) {
     const r = await app.request(path);
@@ -101,6 +118,16 @@ test("admin and data routes are no-store; /help isolation is opt-in", async () =
   expect(helpIso.headers.get("cross-origin-embedder-policy")).toBe("require-corp");
   const home = await app.request("/api/health");
   expect(home.headers.get("cross-origin-embedder-policy")).toBe("require-corp");
+});
+
+test("/v2 assets come from ASSETS_V2_DIR, with the same headers", async () => {
+  const r = await app.request("/v2/reference/ref-v3.json");
+  expect(r.status).toBe(200);
+  expect(await r.text()).toBe('{"version":"ref-v3"}');
+  expect(r.headers.get("cache-control")).toBe("public, max-age=31536000, immutable");
+  expect(r.headers.get("access-control-allow-origin")).toBe("*");
+  expect(r.headers.get("cross-origin-embedder-policy")).toBeNull();
+  expect((await app.request("/v2/models/m.onnx")).status).toBe(404);
 });
 
 test("/v1 assets: immutable, CORS *, CORP cross-origin, MIME, Range", async () => {

@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tilawa v2 device bench</title>
+<style>
+  body { font: 14px/1.4 system-ui, sans-serif; margin: 16px; background: #fff; color: #111; }
+  label { display: block; margin: 6px 0; } input[type=text] { width: 100%; }
+  pre { background: #f4f4f4; padding: 8px; overflow-x: auto; white-space: pre-wrap; }
+</style>
+</head>
+<body>
+<h1>Tilawa v2 device bench (B1)</h1>
+<p>Single-threaded onnxruntime-web WASM. Keep the screen on and the phone unplugged. See <code>tools/v2_device_bench.mjs</code>.</p>
+<label>Model dir URL <input id="model" type="text"></label>
+<label>Duration (s) <input id="duration" type="number" value="600"></label>
+<label><input id="realtime" type="checkbox" checked> Real time (thermal run)</label>
+<button id="run">Run</button> <button id="copy">Copy JSON</button>
+<p id="status"></p>
+<pre id="out"></pre>
+<script type="module">
+import * as ort from '../packages/sdk/node_modules/onnxruntime-web/dist/ort.min.mjs';
+import { bench, wasmSimd } from './v2_device_bench.mjs';
+ort.env.wasm.wasmPaths = new URL('../packages/sdk/node_modules/onnxruntime-web/dist/', import.meta.url).href;
+ort.env.wasm.numThreads = 1;
+const q = new URLSearchParams(location.search), $ = (id) => document.getElementById(id);
+$('model').value = q.get('model') ?? '../packages/sdk/test/fixtures/tiny-v2/';
+if (q.get('duration')) $('duration').value = q.get('duration');
+if (q.get('realtime') === '0') $('realtime').checked = false;
+$('copy').onclick = () => navigator.clipboard.writeText($('out').textContent);
+$('run').onclick = async () => {
+  $('run').disabled = true;
+  try {
+    const base = new URL($('model').value, location.href);
+    const manifest = await (await fetch(new URL('manifest.json', base))).json();
+    const bytes = new Uint8Array(await (await fetch(new URL(manifest.file, base))).arrayBuffer());
+    const result = await bench({ ort, bytes, manifest, durationS: Number($('duration').value), realtime: $('realtime').checked,
+      memory: () => (performance.memory ? { jsHeap: performance.memory.usedJSHeapSize } : {}),
+      onProgress: (h, n) => { $('status').textContent = `${h}/${n} hops`; } });
+    result.host = { runtime: 'onnxruntime-web/wasm (browser)', userAgent: navigator.userAgent, wasmSimd: wasmSimd(),
+      cores: navigator.hardwareConcurrency ?? null };
+    $('out').textContent = JSON.stringify(result, null, 2);
+    $('status').textContent = 'done';
+  } catch (e) { $('status').textContent = String(e); }
+  $('run').disabled = false;
+};
+if (q.get('autorun') === '1') $('run').click();
+</script>
+</body>
+</html>
