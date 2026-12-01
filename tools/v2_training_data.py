@@ -375,7 +375,21 @@ def read_wave(entry: dict):
 
 
 E3_MODES = ("random", "consonant", "vowel", "concat", "word", "restart")
-_E3_DUR_MULT = {"random": 1.25, "consonant": 1.0, "vowel": 1.0, "concat": 2.0, "word": 1.4, "restart": 1.5}
+# E3+++ (PLAN-v3 §3.B): opt in with cfg["e3pp_modes"] = E3_MODES_V3.
+E3_MODES_V3 = E3_MODES + ("shadda_drop", "shadda_add", "madd_short", "foreign")
+PAIRED_MODES = frozenset({"consonant", "vowel", "shadda_drop", "shadda_add", "madd_short"})  # error + control
+_E3_DUR_MULT = {"random": 1.25, "consonant": 1.0, "vowel": 1.0, "concat": 2.0, "word": 1.4, "restart": 1.5,
+                "shadda_drop": 1.0, "shadda_add": 1.05, "madd_short": 0.95, "foreign": 1.4}
+
+
+def e3pp_modes(cfg: dict) -> tuple[str, ...]:
+    """`cfg["e3pp_modes"]` (list or comma string) validated against `E3_MODES_V3`; default `E3_MODES`."""
+    modes = cfg.get("e3pp_modes") or E3_MODES
+    modes = tuple(m.strip() for m in modes.split(",")) if isinstance(modes, str) else tuple(modes)
+    unknown = set(modes) - set(E3_MODES_V3)
+    if unknown:
+        raise ValueError(f"Unknown E3++ modes {sorted(unknown)}; expected a subset of {E3_MODES_V3}")
+    return modes
 
 
 def online_entries(entries: list[dict], cfg: dict) -> list[dict]:
@@ -390,6 +404,7 @@ def online_entries(entries: list[dict], cfg: dict) -> list[dict]:
                 and e["duration_s"] <= max_s / 2 - 1]
     if not eligible:
         raise ValueError("Online E3++ requires complete, word-aligned clean_mushaf ayahs")
+    modes = e3pp_modes(cfg)
     proxies = []
     for host in eligible:
         base_dur = float(host["duration_s"])
@@ -397,9 +412,9 @@ def online_entries(entries: list[dict], cfg: dict) -> list[dict]:
         h_rec = host["reciter_id"]
         h_src = host.get("source", "e3pp")
         h_s, h_a = host["surah"], host["ayah"]
-        for mode in E3_MODES:
+        for mode in modes:
             est_dur = min(max_s, max(3.0, base_dur * _E3_DUR_MULT[mode]))
-            for role in range(2 if mode in ("consonant", "vowel") else 1):
+            for role in range(2 if mode in PAIRED_MODES else 1):
                 proxies.append({
                     "uid": f"e3pp:{h_uid}:{mode}:{role}",
                     "bucket_canonical": "e3pp",
@@ -419,7 +434,7 @@ def paired_bucket_sample(entries, indices, count, rng):
     units = []
     for idx in indices:
         proxy = entries[idx].get("_e3pp")
-        if proxy and proxy[1] in ("consonant", "vowel"):
+        if proxy and proxy[1] in PAIRED_MODES:
             if proxy[2] == 0:
                 units.append([idx, idx + 1])
         else:
@@ -453,6 +468,19 @@ class OnlineE3PP:
         self.support: dict[str, list[int]] = {}
         self.pair_donors: dict[tuple[str, str], tuple[str, str]] = {}
         self.epoch = 0
+        self._events = None
+
+    def events(self) -> list:
+        """Recorded breath / cough / filler bank for `foreign` (`cfg["nonspeech_bank"]`, a `load_bank` npz); empty
+        means synthetic noise bursts."""
+        if self._events is None:
+            path = self.cfg.get("nonspeech_bank")
+            if path:
+                from v2_phone_aug import load_bank
+                self._events = load_bank(path)
+            else:
+                self._events = []
+        return self._events
 
     def _make_clip(self, entry: dict, reciter: str, ayahs: dict):
         from v2_e3pp import CFG, Clip, word_form
@@ -533,23 +561,25 @@ class OnlineE3PP:
                         for word in ay["p"].split("|"):
                             if i not in words[word]:
                                 words[word].append(i)
-                support = set()
-                for swaps in SWAPS.values():
-                    found = False
-                    for word, hosts in words.items():
-                        if len(hosts) < 2:
-                            continue
-                        for j, char in enumerate(word):
+                # Up to `per` word pairs for every (class, from, to) contrast in this reciter's repertoire,
+                # then round-robin across contrasts under a total clip cap, so no contrast starves another.
+                per = int(self.cfg.get("e3pp_pairs_per_contrast", 2))
+                cap = int(self.cfg.get("e3pp_support_max", 128))
+                found = defaultdict(list)
+                for word, hosts in words.items():
+                    if len(hosts) < 2:
+                        continue
+                    for j, char in enumerate(word):
+                        for cls, swaps in SWAPS.items():
                             for to in swaps.get(char, ()):
-                                donors = words.get(word[:j] + to + word[j + 1:], [])
-                                if donors:
-                                    support.update(hosts[:2] + donors[:1])
-                                    found = True
-                                    break
-                            if found:
-                                break
-                        if found:
-                            break
+                                donors = words.get(word[:j] + to + word[j + 1:])
+                                if donors and len(found[(cls, char, to)]) < per:
+                                    found[(cls, char, to)].append(hosts[:2] + donors[:1])
+                support = set()
+                for k in range(per):
+                    for contrast in sorted(found):
+                        if k < len(found[contrast]) and len(support | set(found[contrast][k])) <= cap:
+                            support.update(found[contrast][k])
                 self.support[reciter] = sorted(support)
             selected_set |= set(self.support[reciter])
         selected = sorted(selected_set)
@@ -601,7 +631,13 @@ class OnlineE3PP:
             ex = pool.random_stream(rng)
             if len(ex.wav) / 16000 > max_s:
                 ex = pool.random_stream(rng, n_words=2)
-        elif mode in ("consonant", "vowel"):
+        elif mode == "foreign":
+            pool = self.pool(reciter, uid, window=16, include_support=False)
+            ci = pool.by_key.get((entry["surah"], entry["ayah"]), 0)
+            ex = pool.non_speech(ci, rng, self.events())
+            if len(ex.wav) / 16000 > max_s:
+                ex = pool.non_speech(ci, rng, self.events(), n_events=(1, 1), p_silence=0.0)
+        elif mode in PAIRED_MODES:
             pair = None
             preferred = self.pair_donors.get((uid, mode))
             choices = [preferred] if preferred else [(reciter, uid)] + [
@@ -642,6 +678,7 @@ class OnlineE3PP:
                 "word_src": ex.word_src,
                 "kd_mask_40ms": ex.kd_mask, "e3pp_kind": ex.kind,
                 "e3pp_role": ex.meta.get("role"),
+                "speech_state_20ms": ex.speech_state,
                 "canonical_ref_v3_ids": canonical,
                 # Never attach the original ayah's cached teacher targets to a splice.
                 "_online_generated": True}
