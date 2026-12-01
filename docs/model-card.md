@@ -18,7 +18,7 @@ The listener models behind `@tilawa/core`. They turn recitation audio into a str
 | sha256 | `755f72bd74d7a1867823ad1a5849c04439454a0fbf571713a49168a01c157f8a` | `46a9eb19dd20174dd7236364202f98d6f35027c6aba9e1c550d4ad69f34557af` |
 | Quantized from (fp32 sha256) | `f004240242a8fa24d901ce61b11d2b5ee9f1eba82a6fc2a43256c92e0f7e3be1` | `f9157f92866206d1117cf5bb19af3316411c7b7839545efd07a4cb8c1cfa356e` |
 | Reference | `ref-v3` (inventory `tilawa-atomic-v3`) | `ref-v3` |
-| Default for | browsers and Node | low-memory devices, iPhone and iPad, other mobile browsers without WebGPU, React Native |
+| Default for | browsers and Node | low-memory devices, iPhone and iPad, other mobile browsers, React Native |
 | Licence | CC BY 4.0 | CC BY 4.0 |
 
 The hashes and manifests are in `packages/tilawa-core/src/models-v2.json`, which the SDK bundles and checks every download against.

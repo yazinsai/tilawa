@@ -102,7 +102,7 @@ The event schema is versioned (`v: 1`). Every session sends three kinds of event
 | Tier | Model | Size | Picked when |
 |---|---|---|---|
 | `full` | `tilawa-v2-full-c16-l128-int8@1` | 68 MB | default |
-| `lite` | `tilawa-v2-lite-c16-l128-int8@1` | 25 MB | `tier: "auto"` on a device reporting under 4 GB of memory, on iPhone and iPad, or on other mobiles without WebGPU |
+| `lite` | `tilawa-v2-lite-c16-l128-int8@1` | 25 MB | `tier: "auto"` on a device reporting under 4 GB of memory, on iPhone and iPad, or on another phone or tablet |
 
 By default the browser entry loads from `https://tilawa.dev/v2/`: models from `models/<id>/<version>/model.onnx`, the reference from `reference/ref-v3.json`, and the onnxruntime-web WASM files from `runtime/ort/<version>/`. These files are immutable; a new model or reference gets a new path. Downloads are checked against the sha256 in the bundled registry.
 

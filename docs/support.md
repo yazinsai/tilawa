@@ -146,7 +146,7 @@ iOS registers through `RCT_EXPORT_MODULE` and needs nothing here. Bare React Nat
 | | Size | Notes |
 |---|---|---|
 | `full` model, `tilawa-v2-full-c16-l128-int8@1` | 67,805,289 bytes (67.8 MB) | Default |
-| `lite` model, `tilawa-v2-lite-c16-l128-int8@1` | 24,684,101 bytes (24.7 MB) | Picked by `tier: "auto"` when `navigator.deviceMemory` is under 4, on iPhone and iPad, on other mobile browsers without WebGPU, and on React Native |
+| `lite` model, `tilawa-v2-lite-c16-l128-int8@1` | 24,684,101 bytes (24.7 MB) | Picked by `tier: "auto"` when `navigator.deviceMemory` is under 4, on iPhone and iPad, on other mobile browsers, and on React Native |
 | Reference, `ref-v3.json` | 8,517,218 bytes (8.5 MB) | Downloaded on web and React Native; bundled on Node |
 | 1.0 models (`models: "v1"`) | `spliced-clean@1-int8` 67,759,744 bytes, `spliced-clean-lite@1-int8` 24,650,054 bytes, `ref-v2.json` 4,749,281 bytes | Same tier rules |
 | Storage budget | 200 MiB | All model tiers cached on one device together (`MODEL_BUDGET_BYTES`). Over it, loading fails with `ModelBudgetError` before downloading. |
