@@ -1,0 +1,26 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "flat-type-hierarchy",
+        "value": "*",
+        "files": [
+          "index.html"
+        ],
+        "createdAt": "2026-12-01T04:03:42.525Z",
+        "reason": "Claude decided: on phones the mushaf hero deliberately shrinks the headline so the page fills the screen (mushaf.css comment). Wide screens have a clear scale (63/68/22/16px)."
+      },
+      {
+        "rule": "flat-type-hierarchy",
+        "value": "*",
+        "files": [
+          "ar/index.html"
+        ],
+        "createdAt": "2026-12-01T04:03:42.538Z",
+        "reason": "Claude decided: on phones the mushaf hero deliberately shrinks the headline so the page fills the screen (mushaf.css comment). Wide screens have a clear scale (63/68/22/16px)."
+      }
+    ]
+  }
+}
