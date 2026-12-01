@@ -1,5 +1,5 @@
 /**
- * Display text for the engine's word positions. The engine counts words in its reference (ref-v2); the page shows
+ * Display text for the engine's word positions. The engine counts words in its reference (ref-v3); the page shows
  * Uthmani text from public/quran.json. They agree once the display text is cleaned up, except for three ayahs where
  * quran.json writes بَعْدَمَا as one word and the reference splits it in two.
  */

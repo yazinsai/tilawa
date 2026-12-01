@@ -160,8 +160,7 @@ export async function loadEngine(onProgress: (p: LoadProgress) => void, options:
     if (mock) tilawa = await (await import("./engine-mock")).createMockTilawa({ onProgress: progress, signal: options.signal });
     else {
       const web = await import("@tilawa/core/web");
-      // /help stays on the 1.0 models so its recordings stay comparable; moving it to v2 is a separate decision.
-      const real = await web.createTilawa({ models: "v1", assetBase: new URL("/v1/", location.href).href, onProgress: progress, signal: options.signal });
+      const real = await web.createTilawa({ assetBase: new URL("/v2/", location.href).href, onProgress: progress, signal: options.signal });
       tilawa = {
         startFreeRecitation: () => real.startFreeRecitation(),
         // VAD off: the session clock is then the whole take, so clips line up with what was said.
