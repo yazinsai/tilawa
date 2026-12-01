@@ -1,4 +1,4 @@
-// Opt-in: /help with the REAL engine (no ?mock) against a running server whose /v1 holds the model.
+// Opt-in: /help with the REAL engine (no ?mock) against a running server whose /v2 holds the model.
 // Usage: HELP_ORIGIN=http://localhost:5077 HELP_WAV=/path/16k-mono.wav [PW_CHANNEL=chrome] node test/help-e2e/real-engine.mjs
 import { chromium } from "playwright";
 
