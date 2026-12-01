@@ -153,11 +153,12 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
     arts.set(key, a);
     return a;
   }
-  /** At the end of a frame, the pages least recently shown go, beyond 20. */
+  /** At the end of a frame, the pages least recently shown go, beyond 20 (12 on a phone, whose pages are set larger). */
   function trim() {
-    if (arts.size <= 20) return;
+    const cap = wide ? 20 : 12;
+    if (arts.size <= cap) return;
     const old = [...arts.entries()].filter(([, v]) => v.used < now).sort((x, y) => x[1].used - y[1].used);
-    for (const [k, v] of old.slice(0, arts.size - 20)) { if (v.tex) book.drop(v.tex); v.art.close(); arts.delete(k); }
+    for (const [k, v] of old.slice(0, arts.size - cap)) { if (v.tex) book.drop(v.tex); v.art.close(); arts.delete(k); }
   }
   /** Page p's art, drawn here and now if the worker hasn't sent it yet. */
   function art(p: number, lo: boolean): Art {
@@ -255,6 +256,8 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
   let TL = 0, TR = 0; // displayed block thickness
   const cam = { x: 0, y: 0, zoom: 1, tilt: 0.14, yaw: 0 };
   let readingOn = false;
+  /** On a phone, reading in close: the text block (776 of the page's 1000 wide) fills the screen's width. */
+  const closeZoom = () => (W - 28) / (pw * 0.776);
   /** Where the reciter is on the page, if it's set. */
   const currentWord = () => {
     const k = lights.current;
@@ -517,8 +520,8 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
     lift = Math.round(Math.min(pw * 0.6, 300));
     root.style.setProperty("--lift", `${lift}px`);
     book.resize(W, H + lift, dpr);
-    // Sharp enough for the reading camera's zoom on a wide stage. Small changes in size keep the pages already set.
-    const next = clamp((pw * dpr * 1.12 * (wide ? 1.45 : 1)) / PW, 0.45, 1.3);
+    // Sharp enough for the reading camera's zoom. Small changes in size keep the pages already set.
+    const next = clamp((pw * dpr * 1.12 * (wide ? 1.45 : closeZoom())) / PW, 0.45, 1.3);
     if (next > scale * 1.1 || next < scale * 0.75) { scale = next; forget(false); }
     // The bare paper at both sizes, before a riffle needs it.
     idle(() => { paper(scale, false); paper(scale * 0.42, false); });
@@ -592,17 +595,20 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
       if (held?.held) tx = (heldDir > 0 ? -1 : 1) * (pw / 2) * (1 - 2 * held.held.u);
     } else if (searching) zoom = 0.93;
     let ty = 0;
-    const leaning = wide && readingOn && !searching && !leaves.length;
+    // Reading: in on the page being read, its current line kept in view. A wide stage leans in for a take; a phone
+    // comes in whenever words are being followed (the example too), so the lines are large enough to read.
+    const w = currentWord();
+    const leaning = !searching && !leaves.length && (wide ? readingOn : !!w);
     if (leaning) {
-      // Reading: in on the page being read (as large as the stage allows), its current line kept in view.
-      zoom = Math.max(1, Math.min(1.6, (1.32 * H) / ph, (0.7 * W) / pw));
+      // Wide: as large as the stage allows. Phone: line by line across the screen, the current one a little above
+      // the middle, so more of what comes next shows than of what went before.
+      zoom = wide ? Math.max(1, Math.min(1.6, (1.32 * H) / ph, (0.7 * W) / pw)) : closeZoom();
       tx = focus === "r" ? pw / 2 : -pw / 2;
-      const w = currentWord();
       const room = Math.max(0, ph / 2 + 28 - H / (2 * zoom));
-      ty = w ? clamp(ph / 2 - (w.y / PH) * ph, -room, room) : room;
+      ty = w ? clamp(ph / 2 - (w.y / PH) * ph - (wide ? 0 : (0.12 * H) / zoom), -room, room) : room;
     }
     root.classList.toggle("leaning", leaning);
-    const tilt = (leaning ? 0.1 : wide ? 0.22 : 0.12) + (searching ? 0.09 : 0) + (pointer ? pointer.y * 0.04 : 0);
+    const tilt = (leaning ? (wide ? 0.1 : 0.04) : wide ? 0.22 : 0.12) + (searching ? 0.09 : 0) + (pointer ? pointer.y * 0.04 : 0);
     const yaw = pointer ? pointer.x * -0.05 : 0;
     const kc = reduced ? 1 : 1 - Math.exp(-dt / (searching ? 420 : 300));
     if (pan) cam.x = clamp(pan.base - pan.dx / cam.zoom, -pw / 2, pw / 2);
