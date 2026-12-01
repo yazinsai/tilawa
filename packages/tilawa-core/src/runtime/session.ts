@@ -1,4 +1,4 @@
-import { EVENT_SCHEMA_VERSION, createChecker, createTracker, trackerInput } from "../engine/index.js";
+import { EVENT_SCHEMA_VERSION, HeadsBuffer, TRACKER_ACQUIRE_MS, createChecker, createTracker, trackerInput } from "../engine/index.js";
 import type {
   CapabilityEvent,
   CheckerEvent,
@@ -94,7 +94,8 @@ export function createEngine(options: EngineOptions): Engine {
   }
 
   function start(mode: Session["mode"], passage: Session["passage"], policy: SessionPolicy = {}): Session {
-    const tracker = createTracker(index, { mode, phrases, acquireMs: ACQUIRE_MS });
+    const tracker = createTracker(index, { mode, phrases, acquireMs: TRACKER_ACQUIRE_MS });
+    const recordLegacyGaps = options.recordEvidence && !index.boundary;
     const checkerOptions = {
       phrases,
       policy: { countResolved: policy.countSelfCorrections ?? false, confirm: policy.confirm, minConfidence: policy.minConfidence },
@@ -115,7 +116,7 @@ export function createEngine(options: EngineOptions): Engine {
     const pcmParts: Float32Array[] = [];
     let pcmResampler: Resampler | null = null;
     const keepAudio = (samples: Float32Array, sampleRate: number) => {
-      if (!options.recordEvidence && !model.insertionTeacher) return;
+      if (!recordLegacyGaps && !model.insertionTeacher) return;
       let pcm = samples;
       if (sampleRate !== rate) {
         if (!pcmResampler || pcmResampler.from !== sampleRate) pcmResampler = new Resampler(sampleRate, rate);
@@ -137,7 +138,7 @@ export function createEngine(options: EngineOptions): Engine {
       if (options.recordEvidence || model.insertionTeacher) recorded.push(e);
       // Posteriors feed the checker's local-window check only; the tracker runs on the decode.
       const out = tracker.push(trackerInput(e));
-      noteLocks(out);
+      if (recordLegacyGaps) noteLocks(out);
       return emit([...out, ...checker.push(e, out)]);
     };
     const finish = () => {
@@ -176,7 +177,7 @@ export function createEngine(options: EngineOptions): Engine {
           const e = await listener.end();
           if (e) cells.add(e);
           const events = [...feed(cells.rest()), ...finish()];
-          if ((options.recordEvidence || model.insertionTeacher) && pcmParts.length) {
+          if (pcmParts.length) {
             const n = pcmParts.reduce((s, p) => s + p.length, 0);
             const audio = new Float32Array(n);
             let o = 0;
@@ -184,14 +185,14 @@ export function createEngine(options: EngineOptions): Engine {
               audio.set(part, o);
               o += part.length;
             }
-            const spliced = options.recordEvidence && locks.length > 1
+            const spliced = recordLegacyGaps && locks.length > 1
               ? await spliceContextFreeGaps(model, audio, rate, recorded, locks, index) : recorded;
             const enriched = await addInsertionEvidence(model, audio, spliced, index, phrases);
             recorded.splice(0, recorded.length, ...enriched);
             if (model.insertionTeacher) {
               // Auxiliary replay cannot replace primary events or change the live tracker.
               // Only newly certified seam additions are published at end().
-              const reviewTracker = createTracker(index, { mode, phrases, acquireMs: ACQUIRE_MS });
+              const reviewTracker = createTracker(index, { mode, phrases, acquireMs: TRACKER_ACQUIRE_MS });
               const review = createChecker(index, checkerOptions);
               for (const e of insertionCells(enriched)) review.push(e, reviewTracker.push(trackerInput(e)));
               review.end(reviewTracker.end());
@@ -226,9 +227,6 @@ export function createEngine(options: EngineOptions): Engine {
   };
 }
 
-/** Before its first lock the tracker searches once per second of evidence: shorter prefixes lock on the wrong ayah. */
-const ACQUIRE_MS = 1000;
-
 /**
  * Cuts an evidence stream into cells of `ms` audio by phoneme start, whatever chunks it arrives in. A cell is ready once
  * a phoneme from a later cell arrives or decoding has passed its end.
@@ -238,6 +236,7 @@ function evidenceGrid(ms: number) {
   let frameMs = 0;
   let inventory = "";
   let post: { k: number; startFrame: number; ids: number[]; probs: number[] } | null = null;
+  const heads = new HeadsBuffer();
   const cellOf = (frame: number) => Math.floor((frame * frameMs) / ms);
   const cut = (n: number, until: number, decodedTo?: number): PhonemeEvidence => {
     const e: PhonemeEvidence = { inventory, frameMs, phonemes: held.slice(0, n), ...(decodedTo !== undefined && { decodedTo }) };
@@ -246,6 +245,10 @@ function evidenceGrid(ms: number) {
       const take = Math.max(0, Math.min(until, post.startFrame + post.ids.length / post.k) - post.startFrame);
       e.posteriors = { k: post.k, startFrame: post.startFrame, nFrames: take, ids: post.ids.splice(0, take * post.k), probs: post.probs.splice(0, take * post.k) };
       post.startFrame += take;
+      if (heads.length) {
+        const h = heads.take(take);
+        if (h) e.heads = h;
+      }
     }
     return e;
   };
@@ -259,6 +262,7 @@ function evidenceGrid(ms: number) {
         post.ids.push(...Array.from(e.posteriors.ids));
         post.probs.push(...Array.from(e.posteriors.probs));
       }
+      if (e.heads) heads.add(e.heads);
     },
     /** Complete cells; `decoded`: the first frame whose phonemes may still be coming, when the source knows it. */
     ready(decoded?: number): PhonemeEvidence[] {
