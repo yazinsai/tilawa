@@ -1,6 +1,7 @@
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { createListener } from "../../src/runtime/listener.js";
 import type { ModelManifest } from "../../src/runtime/model.js";
@@ -23,7 +24,7 @@ describe("node tier loading", () => {
     const a = await loadNodeTier({ tier: "lite", registry, cacheDir, fetch });
     await loadNodeTier({ tier: "lite", registry, cacheDir, fetch });
     expect(fetches).toBe(1);
-    const wav = await readWav(new URL("../fixtures/tlog-clean-00010-630.wav", import.meta.url).pathname);
+    const wav = await readWav(fileURLToPath(new URL("../fixtures/tlog-clean-00010-630.wav", import.meta.url)));
     const l = createListener(a);
     await l.push(wav.samples, wav.sampleRate);
     const e = await l.end();
