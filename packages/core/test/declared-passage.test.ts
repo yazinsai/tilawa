@@ -34,6 +34,20 @@ describe("declared passage", () => {
     expect(firstLock(declared)!.ayah).toBeLessThan(firstLock(free)!.ayah);
   });
 
+  it("keeps the declared-passage tie rule when all tracker refinements are off", () => {
+    const off = {
+      declaredStart: false, declaredLeadIn: false, declaredMove: false, noLostBeforeLock: false,
+      passageWindow: false, consonantConfirm: false, rivalHold: false, restartNoEntry: false,
+      confirmAdvance: false, onsetRun: false, withdrawBegun: false, leftOnNewAudio: false,
+      begunByConsonants: false, showSaid: false,
+    };
+    const declared = positions(fatiha.from, fatiha.to, { passage: fatiha, refinements: off });
+    expect(outside(declared, 1)).toBe(0);
+    expect(firstLock(declared)).toMatchObject({ surah: 1, ayah: 1 });
+    const other = positions(w(2, 255, 1), w(2, 255, 12), { passage: { from: w(2, 1, 1), to: last(index, 2, 5) }, refinements: off });
+    expect(firstLock(other)).toMatchObject({ surah: 2, ayah: 255 });
+  });
+
   it("still follows a reciter who clearly recites outside the passage", () => {
     const p = positions(w(2, 255, 1), w(2, 255, 12), { passage: { from: w(2, 1, 1), to: last(index, 2, 5) } });
     expect(firstLock(p)).toMatchObject({ surah: 2, ayah: 255 });
