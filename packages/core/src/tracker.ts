@@ -1,6 +1,6 @@
 import type { AlignmentOp } from "./align.js";
 import { PosteriorFrames } from "./ctc.js";
-import { CONSONANTS, MID_WORD_START, UNIT, alignSubstring, collapseHeld, fitBounds, growingFit, insertionCost, isConfusable, isHeld } from "./fuzzy.js";
+import { CONSONANTS, MID_WORD_START, UNIT, alignSubstring, collapseHeld, fitBounds, growingFit, insertionCost, isHeld } from "./fuzzy.js";
 import { EVENT_SCHEMA_VERSION } from "./events.js";
 import type { EngineEvent, PositionCandidate, PositionEvent, TraceCandidate, TrackerState, TrackerTrace, WordRef } from "./events.js";
 import { EvidenceError } from "./evidence.js";
@@ -83,47 +83,20 @@ export interface TrackerOptions {
   boundaryCost?: number;
   /**
    * The tracker's refinements of rc.1's rules ({@link TrackerRefinements}): declared-start and tracker-lock rules are
-   * on unless set `false`; display rules (`confirmAdvance`, `onsetRun`, `withdrawBegun`, `leftOnNewAudio`,
-   * `begunByConsonants`, `showSaid`) are opt-in (`true`) because they were measured to hurt on v2.
+   * on unless set `false`.
    */
   refinements?: TrackerRefinements;
 }
 
 /**
- * Refinements of the 1.0.0-rc.1 tracker's rules.
- *
- * **On by default** (set `false` to turn off):
+ * Refinements of the 1.0.0-rc.1 tracker's rules. All on by default (set `false` to turn off):
  * - Declared-start rules (memorization mode): `declaredStart`, `declaredLeadIn`, `declaredMove`, `noLostBeforeLock`,
  *   `passageWindow`.
  * - Tracker-lock rules: `consonantConfirm`, `rivalHold`, `restartNoEntry`.
  *
- * **Off by default** (opt in with `true`; measured to hurt on v2 by adding display lag or regressions):
- * - Display rules: `confirmAdvance`, `onsetRun`, `withdrawBegun`, `leftOnNewAudio`, `begunByConsonants`, `showSaid`.
- *
  * Off, a field keeps the rule it replaces, so each can be measured alone.
  */
 export interface TrackerRefinements {
-  /**
-   * **Off by default** (opt in with `true`; measured to hurt on v2).
-   * No advance on a guess. A later word entered on a risky step shows only once at least two of its phonemes (all of
-   * a shorter word's) were heard as written, as a visit needs to count as reciting a word. A step is risky when its
-   * phoneme was not heard as written, or when it is the first phoneme after a pause (a frame gap the checker's pause
-   * test labels, `GAP_PAD_S`) and the decoder heard it below `BREATH_CONFIDENCE`: maybe a breath or a stray sound.
-   * A word entered on a clean step shows on its first phoneme, as in rc.1, after a pause too, so a clean ayah opening
-   * shows when rc.1 shows it. The same rule picks the word a lock shows (global search, a relock, the declared
-   * opening), and the local search a lock starts counts the matches its path already heard in that word. Risk: a
-   * correct word whose first phoneme was heard not as written, or faintly after a pause, shows a phoneme later.
-   */
-  confirmAdvance?: boolean;
-  /**
-   * **Off by default** (opt in with `true`; measured to hurt on v2).
-   * A doubled onset's first half belongs to the word before. A word whose written start is a run of one sound (a
-   * shadda: a sun letter, idgham, ٱللَّه) shows once a phoneme of the run's second half is heard: the second of a run
-   * of two, the third of a run of three or four. In speech the run's first half closes the word before, which stays
-   * shown until then. A word that is only such a run shows as before. Risk: such a word shows a phoneme or two later
-   * than in rc.1; a held doubled sound the decoder hears as more phonemes than written does not delay it further.
-   */
-  onsetRun?: boolean;
   /**
    * Memorization: the take's first words, from the declared passage (`passage`). Before the first lock, the phonemes
    * heard from each onset (the take's first phoneme, or the first after a pause; leading phrases set aside) are also
@@ -137,8 +110,8 @@ export interface TrackerRefinements {
    * ayahs that open with the same words, the declared one, the one next in order, lights as they are said, and the page
    * moves at the first word they do not share; while a rival whose first word differs, however alike it sounds, is in
    * play, nothing locks, and the opening shows once the speech tells them apart. The lock shows the word the local
-   * search would show there (`onsetRun`, `confirmAdvance`), or the word before it when the phoneme that told them apart
-   * is the first of the next word, and each later word shows as it is said. With `declaredLeadIn`, every word of the
+   * search would show there, or the word before it when the phoneme that told them apart is the first of the next word,
+   * and each later word shows as it is said. With `declaredLeadIn`, every word of the
    * lead-in tail (the ayahs just before the declared one) is a rival too. When a rival fits better by an edit, or the
    * speech no longer fits the declared opening as a landing must, the reciter started that other ayah: the lock is let
    * go and global search finds them, as after any wrong lock, or, for a rival near the passage, the lock moves there
@@ -203,7 +176,8 @@ export interface TrackerRefinements {
   noLostBeforeLock?: boolean;
   /**
    * One syllable heard on weak evidence is not yet the word. A later word of the run entered on weak evidence (one of
-   * the last `CONFIRM` phonemes up to its first not heard as written, or a risky step as `confirmAdvance` reads one),
+   * the last `CONFIRM` phonemes up to its first not heard as written, or a faint sound after a pause below
+   * `BREATH_CONFIDENCE`),
    * whose phonemes heard so far another word's opening that a skip forward lands on (a later word of its ayah, or the
    * next ayah's first word; none past the declared passage's end with `passageWindow`) fits as well as the word itself
    * (`fitsElsewhere`), shows once two of its consonants (all of a word with fewer) were heard as written, a doubled
@@ -253,100 +227,11 @@ export interface TrackerRefinements {
    * against 18:1) can take the restart. Risk: none known; entering a surah in order costs what it did.
    */
   restartNoEntry?: boolean;
-  /**
-   * **Off by default** (opt in with `true`; measured to hurt on v2).
-   * A word only begun goes dark again once the reciter has clearly moved past it, so a word left out never looks said.
-   * When the run that shows a word leaves it by a jump forward (the run the reciter moved to starts after it) while that
-   * run had only begun it (not said by the tracker's test of a word said, `begunByConsonants`), the locked `position`
-   * event that first shows the new run names it in `withdrawn`, and an app darkens it. The word is judged as the run's
-   * path left it, just before the first sound the new run reads as its own (`LocalPosition.since`), not after the path
-   * went on to take those sounds as more of it; a later word the old run showed on those sounds is withdrawn too
-   * (`leftOnNewAudio`). So too an ayah's first word shown on the onset of a restart, once the run goes back before it (a
-   * jump back to the run's own first word starts a run too). Only a word the run that leaves it showed first is
-   * withdrawn: a word an earlier run showed (the reciter said it before going back over it) stays shown. A run is the
-   * run's own: a lock after a position that held no place (a lock let go, a lost place) starts a run, even on the words
-   * the run before it showed, and a word the run showed with no step of its path in it (shown by the lock that started
-   * it, or passed over) is kept, since nothing says it was only begun. A word the new run covers (from its first word to
-   * its word) is never withdrawn, so the run that withdraws a word never shows it, and a later run that covers it (the
-   * reciter says it after all) shows it again. Words the path read on past in order, and words heard in full (the shared
-   * words of ayahs that open alike among them, shown by the order the reciter reads in), stay shown. Off, a word stays
-   * shown once shown, as in rc.1. Risks: a short word said whose consonant the decoder misheard, after which the run
-   * jumps forward, goes dark although said, until a run covers it again; an ayah's first word guessed on two clean consonants
-   * of a restart stays shown; a word begun at the take's end, with no run after it, stays shown; a word begun, gone
-   * back over and begun again before the skip stays shown, as an earlier run showed it.
-   */
-  withdrawBegun?: boolean;
-  /**
-   * **Off by default** (opt in with `true`, requires `withdrawBegun`; measured to hurt on v2).
-   * With `withdrawBegun`: a later word the run that leaves it showed, which its path reached only after the first sound
-   * the new run reads as its own, goes dark whatever was heard of it: what lit it was the new run's speech read against
-   * the old run's words. Off, such a word goes dark only when only begun there, as the word the path was in. Risk: a
-   * word said just before a jump, whose sounds the new run's search also takes as its own, goes dark until a run covers
-   * it again.
-   */
-  leftOnNewAudio?: boolean;
-  /**
-   * **Off by default** (opt in with `true`, requires `withdrawBegun`; measured to hurt on v2).
-   * With `withdrawBegun`: the word a jump leaves was only begun unless the tracker's test of a word said
-   * (`showSaid`'s) passes: the path has heard it through its last consonant, every consonant (a doubled one once) or all
-   * but one in a word of three or more. Judging a word the run has left, it gives the doubt to the reciter: a consonant
-   * heard as its engine-confusable partner counts as heard, and the one a longer word may miss may be its last (the
-   * path then stands just before it). So a word left after its first syllable goes dark, and a word said in full with
-   * a consonant misheard or dropped stays shown. Off, only a word's onset counts as begun: no more than
-   * `ADVANCE_MATCHES` (2) of its phonemes and fewer than `CONFIRM_CONSONANTS` (2) of its consonants (all of a word with
-   * fewer) heard as written, so a word whose first syllable and next consonant were said before the skip stays shown.
-   * Risks: a word of one or two consonants said with one misheard as other than its confusable partner goes dark when
-   * the run then jumps forward, until a run covers it again; a longer word left just before its last consonant, or with
-   * all but one of its consonants said, stays shown.
-   */
-  begunByConsonants?: boolean;
-  /**
-   * **Off by default** (opt in with `true`; measured to hurt on v2).
-   * A word shows once the reciter has said it, not on its first sound. The positions to show ({@link Tracker.shown})
-   * light a run's words through the last one said. A word inside an ayah is said once the next word is under way:
-   * `NEXT_BEGUN` (3) of its phonemes heard, its whole length when shorter. The decoder places a phoneme at its first
-   * sound, so a word's last phoneme heard does not mean the word is finished, and its last sounds can run into the next
-   * word's first (a doubled onset, a nasal merged into the next consonant, a joined hamzat al-wasl); the next word's
-   * first syllable heard means it is. An ayah's last word, which a pause follows, is said once heard to its end: its
-   * phonemes heard as written through its last one (of a final held vowel, its first phoneme: the hold need not be
-   * waited for), or the next ayah begun. At a pause (no phoneme for 0.48 s, longer than the decoder's gap since a held
-   * sound decodes as its start and then quiet; shown when decoding reaches it: a `push()` whose `decodedTo` is that
-   * far, or {@link Tracker.silence}, by which a session tells the silence its listener decodes), the word the reciter
-   * stopped on shows once heard as written to its end (a reciter who stops on a word drops its final short vowel); at
-   * the take's end and when the page leaves the run (a jump, a lost place), once all its consonants have been heard.
-   * Otherwise the word before it, left, shows if the path heard it as written (a word left out, or read from other
-   * sounds, is not said). A run's
-   * first word shows once it is said; until then the page goes on showing what it showed. A word only begun, then left
-   * for a later one, never lights. A run that moves to a twin copy of the same words keeps what was said of the first.
-   * Every other rule of what shows (`onsetRun`, `confirmAdvance`, `consonantConfirm`, `rivalHold`, `declaredStart`)
-   * still holds: a word shows once said and once they would show it. `push()` and `end()` still return the run's own
-   * positions (where the reciter is, the word being said included), which the checker reads; only what shows changes.
-   * Off, the positions to show are those positions, as in rc.1. Risks: a word shows about one syllable after it ends,
-   * a little later than its end (before a pause, 0.48 s after it; a word before a pause heard otherwise than as written
-   * shows only once the next word is under way); a reciter who stops in the middle of a word after its last consonant
-   * (a cut final vowel) is shown the word at the pause; a word said with two of its sounds misheard, then left by a jump, shows only
-   * once a later word of its run is said.
-   */
-  showSaid?: boolean;
 }
 
 export interface Tracker {
   push(evidence: PhonemeEvidence): EngineEvent[];
   end(): EngineEvent[];
-  /**
-   * The positions to show for the last `push()` or `end()`, in order: what an app lights. With
-   * `refinements.showSaid` (on by default), a word lights once it has been said, and a position is added when a word is
-   * finished; without it, they are the positions `push()` and `end()` returned.
-   */
-  shown(): PositionEvent[];
-  /**
-   * Decoding has passed frame `decodedTo` with no phoneme since the last `push()`: time went by in silence, which a
-   * caller that pushes only phonemes tells this way (a session does, as its listener decodes). It changes no position
-   * and returns none for the checker. With `refinements.showSaid` (on by default) it returns the positions to show that
-   * the silence settles: a pause after a word heard as written shows the word once the quiet after its last sound is a
-   * pause's (0.48 s). Without it, nothing.
-   */
-  silence(decodedTo: number): PositionEvent[];
 }
 
 /** An aligned phoneme's frames and decoder confidence, by its index in the aligned string (undefined outside it). */
@@ -438,9 +323,8 @@ function ayahOpenings(index: ReferenceIndex): Int32Array {
   return sorted;
 }
 /**
- * refinements.confirmAdvance: phonemes of a later word heard as written before the run shows it (all of a shorter
- * word), after a risky step. Two, as the checker counts a visit as reciting a word (`counts` in checker.ts: two of its
- * phonemes consumed, all of a shorter word's): a word shows on the evidence that would count it as said.
+ * Phonemes of a word heard as written that count it as heard (all of a shorter word's), as the checker counts a visit
+ * as reciting a word (`counts` in checker.ts: two of its phonemes consumed, all of a shorter word's).
  */
 const ADVANCE_MATCHES = 2;
 /**
@@ -449,20 +333,6 @@ const ADVANCE_MATCHES = 2;
  * every consonant carries a vowel, so the first consonant and its vowel are two sounds that many words share.
  */
 const CONFIRM_CONSONANTS = ADVANCE_MATCHES;
-/** The short vowels (fatha, damma, kasra): a word's last one is dropped at a stop. */
-const SHORT_VOWELS = new Set(["\u064E", "\u064F", "\u0650"]);
-/**
- * refinements.showSaid: the quiet after a word's last phoneme that settles it as a pause, ms. Longer than the
- * decoder's gap (`minGapFrames`, 0.3 s): the decoder hears a held sound (a ghunna, a madd) at its start and then often
- * nothing for as long, so a shorter quiet can be the hold itself. On recorded recitations, a quiet of 320 ms showed
- * 15 words before their end (where an aligner placed it) that no pause rule shows early, 400 ms 11 and 480 ms 9.
- */
-const PAUSE_QUIET_MS = 480;
-/**
- * refinements.withdrawBegun: steps of the shown run's path kept, to read the word a jump left as the path was when the
- * jump began. More than a new run waits before it shows (`CONFIRM`, `jumpPhonemes`, a weak stretch's `WINDOW`).
- */
-const TRAIL = 256;
 /**
  * refinements.rivalHold: phonemes of the word heard as written after which the run's order wins over a rival that
  * still fits as well (all of a shorter word's). Four: two syllables, each a consonant and its vowel, the evidence
@@ -472,14 +342,8 @@ const TRAIL = 256;
  */
 const RIVAL_MATCHES = 2 * CONFIRM_CONSONANTS;
 /**
- * refinements.confirmAdvance: below this decoder confidence, the first phoneme heard after a pause may be a breath or
- * a stray sound rather than speech, and a later word entered on it shows only after `ADVANCE_MATCHES`. The tracker's
- * own cut, apart from the checker's `minConfidence` (changing what the checker judges leaves the flow alone). Measured
- * on Tilawa's own fixtures (lab/benchmark/test_corpus, _v2 and _v3: 33 multi-ayah clips, 122 ayah openings heard after
- * a pause, each aligned to its text): a correct opening's first phoneme falls below 0.6 in 3 (2.5%; below 0.5 in
- * none, below 0.7 in 7), and those show a phoneme later. The sounds after a pause that the alignment left out of the
- * text were few there (9) and mostly heard surely (median 0.85, one below 0.6): the cut catches only faint ones, and
- * a sound not heard as the word's first phoneme is a risky step whatever its confidence.
+ * refinements.consonantConfirm: below this decoder confidence, the first phoneme heard after a pause may be a breath or
+ * a stray sound rather than speech, making the entry into a word weak evidence.
  */
 const BREATH_CONFIDENCE = 0.6;
 /**
@@ -504,13 +368,6 @@ const RESTART_PREFIX = 6;
 const MIN_REPEAT = 8;
 const MAX_REPEAT = 40;
 const REPEAT_MAX_COST = 0.15;
-/**
- * refinements.showSaid: phonemes of the next word heard (its whole length when shorter) before a word inside an ayah,
- * left for it, counts as said. The decoder places a phoneme at its first sound, and a word's last sounds run into the
- * next word's first (a doubled onset, a nasal merged, a joined hamzat al-wasl), so a word is surely finished once the
- * next word's first syllable has been heard.
- */
-const NEXT_BEGUN = 3;
 
 const ayahCompare = (a: AyahRef, b: AyahRef) => a.surah - b.surah || a.ayah - b.ayah;
 /** Mushaf order of two words. */
@@ -679,8 +536,6 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
   const wordAt = (r: WordRef) => index.words.findIndex((w) => w.surah === r.surah && w.ayah === r.ayah && w.word === r.word);
   const passage = options.passage && { from: wordAt(options.passage.from), to: wordAt(options.passage.to) };
   const refine = options.refinements ?? {};
-  const confirmAdvance = refine.confirmAdvance === true;
-  const onsetRun = refine.onsetRun === true;
   const declaredStart = memorization && refine.declaredStart !== false;
   const declaredLeadIn = declaredStart && refine.declaredLeadIn !== false;
   const declaredMove = declaredStart && refine.declaredMove !== false;
@@ -689,10 +544,6 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
   const rivalHold = refine.rivalHold !== false;
   const passageWindow = memorization && refine.passageWindow !== false;
   const restartNoEntry = refine.restartNoEntry !== false;
-  const withdrawBegun = refine.withdrawBegun === true;
-  const leftOnNewAudio = withdrawBegun && refine.leftOnNewAudio === true;
-  const begunByConsonants = withdrawBegun && refine.begunByConsonants === true;
-  const showSaid = refine.showSaid === true;
   /** refinements.passageWindow: the declared passage's first and last words, and its phonemes; null without one. */
   const bounds = passageWindow && passage && passage.from >= 0 && passage.to >= passage.from
     ? { from: passage.from, to: passage.to, phonemes: { from: index.words[passage.from].start, to: index.words[passage.to].end } }
@@ -729,48 +580,6 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
   let frameMs: number | null = null;
   let lastFrame = 0;
   let last: PositionEvent | null = null;
-  /**
-   * refinements.withdrawBegun: the last locked position's run: its first word and its word (word indices), the
-   * furthest word it showed (`reach`), its number (`id`, counting the runs shown), and, once known, the local search it
-   * is on and where in that search it began (`LocalPosition.since`): a jump back to the run's own first word starts
-   * another run there.
-   */
-  let shownRun: { id: number; start: number; word: number; reach: number; search: number; since: number | undefined } | null = null;
-  /** refinements.withdrawBegun: the runs shown so far. */
-  let runs = 0;
-  /**
-   * refinements.withdrawBegun: each word shown and not withdrawn since, with the run that showed it first. A run
-   * withdraws only words it showed first: a word an earlier run showed was heard then, and stays shown.
-   */
-  const litBy = new Map<number, number>();
-  /**
-   * refinements.withdrawBegun: the path of the run last shown, step by step (`noteBegun`): the local search it is on
-   * (`search`), the step, the path's word, and whether only that word's onset was heard.
-   */
-  let trail: { search: number; step: number; at: number; begun: boolean }[] = [];
-  /** refinements.withdrawBegun: counts the local searches started, so a step is read against its own search. */
-  let search = 0;
-  /** The positions to show for the current `push()` or `end()` (`shown`). */
-  let shownOut: PositionEvent[] = [];
-  /** refinements.showSaid: the last position shown. */
-  let shownLast: PositionEvent | null = null;
-  /** refinements.showSaid: the last word said (word index, -1 for none yet) in the run whose first word is `start`. */
-  let said = { start: -1, wi: -1 };
-  /** refinements.showSaid: words withdrawn by positions not shown yet (a run whose first word is not said yet). */
-  let carried: WordRef[] = [];
-  /** refinements.showSaid: the words the page shows: a withdrawal names only these, each once. */
-  const pageShown = new Set<number>();
-  /**
-   * refinements.showSaid: counts the positions sent (`emit`), and the count when the last one sent was first shown: its
-   * one-time news (a hold's start, a relocation) is shown once.
-   */
-  let sent = 0;
-  let toldAt = 0;
-  /**
-   * refinements.showSaid: the local search's last position on the run shown (its first word `start`) whose phoneme was
-   * heard as written.
-   */
-  let heardOn: { start: number; pos: LocalPosition } | null = null;
   /** Set once locked: from then on the tracker follows the reciter locally, phoneme by phoneme. */
   let local: LocalSearch | null = null;
   let lockedOn: Match | null = null;
@@ -810,16 +619,14 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
   const twinSettled = new Set<string>();
   const allSpans = slotSpans(index);
   /**
-   * refinements.confirmAdvance: the end frame of the latest phoneme heard, and whether it may be a breath (heard after
-   * a pause, below `BREATH_CONFIDENCE`); the word the local search's run is in, and whether it was entered on a risky
-   * step (a phoneme not heard as written, or one that may be a breath).
+   * The end frame of the latest phoneme heard, whether it may be a breath (heard after a pause, below
+   * `BREATH_CONFIDENCE`), and the word the local search's run is in (`consonantConfirm`, `declaredStart`).
    */
   let heardEnd = -1;
   let breath = false;
   /** A pause between a phoneme that ends at frame `end` and one that starts at `start`: the checker's labelled gap. */
   const isPause = (end: number, start: number) => frameMs !== null && frameMs > 0 && start - end - 1 >= minGapFrames(frameMs);
   let runWord = -1;
-  let riskyEntry = false;
   /** refinements.consonantConfirm: the run's word was entered on weak evidence (`weakEntry` in `localEvent`). */
   let weakEntry = false;
   /**
@@ -1300,309 +1107,18 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
     }
     return lo;
   };
-  /**
-   * refinements.withdrawBegun: a locked `event` that starts a run names, in `withdrawn`, the words the run shown before
-   * it left only begun. A lock after a position that held no place (a lock let go, a lost place) starts a run, even
-   * on the words the run before it showed: what that run's path heard is not this one's. The old run's path is taken
-   * where the reciter left it: just before the new run's first phoneme when the local search's jump gives it
-   * (`since`), else its last step. The word it was in then is withdrawn when only begun (`begun`); a later word the old
-   * run showed, which its path reached only on sounds the new run reads as its own, when only begun there too, or
-   * whatever was heard of it (`leftOnNewAudio`). A word the old run showed with no step of its path in it is kept:
-   * nothing says it was only begun. Words before, which the path read on past, are never withdrawn, nor words the new
-   * run covers, nor words an earlier run showed first (`litBy`). A word withdrawn lies before the new run (a jump
-   * forward), or after its word when it is an ayah's first word (a restart before it). Words `event` already names
-   * stay named.
-   */
-  const withdrawing = (event: PositionEvent, since?: number): PositionEvent => {
-    const c = event.state === "locked" ? event.observed[0] : undefined;
-    if (!c) return event;
-    const [start, word] = [wordOf(c.span.start), wordOf(c.word)];
-    const old = shownRun;
-    const jumped = !old || last?.state !== "locked" || start !== old.start ||
-      (since !== undefined && old.since !== undefined && old.search === search && since !== old.since);
-    shownRun = jumped ? { id: ++runs, start, word, reach: word, search, since } : { ...old!, word, reach: Math.max(old!.reach, word) };
-    const run = shownRun;
-    // The page shows the run's words from its first word to its word.
-    for (let w = jumped ? start : old!.reach + 1; w <= word; w++) if (!litBy.has(w)) litBy.set(w, run.id);
-    if (!jumped) return event;
-    const path = trail;
-    trail = [];
-    if (!old || !path.length) return event;
-    const latest = (keep: (e: (typeof path)[number]) => boolean) => {
-      for (let k = path.length - 1; k >= 0; k--) if (keep(path[k])) return path[k];
-      return undefined;
-    };
-    const left = since !== undefined && path.at(-1)!.search === search ? latest((e) => e.search === search && e.step < since) : path.at(-1);
-    if (!left) return event;
-    const named = event.withdrawn ?? [];
-    const withdrawn: WordRef[] = [];
-    for (let w = left.at; w <= old.word; w++) {
-      if (index.words[w].end === index.words[w].start || (w >= run.start && w <= run.word)) continue;
-      if (!(run.start > w || (run.word < w && opensAyah(w))) || litBy.get(w) !== old.id) continue;
-      const heard = w === left.at ? left : latest((e) => e.at === w);
-      if (!heard || (!heard.begun && !(leftOnNewAudio && w > left.at))) continue;
-      litBy.delete(w);
-      if (!named.some((r) => wordOf(r) === w)) withdrawn.push(ref(w));
-    }
-    return withdrawn.length ? { ...event, withdrawn: [...named, ...withdrawn] } : event;
-  };
-  /**
-   * refinements.withdrawBegun: after a step of the local search on the run last shown, its path's word and whether
-   * that word was only begun: fewer than all its consonants heard as written (`begunByConsonants`; a doubled one counts
-   * once); or, with that off, only its onset: no more than `ADVANCE_MATCHES` of its phonemes (a consonant and its vowel)
-   * and fewer than `CONFIRM_CONSONANTS` of its consonants (all of a word with fewer) heard as written. A step on another
-   * run (a jump not yet shown) is not kept.
-   */
-  const noteBegun = () => {
-    if (!withdrawBegun || !local || !shownRun) return;
-    const pos = local.position();
-    if (index.wordAt(pos.origin) !== shownRun.start) return;
-    // A run a global lock showed is the run its search starts on.
-    if (shownRun.since === undefined) shownRun = { ...shownRun, search, since: pos.since };
-    else if (shownRun.search !== search || shownRun.since !== pos.since) return;
-    const at = index.wordAt(Math.max(0, pos.offset - 1));
-    const step = pos.steps - 1;
-    // A search rewound (a phrase set aside) takes its steps again.
-    while (trail.length && trail.at(-1)!.search === search && trail.at(-1)!.step >= step) trail.pop();
-    const begun = begunByConsonants ? !consonantsHeard(at, pos, true)
-      : pos.wordMatches <= ADVANCE_MATCHES && pos.consonantMatches < Math.min(CONFIRM_CONSONANTS, consonantsOf(at));
-    trail.push({ search, step, at, begun });
-    if (trail.length > TRAIL) trail.shift();
-  };
   /** An event repeated (a hold, the take's end): what it withdrew was withdrawn when it was first sent. */
   const settled = (event: PositionEvent): PositionEvent => {
     if (!event.withdrawn) return event;
     const { withdrawn: _, ...rest } = event;
     return rest;
   };
-  /**
-   * refinements.showSaid: the phoneme offset past which word `wi` counts as heard to its end: its end, or, when it ends
-   * in a held vowel (a run of one vowel), just past that run's first phoneme.
-   */
-  const doneAt = (wi: number) => {
-    const w = index.words[wi];
-    const lastPh = index.phonemes[w.end - 1];
-    let k = w.end - 1;
-    while (k > w.start && index.phonemes[k - 1] === lastPh) k--;
-    return w.end - k >= 2 && !CONSONANTS.has(lastPh) ? k + 1 : w.end;
-  };
-  /** refinements.showSaid: the phoneme offset just past word `wi`'s last consonant (its start when it has none). */
-  const consonantsDone = (wi: number) => {
-    const w = index.words[wi];
-    for (let k = w.end; k > w.start; k--) if (CONSONANTS.has(index.phonemes[k - 1])) return k;
-    return w.start;
-  };
-  /**
-   * refinements.showSaid, refinements.begunByConsonants: the tracker's one test of a word said. The path, stopped in
-   * word `at`, has heard it through its last consonant, every consonant (a doubled one once) or all but one in a word of
-   * three or more: a word only begun has not. showSaid counts the consonants heard as written (`consonantMatches`).
-   * begunByConsonants (`near`) judges a word the run has left, so it gives the doubt to the reciter, since a said word
-   * kept dark is worse than one shown a little late: a consonant heard as its engine-confusable partner counts as heard
-   * (`consonantNear`), and the one consonant a word of three or more may miss may be its last, which leaves the path
-   * just before it.
-   */
-  const consonantsHeard = (at: number, pos: LocalPosition, near = false) => {
-    const w = index.words[at];
-    let n = 0;
-    for (let k = w.start; k < w.end; k++) if (CONSONANTS.has(index.phonemes[k]) && (k === w.start || index.phonemes[k - 1] !== index.phonemes[k])) n++;
-    const miss = n >= 3 ? 1 : 0;
-    const heard = near ? pos.consonantNear : pos.consonantMatches;
-    return pos.offset >= consonantsDone(at) - (near ? miss : 0) && pos.offset > w.start && heard >= n - miss;
-  };
-  /**
-   * refinements.showSaid: the path, in word `at`, heard the word before it as written, every phoneme or all but one in a
-   * word of three or more: a word the path left out whole, or read from other sounds, has not been.
-   */
-  const previousHeard = (at: number, pos: LocalPosition) => {
-    const prev = spokenStep(at, -1);
-    if (prev < 0) return false;
-    const n = index.words[prev].end - index.words[prev].start;
-    return pos.previousMatches >= (n >= 3 ? n - 1 : n);
-  };
-  /**
-   * refinements.showSaid: the path, stopped in word `at` at a pause, heard all of it a stop keeps, every phoneme as
-   * written: to its end, but a last short vowel, which a stop drops. A pause before more of it than that (a long vowel
-   * not begun or not held to its length) falls inside the word: the reciter goes on with it. A word heard otherwise
-   * waits for the next word, as without a pause: shown a little late rather than on a guess.
-   */
-  const heardToStop = (at: number, pos: LocalPosition) => {
-    const w = index.words[at];
-    const kept = SHORT_VOWELS.has(index.phonemes[w.end - 1]) ? w.end - 1 : w.end;
-    return pos.offset >= kept && pos.wordMatches >= kept - w.start;
-  };
-  /** refinements.showSaid: word `wi` is its ayah's last spoken word (a pause follows it, not another word). */
-  const endsAyah = (wi: number) => {
-    const next = spokenStep(wi, 1);
-    return next < 0 || index.words[next].surah !== index.words[wi].surah || index.words[next].ayah !== index.words[wi].ayah;
-  };
-  /**
-   * refinements.showSaid: the last word said when the path has heard through phoneme offset `heard`, which falls in word
-   * `at`: the word before `at`, once `at` is under way (`NEXT_BEGUN` of its phonemes heard, or its first when the word
-   * before ends an ayah), else the word before that, which `at`'s predecessor has left.
-   */
-  const saidBefore = (at: number, heard: number) => {
-    const prev = spokenStep(at, -1);
-    const need = prev >= 0 && endsAyah(prev) ? 1 : Math.min(NEXT_BEGUN, index.words[at].end - index.words[at].start);
-    return heard - index.words[at].start >= need ? prev : spokenStep(prev, -1);
-  };
-  /**
-   * refinements.showSaid: the last word said on the local search's path. When `settled` (a pause, the take's end, the
-   * run left), the word the path is in once every consonant of it was heard (at a pause, `"pause"`, also all of it a
-   * stop keeps, `heardToStop`), else the word before it, which the path has left, if the path heard it as written
-   * (`previousHeard`; -1, nothing new, otherwise).
-   * Otherwise an ayah's last word once heard to its end (the last phoneme heard as written, `stepCost` 0 on the step
-   * that reached it), and any other word as `saidBefore` reads the path's word.
-   */
-  const saidOn = (pos: LocalPosition, settled: boolean | "pause"): number => {
-    const at = index.wordAt(Math.max(0, pos.offset - 1));
-    if (settled) {
-      if (consonantsHeard(at, pos) && (settled !== "pause" || heardToStop(at, pos))) return at;
-      return previousHeard(at, pos) ? spokenStep(at, -1) : -1;
-    }
-    if (endsAyah(at) && pos.offset >= doneAt(at) && pos.steps > 0 && pos.stepCost === 0) return at;
-    return saidBefore(at, pos.offset);
-  };
-  /**
-   * refinements.showSaid: the last word said when a lock on `m` is made: its last word if that ends an ayah and was heard
-   * to its end (its last phoneme heard as written), else as `saidBefore` reads it.
-   */
-  const saidAtLock = (m: Match): number => {
-    const lastWi = lastWord(m);
-    if (m.length === 0) return spokenStep(lastWi, -1);
-    let k = m.path.length - 1;
-    while (k >= 0 && m.path[k].op === "ins") k--;
-    if (endsAyah(lastWi) && m.offset + m.length >= doneAt(lastWi) && m.path[k]?.op === "match") return lastWi;
-    return saidBefore(lastWi, m.offset + m.length);
-  };
-  /** refinements.showSaid: word `wi` is said in the run whose first word is `start`. */
-  const sayUpTo = (start: number, wi: number) => {
-    if (said.start !== start) said = { start, wi: -1 };
-    if (wi > said.wi) said = { start, wi };
-  };
-  const put = (event: PositionEvent) => {
-    let out = event;
-    if (carried.length && event.state === "locked") {
-      const named = new Set<number>();
-      const withdrawn = carried.filter((r) => {
-        const wi = wordOf(r);
-        if (named.has(wi) || !pageShown.has(wi)) return false;
-        named.add(wi);
-        return true;
-      });
-      carried = [];
-      if (withdrawn.length) out = { ...event, withdrawn };
-    }
-    for (const r of out.withdrawn ?? []) pageShown.delete(wordOf(r));
-    const c = out.state === "locked" ? out.observed[0] : undefined;
-    if (c) for (let wi = wordOf(c.span.start); wi >= 0 && wi <= wordOf(c.word); wi = spokenStep(wi, 1)) pageShown.add(wi);
-    shownOut.push(out);
-    shownLast = out;
-    if (openingContest) pageLit(openingContest, out);
-  };
-  /**
-   * refinements.showSaid: show the locked `event`'s run through its last word said (`said`), at `timeMs`: nothing
-   * while the run's first word is not said, and nothing new when that is what shows already, unless `event` carries
-   * what an app is told once (a hold's start, a relocation, a span hold, a withdrawal).
-   */
-  const showUpTo = (event: PositionEvent, timeMs: number) => {
-    const c = event.observed[0];
-    const start = wordOf(c.span.start);
-    const wi = Math.min(wordOf(c.word), said.start === start ? said.wi : -1);
-    if (wi < start) return;
-    const shown = shownLast?.state === "locked" ? shownLast.observed[0] : undefined;
-    const fresh = toldAt !== sent;
-    const told = (fresh && (!!event.hold || !!event.relocated)) || carried.length > 0 || event.spanHold !== shownLast?.spanHold;
-    if (!told && shown && wordOf(shown.word) === wi && wordOf(shown.span.start) === start) return;
-    toldAt = sent;
-    if (fresh && wi === wordOf(c.word) && event.timeMs === timeMs) return put(event);
-    const word = ref(wi);
-    const { trace, hold, relocated, ...rest } = event;
-    const news = fresh ? { ...(hold && { hold }), ...(relocated && { relocated }), ...(trace && event.timeMs === timeMs && { trace }) } : {};
-    put({ ...rest, ...news, timeMs, observed: [{ ...c, word, span: { ...c.span, end: word } }, ...event.observed.slice(1)] });
-  };
-  /** Off (refinements.showSaid), the positions to show are the positions `push()` and `end()` return. */
-  const positionsOf = (events: EngineEvent[]) => events.filter((e): e is PositionEvent => e.type === "position");
-  /** refinements.showSaid: the position `event`, which `emit` sends after `prior`, as it shows (`shown`). */
-  const show = (event: PositionEvent, prior: PositionEvent | null) => {
-    if (!showSaid) return;
-    const c = event.state === "locked" ? event.observed[0] : undefined;
-    if (!c) return put(event);
-    // A twin copy of the same words: what was said of the copy left is said of this one.
-    if (event.relocated) {
-      const before = shownLast?.state === "locked" ? shownLast.observed[0] : undefined;
-      const all = !!before && prior?.state === "locked" && !!prior.observed[0] && wordOf(before.word) === wordOf(prior.observed[0].word);
-      sayUpTo(wordOf(c.span.start), all ? wordOf(c.word) : spokenStep(wordOf(c.word), -1));
-    }
-    if (!event.withdrawn) return showUpTo(event, event.timeMs);
-    carried.push(...event.withdrawn);
-    const { withdrawn: _, ...plain } = event;
-    showUpTo(plain, event.timeMs);
-  };
-  /**
-   * refinements.showSaid: the lock just sent, shown once its run's words said are known. A lock sent before its local
-   * search starts (`startLocal` reads what the lock heard) showed nothing of its new run when it was sent.
-   */
-  const showLock = () => {
-    if (!showSaid || last?.state !== "locked" || !last.observed[0]) return;
-    const { withdrawn: _, ...plain } = last;
-    showUpTo(plain, last.timeMs);
-  };
-  /**
-   * refinements.showSaid: a position repeated (a hold's start, the take's end) as it shows: the last one shown, at its
-   * time.
-   */
-  const showRepeat = (event: PositionEvent) => {
-    if (!showSaid) return;
-    if (event.state !== "locked" || shownLast?.state !== "locked") return event.state === "locked" ? undefined : put(event);
-    const { withdrawn: _, trace: __, ...rest } = shownLast;
-    put({ ...rest, timeMs: event.timeMs, ...(event.hold && { hold: event.hold }), ...(event.trace && { trace: event.trace }) });
-  };
-  /**
-   * refinements.showSaid: after a step of the local search (or settled, as `saidOn` reads it: at a pause, `"pause"`),
-   * the run shown as far as it has been said, at `timeMs`. Only the run the last position shows: a jump not shown yet
-   * waits for its own position. `leaving`: the page is about to leave the run, which is settled where its path last
-   * heard a phoneme as written.
-   */
-  const noteSaid = (settled: boolean | "pause" = false, leaving = false, timeMs = lastFrame * (frameMs ?? 0)) => {
-    if (!showSaid || !local || last?.state !== "locked" || !last.observed[0]) return;
-    const start = wordOf(last.observed[0].span.start);
-    let pos = local.position();
-    const onRun = index.wordAt(pos.origin) === start;
-    if (onRun && pos.steps > 0 && pos.stepCost === 0) heardOn = { start, pos: { ...pos } };
-    // The page leaves the run: settle it where its path last heard a phoneme as written. The search may already have
-    // gone on to the speech that follows (another run's, read against this one) or jumped to it.
-    if (leaving) {
-      if (heardOn?.start !== start) return;
-      pos = heardOn.pos;
-    } else if (!onRun) return;
-    sayUpTo(start, saidOn(pos, settled));
-    const { withdrawn: _, ...plain } = last;
-    showUpTo(plain, timeMs);
-  };
-  /**
-   * refinements.showSaid: decoding has reached `decodedTo` with nothing heard after the last phoneme for
-   * `PAUSE_QUIET_MS`: the pause settles the word the reciter stopped on, shown at the time the quiet reached that.
-   */
-  const settlePause = (decodedTo: number | undefined) => {
-    if (!showSaid || !local || heardEnd < 0 || !frameMs || decodedTo === undefined) return;
-    const quiet = Math.max(minGapFrames(frameMs), Math.round(PAUSE_QUIET_MS / frameMs));
-    if (decodedTo - heardEnd - 1 >= quiet) noteSaid("pause", false, Math.max(lastFrame, heardEnd + 1 + quiet) * frameMs);
-  };
-  const emit = (event: PositionEvent, trace: (from: TrackerState | null) => TrackerTrace, since?: number): PositionEvent => {
+  const emit = (event: PositionEvent, trace: (from: TrackerState | null) => TrackerTrace): PositionEvent => {
     const from = last?.state ?? null;
-    const out = marked(withdrawBegun ? withdrawing(event, since) : event);
-    // refinements.showSaid: a position that leaves the run shown (another run, or no lock) settles it first, as a pause
-    // does: the word the reciter left is said once its consonants were heard.
-    const c = out.state === "locked" ? out.observed[0] : undefined;
-    if (showSaid && last?.state === "locked" && last.observed[0] && (!c || wordOf(c.span.start) !== wordOf(last.observed[0].span.start))) noteSaid(true, true);
-    // refinements.declaredMove: without showSaid the positions are what the page shows.
-    if (openingContest && !showSaid) pageLit(openingContest, out);
-    const prior = last;
+    const out = marked(event);
+    if (openingContest) pageLit(openingContest, out);
     last = out;
-    sent++;
-    const traced = options.trace ? { ...out, trace: trace(from) } : out;
-    show(traced, prior);
-    return traced;
+    return options.trace ? { ...out, trace: trace(from) } : out;
   };
   const bare = (event: PositionEvent) => {
     const { spanHold: _, timeMs: __, trace: ___, withdrawn: ____, ...rest } = event;
@@ -1620,12 +1136,7 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
     // refinements.noLostBeforeLock: a memorization session has not lost its place before it first found it. Only the
     // report changes: `last` keeps the assessment, so trimming and re-emission work as before.
     if (noLostBeforeLock && !everLocked && out.state === "lost" && !final) {
-      const reported: PositionEvent = { ...out, state: "acquiring", ...(out.trace && { trace: { ...out.trace, transition: { ...out.trace.transition, to: "acquiring" as const } } }) };
-      // refinements.showSaid: the page is shown the same report.
-      const k = shownOut.lastIndexOf(out);
-      if (k >= 0) shownOut[k] = reported;
-      if (shownLast === out) shownLast = reported;
-      return [reported];
+      return [{ ...out, state: "acquiring", ...(out.trace && { trace: { ...out.trace, transition: { ...out.trace.transition, to: "acquiring" as const } } }) }];
     }
     return [out];
   };
@@ -1772,8 +1283,6 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
     }
     const once = (refAt: number, r: string) => m.offset + refAt === w.start || index.phonemes[m.offset + refAt - 1] !== r;
     const consonants = inWord.filter((o) => o.op === "match" && CONSONANTS.has(o.ref) && once(o.refAt, o.ref)).length;
-    // refinements.begunByConsonants: a consonant heard as its engine-confusable partner counts as heard.
-    const near = inWord.filter((o) => (o.op === "match" || (o.op === "sub" && isConfusable(o.ref, o.obs))) && CONSONANTS.has(o.ref) && once(o.refAt, o.ref)).length;
     // refinements.consonantConfirm: the path's last `CONFIRM` heard phonemes up to the word's first, as the local
     // search's step costs read them: not all heard as written.
     let weak = !first;
@@ -1785,7 +1294,7 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
         if (o.op !== "match") weak = true;
       }
     }
-    return { risky, matches: inWord.filter((o) => o.op === "match").length, consonants, near, weak: weak || risky };
+    return { matches: inWord.filter((o) => o.op === "match").length, consonants, weak: weak || risky };
   };
   /** An observed phoneme's frames and decoder confidence, by its index in the observed string. */
   const observedAt: HeardAt = (j) => (observedFrames[j] ? { ...observedFrames[j], conf: observedConf[j] } : undefined);
@@ -1829,24 +1338,14 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
     return heard;
   };
   /**
-   * The word a lock on `m` shows, on the terms the local search shows a word by once it takes over: not inside a
-   * doubled onset (`onsetRun`), a later word entered on a risky step only once two of its phonemes (all of a shorter
-   * word's) were heard as written (`confirmAdvance`), and, unless it opens an ayah, a later word the lock is still
-   * inside, while another word's opening fits what was heard of it as well (`fitsElsewhere`), only once two of its
-   * consonants were heard as written if it was entered on weak evidence (`consonantConfirm`), and four of its phonemes
-   * if what was heard of it is not all as written (`rivalHold`).
+   * The word a lock on `m` shows, on the terms the local search shows a word by once it takes over: unless it opens an
+   * ayah, a later word the lock is still inside, while another word's opening fits what was heard of it as well
+   * (`fitsElsewhere`), shows only once two of its consonants were heard as written if it was entered on weak evidence
+   * (`consonantConfirm`), and four of its phonemes if what was heard of it is not all as written (`rivalHold`).
    */
   const lockWord = (m: Match, heardAt: HeardAt): number => {
     const last = lastWord(m);
-    if (onsetRun) {
-      const shown = beforeOnset(last, m.offset + m.length, m.offset);
-      if (shown !== last) return shown;
-    }
     const before = spokenStep(last, -1);
-    if (confirmAdvance && last > firstWord(m)) {
-      const { risky, matches } = lockEntry(m, heardAt);
-      if (risky && matches < Math.min(ADVANCE_MATCHES, index.words[last].end - index.words[last].start) && before >= firstWord(m)) return before;
-    }
     if ((consonantConfirm || rivalHold) && before >= firstWord(m) && !opensAyah(last) && m.offset + m.length < index.words[last].end) {
       const { matches, consonants, weak } = lockEntry(m, heardAt);
       const length = index.words[last].end - index.words[last].start;
@@ -1858,29 +1357,22 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
   };
 
   const startLocal = (m: Match, heardAt: HeardAt = observedAt) => {
-    // refinements.showSaid: a lock on another run, sent after this, settles the run shown first (as `emit` does).
-    if (showSaid && last?.state === "locked" && last.observed[0] && wordOf(last.observed[0].span.start) !== firstWord(m)) noteSaid(true, true);
     // refinements.declaredStart: a new lock (a relocation, a reacquisition) ends the take's opening contest, and the
     // second look a move waits for (refinements.declaredMove).
     openingContest = null;
     rejudge = null;
-    // refinements.confirmAdvance: the run goes on counting the matches the lock heard in its last word, from how it entered it
+    // The run goes on counting the matches the lock heard in its last word, from how it entered it
     // (a relocation to a twin passage starts after a whole word, heard).
-    const entry = (confirmAdvance || consonantConfirm || rivalHold || withdrawBegun || showSaid) && m.length > 0 ? lockEntry(m, heardAt) : { risky: false, matches: 0, consonants: 0, near: 0, weak: false };
+    const entry = (consonantConfirm || rivalHold) && m.length > 0 ? lockEntry(m, heardAt) : { matches: 0, consonants: 0, weak: false };
     runWord = m.length > 0 ? lastWord(m) : index.wordAt(Math.max(0, m.offset - 1));
-    riskyEntry = confirmAdvance && entry.risky;
     weakEntry = consonantConfirm && entry.weak;
     wordHeard = { word: runWord, heard: (consonantConfirm || rivalHold) && m.length > 0 ? heardIn(m, runWord) : "" };
-    search++;
-    if (showSaid) sayUpTo(firstWord(m), saidAtLock(m));
     local = createLocalSearch(
       index,
-      { offset: m.offset + m.length, origin: m.offset, edits: Math.round(m.per * m.length), wordMatches: entry.matches, consonantMatches: entry.consonants, consonantNear: entry.near },
+      { offset: m.offset + m.length, origin: m.offset, edits: Math.round(m.per * m.length), wordMatches: entry.matches, consonantMatches: entry.consonants },
       {
-        countMatches: confirmAdvance || consonantConfirm || rivalHold || withdrawBegun || showSaid,
-        countConsonants: consonantConfirm || rivalHold || withdrawBegun || showSaid,
-        countSince: withdrawBegun,
-        countNear: begunByConsonants,
+        countMatches: consonantConfirm || rivalHold,
+        countConsonants: consonantConfirm || rivalHold,
         restartNoEntry,
         ...(bounds && { passage: bounds.phonemes }),
       },
@@ -1998,9 +1490,7 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
     pending = null;
     reacquiring = true;
     const event: PositionEvent = { ...anchor, timeMs: lastFrame * (frameMs ?? 0), hold: "start" };
-    const out = options.trace ? { ...event, trace: quietTrace(anchor.state, "locked") } : event;
-    showRepeat(out);
-    return out;
+    return options.trace ? { ...event, trace: quietTrace(anchor.state, "locked") } : event;
   };
 
   const lostEvent = (timeMs: number, trace: (from: TrackerState | null) => TrackerTrace): PositionEvent =>
@@ -2199,25 +1689,6 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
     return emit(event, (from) => quietTrace(from, "locked"));
   };
 
-  /**
-   * refinements.onsetRun: the word to show for the local search's word `wi`. While the search is in the first half of
-   * `wi`'s leading run of one sound (a doubled onset: a sun letter, idgham, ٱللَّه), that sound still closes the word
-   * before, which stays shown when the run reached it; `wi` shows once the search reaches a phoneme of the run's second
-   * half (more than half the run, rounded up, heard). The second half, not the run's end: the rule needs only to keep
-   * the closing half off the next word, and waiting for the end would hold the word as long as the reciter holds the
-   * doubled sound. A word that is nothing but the run (the reference gives a few words only a nasal, ںںں, and reads
-   * their other sounds into the next word) has no phoneme of its own after it: the next word's would show both at
-   * once, so such a word shows as rc.1 shows it.
-   */
-  const beforeOnset = (wi: number, offset: number, origin: number): number => {
-    const w = index.words[wi];
-    let run = 1;
-    while (w.start + run < w.end && index.phonemes[w.start + run] === index.phonemes[w.start]) run++;
-    if (run < 2 || run === w.end - w.start || offset - w.start > Math.ceil(run / 2)) return wi;
-    const before = spokenStep(wi, -1);
-    return before >= 0 && before >= index.wordAt(origin) ? before : wi;
-  };
-
   /** Word `wi` is its ayah's first spoken word. */
   const opensAyah = (wi: number) => spoken(ayahStartOf(wi)) === wi;
   /** refinements.consonantConfirm: the consonants of word `wi`, a doubled one once (as the local search counts them). */
@@ -2249,7 +1720,7 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
     const at = index.wordAt(pos.offset - 1);
     // refinements.declaredStart: while the take's speech may still be another ayah's opening, the declared opening's
     // words show only as far as every rival in play shares them.
-    const shown = Math.min(onsetRun ? beforeOnset(at, pos.offset, pos.origin) : at, openingContest ? openingContest.shows : Infinity);
+    const shown = Math.min(at, openingContest ? openingContest.shows : Infinity);
     const word = ref(shown);
     const length = pos.offset - pos.origin;
     const per = length ? pos.edits / length : 0;
@@ -2263,18 +1734,13 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
     if ((weak || openingContest?.held) && newRun) return null;
     // A skip or restart shows once its landing fits: at a jump's onset, local skips chase audio that belongs elsewhere.
     if (newRun && stepCosts.length >= CONFIRM && stepCosts.slice(-CONFIRM).reduce((a, b) => a + b, 0) / CONFIRM > CONFIRM_COST) return null;
-    // refinements.confirmAdvance: a step onto a later word of the run, entered on a risky step (a phoneme not heard as
-    // written, or one that may be a breath), shows once that word is heard, not on its first sound: one misheard sound
-    // after a pause otherwise lights the next word (often the next ayah's first). A clean entry shows at once.
     if (at !== runWord) {
       runWord = at;
-      riskyEntry = breath || pos.stepCost > 0;
       // refinements.consonantConfirm: one of the run's last `CONFIRM` phonemes, this word's first among them, was not
-      // heard as written.
-      weakEntry = consonantConfirm && (riskyEntry || stepCosts.some((c) => c > 0));
+      // heard as written (or may be a breath).
+      weakEntry = consonantConfirm && (breath || pos.stepCost > 0 || stepCosts.some((c) => c > 0));
     }
     const later = !newRun && last!.state === "locked" && shown === at && refOrder(word, prev.word) > 0;
-    if (confirmAdvance && riskyEntry && later && pos.wordMatches < Math.min(ADVANCE_MATCHES, index.words[at].end - index.words[at].start)) return null;
     let observed = candidate;
     // refinements.consonantConfirm, refinements.rivalHold: a later word of the run that is not an ayah's first word
     // waits for its own evidence while the search is still inside it. Meanwhile the word before it, if the run has gone
@@ -2296,7 +1762,7 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
       state: "locked",
     };
     emittedSinceLock = true;
-    return emit(event, (from) => quietTrace(from, "locked", shortlist), pos.since);
+    return emit(event, (from) => quietTrace(from, "locked", shortlist));
   };
 
   /**
@@ -2442,8 +1908,6 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
           keepLast(0);
           const e = localEvent([]);
           if (e) events.push(e);
-          noteBegun();
-          noteSaid();
           continue;
         }
       }
@@ -2484,8 +1948,6 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
       }
       const e = localEvent(shortlist);
       if (e) events.push(e);
-      noteBegun();
-      noteSaid();
       expectedHistory.push(last!.expected);
       if (expectedHistory.length > WEAK_LAG) expectedHistory.shift();
     }
@@ -2550,7 +2012,6 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
     if (lockedOn) {
       lockEvent = events.at(-1) as PositionEvent;
       startLocal(lockedOn);
-      showLock();
       posteriors = null;
     }
     return events;
@@ -2563,19 +2024,13 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
       holding = null;
       return [lostEvent(timeMs, (from) => quietTrace(from, "lost"))];
     }
-    // refinements.showSaid: the take's end settles the word the reciter stopped on.
-    noteSaid(true);
     // Nothing followed the lock: its event, with the global search's trace, is still the answer.
     if (local && !emittedSinceLock) {
       const e = { ...settled(lockEvent!), timeMs };
-      const out = e.trace ? { ...e, trace: { ...e.trace, transition: { from: "locked" as const, to: "locked" as const } } } : e;
-      showRepeat(out);
-      return [out];
+      return [e.trace ? { ...e, trace: { ...e.trace, transition: { from: "locked" as const, to: "locked" as const } } } : e];
     }
     const final = { ...settled(last!), timeMs };
-    const out = options.trace ? { ...final, trace: quietTrace(final.state, final.state) } : final;
-    showRepeat(out);
-    return [out];
+    return [options.trace ? { ...final, trace: quietTrace(final.state, final.state) } : final];
   };
 
   /** Phonemes of the current acquisition cell, held until a phoneme from a later cell shows the cell is complete. */
@@ -2957,7 +2412,6 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
   };
   /** refinements.declaredStart: lock on the declared opening, as an acquisition lock would, and hand over to local search. */
   const openingLock = ({ m, n, base, contest }: { m: Match; n: number; base: number; contest: OpeningContest | null }, midTake = false): PositionEvent => {
-    const pageFrom = shownOut.length;
     const heardAt: HeardAt = (j) => openingFrames[base + j];
     let word = lockWord(m, heardAt);
     // The phoneme that told the declared opening apart may be the first of its next word: the lock shows the word that
@@ -2983,10 +2437,9 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
     const out = emit(event, (from) => quietTrace(from, "locked"));
     lockEvent = out;
     startLocal(m, heardAt);
-    showLock();
     openingContest = contest;
     // What the lock put on the page, sent before the contest was the tracker's.
-    if (contest) for (const e of showSaid ? shownOut.slice(pageFrom) : [out]) pageLit(contest, e);
+    if (contest) pageLit(contest, out);
     if (!midTake) {
       // The opening's phonemes never went through `observe`: the next phoneme's pause test is against the last of them.
       heardEnd = openingEnd;
@@ -3020,7 +2473,6 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
     const withdrawn: WordRef[] = [];
     for (const wi of [...contest.lit].sort((a, b) => a - b)) {
       if (wi >= firstWord(m) && wi <= word) continue;
-      litBy.delete(wi);
       withdrawn.push(ref(wi));
     }
     const event: PositionEvent = {
@@ -3038,7 +2490,6 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
     // The speech heard is the rival's: none of it is a phrase to set aside from the run that reads it.
     forget();
     startLocal(m, heardAt);
-    showLock();
     rejudge = "after";
     moved = { start: firstWord(m), word };
     return out;
@@ -3080,32 +2531,8 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
   }
 
   return {
-    push(evidence) {
-      shownOut = [];
-      const out = pushPhonemes(evidence);
-      if (!showSaid) shownOut = positionsOf(out);
-      // refinements.showSaid: a pause settles the word the reciter stopped on.
-      settlePause(evidence.decodedTo);
-      return out;
-    },
-    end() {
-      shownOut = [];
-      const out = endTake();
-      if (!showSaid) shownOut = positionsOf(out);
-      return out;
-    },
-    shown() {
-      const out = shownOut;
-      shownOut = [];
-      return out;
-    },
-    silence(decodedTo) {
-      shownOut = [];
-      settlePause(decodedTo);
-      const out = shownOut;
-      shownOut = [];
-      return out;
-    },
+    push: pushPhonemes,
+    end: endTake,
   };
 
   function pushPhonemes(evidence: PhonemeEvidence): EngineEvent[] {

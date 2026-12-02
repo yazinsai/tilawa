@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { createTracker, loadReferenceIndex } from "../src/index.js";
-import type { EngineEvent, PhonemeEvidence, PositionEvent, ReferenceAsset, TrackerRefinements, WordRef } from "../src/index.js";
+import type { EngineEvent, PhonemeEvidence, PositionEvent, ReferenceAsset, WordRef } from "../src/index.js";
 import { syntheticFixture } from "../src/fixtures/index.js";
 import type { Edit } from "../src/fixtures/index.js";
 
@@ -187,9 +187,9 @@ describe("streaming equivalence", () => {
     const phonemes = syntheticFixture(index, { id: "e", from, to, edits }).evidence[0].phonemes;
     const total = phonemes.length;
     /** State after each boundary a chunking reaches: the last event emitted so far. */
-    const run = (size: number, refinements?: TrackerRefinements) => {
+    const run = (size: number) => {
       const f = syntheticFixture(index, { id: "e", from, to, edits, chunkSize: size });
-      const t = createTracker(index, { refinements });
+      const t = createTracker(index);
       const after = new Map<number, PositionEvent>();
       let last: PositionEvent | undefined;
       let seen = 0;
@@ -201,19 +201,16 @@ describe("streaming equivalence", () => {
       return after;
     };
     const summary = (e: PositionEvent) => ({ state: e.state, word: e.observed[0]?.word });
-    // The defaults (confirmAdvance/onsetRun off) and opt-in display rules alike: a lock shows the word a run would show.
-    for (const refinements of [undefined, { confirmAdvance: true, onsetRun: true }]) {
-      const reference = run(1, refinements);
-      for (const size of [2, 3, 5, 8, 13, 21, 64, total]) {
-        const got = run(size, refinements);
-        for (const [boundary, e] of got) {
-          const want = reference.get(boundary)!;
-          // Both locked, or both still acquiring on identical evidence: either way they must agree on the word.
-          if (want.state === "locked" && e.state === "locked") expect(summary(e), `size ${size} at ${boundary}`).toEqual(summary(want));
-          else if (e.state !== "locked") expect(summary(e), `size ${size} at ${boundary}`).toEqual(summary(want));
-        }
-        expect(summary(got.get(total)!)).toEqual(summary(reference.get(total)!));
+    const reference = run(1);
+    for (const size of [2, 3, 5, 8, 13, 21, 64, total]) {
+      const got = run(size);
+      for (const [boundary, e] of got) {
+        const want = reference.get(boundary)!;
+        // Both locked, or both still acquiring on identical evidence: either way they must agree on the word.
+        if (want.state === "locked" && e.state === "locked") expect(summary(e), `size ${size} at ${boundary}`).toEqual(summary(want));
+        else if (e.state !== "locked") expect(summary(e), `size ${size} at ${boundary}`).toEqual(summary(want));
       }
+      expect(summary(got.get(total)!)).toEqual(summary(reference.get(total)!));
     }
   });
 });
