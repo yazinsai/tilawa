@@ -441,8 +441,6 @@ describe("tlog fixtures", () => {
 
 /** The 1.0.0-rc.1 tracker: every refinement off. */
 const RC1_TRACKER: Required<TrackerRefinements> = {
-  confirmAdvance: false,
-  onsetRun: false,
   declaredStart: false,
   declaredLeadIn: false,
   declaredMove: false,
@@ -451,10 +449,6 @@ const RC1_TRACKER: Required<TrackerRefinements> = {
   rivalHold: false,
   passageWindow: false,
   restartNoEntry: false,
-  withdrawBegun: false,
-  leftOnNewAudio: false,
-  begunByConsonants: false,
-  showSaid: false,
 };
 
 /**

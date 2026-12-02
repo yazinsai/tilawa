@@ -14,9 +14,6 @@ const confusable = new Set(CONFUSABLE_PAIRS.flatMap(([a, b]) => [a + b, b + a]))
 /** The plain consonants: no vowel, madd, ghunna or qalqalah mark. */
 export const CONSONANTS: ReadonlySet<string> = new Set("ءبتثجحخدذرزسشصضطظعغفقكلمنهوي");
 
-/** Consonant `obs` heard for written `ref` is the engine's near-equal: one of `CONFUSABLE_PAIRS`. */
-export const isConfusable = (ref: string, obs: string) => confusable.has(ref + obs);
-
 export function subCost(ref: string, obs: string): number {
   if (ref === obs) return 0;
   if (confusable.has(ref + obs)) return CONFUSABLE;

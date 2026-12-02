@@ -38,8 +38,6 @@ describe("declared passage", () => {
     const off = {
       declaredStart: false, declaredLeadIn: false, declaredMove: false, noLostBeforeLock: false,
       passageWindow: false, consonantConfirm: false, rivalHold: false, restartNoEntry: false,
-      confirmAdvance: false, onsetRun: false, withdrawBegun: false, leftOnNewAudio: false,
-      begunByConsonants: false, showSaid: false,
     };
     const declared = positions(fatiha.from, fatiha.to, { passage: fatiha, refinements: off });
     expect(outside(declared, 1)).toBe(0);

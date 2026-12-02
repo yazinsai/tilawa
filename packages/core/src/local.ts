@@ -1,4 +1,4 @@
-import { CONSONANTS, UNIT, deletionCost, insertionCost, isConfusable, subCost } from "./fuzzy.js";
+import { CONSONANTS, UNIT, deletionCost, insertionCost, subCost } from "./fuzzy.js";
 import type { ReferenceIndex } from "./reference.js";
 
 /**
@@ -41,28 +41,16 @@ export interface LocalPosition {
    */
   consonantMatches: number;
   /**
-   * refinements.begunByConsonants: as `consonantMatches`, a consonant heard as its engine-confusable partner
-   * (`isConfusable`) counted as heard. Counted only with `countNear` (and `countConsonants`); 0 otherwise.
-   */
-  consonantNear: number;
-  /**
    * Phonemes of the word before the current one heard exactly as written along the best path; 0 when the path entered
    * the current word by a jump arc, or left the word before out whole. Counted only with `countConsonants` (and
    * `countMatches`).
    */
   previousMatches: number;
-  /**
-   * Phonemes the search had consumed when the current run began: the run's first phoneme is the `since`-th the search
-   * consumed, counting from 0 (0 for the run the search started on). Kept only with `countSince`.
-   */
-  since: number;
-  /** Phonemes the search has consumed (`step`), less any a `restore` took back. */
-  steps: number;
 }
 
 /** What the search counts beyond its position, and where a declared passage bounds it. */
 export interface LocalSearchOptions {
-  /** `false` leaves `wordMatches` at 0 and skips counting it (the tracker reads it only for `confirmAdvance`). */
+  /** `false` leaves `wordMatches` at 0 and skips counting it (the tracker reads it for `consonantConfirm` and `rivalHold`). */
   countMatches?: boolean;
   /** Count `consonantMatches` and `previousMatches` (the tracker reads them only for `consonantConfirm` and `rivalHold`). */
   countConsonants?: boolean;
@@ -78,10 +66,6 @@ export interface LocalSearchOptions {
    * restart, not an entry into the surah, which pays `SURAH_ENTRY`.
    */
   restartNoEntry?: boolean;
-  /** Keep `since` (refinements.withdrawBegun: where a jump began, to judge the word it left as it was then). */
-  countSince?: boolean;
-  /** Count `consonantNear` too (refinements.begunByConsonants). */
-  countNear?: boolean;
 }
 
 export interface LocalSearch {
@@ -99,17 +83,14 @@ export interface LocalSearch {
  */
 export function createLocalSearch(
   index: ReferenceIndex,
-  start: Omit<LocalPosition, "recentCost" | "stepCost" | "wordMatches" | "consonantMatches" | "consonantNear" | "previousMatches" | "since" | "steps"> & {
+  start: Omit<LocalPosition, "recentCost" | "stepCost" | "wordMatches" | "consonantMatches" | "previousMatches"> & {
     wordMatches?: number;
     consonantMatches?: number;
-    consonantNear?: number;
   },
   options: LocalSearchOptions = {},
 ): LocalSearch {
   const counting = options.countMatches !== false;
   const consonants = options.countConsonants === true && counting;
-  const near = options.countNear === true && consonants;
-  const tracking = options.countSince === true;
   const passage = options.passage;
   const ref = index.phonemes;
   const ayahOfWord: number[] = [];
@@ -137,13 +118,8 @@ export function createLocalSearch(
   let matches = new Int32Array(0);
   /** Exact consonant matches of each state's current word along its best path (`LocalPosition.consonantMatches`). */
   let consonantHits = new Int32Array(0);
-  /** Consonant matches, a confusable partner counted, of each state's current word (`LocalPosition.consonantNear`). */
-  let nearHits = new Int32Array(0);
   /** Exact matches of the word before each state's current word along its best path (`LocalPosition.previousMatches`). */
   let previous = new Int32Array(0);
-  /** Each state's run's first phoneme, as the count of phonemes consumed before it (`LocalPosition.since`). */
-  let since = new Int32Array(0);
-  let steps = 0;
   let best = start.offset;
   let ayah = -1;
   const recent: number[] = [];
@@ -160,21 +136,17 @@ export function createLocalSearch(
     const m = new Int32Array(counting ? c.length : 0);
     const q = new Int32Array(consonants ? c.length : 0);
     const r = new Int32Array(consonants ? c.length : 0);
-    const h = new Int32Array(near ? c.length : 0);
-    const b = new Int32Array(tracking ? c.length : 0);
     for (let i = 0; i < c.length; i++) {
       const old = newLo + i - lo;
       if (old >= 0 && old < cost.length) {
         c[i] = cost[old];
         o[i] = origin[old];
         e[i] = edits[old];
-        if (tracking) b[i] = since[old];
         if (counting) m[i] = matches[old];
         if (consonants) {
           q[i] = consonantHits[old];
           r[i] = previous[old];
         }
-        if (near) h[i] = nearHits[old];
       }
     }
     lo = newLo;
@@ -184,8 +156,6 @@ export function createLocalSearch(
     matches = m;
     consonantHits = q;
     previous = r;
-    nearHits = h;
-    since = b;
   };
 
   recentre(start.offset);
@@ -194,8 +164,6 @@ export function createLocalSearch(
   edits[start.offset - lo] = start.edits;
   if (counting) matches[start.offset - lo] = start.wordMatches ?? 0;
   if (consonants) consonantHits[start.offset - lo] = start.consonantMatches ?? 0;
-  if (near) nearHits[start.offset - lo] = start.consonantNear ?? start.consonantMatches ?? 0;
-
 
   return {
     step(p) {
@@ -209,18 +177,14 @@ export function createLocalSearch(
       const m = new Int32Array(counting ? n : 0);
       const q = new Int32Array(consonants ? n : 0);
       const r = new Int32Array(consonants ? n : 0);
-      const h = new Int32Array(near ? n : 0);
-      const b = new Int32Array(tracking ? n : 0);
       for (let i = 0; i < n; i++) {
         const at = lo + i;
         let bc = cost[i] + insertionCost(ref, at, p);
         let bo = origin[i];
-        let bs = tracking ? since[i] : 0;
         let be = edits[i] + 1;
         let bm = counting ? matches[i] : 0;
         let bq = consonants ? consonantHits[i] : 0;
         let br = consonants ? previous[i] : 0;
-        let bh = near ? nearHits[i] : 0;
         if (i > 0) {
           const s = subCost(ref[at - 1], p) + entry(at - 1);
           const edit = ref[at - 1] === p ? 0 : 1;
@@ -228,20 +192,16 @@ export function createLocalSearch(
           const opens = wordStarts.has(at - 1);
           // A consonant heard as written counts once however long it is held: a doubled one is one consonant.
           const hit = consonants && edit === 0 && CONSONANTS.has(p) && (opens || ref[at - 2] !== p) ? 1 : 0;
-          const written = ref[at - 1];
-          const close = near && CONSONANTS.has(written) && (p === written || isConfusable(written, p)) && (opens || ref[at - 2] !== written) ? 1 : 0;
           // On a tie, consuming the reference beats an insertion, so a correct recitation keeps advancing.
           if (cost[i - 1] + s <= bc) {
             bc = cost[i - 1] + s;
             bo = origin[i - 1];
-            if (tracking) bs = since[i - 1];
             be = edits[i - 1] + edit;
             if (counting) bm = (opens ? 0 : matches[i - 1]) + 1 - edit;
             if (consonants) {
               bq = (opens ? 0 : consonantHits[i - 1]) + hit;
               br = opens ? matches[i - 1] : previous[i - 1];
             }
-            if (near) bh = (opens ? 0 : nearHits[i - 1]) + close;
           }
           const from = at - 1;
           if (from !== best && from < jumpsTo && wordStarts.has(from)) {
@@ -251,38 +211,32 @@ export function createLocalSearch(
             if (j < bc) {
               bc = j;
               bo = from;
-              bs = steps;
               be = edit;
               bm = 1 - edit;
               bq = hit;
               br = 0;
-              bh = close;
             }
           }
           const d = c[i - 1] + deletionCost(ref, at - 1) + entry(at - 1);
           if (d < bc) {
             bc = d;
             bo = o[i - 1];
-            if (tracking) bs = b[i - 1];
             be = e[i - 1] + 1;
             if (counting) bm = opens ? 0 : m[i - 1];
             if (consonants) {
               bq = opens ? 0 : q[i - 1];
               br = opens ? m[i - 1] : r[i - 1];
             }
-            if (near) bh = opens ? 0 : h[i - 1];
           }
         }
         c[i] = bc;
         o[i] = bo;
         e[i] = be;
-        if (tracking) b[i] = bs;
         if (counting) m[i] = bm;
         if (consonants) {
           q[i] = bq;
           r[i] = br;
         }
-        if (near) h[i] = bh;
       }
 
       // Lowest cost wins; ties go to the state nearest plain forward progress.
@@ -300,9 +254,6 @@ export function createLocalSearch(
       matches = m;
       consonantHits = q;
       previous = r;
-      nearHits = h;
-      since = b;
-      steps++;
       best = lo + k;
       recentre(best);
     },
@@ -312,19 +263,17 @@ export function createLocalSearch(
       return {
         offset: best, origin: origin[i], edits: edits[i], recentCost, stepCost: (recent.at(-1) ?? 0) / UNIT,
         wordMatches: counting ? matches[i] : 0, consonantMatches: consonants ? consonantHits[i] : 0, previousMatches: consonants ? previous[i] : 0,
-        consonantNear: near ? nearHits[i] : 0,
-        since: tracking ? since[i] : 0, steps,
       };
     },
     // Steps replace the arrays rather than writing into them, so a saved state can share them.
-    save: () => ({ lo, cost, origin, edits, matches, consonantHits, previous, nearHits, since, steps, best, ayah, recent: [...recent] }),
+    save: () => ({ lo, cost, origin, edits, matches, consonantHits, previous, best, ayah, recent: [...recent] }),
     restore(state) {
       const s = state as {
         lo: number; cost: typeof cost; origin: typeof origin; edits: typeof edits; matches: typeof matches;
-        consonantHits: typeof consonantHits; previous: typeof previous; nearHits: typeof nearHits; since: typeof since;
-        steps: number; best: number; ayah: number; recent: number[];
+        consonantHits: typeof consonantHits; previous: typeof previous;
+        best: number; ayah: number; recent: number[];
       };
-      ({ lo, cost, origin, edits, matches, consonantHits, previous, nearHits, since, steps, best, ayah } = s);
+      ({ lo, cost, origin, edits, matches, consonantHits, previous, best, ayah } = s);
       recent.splice(0, recent.length, ...s.recent);
     },
   };
