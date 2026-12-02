@@ -1,6 +1,6 @@
 # 01 Memorization mode keeps a declared passage's opening `ambiguous`
 
-Status: needs-triage
+Status: done (@tilawa/core 2.0.2)
 Type: task
 Blocked by: none
 
@@ -35,3 +35,7 @@ if (e.state !== "locked" && !(e.state === "ambiguous" && inPassage)) return null
 ## Proposed fix
 
 In memorization mode, prefer the declared passage when choosing between repeated spans, so the opening locks and `expected` is set from the first word. This changes tracker behaviour, so it is a lab experiment (`tools/lab.py new … --component tracker`) in `packages/core`, and it reaches `@tilawa/core` only at the next promotion. Watch for declared-mode false locks when the reader starts outside the passage.
+
+## Resolution
+
+Fixed in the tracker (branch `exp/tracker-declared-passage-ties`, merged by hand: lab-neutral since lab sessions declare no passage) and released in `@tilawa/core` 2.0.2. The session passes the passage to the tracker; an outside candidate within the commit margin of the best in-passage one is dropped, and a passage from 1:1 keeps the basmala. Declared al-Fatiha (Alafasy, Husary, Abdul Basit; v2 full and lite) first locks at 1:1:3, about 2 s in (was 1:3, 12-13 s), with no candidates outside the passage. A second report (an SDK user, 2 Dec) asked for the same.
