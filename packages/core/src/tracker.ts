@@ -43,6 +43,12 @@ export interface TrackerOptions {
   /** Full prior bonus, uniformly, for any ayah inside one of the inclusive ranges (a surah or a page); `ayah: Infinity` ends at the surah's last ayah. Same cap as `prior`. */
   priorRange?: { ranges: { from: AyahRef; to: AyahRef }[]; weight: number };
   /**
+   * Memorization: the declared passage's first and last words. It wins any tie it is part of: a candidate outside it
+   * that scores within the commit margin of the best candidate inside it is dropped, so a shared opening (al-Fatiha's
+   * with 10:10 and 39:75) locks on the passage. A candidate outside that clearly fits better still wins.
+   */
+  passage?: { from: WordRef; to: WordRef };
+  /**
    * Once locked, a distant location must hold a global lock for this many consecutive observed phonemes before the
    * tracker jumps there. Default 8.
    */
@@ -306,6 +312,8 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
   const priorRange = options.priorRange;
   const jumpPhonemes = options.jumpPhonemes ?? 8;
   const memorization = options.mode === "memorization";
+  const wordAt = (r: WordRef) => index.words.findIndex((w) => w.surah === r.surah && w.ayah === r.ayah && w.word === r.word);
+  const passage = options.passage && { from: wordAt(options.passage.from), to: wordAt(options.passage.to) };
   const wordStarts = new Set(index.words.map((w) => w.start));
   const isWordStart = (offset: number) => wordStarts.has(offset);
   const fatiha = index.words.filter((w) => w.surah === 1 && w.ayah === 1);
@@ -390,7 +398,8 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
 
   const phraseList = options.phrases ? [
     ...options.phrases.phrases.map((phrase) => ({ ...phrase, p: normalizePhonemesForReference(phrase.p, index) })),
-    { name: "basmala", text: "", p: basmala },
+    // A declared al-Fatiha from 1:1 starts with the basmala as its own first ayah, not a phrase to skip.
+    ...(passage && passage.from === 0 ? [] : [{ name: "basmala", text: "", p: basmala }]),
   ] : [];
   /** The latest phonemes, with the local search's cost for each and its state before each, for phrase detection. */
   let heard = "";
@@ -727,10 +736,15 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
       .sort((a, b) => a.score - b.score || a.m.offset - b.m.offset);
     const distinct: typeof scored = [];
     for (const c of scored) if (!distinct.some((k) => sameLocation(k.m, c.m))) distinct.push(c);
-    const fitting = distinct.filter((c) => c.m.per <= maxPer && fitCost(c.m) <= maxCost);
+    let fitting = distinct.filter((c) => c.m.per <= maxPer && fitCost(c.m) <= maxCost);
 
     const n = observed.length;
     const required = UNIT * Math.max(minSeparation, separationScale / n);
+    if (passage) {
+      const inPassage = (c: (typeof fitting)[number]) => lastWord(c.m) >= passage.from && firstWord(c.m) <= passage.to;
+      const best = fitting.find(inPassage);
+      if (best) fitting = fitting.filter((c) => inPassage(c) || Math.abs(c.score - best.score) >= required);
+    }
     const decide = (pool: typeof fitting, resolved = false) => {
       // How far each candidate leads the best other fitting candidate; negative when it trails.
       const lead = (c: (typeof pool)[number]) => Math.min(...pool.filter((o) => o !== c).map((o) => o.score - c.score), Infinity);
