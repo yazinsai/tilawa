@@ -99,7 +99,7 @@ await tilawa.dispose();
 console.log("runtime ok: " + events.length + " events, " + Math.round(session.now()) + " ms of audio");
 
 // A v2 (multi-head) model picks the bundled ref-v3.
-const v2 = await node.createTilawa({ modelDir: new URL("./tiny-v2", import.meta.url).pathname });
+const v2 = await node.createTilawa({ modelDir: fileURLToPath(new URL("./tiny-v2", import.meta.url)) });
 assert.equal(v2.capabilities.referenceVersion, "ref-v3");
 const s2 = v2.startFreeRecitation();
 for (let a = 0; a < wav.samples.length; a += 8000) s2.pushAudio(wav.samples.subarray(a, a + 8000), wav.sampleRate);
