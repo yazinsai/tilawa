@@ -15,7 +15,7 @@ The user is non-technical. By default, explain updates, tradeoffs, and decisions
 
 ## Announcements
 
-Post every major release or breakthrough (a new model version, a big accuracy jump) to the Itqan developer community, https://community.itqan.dev/, in Arabic, with the technical details, alongside the tilawa.dev blog post. Tags: المشاريع والتعاون, نقاشات المطورين, تقنيات التسميع. A good reference for structure and tone is https://community.itqan.dev/d/979. Draft it in the composer and let the user press publish.
+Post every major release or breakthrough (a new model version, a big accuracy jump) to the Itqan developer community, https://community.itqan.dev/, in Arabic, with the technical details, alongside the tilawa.dev blog post. Tags: المشاريع والتعاون, نقاشات المطورين, تقنيات التسميع. A good reference for structure and tone is https://community.itqan.dev/d/979. Draft it in the composer and let the user press publish. Upload every image through the forum (`/api/fof/upload`): its service worker blocks images hosted elsewhere for returning visitors, and it rejects SVG and WebP, so turn the blog's animated SVG cards into GIFs first.
 
 ## Layout
 
