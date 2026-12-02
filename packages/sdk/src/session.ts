@@ -33,52 +33,22 @@ export interface SessionPolicy {
    */
   evidenceMs?: number;
   /**
-   * Refinements of the 1.0.0-rc.1 engine's rules ({@link Refinements}): declared-start, tracker-lock, and
-   * `omissionDue` are on unless set `false`; display, `pace`, and the other checker rules are opt-in (`true`) because
-   * they were measured to hurt on v2.
+   * Refinements of the 1.0.0-rc.1 engine's rules ({@link Refinements}): all on by default unless set `false`.
    */
   refinements?: Refinements;
 }
 
 /**
- * Refinements of the 1.0.0-rc.1 engine's rules: how it follows a reciter and what it marks.
- *
- * **On by default** (set `false` to turn off):
+ * Refinements of the 1.0.0-rc.1 engine's rules: how it follows a reciter and what it marks. All on by default (set
+ * `false` to turn off):
  * - Tracker declared-start (memorization): `declaredStart`, `declaredLeadIn`, `declaredMove`, `noLostBeforeLock`,
  *   `passageWindow`.
  * - Tracker lock: `consonantConfirm`, `rivalHold`, `restartNoEntry`.
  * - Checker: `omissionDue`.
  *
- * **Off by default** (opt in with `true`; measured to hurt on v2):
- * - Tracker display & session pacing: `confirmAdvance`, `onsetRun`, `withdrawBegun`, `leftOnNewAudio`,
- *   `begunByConsonants`, `showSaid`, `pace`.
- * - Checker false-mark and early-mark rules: `readNotSkipped`, `reanchorBack`, `stutter`, `ledgerPartial`,
- *   `commitAfterJump`, `firstAyahOut`, `marksInPassage`, `repeatNotWrong`, `markWhenSure`.
- *
  * The checker's fields are {@link CheckerRefinements}'s, the tracker's {@link TrackerRefinements}'s.
  */
-export interface Refinements extends CheckerRefinements, TrackerRefinements {
-  /**
-   * **Off by default** (opt in with `true`; measured to hurt on v2).
-   * Display smoothing: words completed by one model answer appear in the rhythm they were said, not at once. It changes
-   * only when a position or checker event is delivered, never what the tracker follows or the checker marks, and it
-   * never shows a word earlier than without it. An app that draws the words in its own layer (a native rebuild) may
-   * carry it there instead, and set this `false`. A position that moves to a later word, arriving in the same
-   * `pushAudio` as the one before it (or while that one is held), is due that one's due time plus the evidence time
-   * between them, on the audio clock (milliseconds of audio pushed), and is shown at the last push that ends by then,
-   * taking the next push to be as long as the longest of the latest eight. So no word is shown later than the time
-   * between it and the word before it, as said, requires, unless the pushes grow (a word due inside a push longer than
-   * the latest eight shows when it ends); an ayah's first word is never held (what is held before it is shown with it);
-   * and pushes longer than that time hold nothing: what pace separates depends on the push size (pushes of P ms
-   * separate words said P ms or more apart). Events are never reordered: checker events behind a held position wait
-   * with it, and `mistakes()` lists a confirmation once its event is shown. The checker itself sees everything at once.
-   * `end`, and evidence pushed with `pushEvidence` (which has no audio clock), show everything held at once; held
-   * events wait for the next push or `end`, so an app that stops pushing audio should call `end`. Risk: a word
-   * completed in the same push as the one before it shows up to the time between them later: at most the audio one push
-   * decodes (one model window, 320 ms, at pushes up to that long).
-   */
-  pace?: boolean;
-}
+export interface Refinements extends CheckerRefinements, TrackerRefinements {}
 
 export interface MemorizationPassage {
   surah: number;
@@ -141,21 +111,6 @@ export function createEngine(options: EngineOptions): Engine {
     return { from: ref(first), to: ref(last) };
   }
 
-  /** refinements.pace: each ayah's first spoken word, as `surah:ayah:word`. */
-  let ayahFirst: Set<string> | null = null;
-  const opensAyah = (w: WordRef) => {
-    if (!ayahFirst) {
-      ayahFirst = new Set();
-      let ayah = "";
-      for (const x of index.words) {
-        if (x.end <= x.start || `${x.surah}:${x.ayah}` === ayah) continue;
-        ayah = `${x.surah}:${x.ayah}`;
-        ayahFirst.add(`${ayah}:${x.word}`);
-      }
-    }
-    return ayahFirst.has(`${w.surah}:${w.ayah}:${w.word}`);
-  };
-
   function start(mode: Session["mode"], passage: Session["passage"], policy: SessionPolicy = {}): Session {
     const trackerOptions = { mode, phrases, acquireMs: TRACKER_ACQUIRE_MS, refinements: policy.refinements, ...(passage && { passage }) };
     const tracker = createTracker(index, trackerOptions);
@@ -192,52 +147,25 @@ export function createEngine(options: EngineOptions): Engine {
     };
     const subscribers = new Set<(e: EngineEvent) => void>();
     let queue = Promise.resolve();
-    const send = (events: EngineEvent[]) => {
+    const emit = (events: EngineEvent[]) => {
       for (const e of events) for (const s of subscribers) s(e);
       return events;
     };
-    const pacer = policy.refinements?.pace === true ? createPacer(opensAyah) : null;
-    /** True while a `pushAudio` feeds its cells: the only time `pace` holds a position. */
-    let pacing = false;
-    /** The audio clock: milliseconds of audio pushed so far. */
-    let clockMs = 0;
-    const emit = (events: EngineEvent[]) => send(pacing && pacer ? pacer.admit(events) : events);
-    /** A push of `ms` of audio: the positions held earlier that are due now. */
-    const tick = (ms: number) => {
-      clockMs += ms;
-      return pacer ? send(pacer.tick(clockMs, ms)) : [];
-    };
-    /** Everything held, now. */
-    const flush = () => (pacer ? send(pacer.flush()) : []);
     const recorded: PhonemeEvidence[] = [];
     const auxiliaryMistakes: CheckerEvent[] = [];
     const cells = evidenceGrid(policy.evidenceMs ?? model.manifest.frameMs);
     const feed = (ready: PhonemeEvidence[]) => ready.flatMap(step);
-    /**
-     * Decoding has reached frame `decoded`: the cells ready, then (refinements.showSaid) what the silence decoded since
-     * the last phoneme settles, since no cell is cut while nothing is heard. Off, the silence returns nothing, and
-     * nothing is sent.
-     */
-    const decodedTo = (decoded: number | undefined, ready: PhonemeEvidence[]) => {
-      const events = feed(ready);
-      const quiet = cells.quietTo(decoded);
-      const settled = quiet === undefined ? [] : tracker.silence(quiet);
-      return settled.length ? [...events, ...emit(settled)] : events;
-    };
     const step = (e: PhonemeEvidence) => {
       if (options.recordEvidence || model.insertionTeacher) recorded.push(e);
       // Posteriors feed the checker's local-window check only; the tracker runs on the decode.
       const out = tracker.push(trackerInput(e));
       if (recordLegacyGaps) noteLocks(out);
-      // The checker reads where the reciter is; an app is sent what to show (refinements.showSaid).
-      const shown = tracker.shown();
-      return emit([...shown, ...checker.push(e, out)]);
+      return emit([...out, ...checker.push(e, out)]);
     };
     const finish = () => {
       const out = tracker.end();
       if (recordLegacyGaps) noteLocks(out);
-      const shown = tracker.shown();
-      return emit([...shown, ...checker.end(out)]);
+      return emit([...out, ...checker.end(out)]);
     };
     /** Audio calls run one at a time even when the caller doesn't await them (an AudioWorklet callback won't). */
     const serial = <T>(f: () => Promise<T>) => {
@@ -257,15 +185,9 @@ export function createEngine(options: EngineOptions): Engine {
       pushAudio: (samples, sampleRate) =>
         serial(async () => {
           keepAudio(samples, sampleRate);
-          const released = tick((samples.length / sampleRate) * 1000);
           const e = await listener.push(samples, sampleRate);
           if (e) cells.add(e);
-          pacing = true;
-          try {
-            return [...released, ...decodedTo(listener.decoded, cells.ready(listener.decoded))];
-          } finally {
-            pacing = false;
-          }
+          return feed(cells.ready(listener.decoded));
         }),
       end: () =>
         serial(async () => {
@@ -273,10 +195,9 @@ export function createEngine(options: EngineOptions): Engine {
             const tail = pcmResampler.flush();
             if (tail.length) pcmParts.push(Float32Array.from(tail));
           }
-          const released = flush();
           const e = await listener.end();
           if (e) cells.add(e);
-          const events = [...released, ...feed(cells.rest()), ...finish()];
+          const events = [...feed(cells.rest()), ...finish()];
           if (pcmParts.length) {
             const n = pcmParts.reduce((s, p) => s + p.length, 0);
             const audio = new Float32Array(n);
@@ -312,14 +233,12 @@ export function createEngine(options: EngineOptions): Engine {
           return events;
         }),
       pushEvidence: (e) => {
-        const released = flush();
         cells.add(e);
         const decoded = e.posteriors && e.posteriors.startFrame + e.posteriors.nFrames;
-        return [...released, ...decodedTo(decoded ?? e.decodedTo, cells.ready(decoded))];
+        return feed(cells.ready(decoded));
       },
-      endEvidence: () => [...flush(), ...feed(cells.rest()), ...finish()],
-      // refinements.pace: a confirmation still held is not listed yet, so the pull view agrees with the events shown.
-      mistakes: () => [...(pacer ? checker.mistakes().filter((e) => !pacer.holds(e)) : checker.mistakes()), ...auxiliaryMistakes],
+      endEvidence: () => [...feed(cells.rest()), ...finish()],
+      mistakes: () => [...checker.mistakes(), ...auxiliaryMistakes],
       evidence: () => options.recordEvidence ? recorded : [],
     };
   }
@@ -329,88 +248,6 @@ export function createEngine(options: EngineOptions): Engine {
     startFreeRecitation: (policy) => start("free", null, policy),
   };
 }
-
-const wordOrder = (a: WordRef, b: WordRef) => a.surah - b.surah || a.ayah - b.ayah || a.word - b.word;
-
-/** refinements.pace: how many of the latest pushes the pacer takes the next push's length from (the longest). */
-const PACE_PUSHES = 8;
-
-/**
- * refinements.pace: shows the words of a recitation in the rhythm they were said, on the audio clock (milliseconds of audio
- * pushed). The model answers for a window of audio at a time, so the push that receives an answer can complete two
- * words said a few hundred milliseconds apart, and would show them at once. Each locked position that moves to a later
- * word is given a due time on the audio clock:
- *
- * - when it arrives in the same push as the position before it, or while that one is still held: that position's due
- *   time plus the evidence time between the two (how far apart they were said);
- * - otherwise (it is the first position of its push, behind the last, or an ayah's first word): the push it arrives in.
- *
- * A position is shown at the last push that ends by its due time, taking the next push to be as long as the longest of
- * the last `PACE_PUSHES` pushes: it is never shown before it arrives, and never later than due unless the next push is
- * longer than all of those (pushes that grow: a word due inside the longer push shows when it ends). With pushes longer
- * than the gap between two words, nothing is held, and short pushes among long ones hold no more than the long ones
- * do. An ayah's first word is never held: whatever is held before it is shown with it. Events are never reordered:
- * anything that arrives behind a held position (checker events included) waits with it. Held events wait for a push
- * or the take's end: an app that stops pushing audio without calling `end()` does not see them.
- */
-export function createPacer(opensAyah: (word: WordRef) => boolean) {
-  const queue: { e: EngineEvent; due: number }[] = [];
-  /** The events in `queue`, to tell a held event from a shown one. */
-  const held = new Set<EngineEvent>();
-  /** The last locked position given a due time: its word, evidence time and due time (ms), and the push it came in. */
-  let last: { word: WordRef; timeMs: number; due: number; push: number } | null = null;
-  let push = 0;
-  /** The lengths of the latest pushes (ms), at most `PACE_PUSHES`. */
-  const recent: number[] = [];
-  /** The audio clock at the end of this push, and at the end of the next one (as long as the longest recent push). */
-  let now = 0;
-  let next = 0;
-  const due = (from: number) => {
-    const out: EngineEvent[] = [];
-    while (queue.length && queue[0].due < from) {
-      const { e } = queue.shift()!;
-      held.delete(e);
-      out.push(e);
-    }
-    return out;
-  };
-  return {
-    /** A push of `pushMs` of audio that brings the clock to `clockMs`: the held events due before the next push ends. */
-    tick(clockMs: number, pushMs: number): EngineEvent[] {
-      push++;
-      now = clockMs;
-      recent.push(pushMs);
-      if (recent.length > PACE_PUSHES) recent.shift();
-      next = clockMs + Math.max(...recent);
-      return due(next);
-    },
-    /** This push's events, in order: the ones to show now. */
-    admit(events: EngineEvent[]): EngineEvent[] {
-      const out: EngineEvent[] = [];
-      for (const e of events) {
-        let at = now;
-        const word = e.type === "position" && e.state === "locked" ? e.observed[0]?.word : undefined;
-        if (word && e.type === "position") {
-          const forward = !last || wordOrder(word, last.word) > 0;
-          if (forward && opensAyah(word)) out.push(...due(Infinity));
-          else if (forward && last && (last.push === push || queue.length)) at = Math.max(now, last.due + Math.max(0, e.timeMs - last.timeMs));
-          last = { word, timeMs: e.timeMs, due: at, push };
-        }
-        if (!queue.length && at < next) out.push(e);
-        else {
-          queue.push({ e, due: at });
-          held.add(e);
-        }
-      }
-      return out;
-    },
-    /** Everything held, now (the take's end, or evidence pushed without audio). */
-    flush: (): EngineEvent[] => due(Infinity),
-    /** Whether event `e` is held: admitted, and not yet shown. */
-    holds: (e: EngineEvent): boolean => held.has(e),
-  };
-}
-
 
 /**
  * Cuts an evidence stream into cells of `ms` audio by phoneme start, whatever chunks it arrives in. A cell is ready once
@@ -460,13 +297,6 @@ function evidenceGrid(ms: number) {
         out.push(cut(n < 0 ? held.length : n, n < 0 ? end : held[n].start, end));
       }
       return out;
-    },
-    /**
-     * The frame decoding has reached with nothing heard since the last cell cut, given `decoded` (as `ready`'s): up to
-     * the first phoneme still held, if any.
-     */
-    quietTo(decoded?: number): number | undefined {
-      return decoded === undefined ? undefined : held.length ? Math.min(decoded, held[0].start) : decoded;
     },
     rest(): PhonemeEvidence[] {
       const out = this.ready();
