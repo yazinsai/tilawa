@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { loadReferenceIndex } from "../../src/engine/index.js";
 import type { CheckerEvent, EngineEvent, PhraseAsset, ReferenceAsset, WordRef } from "../../src/engine/index.js";
@@ -10,7 +11,7 @@ import { loadNodeModel, readWav } from "../../src/runtime/node.js";
 const core = (p: string) => new URL(`../../assets/${p}`, import.meta.url);
 const index = loadReferenceIndex(JSON.parse(readFileSync(core("ref-v2.json"), "utf8")) as ReferenceAsset);
 const phrases = JSON.parse(readFileSync(core("phrases-v1.json"), "utf8")) as PhraseAsset;
-const tiny = new URL("../fixtures/tiny", import.meta.url).pathname;
+const tiny = fileURLToPath(new URL("../fixtures/tiny", import.meta.url));
 
 const w = (surah: number, ayah: number, word: number): WordRef => ({ surah, ayah, word });
 const find = (r: WordRef) => index.words.find((x) => x.surah === r.surah && x.ayah === r.ayah && x.word === r.word)!;
@@ -87,7 +88,7 @@ describe("sessions", () => {
 
   it("run audio through the listener into position events", async () => {
     const s = (await engine()).startFreeRecitation();
-    const wav = await readWav(new URL("../fixtures/tlog-clean-00010-630.wav", import.meta.url).pathname);
+    const wav = await readWav(fileURLToPath(new URL("../fixtures/tlog-clean-00010-630.wav", import.meta.url)));
     const out: EngineEvent[] = [];
     for (let a = 0; a < wav.samples.length; a += 8000) out.push(...(await s.pushAudio(wav.samples.subarray(a, a + 8000), wav.sampleRate)));
     out.push(...(await s.end()));
