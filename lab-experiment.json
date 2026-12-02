@@ -1,0 +1,13 @@
+{
+ "id": "tracker-declared-passage-ties",
+ "component": "tracker",
+ "hypothesis": "In memorization mode the tracker never sees the declared passage, so an opening shared with other ayahs (al-Fatiha 1:1-2 with 27:30, 10:10, 39:75) stays ambiguous until 1:3 on the v2 models. Passing the passage to the tracker and letting it win any tie it is part of (drop outside candidates within the commit margin of the best in-passage one) locks the opening from 1:1. Lab sessions declare no passage, so lab numbers are unchanged.",
+ "expected": {
+  "component": 0,
+  "overall": 0
+ },
+ "listener": "spliced-clean-int8",
+ "testSet": "lab-v1.5u",
+ "created": "2026-12-02T12:48:22+00:00",
+ "author": "Yazin"
+}
