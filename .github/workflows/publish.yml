@@ -1,0 +1,39 @@
+name: Publish
+
+# Publishes @tilawa/core to npm with trusted publishing (OIDC): no npm token is stored anywhere.
+# One-time setup on npmjs.com: @tilawa/core > Settings > Trusted Publisher > GitHub Actions,
+# repository yazinsai/tilawa, workflow publish.yml.
+# Release: bump the version, push a `v<version>` tag (or run this workflow on that tag).
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write # trusted publishing and provenance
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: packages/tilawa-core
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # sync-engine --check reads the pinned engine commit
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      - run: npm install -g npm@^11.5.1 # trusted publishing needs npm 11.5.1+
+      - name: Tag matches package version
+        run: test "v$(node -p 'require("./package.json").version')" = "$GITHUB_REF_NAME"
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npx vitest run
+      - run: npm run test:pack
+      - run: npm run sync-engine -- --check
+      - run: npm publish --access public
