@@ -92,7 +92,7 @@ body:not([data-view="listening"]) .level { display: none; }
 @keyframes live { 50% { opacity: 0.25; transform: scale(0.8); } }
 /* Listening: the microphone, live. A ring breathes while it waits (so silence still reads as on), and a second ring
    swells with the reciter's voice (--level, 0 to 1, set on the page by the meter). */
-.live { display: flex; align-items: center; gap: 14px; }
+.live { display: flex; align-items: center; gap: 12px; }
 .live-mic {
   position: relative; isolation: isolate; flex: none; display: grid; place-items: center; width: 48px; height: 48px; border-radius: 50%;
   background: var(--white); color: var(--blue);
@@ -105,7 +105,30 @@ body:not([data-view="listening"]) .level { display: none; }
   transition: transform 90ms linear, opacity 90ms linear;
 }
 @keyframes breathe { from { transform: scale(1); opacity: 0.7; } to { transform: scale(1.75); opacity: 0; } }
-.live-text { display: grid; gap: 1px; line-height: 1.3; }
+/* Live voice meter in the dock: 7 bars that stay flat when silent and jump with the reciter's voice. */
+.live-meter {
+  display: flex; align-items: center; gap: 4px; height: 42px; padding-inline: 11px; border-radius: 999px;
+  background: rgb(252 251 247 / 0.12); border: 1px solid rgb(252 251 247 / 0.22); flex: none;
+  transition: border-color 0.2s, background-color 0.2s;
+}
+.live-meter > span {
+  width: 4px; height: 24px; border-radius: 999px; background: var(--white);
+  opacity: calc(0.4 + var(--level, 0) * 0.6);
+  transform: scaleY(calc(0.18 + var(--level, 0) * var(--k, 1) * 0.82));
+  transition: transform 80ms linear, opacity 80ms linear;
+}
+.live-meter > span:nth-child(1) { --k: 0.45; }
+.live-meter > span:nth-child(2) { --k: 0.78; }
+.live-meter > span:nth-child(3) { --k: 1; }
+.live-meter > span:nth-child(4) { --k: 0.62; }
+.live-meter > span:nth-child(5) { --k: 0.92; }
+.live-meter > span:nth-child(6) { --k: 0.72; }
+.live-meter > span:nth-child(7) { --k: 0.42; }
+body[data-input="hearing"] .live-meter { background: rgb(252 251 247 / 0.2); border-color: rgb(252 251 247 / 0.5); }
+body[data-input="silent"] .live-meter, body[data-input="muted"] .live-meter { border-style: dashed; border-color: rgb(252 251 247 / 0.45); }
+body[data-input="silent"] .live-mic::before, body[data-input="muted"] .live-mic::before { animation: none; opacity: 0; }
+body[data-input="silent"] .level::before, body[data-input="muted"] .level::before { animation: none; opacity: 0.35; }
+.live-text { display: grid; gap: 1px; line-height: 1.3; min-width: 0; }
 .live-text strong { font-size: 17px; font-weight: 650; }
 .live-text span { font-size: 13px; opacity: 0.8; }
 
