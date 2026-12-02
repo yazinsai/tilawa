@@ -39,6 +39,7 @@
 @media (min-width: 1100px) {
   body.hero-mushaf:not([data-view="idle"]) .hero { grid-template-columns: minmax(0, 1fr); }
   body.hero-mushaf:not([data-view="idle"]) .stage { grid-column: 1; grid-row: 2; margin-inline: calc(var(--pad) * -1); }
+  body.hero-mushaf:not([data-view="idle"]) .layer { padding-inline: var(--pad); }
   body.hero-mushaf:not([data-view="idle"]) .notes-wrap { grid-column: 1; grid-row: 3; }
   body.hero-mushaf:not([data-view="idle"]) .dock { grid-column: 1; grid-row: 4; }
   body.hero-mushaf:not([data-view="idle"]) .view { flex-direction: row; align-items: center; gap: 24px; }

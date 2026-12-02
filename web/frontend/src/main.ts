@@ -13,6 +13,7 @@ import { AR, t } from "./i18n";
 import { EXPLAIN, isShown } from "./lib/explain";
 import { ayahKey, displayIndex, indexQuran, surahList, type QuranText, type QuranVerse } from "./lib/quran-words";
 import { prepareMic } from "./lib/mic";
+import { VoiceMonitor, type VoiceInputState } from "./lib/voice-meter";
 import { cleanupOldClient } from "./migrate";
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -200,9 +201,11 @@ async function start(passage?: MemorizationPassage) {
       current.view.handle(e);
     });
     try {
+      const streamPromise = prepared?.stream ?? null;
       const mic = prepared ? { onLevel: meter, prepared } : { onLevel: meter };
       prepared = null;
       current.mic = await tilawa.listen(session, mic);
+      startVoiceMonitor(streamPromise);
     } catch (e) {
       session.dispose();
       showMicError(e);
@@ -225,6 +228,7 @@ async function stop() {
   const t = take;
   if (!t) return;
   $<HTMLButtonElement>("btn-stop").disabled = true;
+  stopVoiceMonitor();
   try {
     await t.mic?.stop(); // ends the session: its final events arrive through subscribe
   } catch (e) {
@@ -235,7 +239,6 @@ async function stop() {
   const mistakes = t.session.mistakes().filter(isShown);
   $("summary").textContent = summary(t.view.quran, ayahsRecited(t.events), mistakes.length);
   t.session.dispose();
-  meter(-100);
   show("stopped");
   field?.lit(ayahsRecited(t.events).map((a) => field!.index(a.surah, a.ayah)));
 }
@@ -296,9 +299,102 @@ function showMicError(e: unknown) {
   show("mic-error");
 }
 
-// The voice level, 0 to 1, on the page: the bars by the place and the live microphone both follow it.
+// The voice level, 0 to 1, on the page: the dock meter, the bars by the place, and the live mic all follow it.
+const voice = new VoiceMonitor();
+let voiceState: VoiceInputState = "waiting";
+let micLabel = "";
+let isLocked = false;
+let voiceTimer: number | null = null;
+let detachTrack: (() => void) | null = null;
+
+function syncLiveStatus() {
+  document.body.dataset.input = voiceState;
+  let title: string;
+  let detail: string;
+  if (voiceState === "muted") {
+    title = t("Microphone is muted", "الميكروفون مكتوم");
+    detail = micLabel
+      ? t(`${micLabel} is muted. Unmute it in your system or browser settings.`, `${micLabel} مكتوم. أزل الكتم من إعدادات الجهاز أو المتصفح.`)
+      : t("Unmute your microphone in your system or browser settings.", "أزل كتم الميكروفون من إعدادات الجهاز أو المتصفح.");
+  } else if (isLocked) {
+    title = t("Following you", "يتابعك");
+    detail = t("Recite from anywhere. Audio stays on this device.", "اقرأ من أي موضع. الصوت يبقى على جهازك.");
+  } else if (voiceState === "silent") {
+    title = t("No sound detected", "لا يصل أي صوت");
+    detail = micLabel
+      ? t(`Using ${micLabel}. Check that it isn't muted or try another microphone.`, `الميكروفون المختار: ${micLabel}. تأكد أنه غير مكتوم أو جرّب ميكروفونًا آخر.`)
+      : t("Check that your microphone isn't muted or another input is selected.", "تأكد أن الميكروفون غير مكتوم أو أنك اخترت الميكروفون الصحيح.");
+  } else if (voiceState === "hearing") {
+    title = t("Hearing you", "نسمعك");
+    detail = t("Keep reciting — finding your place.", "واصل القراءة — جارٍ تحديد موضعك.");
+  } else {
+    title = t("Listening", "جارٍ الاستماع");
+    detail = t("Recite from anywhere. Audio stays on this device.", "اقرأ من أي موضع. الصوت يبقى على جهازك.");
+  }
+  // Updated only when it changes: the live dock is a status region.
+  if ($("live-title").textContent !== title) $("live-title").textContent = title;
+  if ($("live-detail").textContent !== detail) $("live-detail").textContent = detail;
+}
+
+function setVoiceState(next: VoiceInputState) {
+  if (next === voiceState) return;
+  voiceState = next;
+  syncLiveStatus();
+}
+
+function startVoiceMonitor(streamPromise: Promise<MediaStream> | null) {
+  stopVoiceMonitor();
+  isLocked = false;
+  micLabel = "";
+  voiceState = voice.start(Date.now());
+  syncLiveStatus();
+  voiceTimer = window.setInterval(() => setVoiceState(voice.state(Date.now())), 400);
+  if (!streamPromise) return;
+  let cancelled = false;
+  let cleanup: (() => void) | null = null;
+  detachTrack = () => {
+    cancelled = true;
+    cleanup?.();
+  };
+  void streamPromise.then((stream) => {
+    if (cancelled) return;
+    const track = stream.getAudioTracks()[0];
+    if (!track) return;
+    micLabel = track.label.trim();
+    const onMute = () => setVoiceState(voice.setMuted(true, Date.now()));
+    const onUnmute = () => setVoiceState(voice.setMuted(false, Date.now()));
+    track.addEventListener("mute", onMute);
+    track.addEventListener("unmute", onUnmute);
+    track.addEventListener("ended", onMute);
+    cleanup = () => {
+      track.removeEventListener("mute", onMute);
+      track.removeEventListener("unmute", onUnmute);
+      track.removeEventListener("ended", onMute);
+    };
+    if (track.muted || track.readyState === "ended") onMute();
+    else syncLiveStatus();
+  }, () => {});
+}
+
+function stopVoiceMonitor() {
+  if (voiceTimer !== null) {
+    clearInterval(voiceTimer);
+    voiceTimer = null;
+  }
+  detachTrack?.();
+  detachTrack = null;
+  voice.stop();
+  voiceState = "waiting";
+  isLocked = false;
+  micLabel = "";
+  document.documentElement.style.setProperty("--level", "0");
+  delete document.body.dataset.input;
+}
+
 function meter(db: number) {
-  document.documentElement.style.setProperty("--level", String(Math.max(0, Math.min(1, (db + 60) / 50))));
+  const { level, state } = voice.sample(db, Date.now());
+  document.documentElement.style.setProperty("--level", String(level));
+  setVoiceState(state);
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -344,9 +440,10 @@ class RecitationView {
     // Only a locked position moves the display: ambiguous candidates would flicker between ayahs.
     // The field shows them instead: every candidate flashes where it is in the Quran.
     const locked = !!top && e.state === "locked";
-    // Said only when it changes: the badge is a live region.
-    const live = locked ? t("Following you", "يتابعك") : t("Listening", "جارٍ الاستماع");
-    if ($("live-title").textContent !== live) $("live-title").textContent = live;
+    if (isLocked !== locked) {
+      isLocked = locked;
+      syncLiveStatus();
+    }
     // Coming out of a search, the words appear as marks first, then resolve into text (as the field fades).
     if (locked && (!this.shown || this.ayah.classList.contains("adrift"))) {
       this.ayah.classList.add("forming");
