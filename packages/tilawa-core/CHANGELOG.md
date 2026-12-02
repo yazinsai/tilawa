@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.0.2
+
+Engine re-vendored at `22ceb063`.
+
+- **A declared passage locks from its first words.** `startMemorization` passed the passage only to the checker, so position tracking searched the whole Quran and an opening shared with other ayahs stayed `ambiguous`, listing places outside the passage. Al-Fatiha declared as 1:1–7 first locked at 1:3 (12–13 s in) on the v2 models. The passage now wins any tie it is part of, and a passage that starts at 1:1 keeps the basmala as its first ayah instead of skipping it, so al-Fatiha locks in the basmala (about 2 s in, on full, lite and v1) and no candidate outside the passage is shown. A reciter who clearly recites somewhere else is still followed. Free recitation is unchanged.
+- **`fsStorage().keys()` on Windows** returns `/`-separated keys, so cached models are found there.
+
 ## 2.0.1
 
 - **Android phones get the lite model.** `tier: "auto"` gave the full model to Android phones that expose WebGPU, a rule from when the web ran on WebGPU. Since 2.0.0 it runs on WASM, where the full model is slow and heavy on a phone, so every phone and tablet now gets `lite`. Passing `tier` still overrides this.

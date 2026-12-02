@@ -1,6 +1,6 @@
 {
   "name": "@tilawa/core",
-  "version": "2.0.1",
+  "version": "2.0.2",
   "description": "Offline, streaming Quran recitation engine: follows the reciter word by word and flags memorization mistakes, on-device in the browser, Node and React Native.",
   "type": "module",
   "main": "./dist/index.js",
@@ -87,9 +87,15 @@
     "onnxruntime-web": ">=1.19.0"
   },
   "peerDependenciesMeta": {
-    "onnxruntime-node": { "optional": true },
-    "onnxruntime-react-native": { "optional": true },
-    "onnxruntime-web": { "optional": true }
+    "onnxruntime-node": {
+      "optional": true
+    },
+    "onnxruntime-react-native": {
+      "optional": true
+    },
+    "onnxruntime-web": {
+      "optional": true
+    }
   },
   "devDependencies": {
     "@types/node": "^22.10.0",
