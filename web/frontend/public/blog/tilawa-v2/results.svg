@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 620" role="img" aria-label="Results on unseen clips. Phoneme error rate on 191 real phone recitations: lite 3.92%, full 4.41%. On 159 learner clips: lite 3.38%, full 3.00%. Warnings users had marked wrong, across 84 unseen users: 49 in v1, 1 in v2. Warnings over 7.5 hours of continuous recitation on lite: 128 in v1, 21 in v2.">
+<title>Results on unseen clips. Phoneme error rate on 191 real phone recitations: lite 3.92%, full 4.41%. On 159 learner clips: lite 3.38%, full 3.00%. Warnings users had marked wrong, across 84 unseen users: 49 in v1, 1 in v2. Warnings over 7.5 hours of continuous recitation on lite: 128 in v1, 21 in v2.</title>
+<defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2536F5"/><stop offset=".5" stop-color="#1B29E0"/><stop offset="1" stop-color="#0F1899"/></linearGradient></defs>
+<style>
+text{font-family:"Bricolage Grotesque",ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;fill:#FCFBF7;font-weight:600}
+.k{font-size:16px;font-weight:600;letter-spacing:.08em;fill-opacity:.7}
+.m{fill-opacity:.7;font-weight:500}
+.c{text-anchor:middle}
+.ink{fill:#14151A}
+.flow{fill:none;stroke-linecap:round;animation:flow 1s linear infinite}
+@keyframes flow{to{stroke-dashoffset:-16}}
+.g{transform-box:fill-box;transform-origin:left;animation:g 9s cubic-bezier(.2,.7,.2,1) infinite}
+.v{animation:v 9s infinite}
+@keyframes g{0%{transform:scaleX(0)}14%,94%{transform:scaleX(1)}100%{transform:scaleX(0)}}
+@keyframes v{0%,10%{opacity:0}16%,94%{opacity:1}100%{opacity:0}}
+.g0,.v0{animation-delay:0.00s}
+.g1,.v1{animation-delay:0.15s}
+.g2,.v2{animation-delay:0.25s}
+.g3,.v3{animation-delay:0.40s}
+.g4,.v4{animation-delay:0.50s}
+.g5,.v5{animation-delay:0.65s}
+.g6,.v6{animation-delay:0.75s}
+.g7,.v7{animation-delay:0.90s}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}}
+</style>
+<rect width="720" height="620" fill="url(#bg)"/>
+<text class="k" x="32" y="46">SOUNDS GOT WRONG, UNSEEN CLIPS</text><text class="m" x="688" y="46" font-size="16" text-anchor="end">Lower is better</text>
+<text class="m" x="32" y="92" font-size="17">Real phone recitations, 191 clips</text>
+<text x="32" y="127" font-size="18">Lite</text><rect class="g g0" x="88" y="106" width="408" height="28" rx="6" fill="#FFA34D" fill-opacity="1"/><text class="v v0" x="506" y="127" font-size="18">3.92%</text>
+<text x="32" y="165" font-size="18">Full</text><rect class="g g1" x="88" y="144" width="459" height="28" rx="6" fill="#FCFBF7" fill-opacity=".55"/><text class="v v1" x="557" y="165" font-size="18">4.41%</text>
+<text class="m" x="32" y="212" font-size="17">Learners, 159 clips</text>
+<text x="32" y="247" font-size="18">Lite</text><rect class="g g2" x="88" y="226" width="352" height="28" rx="6" fill="#FCFBF7" fill-opacity=".55"/><text class="v v2" x="450" y="247" font-size="18">3.38%</text>
+<text x="32" y="285" font-size="18">Full</text><rect class="g g3" x="88" y="264" width="312" height="28" rx="6" fill="#FFA34D" fill-opacity="1"/><text class="v v3" x="410" y="285" font-size="18">3.00%</text>
+<line x1="32" x2="688" y1="326" y2="326" stroke="#FCFBF7" stroke-opacity=".25"/>
+<text class="k" x="32" y="368">FALSE ALARMS, V1 → V2</text>
+<text class="m" x="32" y="402" font-size="17">Warnings users had marked wrong, 84 unseen users</text>
+<text x="32" y="437" font-size="18">v1</text><rect class="g g4" x="88" y="416" width="199" height="28" rx="6" fill="#FCFBF7" fill-opacity=".4"/><text class="v v4" x="297" y="437" font-size="18">49</text>
+<text x="32" y="475" font-size="18">v2</text><rect class="g g5" x="88" y="454" width="6" height="28" rx="6" fill="#FFA34D" fill-opacity="1"/><text class="v v5" x="104" y="475" font-size="18">1</text>
+<text class="m" x="32" y="516" font-size="17">Warnings in 7.5 h of continuous recitation (Lite)</text>
+<text x="32" y="551" font-size="18">v1</text><rect class="g g6" x="88" y="530" width="520" height="28" rx="6" fill="#FCFBF7" fill-opacity=".4"/><text class="v v6" x="618" y="551" font-size="18">128</text>
+<text x="32" y="589" font-size="18">v2</text><rect class="g g7" x="88" y="568" width="85" height="28" rx="6" fill="#FFA34D" fill-opacity="1"/><text class="v v7" x="183" y="589" font-size="18">21</text>
+</svg>

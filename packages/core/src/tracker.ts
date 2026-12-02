@@ -8,10 +8,14 @@ import { minGapFrames } from "./gap-decode.js";
 import type { DecodedPhoneme, PhonemeEvidence } from "./evidence.js";
 import { createLocalSearch } from "./local.js";
 import type { LocalPosition, LocalSearch } from "./local.js";
+import { normalizePhonemesForReference } from "./reference.js";
 import type { AyahRef, PhraseAsset, ReferenceIndex } from "./reference.js";
 import { letterSkeleton } from "./parallel-phrases.js";
 import { continuationDecision, longestSpanAt, spanId, slotSpans } from "./slot-spans.js";
 import type { SlotSpan } from "./slot-spans.js";
+import { Hypotheses } from "./hypotheses.js";
+import type { HypothesisOptions } from "./hypotheses.js";
+import { splitBoundaries } from "./multihead.js";
 
 export interface TrackerOptions {
   mode?: "free" | "memorization";
@@ -40,6 +44,15 @@ export interface TrackerOptions {
   /** Full prior bonus, uniformly, for any ayah inside one of the inclusive ranges (a surah or a page); `ayah: Infinity` ends at the surah's last ayah. Same cap as `prior`. */
   priorRange?: { ranges: { from: AyahRef; to: AyahRef }[]; weight: number };
   /**
+   * Memorization: the declared passage's first and last words. In global search it wins any tie it is part of: a
+   * candidate outside it that scores within the commit margin of the best candidate inside it is dropped, so a shared
+   * opening (al-Fatiha's with 10:10 and 39:75) locks on the passage, and a passage starting at 1:1 keeps the basmala
+   * as text. A candidate outside that clearly fits better still wins. With `refinements.declaredStart` (default on in
+   * memorization mode) the first lock can also come directly from its opening, and `refinements.passageWindow` bounds
+   * local-search jumps to the passage.
+   */
+  passage?: { from: WordRef; to: WordRef };
+  /**
    * Once locked, a distant location must hold a global lock for this many consecutive observed phonemes before the
    * tracker jumps there. Default 8.
    */
@@ -58,23 +71,40 @@ export interface TrackerOptions {
    */
   acquireMs?: number;
   /**
-   * Memorization: the declared passage, from its first word (where the reciter should begin) to its last. With
-   * `refinements.declaredStart` the first lock can come from its opening rather than from global search.
+   * Tilawa-v2: retain the top-K competing hypotheses across ambiguous (mutashabihat) phrases and resolve one early
+   * once the continuation picks it (see {@link Hypotheses}). Ambiguous events then list them in `hypotheses`.
+   * Default on with a `ref-v3` index, off otherwise; `false` turns it off.
    */
-  passage?: { from: WordRef; to: WordRef };
+  hypotheses?: boolean | HypothesisOptions;
   /**
-   * The tracker's refinements of rc.1's rules ({@link TrackerRefinements}): each on unless set false, but
-   * `declaredStart` and `withdrawBegun`, off unless set true.
+   * Tilawa-v2: ranking cost, in `UNIT`s, for each heard `|` word boundary a candidate's alignment puts inside a word.
+   * Used only when the evidence carries boundaries. Default `UNIT / 4`.
+   */
+  boundaryCost?: number;
+  /**
+   * The tracker's refinements of rc.1's rules ({@link TrackerRefinements}): declared-start and tracker-lock rules are
+   * on unless set `false`; display rules (`confirmAdvance`, `onsetRun`, `withdrawBegun`, `leftOnNewAudio`,
+   * `begunByConsonants`, `showSaid`) are opt-in (`true`) because they were measured to hurt on v2.
    */
   refinements?: TrackerRefinements;
 }
 
 /**
- * Refinements of the 1.0.0-rc.1 tracker's rules. Each is on unless set `false`, but `declaredStart` and
- * `withdrawBegun`, which are off unless set `true` (each says why); off, a field keeps the rc.1 rule it replaces, so its effect can be measured alone.
+ * Refinements of the 1.0.0-rc.1 tracker's rules.
+ *
+ * **On by default** (set `false` to turn off):
+ * - Declared-start rules (memorization mode): `declaredStart`, `declaredLeadIn`, `declaredMove`, `noLostBeforeLock`,
+ *   `passageWindow`.
+ * - Tracker-lock rules: `consonantConfirm`, `rivalHold`, `restartNoEntry`.
+ *
+ * **Off by default** (opt in with `true`; measured to hurt on v2 by adding display lag or regressions):
+ * - Display rules: `confirmAdvance`, `onsetRun`, `withdrawBegun`, `leftOnNewAudio`, `begunByConsonants`, `showSaid`.
+ *
+ * Off, a field keeps the rule it replaces, so each can be measured alone.
  */
 export interface TrackerRefinements {
   /**
+   * **Off by default** (opt in with `true`; measured to hurt on v2).
    * No advance on a guess. A later word entered on a risky step shows only once at least two of its phonemes (all of
    * a shorter word's) were heard as written, as a visit needs to count as reciting a word. A step is risky when its
    * phoneme was not heard as written, or when it is the first phoneme after a pause (a frame gap the checker's pause
@@ -86,6 +116,7 @@ export interface TrackerRefinements {
    */
   confirmAdvance?: boolean;
   /**
+   * **Off by default** (opt in with `true`; measured to hurt on v2).
    * A doubled onset's first half belongs to the word before. A word whose written start is a run of one sound (a
    * shadda: a sun letter, idgham, ٱللَّه) shows once a phoneme of the run's second half is heard: the second of a run
    * of two, the third of a run of three or four. In speech the run's first half closes the word before, which stays
@@ -223,6 +254,7 @@ export interface TrackerRefinements {
    */
   restartNoEntry?: boolean;
   /**
+   * **Off by default** (opt in with `true`; measured to hurt on v2).
    * A word only begun goes dark again once the reciter has clearly moved past it, so a word left out never looks said.
    * When the run that shows a word leaves it by a jump forward (the run the reciter moved to starts after it) while that
    * run had only begun it (not said by the tracker's test of a word said, `begunByConsonants`), the locked `position`
@@ -245,6 +277,7 @@ export interface TrackerRefinements {
    */
   withdrawBegun?: boolean;
   /**
+   * **Off by default** (opt in with `true`, requires `withdrawBegun`; measured to hurt on v2).
    * With `withdrawBegun`: a later word the run that leaves it showed, which its path reached only after the first sound
    * the new run reads as its own, goes dark whatever was heard of it: what lit it was the new run's speech read against
    * the old run's words. Off, such a word goes dark only when only begun there, as the word the path was in. Risk: a
@@ -253,6 +286,7 @@ export interface TrackerRefinements {
    */
   leftOnNewAudio?: boolean;
   /**
+   * **Off by default** (opt in with `true`, requires `withdrawBegun`; measured to hurt on v2).
    * With `withdrawBegun`: the word a jump leaves was only begun unless the tracker's test of a word said
    * (`showSaid`'s) passes: the path has heard it through its last consonant, every consonant (a doubled one once) or all
    * but one in a word of three or more. Judging a word the run has left, it gives the doubt to the reciter: a consonant
@@ -267,6 +301,7 @@ export interface TrackerRefinements {
    */
   begunByConsonants?: boolean;
   /**
+   * **Off by default** (opt in with `true`; measured to hurt on v2).
    * A word shows once the reciter has said it, not on its first sound. The positions to show ({@link Tracker.shown})
    * light a run's words through the last one said. A word inside an ayah is said once the next word is under way:
    * `NEXT_BEGUN` (3) of its phonemes heard, its whole length when shorter. The decoder places a phoneme at its first
@@ -624,6 +659,9 @@ export function trackerInput(evidence: PhonemeEvidence): PhonemeEvidence {
   return { ...evidence, posteriors: undefined };
 }
 
+/** The live session and lab replay first search on the same one-second grid. */
+export const TRACKER_ACQUIRE_MS = 1000;
+
 export function createTracker(index: ReferenceIndex, options: TrackerOptions = {}): Tracker {
   const maxGramOccurrences = options.maxGramOccurrences ?? 5000;
   const maxCandidates = options.maxCandidates ?? 64;
@@ -638,9 +676,11 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
   const priorRange = options.priorRange;
   const jumpPhonemes = options.jumpPhonemes ?? 8;
   const memorization = options.mode === "memorization";
+  const wordAt = (r: WordRef) => index.words.findIndex((w) => w.surah === r.surah && w.ayah === r.ayah && w.word === r.word);
+  const passage = options.passage && { from: wordAt(options.passage.from), to: wordAt(options.passage.to) };
   const refine = options.refinements ?? {};
-  const confirmAdvance = refine.confirmAdvance !== false;
-  const onsetRun = refine.onsetRun !== false;
+  const confirmAdvance = refine.confirmAdvance === true;
+  const onsetRun = refine.onsetRun === true;
   const declaredStart = memorization && refine.declaredStart !== false;
   const declaredLeadIn = declaredStart && refine.declaredLeadIn !== false;
   const declaredMove = declaredStart && refine.declaredMove !== false;
@@ -649,18 +689,14 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
   const rivalHold = refine.rivalHold !== false;
   const passageWindow = memorization && refine.passageWindow !== false;
   const restartNoEntry = refine.restartNoEntry !== false;
-  const withdrawBegun = refine.withdrawBegun !== false;
-  const leftOnNewAudio = withdrawBegun && refine.leftOnNewAudio !== false;
-  const begunByConsonants = withdrawBegun && refine.begunByConsonants !== false;
-  const showSaid = refine.showSaid !== false;
+  const withdrawBegun = refine.withdrawBegun === true;
+  const leftOnNewAudio = withdrawBegun && refine.leftOnNewAudio === true;
+  const begunByConsonants = withdrawBegun && refine.begunByConsonants === true;
+  const showSaid = refine.showSaid === true;
   /** refinements.passageWindow: the declared passage's first and last words, and its phonemes; null without one. */
-  const bounds = (() => {
-    const p = options.passage;
-    if (!passageWindow || !p) return null;
-    const at = (r: WordRef) => index.words.findIndex((w) => w.surah === r.surah && w.ayah === r.ayah && w.word === r.word);
-    const [from, to] = [at(p.from), at(p.to)];
-    return from >= 0 && to >= from ? { from, to, phonemes: { from: index.words[from].start, to: index.words[to].end } } : null;
-  })();
+  const bounds = passageWindow && passage && passage.from >= 0 && passage.to >= passage.from
+    ? { from: passage.from, to: passage.to, phonemes: { from: index.words[passage.from].start, to: index.words[passage.to].end } }
+    : null;
   /**
    * refinements.passageWindow: the local search at `offset` is inside the declared passage
    * (`LocalSearchOptions.passage`).
@@ -677,6 +713,15 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
   let observedConf: number[] = [];
   const observedFrames: { start: number; end: number }[] = [];
   const tokenIds = new Map([...index.tokens].map((t, i) => [t, i + 1]));
+  /** `ref-v3`: `|` is timing. It is split out of the phonemes and merged into blank in posterior rows. */
+  const boundaryToken = index.boundary;
+  const boundaryId = boundaryToken ? tokenIds.get(boundaryToken) : undefined;
+  const boundaryCost = options.boundaryCost ?? UNIT / 4;
+  /** Frames where a `|` run started, ascending; the latest few hundred. */
+  let boundaryFrames: number[] = [];
+  const hyps = options.hypotheses === false || (!options.hypotheses && !boundaryToken)
+    ? null
+    : new Hypotheses(typeof options.hypotheses === "object" ? options.hypotheses : {});
   /** Only the first acquisition reranks with posteriors; dropped at lock, so later global searches are decoded-only. */
   let posteriors: PosteriorFrames | null = null;
   let decodedOnly = false;
@@ -799,7 +844,11 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
   /** The local search's cost for each of the last `CONFIRM` phonemes. */
   const stepCosts: number[] = [];
 
-  const phraseList = options.phrases ? [...options.phrases.phrases, { name: "basmala", text: "", p: basmala }] : [];
+  const phraseList = options.phrases ? [
+    ...options.phrases.phrases.map((phrase) => ({ ...phrase, p: normalizePhonemesForReference(phrase.p, index) })),
+    // A declared al-Fatiha from 1:1 starts with the basmala as its own first ayah, not a phrase to skip.
+    ...(passage && passage.from === 0 ? [] : [{ name: "basmala", text: "", p: basmala }]),
+  ] : [];
   /** The latest phonemes, with the local search's cost for each and its state before each, for phrase detection. */
   let heard = "";
   let heardCost: number[] = [];
@@ -1013,6 +1062,47 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
   };
 
   /** Overlapping or touching ranges describe one location, e.g. shifted spans of the same ayah. */
+  /** Observed indices with a heard `|` between them and the phoneme before. */
+  const boundaryObs = (): Set<number> => {
+    const out = new Set<number>();
+    let j = 0;
+    for (let k = 1; k < observedFrames.length; k++) {
+      const a = observedFrames[k - 1].end, b = observedFrames[k].start;
+      while (j < boundaryFrames.length && boundaryFrames[j] <= a) j++;
+      if (j < boundaryFrames.length && boundaryFrames[j] <= b) out.add(k);
+    }
+    return out;
+  };
+  /** `boundaryCost` per heard boundary the candidate aligns inside a word. */
+  const boundaryPenalty = (m: Match, heard: Set<number>): number => {
+    let n = 0;
+    for (const op of m.path) if ((op.op === "match" || op.op === "sub") && heard.has(op.obsAt) && !isWordStart(m.offset + op.refAt)) n++;
+    return n * boundaryCost;
+  };
+
+  /** Independent exact runs on either side of an edit can identify a passage even when a word is mangled. */
+  const hasAcquisitionFlanks = (m: Match, boundaries: Set<number>): boolean => {
+    if (!isWordStart(m.offset)) return false;
+    let left = 0, right = 0, rightBoundary = false;
+    for (const op of m.path) {
+      if (op.op !== "match") break;
+      left++;
+    }
+    if (left < index.gramSize) return false;
+    for (let i = left + 1; i < m.path.length; i++) {
+      const op = m.path[i];
+      if (op.op !== "match") {
+        right = 0;
+        rightBoundary = false;
+        continue;
+      }
+      right++;
+      rightBoundary ||= isWordStart(m.offset + op.refAt) && boundaries.has(op.obsAt);
+      if (rightBoundary && right >= index.gramSize && left + right >= minPhonemes) return true;
+    }
+    return false;
+  };
+
   const sameLocation = (a: Match, b: Match) => a.offset <= b.offset + b.length && b.offset <= a.offset + a.length;
 
   /** Phoneme offset where the ayah containing `offset` starts. */
@@ -1105,22 +1195,35 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
     const frames = posteriors;
     const self = frames ? frames.nll(toIds([...observed]), observedFrames[0].start, observedFrames.at(-1)!.end + 1) : 0;
     const matches = frames ? locate().map((m) => ({ ...m, cost: posteriorCost(frames, m, self), decodedCost: m.cost })) : locate();
-    const scored = matches.map((m) => ({ m, score: m.cost - priorBonus(m) })).sort((a, b) => a.score - b.score || a.m.offset - b.m.offset);
+    const heardBoundaries = boundaryFrames.length ? boundaryObs() : null;
+    const scored = matches
+      .map((m) => ({ m, score: m.cost - priorBonus(m) + (heardBoundaries ? boundaryPenalty(m, heardBoundaries) : 0) }))
+      .sort((a, b) => a.score - b.score || a.m.offset - b.m.offset);
     const distinct: typeof scored = [];
     for (const c of scored) if (!distinct.some((k) => sameLocation(k.m, c.m))) distinct.push(c);
-    const fitting = distinct.filter((c) => c.m.per <= maxPer && fitCost(c.m) <= maxCost);
+    let fitting = distinct.filter((c) => c.m.per <= maxPer && fitCost(c.m) <= maxCost);
 
     const n = observed.length;
     const required = UNIT * Math.max(minSeparation, separationScale / n);
-    const decide = (pool: typeof fitting) => {
+    if (passage) {
+      const inPassage = (c: (typeof fitting)[number]) => lastWord(c.m) >= passage.from && firstWord(c.m) <= passage.to;
+      const best = fitting.find(inPassage);
+      if (best) fitting = fitting.filter((c) => inPassage(c) || Math.abs(c.score - best.score) >= required);
+    }
+    const decide = (pool: typeof fitting, resolved = false) => {
       // How far each candidate leads the best other fitting candidate; negative when it trails.
       const lead = (c: (typeof pool)[number]) => Math.min(...pool.filter((o) => o !== c).map((o) => o.score - c.score), Infinity);
       const top = pool[0];
-      const separated = top !== undefined && lead(top) >= required;
-      const terms = (c: (typeof pool)[number]) => ({
-        fit: Math.max(0, 1 - c.m.per / maxPer) * Math.max(0, 1 - fitCost(c.m) / maxCost),
-        separation: Math.min(1, Math.max(0, 0.5 + lead(c) / (2 * required))),
-      });
+      const separated = top !== undefined && (resolved || lead(top) >= required);
+      const terms = (c: (typeof pool)[number]) => {
+        const perFit = Math.max(0, 1 - c.m.per / maxPer);
+        const flankSupport = !everLocked && heardBoundaries && hasAcquisitionFlanks(c.m, heardBoundaries);
+        return {
+          // The weighted cost cap still applies. Exact flanks keep one error from shrinking confidence twice.
+          fit: perFit * (flankSupport ? 1 : Math.max(0, 1 - fitCost(c.m) / maxCost)),
+          separation: Math.min(1, Math.max(0, 0.5 + lead(c) / (2 * required))),
+        };
+      };
       const confidence = (c: (typeof pool)[number]) => {
         const t = terms(c);
         return t.fit * t.separation;
@@ -1157,6 +1260,15 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
     };
 
     let decision = decide(fitting);
+    if (hyps) {
+      const { resolved } = hyps.update(fitting.map((c) => ({ firstWord: firstWord(c.m), lastWord: lastWord(c.m), score: c.score })), required);
+      if (decision.state === "ambiguous" && resolved) decision = decide(fitting, true);
+      if (decision.state === "ambiguous") {
+        const shown = fitting.slice(0, hyps.retained.length || 1);
+        decision.event.hypotheses = shown.map((c) => toCandidate(c.m, 0));
+      }
+      if (decision.state === "locked") hyps.reset();
+    }
     // First lock only. A suffix window can prefer a look-alike whose own ayah matches the tail. Score each
     // candidate on the contiguous ayahs back to the speech onset, and drop the commit when that winner is beaten
     // by the same margin that would commit a lock. A winner that is not beaten is left exactly as ranked.
@@ -2381,8 +2493,8 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
   };
 
   /**
-   * Before a new chunk: drop all but `MAX_HISTORY` phonemes of earlier chunks, or all but `LOOKBACK` after `lost`, and
-   * the posterior rows before what's kept. Done here rather than after evaluating, so `end` sees what the last push saw.
+   * Trim older phonemes and their posterior rows before evaluation. During ref-v3 acquisition the opening stays
+   * available through a temporary `lost` caused by an early error.
    */
   const trimHistory = () => {
     if (phraseCut) {
@@ -2392,7 +2504,7 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
     }
     if (basmalaHeard) surahStart = true;
     if (takbirHeard) fatihaNext = true;
-    const keep = last?.state === "lost" ? LOOKBACK : MAX_HISTORY;
+    const keep = last?.state === "lost" && (!boundaryToken || everLocked) ? LOOKBACK : MAX_HISTORY;
     if (observed.length <= keep) return;
     keepLast(keep);
     if (observedFrames.length) posteriors?.dropBefore(observedFrames[0].start);
@@ -2867,6 +2979,7 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
       state: "locked",
     };
     if (longestSpanAt(allSpans, lastWord(m)) !== null) arm = true;
+    hyps?.reset();
     const out = emit(event, (from) => quietTrace(from, "locked"));
     lockEvent = out;
     startLocal(m, heardAt);
@@ -2996,12 +3109,17 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
   };
 
   function pushPhonemes(evidence: PhonemeEvidence): EngineEvent[] {
+    if (boundaryToken) {
+      const split = splitBoundaries(evidence, boundaryToken);
+      evidence = split.evidence;
+      if (split.boundaries.length) boundaryFrames = [...boundaryFrames, ...split.boundaries].slice(-512);
+    }
     validate(evidence);
     frameMs = evidence.frameMs;
     if (evidence.posteriors) withPosteriors = true;
     else decodedOnly = true;
     if (local || reacquiring) return follow(evidence);
-    if (evidence.posteriors) (posteriors ??= new PosteriorFrames(index.tokens.size)).append(evidence.posteriors);
+    if (evidence.posteriors) (posteriors ??= new PosteriorFrames(index.tokens.size, boundaryId)).append(evidence.posteriors);
     const opens = declaredOffset >= 0 && !everLocked;
     const events: EngineEvent[] = [];
     const phs = evidence.phonemes;

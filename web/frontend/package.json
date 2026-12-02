@@ -11,18 +11,21 @@
     "preview": "vite preview",
     "help:dashboard": "node scripts/help-dashboard.mjs",
     "test": "vitest run",
-    "assets:v1": "node scripts/prepare-v1-assets.mjs",
+    "assets:v1": "node scripts/prepare-assets.mjs --set v1",
+    "assets:v2": "node scripts/prepare-assets.mjs --set v2",
     "test:e2e": "playwright test",
     "typecheck:help": "tsc -p tsconfig.help.json --noEmit",
     "test:help-e2e": "BUILD_ONLY=help vite build && node test/help-e2e/flow.mjs"
   },
   "dependencies": {
     "@hono/node-server": "^1.19.9",
-    "hono": "^4.12.3"
+    "hono": "^4.12.3",
+    "marked": "^18.3.0"
   },
   "devDependencies": {
     "@axe-core/playwright": "^4.14.0",
-    "@fontsource/amiri": "^5.2.8",
+    "@fontsource-variable/bricolage-grotesque": "^5.3.0",
+    "@fontsource/amiri-quran": "^5.3.0",
     "@fontsource/ibm-plex-sans": "^5.3.0",
     "@fontsource/newsreader": "^5.3.0",
     "@playwright/test": "^1.65.0",

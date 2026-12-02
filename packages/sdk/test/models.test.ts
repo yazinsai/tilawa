@@ -1,7 +1,11 @@
 import { createHash } from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { MODEL_BUDGET_BYTES, ModelBudgetError, ModelIntegrityError, fetchModel, memoryStorage } from "../src/models.js";
 import type { ModelRegistry } from "../src/models.js";
+import { fsStorage } from "../src/node.js";
 
 const bytes = (n: number, seed = 1) => Uint8Array.from({ length: n }, (_, i) => (i * seed) & 255);
 const sha = (b: Uint8Array) => createHash("sha256").update(b).digest("hex");
@@ -65,5 +69,27 @@ describe("model tiers", () => {
     expect(b.bytes).toEqual(v2);
     expect(b.fromCache).toBe(false);
     expect(await storage.keys()).toEqual(["m@2/model.onnx"]);
+  });
+
+  it("fsStorage returns POSIX keys and enforces cached-tier budgets across platforms", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "tilawa-fsstorage-"));
+    try {
+      const lite = bytes(600, 2);
+      const full = bytes(700, 5);
+      const reg = {
+        schema: 1,
+        tiers: [
+          registry(lite, "1").tiers[0],
+          { tier: "full", id: "full", version: "1", base: "https://cdn/full/1/", bytes: full.length, sha256: sha(full), supported: ["omitted_word"], manifest: { id: "full", file: "model.onnx", bytes: full.length, sha256: sha(full) } },
+        ],
+      } as unknown as ModelRegistry;
+      const storage = fsStorage(dir);
+      const { fetch } = server({ "https://cdn/m/1/model.onnx": lite, "https://cdn/full/1/model.onnx": full });
+      await fetchModel({ tier: "lite", registry: reg, storage, fetch, budgetBytes: 1000 });
+      expect(await storage.keys()).toEqual(["m@1/model.onnx"]);
+      await expect(fetchModel({ tier: "full", registry: reg, storage, fetch, budgetBytes: 1000 })).rejects.toBeInstanceOf(ModelBudgetError);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

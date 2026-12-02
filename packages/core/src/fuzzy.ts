@@ -6,8 +6,9 @@ const LENGTH_CHANGE = 2;
 const CONFUSABLE = 5;
 const SHORT_VOWEL = 5;
 
-const MADD_LETTERS = new Set(["ا", "ۦ", "ۥ"]);
-const SHORT_VOWELS = new Set(["َ", "ُ", "ِ"]);
+const MADD_LETTERS = new Set(["ا", "ۦ", "ۥ", "A", "I", "U", "aa", "ii", "uu"]);
+const SHORT_VOWELS = new Set(["َ", "ُ", "ِ", "a", "i", "u"]);
+const WORD_BOUNDARY = "|";
 const CONFUSABLE_PAIRS = ["هح", "عء", "صس", "ضد", "طت", "قك", "ذز", "ثس"];
 const confusable = new Set(CONFUSABLE_PAIRS.flatMap(([a, b]) => [a + b, b + a]));
 /** The plain consonants: no vowel, madd, ghunna or qalqalah mark. */
@@ -60,6 +61,7 @@ export function collapseHeld(tokens: string[]): string[] {
 
 function indelCost(p: string, lengthening: boolean): number {
   if (lengthening) return LENGTH_CHANGE;
+  if (p === WORD_BOUNDARY) return LENGTH_CHANGE;
   if (SHORT_VOWELS.has(p)) return SHORT_VOWEL;
   return UNIT;
 }

@@ -9,6 +9,14 @@ This repo is public. It holds the research engine and its lab, and ships two thi
 
 Never commit user audio, /help server data or anything from `.scratch/help-v2/`.
 
+## Talking with the user
+
+The user is non-technical. By default, explain updates, tradeoffs, and decisions in plain, simple language and keep messages as brief as possible. Avoid jargon, internal file/function names, commit hashes, or low-level implementation details unless the user explicitly asks for a technical explanation.
+
+## Announcements
+
+Post every major release or breakthrough (a new model version, a big accuracy jump) to the Itqan developer community, https://community.itqan.dev/, in Arabic, with the technical details, alongside the tilawa.dev blog post. Tags: المشاريع والتعاون, نقاشات المطورين, تقنيات التسميع. A good reference for structure and tone is https://community.itqan.dev/d/979. Draft it in the composer and let the user press publish. Upload every image through the forum (`/api/fof/upload`): its service worker blocks images hosted elsewhere for returning visitors, and it rejects SVG and WebP, so turn the blog's animated SVG cards into GIFs first.
+
 ## Layout
 
 ```
@@ -72,7 +80,7 @@ When reviewing recitation labels, missed mistakes or false warnings, follow `doc
 
 - Algorithm changes happen in `packages/core` / `packages/sdk` (usually as lab experiments). They reach the SDK only through a deliberate promotion, one commit: bump `COMMIT` in `scripts/pin.mjs` to a `main` SHA, `npm run sync-engine`, `npm run parity:golden`, and a CHANGELOG line. Folds on `main` don't change the SDK by themselves. Local behaviour goes in wrapper modules outside `src/engine` and `src/runtime`.
 - The root entry stays runtime-neutral: no `node:` or `onnxruntime-*` imports outside `src/web.ts`, `src/node.ts`, `src/react-native.ts` and their vendored loaders.
-- The public contract is `@tilawa/core` 1.x: additive changes only.
+- The public contract is `@tilawa/core` 2.x: additive changes only.
 
 ## Build & test the SDK
 
@@ -96,7 +104,7 @@ The demo is the SDK's regression guard: if it still recognizes recitation agains
 cd web/frontend
 npm ci
 npm run build                                   # tsc && vite build (/ and /help)
-npm run assets:v1 -- --models-dir <exports>     # dist/v1: models, reference, ORT runtime (after the build)
+npm run assets:v2 -- --models-dir <exports>     # dist/v2: models, reference, ORT runtime (after the build; assets:v1 for /v1/)
 npm run build:server && npm run start           # bundled node server (dist-server/index.mjs)
 npx vitest run                                  # deterministic tests
 TILAWA_MODELS_DIR=<exports> npx playwright test # opt-in: recites a real clip into the built demo

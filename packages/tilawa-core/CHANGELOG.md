@@ -1,15 +1,37 @@
 # Changelog
 
-## Unreleased
+## 2.0.2
 
-- **Refinements of rc.1's tracker and checker rules (`policy.refinements`).** The engine (pinned to the commit that adds them) gains 25 refinements, each behind its own field of `Refinements`, each documented in `docs/api.md` with its rule and its known risk. Every field defaults on but `markWhenSure`; set a field `false` to restore the rc.1 rule it replaces, and with every field `false` a session is rc.1's, event for event (`test/parity.test.ts` runs that way). The model is unchanged. In short:
-  - **Words light once said** (`showSaid`, `pace`): a word inside an ayah once the next word is under way, an ayah's last word once heard to its end, the word before a pause during the pause (`Tracker.silence`); words completed by one model answer appear in the rhythm they were said.
-  - **A word lit is a word said** (`confirmAdvance`, `onsetRun`, `consonantConfirm`, `rivalHold`, `withdrawBegun`, `leftOnNewAudio`, `begunByConsonants`): a word entered on weak evidence waits for its sounds; a word only begun and then skipped goes dark again (`PositionEvent.withdrawn`).
-  - **The take's first word** (`declaredStart`, `declaredLeadIn`, `declaredMove`, `noLostBeforeLock`): in a declared passage the opening locks on its own first sounds against rival openings (look-alike ayahs, a lead-in from the ayah before), and a start one ayah off moves there.
-  - **Fewer false marks** (`readNotSkipped`, `reanchorBack`, `stutter`, `ledgerPartial`, `commitAfterJump`, `repeatNotWrong`, `firstAyahOut`, `marksInPassage`, `passageWindow`, `restartNoEntry`): re-readings, restarts, stutters and partly read ayahs are not marked as skips or wrong words.
-  - **Marks sooner** (`omissionDue`, and `markWhenSure`, off by default): a likely mistake is sent `suspected` again with `due: true` (`CheckerEvent.due`) before its confirmation, whose rule is unchanged.
-- **Faster, with the same answers.** The checker's alignment keeps its table between calls, its span fit reads its costs from tables, `PosteriorFrames.nll` caches a plain chain's answer, and the filterbank's FFT skips work whose results are never read.
-- `ResolvedSessionPolicy.refinements`, `DEFAULTS.policy.refinements` and the `Refinements` type are new; every change to the API is additive.
+Engine re-vendored at `22ceb063`.
+
+- **A declared passage locks from its first words.** `startMemorization` passed the passage only to the checker, so position tracking searched the whole Quran and an opening shared with other ayahs stayed `ambiguous`, listing places outside the passage. Al-Fatiha declared as 1:1–7 first locked at 1:3 (12–13 s in) on the v2 models. The passage now wins any tie it is part of, and a passage that starts at 1:1 keeps the basmala as its first ayah instead of skipping it, so al-Fatiha locks in the basmala (about 2 s in, on full, lite and v1) and no candidate outside the passage is shown. A reciter who clearly recites somewhere else is still followed. Free recitation is unchanged.
+- **`fsStorage().keys()` on Windows** returns `/`-separated keys, so cached models are found there.
+
+## 2.0.1
+
+- **Android phones get the lite model.** `tier: "auto"` gave the full model to Android phones that expose WebGPU, a rule from when the web ran on WebGPU. Since 2.0.0 it runs on WASM, where the full model is slow and heavy on a phone, so every phone and tablet now gets `lite`. Passing `tier` still overrides this.
+
+## 2.0.0
+
+The Tilawa v2 engine and models (engine re-vendored at `a9065643`). Apps that pass nothing new get the v2 models; the event schema, session API and the 1.0 models are unchanged and still load.
+
+- **v2 models by default.** `createTilawa` loads the multi-head v2 models (`tilawa-v2-full-c16-l128-int8`, 68 MB, and `tilawa-v2-lite-c16-l128-int8`, 25 MB) from `https://tilawa.dev/v2/`. `tier: "auto"` picks between them as before. On held-out data (Phase 5, `p5-tilawa-v2-final`): 84 unseen WebRTC users had 1 of 49 v1 false warnings left (0.029 / 5 min); 7.5 h of continuous recitation (juz 1–13) gave 21 raw warnings on lite (v1: 128) and 26–28 on full (v1: 88); 388 held-out learner clips gave 93.3% precision / 80.0% recall on lite and 91.9% / 81.4% on full.
+- **`ref-v3` reference.** The v2 models use the `tilawa-atomic-v3` inventory and the `ref-v3` reference (`@tilawa/core/assets/ref-v3.json`, 8.5 MB). `createTilawa` picks the reference from the model's manifest, so a v1 model passed as `model` or `modelDir` still gets `ref-v2`. `REFERENCES` maps each inventory to its reference; `REFERENCE` is now `ref-v3`.
+- **`models: "v1"`** loads the 1.0 models (`spliced-clean`, `ref-v2`) from `https://tilawa.dev/v1/`. `MODEL_REGISTRY` is now the v2 tiers; `MODEL_REGISTRY_V1` holds the 1.0 tiers. `loadWebModel`, `loadNodeTier` and `loadNativeModel` default to `MODEL_REGISTRY`.
+- **Events (additive).** While the tracker is `ambiguous`, `position` events can carry `hypotheses`, the competing places it is holding, best first. `checker` events can carry `occurrence`, which recitation of a repeated word a decision belongs to.
+
+### Breaking changes
+
+- `DEFAULTS.assetBase` is `https://tilawa.dev/v2/`, and the default model is v2. Pass `models: "v1"` to keep the 1.0 models, or pin `@tilawa/core@1.0.0-rc.1`.
+- `REFERENCE` describes `ref-v3`, and `MODEL_REGISTRY` lists the v2 tiers. Self-hosted mirrors need the `/v2/` files: see [self-hosting](docs/self-hosting.md).
+- An offline `reference` must match the model: `ref-v3.json` for the v2 models, `ref-v2.json` for v1.
+
+### Fixes
+
+- **Reports build on React Native.** `@tilawa/core/report` hashed the audio with WebCrypto, which Hermes lacks, so `report()` and `contribution()` threw. It now falls back to a built-in SHA-256 and a `Math.random` report id when `globalThis.crypto` is missing, with no polyfill needed.
+- **Reports send on React Native.** `sendReport` built `FormData` from `Blob`s of bytes, which React Native refuses. It now sends the same multipart body (`report` + `audio` parts) as a `Uint8Array`, which every `fetch` accepts, so `options.fetch` and the default fetch both work there.
+- **React Native loads a cached model from its file.** With `pathOf`, `createTilawa` still read the whole model into JS to check its length before ORT opened it by path. A storage can now implement `size(key)` (`NativeModelStorage`); with it and `pathOf`, a cached model of the right size loads straight from its path. Storages without `size` behave as before.
+
 - **iPhone and iPad load again.** iOS browsers (all WebKit) expose WebGPU from iOS 26, so `tier: "auto"` picked the full model and tried WebGPU first, and the tab was killed for memory while the model was being prepared. On iPhone and iPad, `tier: "auto"` now picks `lite` and the default providers are `["wasm"]`. Passing `tier` or `providers` still overrides this.
 - **WASM by default on the web.** onnxruntime-web's WebGPU (JSEP) `Slice` kernel drops an element of the models' reversed mask, so WebGPU failed its warm-up on every GPU and fell back to WASM (#39). The default providers are now `["wasm"]` everywhere, which skips the failed attempt. `providers: ["webgpu", "wasm"]` still tries it.
 - **`require()` resolves.** Every export has a `default` condition next to `import`, for loaders that resolve with `require` (#34).

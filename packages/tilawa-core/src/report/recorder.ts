@@ -1,5 +1,6 @@
 import { attachAudio, ReportValidationError } from "./artifact.js";
-import { sha256Hex, uuidV4 } from "./crypto.js";
+import { sha256Hex } from "./crypto.js";
+import { uuid } from "../util.js";
 import { PcmStore } from "./pcm-store.js";
 import { REPORT_LIMITS, REPORT_SCHEMA } from "./types.js";
 import type {
@@ -384,7 +385,7 @@ export function createRecorder(session: RecordableSession, options: RecorderOpti
     if (!Number.isFinite(span.start) || !Number.isFinite(span.end) || span.start < 0 || span.end < span.start)
       throw new RangeError("An incident needs 0 <= startMs <= endMs");
     return {
-      id: uuidV4(),
+      id: uuid(),
       kind: input.kind,
       startMs: span.start,
       endMs: span.end,
@@ -435,7 +436,7 @@ export function createRecorder(session: RecordableSession, options: RecorderOpti
     const evidence = options.evidence ? clipEvidence(session.evidence?.() ?? [], startMs, endMs) : undefined;
     const report: TilawaReport = {
       schema: REPORT_SCHEMA,
-      reportId: uuidV4(),
+      reportId: uuid(),
       sessionId: session.id,
       createdAt: new Date(wallMs()).toISOString(),
       source: options.source,
@@ -527,7 +528,10 @@ export function createRecorder(session: RecordableSession, options: RecorderOpti
       if (incidents.length > REPORT_LIMITS.maxIncidents)
         throw new ReportValidationError([`at most ${REPORT_LIMITS.maxIncidents} incidents`]);
       await settle();
-      const endMs = Math.floor(store && !store.empty ? Math.max(session.now(), store.range.end / PER_MS) : session.now());
+      const end = store && !store.empty ? Math.max(session.now(), store.range.end / PER_MS) : session.now();
+      // The clip ends on a whole millisecond. A mark in the last partial millisecond still belongs to the take, so ask
+      // for that millisecond too (the report then says truncatedEnd) rather than reject the mark.
+      const endMs = incidents.some((i) => i.endMs > Math.floor(end) && i.endMs <= end) ? Math.ceil(end) : Math.floor(end);
       return build({ startMs: 0, endMs }, incidents, consent);
     },
     incidents() {
