@@ -15,20 +15,20 @@ const golden = JSON.parse(readFileSync(new URL("./fixtures/parity/golden.json", 
 const source = JSON.parse(readFileSync(new URL("../src/engine/SOURCE.json", import.meta.url), "utf8")) as { commit: string };
 const plain = <T>(x: T): T => JSON.parse(JSON.stringify(x));
 const V1_ONLY = ["sdkVersion", "modelSha256", "modelRelease", "tier", "backend"];
-// Posterior probabilities are rounded to 4 decimals; ONNX float math differs slightly across CPUs (the golden is made
-// on macOS, CI runs Linux), so a value can round either side. Everything else (events, mistakes, phonemes, ids) must
-// match exactly; probabilities and phoneme confidences within PROB_TOL.
+// ONNX float math differs slightly across CPUs (the golden is made on macOS, CI runs Linux), so evidence floats
+// (posterior probabilities, phoneme confidences, the v2 timing head's log-probs) may differ in their last digits.
+// Everything else (events, mistakes, phonemes, ids, frame counts) must match exactly; evidence floats within PROB_TOL.
 const PROB_TOL = 2e-4;
-type Ev = { phonemes: { conf: number }[]; posteriors?: { probs: number[] } };
-function sameEvidence(got: Ev[], want: Ev[], name: string) {
-  const strip = (e: Ev[]) => e.map((x) => ({ ...x, phonemes: x.phonemes.map((p) => ({ ...p, conf: 0 })),
-    ...(x.posteriors && { posteriors: { ...x.posteriors, probs: [] } }) }));
-  expect(strip(got), name).toEqual(strip(want));
-  got.forEach((g, i) => {
-    g.phonemes.forEach((p, j) => expect(Math.abs(p.conf - want[i].phonemes[j].conf), `${name} conf`).toBeLessThanOrEqual(PROB_TOL));
-    g.posteriors?.probs.forEach((v, j) => expect(Math.abs(v - want[i].posteriors!.probs[j]), `${name} probs`).toBeLessThanOrEqual(PROB_TOL));
-  });
-}
+/** `got` with each non-integer number within PROB_TOL of `want`'s replaced by it, so toEqual shows only real diffs. */
+const snap = (got: unknown, want: unknown): unknown => {
+  if (typeof got === "number" && typeof want === "number") return !Number.isInteger(want) && Math.abs(got - want) <= PROB_TOL ? want : got;
+  if (Array.isArray(got) && Array.isArray(want)) return got.map((g, i) => snap(g, want[i]));
+  if (got && want && typeof got === "object" && typeof want === "object") {
+    return Object.fromEntries(Object.entries(got).map(([k, v]) => [k, snap(v, (want as Record<string, unknown>)[k])]));
+  }
+  return got;
+};
+const sameEvidence = (got: unknown, want: unknown, name: string) => expect(snap(got, want), name).toEqual(want);
 const researchView = (e: unknown) =>
   (e as { type: string }).type === "capabilities"
     ? Object.fromEntries(Object.entries(e as object).filter(([k]) => !V1_ONLY.includes(k)))
@@ -60,7 +60,7 @@ describe("parity with the research session", () => {
       expect(got.returned, key).toEqual(want.returned);
       expect(got.subscribed.map(researchView), key).toEqual(want.subscribed);
       expect(got.mistakes, key).toEqual(want.mistakes);
-      sameEvidence(got.evidence as never, want.evidence as never, key);
+      sameEvidence(got.evidence, want.evidence, key);
     }
     // The scenarios exercise the checker, not just the tracker.
     expect(golden.results[`${prefix}evidence-wrong-word-free`].mistakes).toHaveLength(1);
