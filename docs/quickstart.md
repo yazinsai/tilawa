@@ -2,20 +2,20 @@
 
 `@tilawa/core` follows someone reciting the Quran, word by word, and flags memorization mistakes as they happen. It runs on the device. Audio is not uploaded.
 
-This is a **Preview** release (`1.0.0-rc`, npm tag `next`). It does not yet meet all of Tilawa's own release bars; see the [model card](model-card.md#evaluation). `latest` stays on 0.4.0 until 1.0.0.
+This is `@tilawa/core` 2.0 (npm tag `next`), with the Tilawa v2 models; see the [model card](model-card.md#v2-models) for how they measure. Coming from 1.0: [Upgrading from 1.0 to 2.0](migration-1.0-to-2.0.md).
 
 Every snippet on this page is also in [`docs/examples/`](examples/) and typechecked against the built package.
 
 ## Install
 
 ```bash
-npm i @tilawa/core@next onnxruntime-web     # browser
-npm i @tilawa/core@next onnxruntime-node    # Node 20.12 or newer
+npm i @tilawa/core onnxruntime-web   # browser
+npm i @tilawa/core onnxruntime-node  # Node 20.12 or newer
 ```
 
 ONNX Runtime runs the model. You install the one for your platform; `@tilawa/core` has no other dependencies.
 
-> **Browser apps:** by default the SDK loads onnxruntime-web's `.wasm` files from `https://tilawa.dev/v1/runtime/ort/<version>/`, where `<version>` is the onnxruntime-web version in your bundle. The runtime folders tilawa.dev hosts are listed in [`/v1/manifest.json`](https://tilawa.dev/v1/manifest.json) (`runtime/ort/<version>/…`; 1.30.0 at the time of writing). Install that version (`onnxruntime-web@1.30.0`), or serve the files yourself and pass `wasmPaths` ([self-hosting](self-hosting.md)).
+> **Browser apps:** by default the SDK loads onnxruntime-web's `.wasm` files from `https://tilawa.dev/v2/runtime/ort/<version>/`, where `<version>` is the onnxruntime-web version in your bundle. The runtime folders tilawa.dev hosts are listed in [`/v2/manifest.json`](https://tilawa.dev/v2/manifest.json) (`runtime/ort/<version>/…`; 1.30.0 at the time of writing). Install that version (`onnxruntime-web@1.30.0`), or serve the files yourself and pass `wasmPaths` ([self-hosting](self-hosting.md)).
 
 ## Web in ten lines
 
@@ -235,5 +235,6 @@ If inference fails mid-take, the `pushAudio` call rejects with the runtime's err
 - [Support matrix](support.md): browsers, Node, React Native, model sizes.
 - [Self-hosting and offline use](self-hosting.md).
 - [Reporting](reporting.md): let readers report a wrong warning or a missed mistake.
+- [Upgrading from 1.0 to 2.0](migration-1.0-to-2.0.md).
 - [Migrating from 0.x](migration-0.x-to-1.0.md).
 - [Model card](model-card.md): what the model can and can't do.

@@ -1,6 +1,6 @@
 # Support matrix
 
-What `@tilawa/core` 1.0.0-rc (Preview) runs on, and what it needs.
+What `@tilawa/core` 2.0 runs on, and what it needs.
 
 Measured results below are from desktop CPU only. Phone and browser performance has not been measured yet.
 
@@ -56,15 +56,15 @@ Cross-Origin-Opener-Policy: same-origin
 Cross-Origin-Embedder-Policy: require-corp
 ```
 
-Without isolation, the SDK uses one thread whatever you pass. With isolation, every cross-origin file the page loads must allow it. `https://tilawa.dev/v1/` sends `Cross-Origin-Resource-Policy: cross-origin` and `Access-Control-Allow-Origin: *`, so the default asset host works on an isolated page. A mirror must do the same ([self-hosting](self-hosting.md#headers)).
+Without isolation, the SDK uses one thread whatever you pass. With isolation, every cross-origin file the page loads must allow it. `https://tilawa.dev/v2/` (and `/v1/`) sends `Cross-Origin-Resource-Policy: cross-origin` and `Access-Control-Allow-Origin: *`, so the default asset host works on an isolated page. A mirror must do the same ([self-hosting](self-hosting.md#headers)).
 
 Whether more threads help on a given device has not been measured yet.
 
 ### ONNX Runtime versions
 
-By default, onnxruntime-web loads its `.wasm`/`.mjs` files from `<assetBase>runtime/ort/<version>/`, where `<version>` is the onnxruntime-web version your app bundles. The runtime folders `https://tilawa.dev/v1/` serves are listed in [`/v1/manifest.json`](https://tilawa.dev/v1/manifest.json) as `runtime/ort/<version>/…` (1.30.0 at the time of writing; the SDK's own tests use 1.30.0).
+By default, onnxruntime-web loads its `.wasm`/`.mjs` files from `<assetBase>runtime/ort/<version>/`, where `<version>` is the onnxruntime-web version your app bundles. The runtime folders `https://tilawa.dev/v2/` serves are listed in [`/v2/manifest.json`](https://tilawa.dev/v2/manifest.json) as `runtime/ort/<version>/…` (1.30.0 at the time of writing; the SDK's own tests use 1.30.0).
 
-If you install a different onnxruntime-web version, either serve its files yourself and pass `wasmPaths`, or self-host the whole `/v1/` tree with your version ([self-hosting](self-hosting.md)). Otherwise loading fails with `TilawaLoadError` (`stage: "model"`).
+If you install a different onnxruntime-web version, either serve its files yourself and pass `wasmPaths`, or self-host the whole `/v2/` tree with your version ([self-hosting](self-hosting.md)). Otherwise loading fails with `TilawaLoadError` (`stage: "model"`).
 
 ## Node.js
 
@@ -80,24 +80,82 @@ If you install a different onnxruntime-web version, either serve its files yours
 
 - Needs `onnxruntime-react-native` ≥ 1.20 and `BigInt64Array`.
 - No microphone helper. Record with your own module, then call `session.pushAudio(samples, sampleRate)` at the rate you record.
-- Pass a persistent `storage` (and `pathOf`, so ONNX Runtime can load from a file path). The default is in memory, so the model downloads on every launch.
-- Without WebCrypto, downloads are checked by length only.
+- Pass a persistent `storage` (and `pathOf`, so ONNX Runtime can load from a file path). The default is in memory, so the model downloads on every launch. Give the storage a `size(key)` method too, and a cached model loads from its file without being read into JS.
+- Without WebCrypto, downloads are checked by length only. `@tilawa/core/report` needs no WebCrypto or polyfill.
 - `tier: "auto"` always picks `lite`.
+
+Runs on the iOS simulator and the Android emulator with Expo SDK 58, React Native 0.88.1 (new architecture, Hermes) and `onnxruntime-react-native` 1.24.3, once the build fixes below are in.
+
+### Building onnxruntime-react-native 1.24.3
+
+`onnxruntime-react-native` 1.24.3 needs four fixes to build and load on current React Native. They are upstream problems, not `@tilawa/core`'s. Drop each one once upstream fixes it. The Tilawa reference app applies all four from one Expo config plugin (`plugins/with-ort.js`), without patching `node_modules`. The snippets below are taken from it.
+
+**1. iOS: the `onnxruntime-c` pod archive returns 404.** The pod downloads `https://download.onnxruntime.ai/pod-archive-onnxruntime-c-<version>.zip`, and on 2026-11-30 that host served a 404 for every version (and a mismatched TLS certificate). Point the pod at a podspec whose `source` is a mirror of the unmodified 1.24.3 archive, pinned by hash. Copy the upstream `onnxruntime-c` 1.24.3 podspec as JSON and replace its `source`:
+
+```json
+"source": {
+  "http": "https://github.com/a-ghorbani/pocketpal-ai/releases/download/deps-onnxruntime-c-1.24.3/pod-archive-onnxruntime-c-1.24.3.zip",
+  "sha256": "b7eedc45932bac758ffd057cac0feb3f682269e47750b159e4c865145cbf0a8e"
+}
+```
+
+Then, in the Podfile's app target: `pod 'onnxruntime-c', :podspec => '../plugins/onnxruntime-c.podspec.json'`. Two independent mirrors serve byte-identical files with that hash, and CocoaPods checks it.
+
+**2. iOS: `OnnxruntimeModule.mm` doesn't compile on React Native 0.88.** It casts the bridge to `RCTCxxBridge`, which 0.88 no longer declares (`unknown type name 'RCTCxxBridge'`). The bridgeless `RCTBridgeProxy` it receives at runtime still answers `runtime`, so declaring the class is enough. Save this as `ort-rn-compat.h`:
+
+```objc
+#ifdef __OBJC__
+#import <React/RCTBridge.h>
+@interface RCTCxxBridge : RCTBridge
+@property (nonatomic, readonly) void *runtime;
+@end
+#endif
+```
+
+and force-include it into that one pod, in the Podfile's `post_install`:
+
+```ruby
+installer.pods_project.targets.select { |t| t.name == 'onnxruntime-react-native' }.each do |t|
+  t.build_configurations.each do |c|
+    c.build_settings['OTHER_CFLAGS'] = "$(inherited) -include #{File.expand_path('../plugins/ort-rn-compat.h', __dir__)}"
+  end
+end
+```
+
+**3. Android: the build fails on Gradle 9, and ORT floats.** Its `build.gradle` uses `VersionNumber`, which Gradle 9 removed from the default imports (`Could not get unknown property 'VersionNumber'`). It also resolves `onnxruntime-android:latest.integration`, so Android can ship a different ORT from iOS. In the root `build.gradle`, before `allprojects`:
+
+```groovy
+subprojects { p ->
+  if (p.name == 'onnxruntime-react-native') {
+    p.ext.VersionNumber = org.gradle.util.internal.VersionNumber
+    p.configurations.configureEach { resolutionStrategy.force 'com.microsoft.onnxruntime:onnxruntime-android:1.24.3' }
+  }
+}
+```
+
+**4. Android with Expo: the module is never registered.** Importing it throws `Cannot read property 'install' of null`. The package ships a legacy `unimodule.json`, so Expo autolinking treats it as an Expo module and leaves it out of React Native autolinking. Add the package yourself in `MainApplication.kt`, inside `PackageList(this).packages.apply {`:
+
+```kotlin
+add(ai.onnxruntime.reactnative.OnnxruntimePackage())
+```
+
+iOS registers through `RCT_EXPORT_MODULE` and needs nothing here. Bare React Native apps without Expo autolinking aren't affected.
 
 ## Models, sizes and memory
 
 | | Size | Notes |
 |---|---|---|
-| `full` model, `spliced-clean@1-int8` | 67,759,744 bytes (67.8 MB) | Default |
-| `lite` model, `spliced-clean-lite@1-int8` | 24,650,054 bytes (24.7 MB) | Picked by `tier: "auto"` when `navigator.deviceMemory` is under 4, on iPhone and iPad, on other mobile browsers without WebGPU, and on React Native |
-| Reference, `ref-v2.json` | 4,749,281 bytes (4.7 MB) | Downloaded on web and React Native; bundled on Node |
+| `full` model, `tilawa-v2-full-c16-l128-int8@1` | 67,805,289 bytes (67.8 MB) | Default |
+| `lite` model, `tilawa-v2-lite-c16-l128-int8@1` | 24,684,101 bytes (24.7 MB) | Picked by `tier: "auto"` when `navigator.deviceMemory` is under 4, on iPhone and iPad, on other mobile browsers, and on React Native |
+| Reference, `ref-v3.json` | 8,517,218 bytes (8.5 MB) | Downloaded on web and React Native; bundled on Node |
+| 1.0 models (`models: "v1"`) | `spliced-clean@1-int8` 67,759,744 bytes, `spliced-clean-lite@1-int8` 24,650,054 bytes, `ref-v2.json` 4,749,281 bytes | Same tier rules |
 | Storage budget | 200 MiB | All model tiers cached on one device together (`MODEL_BUDGET_BYTES`). Over it, loading fails with `ModelBudgetError` before downloading. |
 | Report recorder, clip mode | about 1.4 MB | Only with `createRecorder`: (10 s before + 5 s after + 30 s slack) of 16 kHz PCM16 |
 | Report recorder, take mode | up to 9.6 MB | Only with `createRecorder({ retain: { take: true } })`: 5 minutes of 16 kHz PCM16 |
 
 Both tiers check the same four error classes. See the [model card](model-card.md).
 
-Runtime memory and speed, per tier and backend:
+Runtime memory and speed, per tier and backend, measured with the 1.0 models (not yet re-measured for v2):
 
 | Device | Tier | Backend | Peak memory | Real-time factor | Mistake latency |
 |---|---|---|---|---|---|
@@ -109,7 +167,7 @@ Runtime memory and speed, per tier and backend:
 
 Not yet measured. The target floor is a 2020 mid-range Android phone (Snapdragon 7xx, 4 GB) and iPhone XR/11; until it is checked, treat phone performance as unknown.
 
-## What 1.0 checks
+## What 2.0 checks
 
 | | Supported |
 |---|---|

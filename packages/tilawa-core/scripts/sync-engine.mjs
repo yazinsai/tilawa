@@ -16,7 +16,7 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync, existsSync } from "node:fs";
-import { dirname, join, relative } from "node:path";
+import { dirname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { COMMIT, REPO } from "./pin.mjs";
@@ -48,11 +48,12 @@ for (const f of ls("packages/sdk/src")) {
 // The shipped config passes the phrase asset to every engine; the wrappers bundle it from here.
 plan.push(["packages/core/assets/phrases-v1.json", "src/engine/phrases-v1.json", null]);
 plan.push(["packages/core/assets/ref-v2.json", "assets/ref-v2.json", null]);
+plan.push(["packages/core/assets/ref-v3.json", "assets/ref-v3.json", null]);
 plan.push(["packages/core/assets/phrases-v1.json", "assets/phrases-v1.json", null]);
 // Deterministic test inputs (not shipped).
 plan.push(["packages/core/src/fixtures/index.ts", "test/fixtures/synthetic.ts",
   (s) => s.replaceAll(/from "\.\.\/([a-z-]+\.js)"/g, 'from "../../src/engine/$1"')]);
-for (const f of ["tiny/manifest.json", "tiny/model.onnx", "tiny/reference.json", "tlog-clean-00010-630.wav"])
+for (const f of ["tiny/manifest.json", "tiny/model.onnx", "tiny/reference.json", "tiny-v2/manifest.json", "tiny-v2/model.onnx", "tlog-clean-00010-630.wav"])
   plan.push([`packages/sdk/test/fixtures/${f}`, `test/fixtures/${f}`, null]);
 
 
@@ -70,7 +71,7 @@ const source = Buffer.from(JSON.stringify({ repo: REPO, commit, files: Object.fr
 outputs.set("src/engine/SOURCE.json", source);
 
 const managed = (dir) => (existsSync(join(pkg, dir)) ? readdirSync(join(pkg, dir), { recursive: true, withFileTypes: true })
-  .filter((e) => e.isFile()).map((e) => relative(pkg, join(e.parentPath, e.name))) : []);
+  .filter((e) => e.isFile()).map((e) => relative(pkg, join(e.parentPath, e.name)).split(sep).join("/")) : []);
 const stale = [...managed("src/engine"), ...managed("src/runtime")].filter((p) => !outputs.has(p));
 
 if (check) {

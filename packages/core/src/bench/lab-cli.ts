@@ -18,17 +18,23 @@
 import { execSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { disambiguationWords } from "../disambiguation.js";
 import { loadReferenceIndex } from "../reference.js";
+import type { ReferenceAsset, ReferenceAssetV3 } from "../reference.js";
 import { DEFAULT_CANDIDATE } from "./scoreboard.js";
-import { VARIANTS, exclusionsFor, labReport, labSession, markDataChecks, mergeReports, shardEntries } from "./lab.js";
+import { VARIANTS, exclusionsFor, labReport, labSession, markDataChecks, mergeReports, normalizeSessionForReference, shardEntries } from "./lab.js";
 import type { DataChecks, LabExclusions, LabReport, SessionResult, Split, Variant } from "./lab.js";
 import type { BenchSession, SessionEvidence } from "./sessions.js";
 
 const { values } = parseArgs({ args: process.argv.slice(2).filter(a => a !== "--"), options: {
   manifest: { type: "string", default: process.env.LAB_MANIFEST ?? `${process.env.LAB_DATA ?? "/lab/data"}/lab-v1.4/manifest-v1.json` },
   listener: { type: "string", default: DEFAULT_CANDIDATE },
+  /** Optional model directory (or manifest.json) used to auto-select ref-v3.json vs ref-v2.json. */
+  model: { type: "string" },
+  /** Explicit reference asset JSON override (e.g. packages/core/assets/ref-v3.json). */
+  ref: { type: "string" },
   /** Teacher reference listener; `none` skips it. Scored only where its evidence exists. */
   teacher: { type: "string", default: "teacher" },
   variants: { type: "string", default: VARIANTS.join(",") },
@@ -85,11 +91,6 @@ if (values.split && values.split !== "practice" && values.split !== "exam") thro
 const exclusions = values.exclude ? JSON.parse(readFileSync(resolve(values.exclude), "utf8")) as LabExclusions : null;
 if (exclusions && (exclusions.kind !== "lab-flags" || !Array.isArray(exclusions.excluded))) throw new Error(`Invalid exclusion list ${values.exclude}`);
 
-const asset = JSON.parse(readFileSync(new URL("../../assets/ref-v2.json", import.meta.url), "utf8"));
-const index = loadReferenceIndex(asset);
-const phrases = JSON.parse(readFileSync(new URL("../../assets/phrases-v1.json", import.meta.url), "utf8"));
-const disamb = disambiguationWords(index);
-
 interface Entry { id: string; split: Split; session: string | BenchSession; tags?: string[]; strict?: boolean; slices?: { strict?: boolean; source?: string; origin?: string };
   audio?: Partial<Record<Variant, string>>; evidence?: string | Record<string, Partial<Record<Variant, string>>> }
 const manifestPath = resolve(values.manifest!);
@@ -104,6 +105,28 @@ const evidencePath = (e: Entry, listener: string, v: Variant) => {
   if (listed && !existsSync(path)) throw new Error(`${e.id}: listed ${listener} ${v} evidence missing at ${path}`);
   return existsSync(path) ? path : null;
 };
+
+const detectInventory = (): string | undefined => {
+  if (values.model) {
+    const p = resolve(values.model);
+    const mf = p.endsWith(".json") ? p : join(p, "manifest.json");
+    if (existsSync(mf)) return (JSON.parse(readFileSync(mf, "utf8")) as { inventory?: string }).inventory;
+  }
+  for (const e of manifest.sessions) {
+    for (const v of variants) {
+      const p = evidencePath(e, values.listener!, v);
+      if (p) return (JSON.parse(readFileSync(p, "utf8")) as { inventory?: string }).inventory;
+    }
+  }
+  return undefined;
+};
+const refPath = values.ref
+  ? resolve(values.ref)
+  : fileURLToPath(new URL(detectInventory() === "tilawa-atomic-v3" ? "../../assets/ref-v3.json" : "../../assets/ref-v2.json", import.meta.url));
+const asset = JSON.parse(readFileSync(refPath, "utf8")) as ReferenceAsset | ReferenceAssetV3;
+const index = loadReferenceIndex(asset);
+const phrases = JSON.parse(readFileSync(new URL("../../assets/phrases-v1.json", import.meta.url), "utf8"));
+const disamb = disambiguationWords(index);
 const dataRoot = resolve(process.env.LAB_DATA ?? "/lab/data");
 /** Audio as the review page addresses it: relative to /lab/data, else absolute. */
 const audioOf = (e: Entry) => Object.fromEntries(Object.entries(e.audio ?? {}).map(([v, p]) => {
@@ -123,8 +146,9 @@ shardEntries(manifest.sessions, { split: values.split as Split | undefined, only
     if (e.split !== "practice" && e.split !== "exam") throw new Error(`invalid split ${e.split}`);
     const flagged = exclusionsFor(exclusions, e.id);
     if (flagged.session) throw new Error(`flagged as bad data in ${exclusions!.testSet}`);
-    const session = (typeof e.session === "string" ? JSON.parse(readFileSync(resolve(base, e.session), "utf8")) : e.session) as BenchSession;
-    if (session.id !== e.id) throw new Error(`manifest id ${e.id} != session id ${session.id}`);
+    const rawSession = (typeof e.session === "string" ? JSON.parse(readFileSync(resolve(base, e.session), "utf8")) : e.session) as BenchSession;
+    if (rawSession.id !== e.id) throw new Error(`manifest id ${e.id} != session id ${rawSession.id}`);
+    const session = normalizeSessionForReference(rawSession, index);
     const pick = (listener: string) => Object.fromEntries(variants.flatMap(v => { const x = load(evidencePath(e, listener, v)); return x ? [[v, x]] : []; }));
     const evidence = pick(values.listener!);
     if (!Object.keys(evidence).length) throw new Error(`no ${values.listener} evidence`);

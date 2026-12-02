@@ -1,4 +1,4 @@
-import { EVENT_SCHEMA_VERSION, createChecker, createTracker, trackerInput } from "@tilawa/core";
+import { EVENT_SCHEMA_VERSION, HeadsBuffer, TRACKER_ACQUIRE_MS, createChecker, createTracker, trackerInput } from "@tilawa/core";
 import type {
   CapabilityEvent,
   CheckerRefinements,
@@ -33,21 +33,33 @@ export interface SessionPolicy {
    */
   evidenceMs?: number;
   /**
-   * Refinements of the 1.0.0-rc.1 engine's rules ({@link Refinements}): each on unless set false, but `markWhenSure`,
-   * off unless set true.
+   * Refinements of the 1.0.0-rc.1 engine's rules ({@link Refinements}): declared-start, tracker-lock, and
+   * `omissionDue` are on unless set `false`; display, `pace`, and the other checker rules are opt-in (`true`) because
+   * they were measured to hurt on v2.
    */
   refinements?: Refinements;
 }
 
 /**
- * Refinements of the 1.0.0-rc.1 engine's rules: how it follows a reciter and what it marks. Every field defaults to
- * `true` but one: `markWhenSure` defaults to `false`, since it still gets cases wrong that it cannot yet tell from the
- * ones it is for (its doc says which); set it `true` to turn it on. A field set `false` keeps the rc.1 rule it
- * replaces, so each can be measured alone, and with every field `false` a session behaves exactly as rc.1's. The
- * checker's fields are {@link CheckerRefinements}'s, the tracker's {@link TrackerRefinements}'s.
+ * Refinements of the 1.0.0-rc.1 engine's rules: how it follows a reciter and what it marks.
+ *
+ * **On by default** (set `false` to turn off):
+ * - Tracker declared-start (memorization): `declaredStart`, `declaredLeadIn`, `declaredMove`, `noLostBeforeLock`,
+ *   `passageWindow`.
+ * - Tracker lock: `consonantConfirm`, `rivalHold`, `restartNoEntry`.
+ * - Checker: `omissionDue`.
+ *
+ * **Off by default** (opt in with `true`; measured to hurt on v2):
+ * - Tracker display & session pacing: `confirmAdvance`, `onsetRun`, `withdrawBegun`, `leftOnNewAudio`,
+ *   `begunByConsonants`, `showSaid`, `pace`.
+ * - Checker false-mark and early-mark rules: `readNotSkipped`, `reanchorBack`, `stutter`, `ledgerPartial`,
+ *   `commitAfterJump`, `firstAyahOut`, `marksInPassage`, `repeatNotWrong`, `markWhenSure`.
+ *
+ * The checker's fields are {@link CheckerRefinements}'s, the tracker's {@link TrackerRefinements}'s.
  */
 export interface Refinements extends CheckerRefinements, TrackerRefinements {
   /**
+   * **Off by default** (opt in with `true`; measured to hurt on v2).
    * Display smoothing: words completed by one model answer appear in the rhythm they were said, not at once. It changes
    * only when a position or checker event is delivered, never what the tracker follows or the checker marks, and it
    * never shows a word earlier than without it. An app that draws the words in its own layer (a native rebuild) may
@@ -145,8 +157,9 @@ export function createEngine(options: EngineOptions): Engine {
   };
 
   function start(mode: Session["mode"], passage: Session["passage"], policy: SessionPolicy = {}): Session {
-    const trackerOptions = { mode, phrases, acquireMs: ACQUIRE_MS, refinements: policy.refinements, ...(passage && { passage }) };
+    const trackerOptions = { mode, phrases, acquireMs: TRACKER_ACQUIRE_MS, refinements: policy.refinements, ...(passage && { passage }) };
     const tracker = createTracker(index, trackerOptions);
+    const recordLegacyGaps = options.recordEvidence && !index.boundary;
     const checkerOptions = {
       phrases,
       policy: {
@@ -169,7 +182,7 @@ export function createEngine(options: EngineOptions): Engine {
     const pcmParts: Float32Array[] = [];
     let pcmResampler: Resampler | null = null;
     const keepAudio = (samples: Float32Array, sampleRate: number) => {
-      if (!options.recordEvidence && !model.insertionTeacher) return;
+      if (!recordLegacyGaps && !model.insertionTeacher) return;
       let pcm = samples;
       if (sampleRate !== rate) {
         if (!pcmResampler || pcmResampler.from !== sampleRate) pcmResampler = new Resampler(sampleRate, rate);
@@ -183,7 +196,7 @@ export function createEngine(options: EngineOptions): Engine {
       for (const e of events) for (const s of subscribers) s(e);
       return events;
     };
-    const pacer = policy.refinements?.pace === false ? null : createPacer(opensAyah);
+    const pacer = policy.refinements?.pace === true ? createPacer(opensAyah) : null;
     /** True while a `pushAudio` feeds its cells: the only time `pace` holds a position. */
     let pacing = false;
     /** The audio clock: milliseconds of audio pushed so far. */
@@ -215,14 +228,14 @@ export function createEngine(options: EngineOptions): Engine {
       if (options.recordEvidence || model.insertionTeacher) recorded.push(e);
       // Posteriors feed the checker's local-window check only; the tracker runs on the decode.
       const out = tracker.push(trackerInput(e));
-      noteLocks(out);
+      if (recordLegacyGaps) noteLocks(out);
       // The checker reads where the reciter is; an app is sent what to show (refinements.showSaid).
       const shown = tracker.shown();
       return emit([...shown, ...checker.push(e, out)]);
     };
     const finish = () => {
       const out = tracker.end();
-      noteLocks(out);
+      if (recordLegacyGaps) noteLocks(out);
       const shown = tracker.shown();
       return emit([...shown, ...checker.end(out)]);
     };
@@ -264,7 +277,7 @@ export function createEngine(options: EngineOptions): Engine {
           const e = await listener.end();
           if (e) cells.add(e);
           const events = [...released, ...feed(cells.rest()), ...finish()];
-          if ((options.recordEvidence || model.insertionTeacher) && pcmParts.length) {
+          if (pcmParts.length) {
             const n = pcmParts.reduce((s, p) => s + p.length, 0);
             const audio = new Float32Array(n);
             let o = 0;
@@ -272,7 +285,7 @@ export function createEngine(options: EngineOptions): Engine {
               audio.set(part, o);
               o += part.length;
             }
-            const spliced = options.recordEvidence && locks.length > 1
+            const spliced = recordLegacyGaps && locks.length > 1
               ? await spliceContextFreeGaps(model, audio, rate, recorded, locks, index) : recorded;
             const enriched = await addInsertionEvidence(model, audio, spliced, index, phrases);
             recorded.splice(0, recorded.length, ...enriched);
@@ -316,9 +329,6 @@ export function createEngine(options: EngineOptions): Engine {
     startFreeRecitation: (policy) => start("free", null, policy),
   };
 }
-
-/** Before its first lock the tracker searches once per second of evidence: shorter prefixes lock on the wrong ayah. */
-const ACQUIRE_MS = 1000;
 
 const wordOrder = (a: WordRef, b: WordRef) => a.surah - b.surah || a.ayah - b.ayah || a.word - b.word;
 
@@ -411,6 +421,7 @@ function evidenceGrid(ms: number) {
   let frameMs = 0;
   let inventory = "";
   let post: { k: number; startFrame: number; ids: number[]; probs: number[] } | null = null;
+  const heads = new HeadsBuffer();
   const cellOf = (frame: number) => Math.floor((frame * frameMs) / ms);
   const cut = (n: number, until: number, decodedTo?: number): PhonemeEvidence => {
     const e: PhonemeEvidence = { inventory, frameMs, phonemes: held.slice(0, n), ...(decodedTo !== undefined && { decodedTo }) };
@@ -419,6 +430,10 @@ function evidenceGrid(ms: number) {
       const take = Math.max(0, Math.min(until, post.startFrame + post.ids.length / post.k) - post.startFrame);
       e.posteriors = { k: post.k, startFrame: post.startFrame, nFrames: take, ids: post.ids.splice(0, take * post.k), probs: post.probs.splice(0, take * post.k) };
       post.startFrame += take;
+      if (heads.length) {
+        const h = heads.take(take);
+        if (h) e.heads = h;
+      }
     }
     return e;
   };
@@ -432,6 +447,7 @@ function evidenceGrid(ms: number) {
         post.ids.push(...Array.from(e.posteriors.ids));
         post.probs.push(...Array.from(e.posteriors.probs));
       }
+      if (e.heads) heads.add(e.heads);
     },
     /** Complete cells; `decoded`: the first frame whose phonemes may still be coming, when the source knows it. */
     ready(decoded?: number): PhonemeEvidence[] {

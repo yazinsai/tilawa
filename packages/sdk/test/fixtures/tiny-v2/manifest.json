@@ -1,0 +1,104 @@
+{
+ "schema": 2,
+ "id": "tiny-v2-random",
+ "format": "onnx-fp32",
+ "arch": "zipformer2-streaming-v2-multihead",
+ "inventory": "tilawa-atomic-v3",
+ "tokens": "|ءبتثجحخدذرزسشصضطظعغفقكلمنهويںaiuAIU~",
+ "blank": 0,
+ "wordBoundary": 1,
+ "sampleRate": 16000,
+ "frameMs": 40,
+ "auxFrameMs": 20,
+ "fbank": {
+  "mels": 80,
+  "frameShiftMs": 10,
+  "frameLengthMs": 25,
+  "highFreq": -400,
+  "snipEdges": true,
+  "padValue": -23.0259
+ },
+ "window": 45,
+ "shift": 32,
+ "chunk": 16,
+ "leftContext": 0,
+ "heads": {
+  "log_probs": {
+   "name": "log_probs",
+   "shape": [
+    1,
+    8,
+    38
+   ],
+   "dtype": "float32",
+   "frameMs": 40,
+   "kind": "log_probs"
+  },
+  "inter1_log_probs": {
+   "name": "inter1_log_probs",
+   "shape": [
+    1,
+    8,
+    38
+   ],
+   "dtype": "float32",
+   "frameMs": 40,
+   "kind": "log_probs"
+  },
+  "timing_log_probs": {
+   "name": "timing_log_probs",
+   "shape": [
+    1,
+    16,
+    38
+   ],
+   "dtype": "float32",
+   "frameMs": 20,
+   "kind": "log_probs"
+  },
+  "gem": {
+   "name": "gem",
+   "shape": [
+    1,
+    16,
+    2
+   ],
+   "dtype": "float32",
+   "frameMs": 20,
+   "kind": "logits"
+  },
+  "boundary": {
+   "name": "boundary",
+   "shape": [
+    1,
+    16
+   ],
+   "dtype": "float32",
+   "frameMs": 20,
+   "kind": "logit"
+  },
+  "conf": {
+   "name": "conf",
+   "shape": [
+    1,
+    16
+   ],
+   "dtype": "float32",
+   "frameMs": 20,
+   "kind": "logit"
+  }
+ },
+ "states": [
+  {
+   "name": "cached_avg",
+   "shape": [
+    1,
+    80
+   ],
+   "dtype": "float32"
+  }
+ ],
+ "file": "model.onnx",
+ "bytes": 39642,
+ "sha256": "b74a70cf3b8bf836b5d486458282e36ed3779f8b487d29c1cde7b15b979dcd6e"
+}

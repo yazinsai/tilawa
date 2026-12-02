@@ -1,9 +1,9 @@
 /** The tracked engine scoreboard: one row of metrics per (commit, listener), each against its PLAN.md / spec bar. */
 import type { WordRef } from "../events.js";
-import type { ReferenceAsset, ReferenceIndex } from "../reference.js";
+import type { ReferenceAsset, ReferenceAssetV3, ReferenceIndex } from "../reference.js";
 import { syntheticFixture, withPosteriors } from "../fixtures/index.js";
 import type { Edit } from "../fixtures/index.js";
-import type { AcceptanceClip, LabelEvent } from "./acceptance.js";
+import type { AcceptanceClip, ClipScore, LabelEvent } from "./acceptance.js";
 
 export type Status = "pass" | "fail" | "info" | "unmeasurable" | "pending";
 
@@ -224,11 +224,38 @@ export interface OracleLabel {
 const normalize = (s: string) =>
   s.normalize("NFC").replace(/[\u064B-\u065F\u0670\u06D6-\u06ED\u0640]/g, "").replace(/[أإآٱ]/g, "ا").replace(/ى/g, "ي").replace(/ة/g, "ه");
 
+export interface SubstitutionFalseReds {
+  /** Confirmed substitution/error warnings on clean controls or non-target words. */
+  total: number;
+  /** Confirmed warnings on clean control clips (`kind === "none"`). */
+  clean: number;
+  /** Confirmed warnings on non-target words (any FP on a `wrong_word` clip, or `wrong_word` FP on other clips). */
+  nonTarget: number;
+}
+
+/** Counts confirmed substitution/error false reds on clean controls and non-target words. */
+export function substitutionFalseReds(
+  clips: readonly { kind: string; positives: readonly string[]; score: Pick<ClipScore, "falsePositives"> }[],
+): SubstitutionFalseReds {
+  let clean = 0;
+  let nonTarget = 0;
+  for (const c of clips) {
+    if (c.kind === "none") {
+      clean += c.score.falsePositives.length;
+    } else if (c.positives.includes("wrong_word")) {
+      nonTarget += c.score.falsePositives.length;
+    } else {
+      nonTarget += c.score.falsePositives.filter((e) => e.errorClass === "wrong_word").length;
+    }
+  }
+  return { total: clean + nonTarget, clean, nonTarget };
+}
+
 /**
  * Evidence synthesised from the label alone (Decision 7): the prompted passage with each planted memorization error and
  * repeat applied, decoded perfectly. Null when a planted word can't be phonemized (its written form is in no ayah).
  */
-export function oracleClip(index: ReferenceIndex, asset: ReferenceAsset, label: OracleLabel): AcceptanceClip | null {
+export function oracleClip(index: ReferenceIndex, asset: ReferenceAsset | ReferenceAssetV3, label: OracleLabel): AcceptanceClip | null {
   const ayahOf = (a: string) => index.words.filter((w) => `${w.surah}:${w.ayah}` === a);
   const span = label.ayahs.flatMap(ayahOf);
   const lo = span[0].start;
@@ -263,12 +290,19 @@ export function oracleClip(index: ReferenceIndex, asset: ReferenceAsset, label: 
   };
 }
 
-let donors: Map<string, string> | null = null;
+const donorsByAsset = new WeakMap<ReferenceAsset | ReferenceAssetV3, Map<string, string>>();
 /** The isolated phonemization of the first ayah word written as `text`. */
-function donor(asset: ReferenceAsset, text: string): string | null {
+function donor(asset: ReferenceAsset | ReferenceAssetV3, text: string): string | null {
+  let donors = donorsByAsset.get(asset);
   if (!donors) {
     donors = new Map();
-    for (const a of asset.ayahs) a.w.forEach((w, i) => { const k = normalize(w); if (!donors!.has(k)) donors!.set(k, a.iso[i]); });
+    for (const a of asset.ayahs) a.w.forEach((w, i) => {
+      const k = normalize(w);
+      const raw = a.iso[i];
+      const iso = Array.isArray(raw) ? raw[0] : raw;
+      if (iso && !donors!.has(k)) donors!.set(k, iso);
+    });
+    donorsByAsset.set(asset, donors);
   }
   return donors.get(normalize(text)) ?? null;
 }

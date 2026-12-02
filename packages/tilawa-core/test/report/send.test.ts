@@ -18,14 +18,16 @@ const reply = (status: number, body?: unknown) => new Response(body === undefine
 describe("sendReport", () => {
   it("posts multipart report + audio and returns the receipt", async () => {
     const fetch = vi.fn(async (_url: string, init: RequestInit) => {
-      const form = init.body as FormData;
+      const headers = init.headers as Record<string, string>;
+      const form = await new Response(init.body, { headers }).formData();
       const json = form.get("report") as File;
       const audio = form.get("audio") as File;
       expect(json.name).toBe("report.json");
       expect(JSON.parse(await json.text()).reportId).toBe(report.reportId);
       expect(audio.type).toBe("audio/wav");
       expect(audio.size).toBe(44 + report.audio.durationMs * 32);
-      expect(init.headers).toEqual({ "x-ingest-key": "k" });
+      expect(headers["x-ingest-key"]).toBe("k");
+      expect(headers["content-type"]).toMatch(/^multipart\/form-data; boundary=/);
       return reply(201, { reportId: report.reportId, receivedAt: "2026-11-11T12:00:00Z", deleteToken: "tok" });
     });
     const receipt = await sendReport(report, { endpoint: ENDPOINT, fetch: fetch as never, headers: { "x-ingest-key": "k" } });

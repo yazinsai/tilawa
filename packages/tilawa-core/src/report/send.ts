@@ -2,6 +2,7 @@ import { encodeReport } from "./artifact.js";
 import type { TilawaReport } from "./types.js";
 import { validateReport } from "./validate.js";
 import { ConsentError } from "./recorder.js";
+import { uuid } from "../util.js";
 
 export interface ReportReceipt {
   reportId: string;
@@ -49,17 +50,24 @@ export async function sendReport(report: TilawaReport, options: SendReportOption
   if (typeof doFetch !== "function") throw new TypeError("sendReport needs fetch (pass options.fetch)");
   const retries = Math.max(0, Math.floor(options.retries ?? 3));
   const backoff = Math.max(0, options.backoffMs ?? 500);
+  const boundary = `tilawa-${uuid()}`;
+  const body = multipart(boundary, [
+    { name: "report", filename: "report.json", type: "application/json", bytes: new TextEncoder().encode(json) },
+    { name: "audio", filename: "audio.wav", type: "audio/wav", bytes: wav },
+  ]);
 
   let last: ReportSendError | null = null;
   for (let attempt = 0; attempt <= retries; attempt++) {
     if (attempt > 0) await sleep(backoff * 2 ** (attempt - 1), options.signal);
     options.signal?.throwIfAborted?.();
-    const body = new FormData();
-    body.append("report", new Blob([json], { type: "application/json" }), "report.json");
-    body.append("audio", new Blob([wav as unknown as ArrayBuffer], { type: "audio/wav" }), "audio.wav");
     let res: Response;
     try {
-      res = await doFetch(options.endpoint, { method: "POST", body, headers: { ...(options.headers ?? {}) }, signal: options.signal });
+      res = await doFetch(options.endpoint, {
+        method: "POST",
+        body,
+        headers: { ...(options.headers ?? {}), "content-type": `multipart/form-data; boundary=${boundary}` },
+        signal: options.signal,
+      });
     } catch (e) {
       if (isAbort(e, options.signal)) throw e;
       last = new ReportSendError(`Network error sending report: ${(e as Error)?.message ?? e}`, null, undefined, { cause: e });
@@ -72,6 +80,21 @@ export async function sendReport(report: TilawaReport, options: SendReportOption
     if (res.status !== 429 && res.status < 500) throw last;
   }
   throw last ?? new ReportSendError("Report upload failed", null);
+}
+
+/** The multipart body as bytes, not `FormData` with `Blob` parts: React Native's `Blob` refuses binary data, and every fetch sends a `Uint8Array`. */
+function multipart(boundary: string, parts: { name: string; filename: string; type: string; bytes: Uint8Array }[]): Uint8Array<ArrayBuffer> {
+  const enc = new TextEncoder();
+  const chunks = parts.flatMap((p) => [
+    enc.encode(`--${boundary}\r\nContent-Disposition: form-data; name="${p.name}"; filename="${p.filename}"\r\nContent-Type: ${p.type}\r\n\r\n`),
+    p.bytes,
+    enc.encode("\r\n"),
+  ]);
+  chunks.push(enc.encode(`--${boundary}--\r\n`));
+  const out = new Uint8Array(chunks.reduce((n, c) => n + c.length, 0));
+  let o = 0;
+  for (const c of chunks) out.set(c, o), (o += c.length);
+  return out;
 }
 
 function receiptOf(reportId: string, status: number, text: string): ReportReceipt {

@@ -6,16 +6,16 @@ import { defaultClientConditions, defineConfig, type Plugin } from "vite";
 const root = path.dirname(fileURLToPath(import.meta.url));
 
 /**
- * Dev server only: serve the prepared V1 assets (`npm run assets:v1` → dist/v1) at /v1/, as server/assets.ts does
- * in production. `vite build` empties dist/, so prepare the assets after building.
+ * Dev server only: serve the prepared assets (`npm run assets:v2` → dist/v2, `assets:v1` → dist/v1) at /v2/ and /v1/,
+ * as server/assets.ts does in production. `vite build` empties dist/, so prepare the assets after building.
  */
-function v1Assets(): Plugin {
-  const dir = path.resolve(root, process.env.ASSETS_V1_DIR ?? "dist/v1");
+function sdkAssets(set: "v1" | "v2"): Plugin {
+  const dir = path.resolve(root, process.env[`ASSETS_${set.toUpperCase()}_DIR`] ?? `dist/${set}`);
   return {
-    name: "tilawa-v1-assets",
+    name: `tilawa-${set}-assets`,
     apply: "serve",
     configureServer(server) {
-      server.middlewares.use("/v1", (req, res, next) => {
+      server.middlewares.use(`/${set}`, (req, res, next) => {
         const file = path.resolve(dir, decodeURIComponent((req.url ?? "/").split("?")[0]).replace(/^\/+/, ""));
         if (!file.startsWith(dir + path.sep)) return next();
         let size: number;
@@ -37,12 +37,12 @@ function v1Assets(): Plugin {
 }
 
 export default defineConfig({
-  plugins: [v1Assets()],
+  plugins: [sdkAssets("v2"), sdkAssets("v1")],
   resolve: {
     // No alias: @tilawa/core and its subpaths resolve to the built package (file:../../packages/tilawa-core → dist).
     // packages/tilawa-core has its own dev copy of onnxruntime-web: use this app's.
     dedupe: ["onnxruntime-web"],
-    // onnxruntime-web's non-bundled build: its .mjs/.wasm load from /v1/runtime/ort/<version>/ (the SDK's
+    // onnxruntime-web's non-bundled build: its .mjs/.wasm load from /v2/runtime/ort/<version>/ (the SDK's
     // wasmPaths) instead of being inlined into our bundle and copied into dist/assets.
     conditions: ["onnxruntime-web-use-extern-wasm", ...defaultClientConditions],
   },
@@ -61,7 +61,7 @@ export default defineConfig({
       input:
         process.env.BUILD_ONLY === "help"
           ? { help: path.join(root, "help/index.html") }
-          : { main: path.join(root, "index.html"), help: path.join(root, "help/index.html") },
+          : { main: path.join(root, "index.html"), ar: path.join(root, "ar/index.html"), help: path.join(root, "help/index.html") },
     },
   },
 });

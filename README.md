@@ -1,7 +1,7 @@
 # Tilawa
 
 > [!IMPORTANT]
-> **1.0 Preview is out (`1.0.0-rc.1`).** The same 68 MB offline model now does word-by-word tracking *and* catches memorization mistakes as you recite: wrong, missed and extra words, and skipped passages. On held-out learner audio it scores 90.3% precision and catches 87.5% of mistakes.
+> **2.0 is out.** It ships the Tilawa v2 engine and models (68 MB `full`, 25 MB `lite`), which follow the reciter word by word and catch memorization mistakes as you recite: wrong, missed and extra words, and skipped passages. On 388 held-out learner clips, 91.9% of `full`'s warnings were real mistakes and it caught 81.4% of them (`lite`: 93.3% / 80.0%). The API and event schema are unchanged from 1.0.
 >
 > It flags memorization mistakes only for now (no tajweed or pronunciation grading yet, and fast hadr or kids' voices aren't supported).
 >
@@ -11,18 +11,18 @@ Offline, streaming Quran recitation engine. It follows a reciter word by word an
 
 `@tilawa/core` is TypeScript with no runtime dependencies. You install the ONNX Runtime for your platform as a peer dependency.
 
-> **Upgrading from 0.x?** 1.0 is a new engine with a new API. See the [migration guide](https://github.com/yazinsai/tilawa/blob/main/docs/migration-0.x-to-1.0.md).
+> **Upgrading from 1.0?** Your code keeps working; the default models change. See [Upgrading from 1.0 to 2.0](https://github.com/yazinsai/tilawa/blob/main/docs/migration-1.0-to-2.0.md). From 0.x, see the [0.x migration guide](https://github.com/yazinsai/tilawa/blob/main/docs/migration-0.x-to-1.0.md).
 
 ## Install
 
 ```bash
-npm i @tilawa/core@next onnxruntime-web    # browser
-npm i @tilawa/core@next onnxruntime-node   # Node
+npm i @tilawa/core onnxruntime-web   # browser
+npm i @tilawa/core onnxruntime-node  # Node
 ```
 
 `onnxruntime-web` ≥ 1.19, `onnxruntime-node` ≥ 1.20. Node ≥ 20.12.
 
-In the browser, onnxruntime-web's `.wasm` files load from `https://tilawa.dev/v1/runtime/ort/<your onnxruntime-web version>/` by default. The versions hosted there are listed in [`/v1/manifest.json`](https://tilawa.dev/v1/manifest.json) (1.30.0 at the time of writing). For any other version, pass `wasmPaths` or [self-host](https://github.com/yazinsai/tilawa/blob/main/docs/self-hosting.md).
+In the browser, onnxruntime-web's `.wasm` files load from `https://tilawa.dev/v2/runtime/ort/<your onnxruntime-web version>/` by default. The versions hosted there are listed in [`/v2/manifest.json`](https://tilawa.dev/v2/manifest.json) (1.30.0 at the time of writing). For any other version, pass `wasmPaths` or [self-host](https://github.com/yazinsai/tilawa/blob/main/docs/self-hosting.md).
 
 ## Browser
 
@@ -84,9 +84,9 @@ await tilawa.dispose();
 
 The event schema is versioned (`v: 1`). Every session sends three kinds of event:
 
-- **`capabilities`** comes first. It lists which error classes the model supports and which it doesn't, and carries `modelVersion` (the model id), `modelRelease`, `referenceVersion`, `sdkVersion`, `modelSha256`, `tier` and `backend`. V1 supports the four memorization classes `wrong_word`, `omitted_word`, `added_word` and `skipped_passage`.
-- **`position`**: where the reciter is. `observed` lists candidates, best first, each with a `word` (`{surah, ayah, word}`, 1-based word index), a `span` and a `confidence`. `state` is `acquiring`, `locked`, `ambiguous` or `lost`. In memorization sessions `expected` is the passage word the reciter should be on. A word shows once it has been said (`refinements.showSaid`, on by default): a word inside an ayah once the next word is under way, an ayah's last word once heard to its end. A locked position can carry `withdrawn` (`refinements.withdrawBegun` and `refinements.declaredMove`, on by default): words shown earlier that the reciter only began and then left, or said as another place, to show dark again until a later run covers them.
-- **`checker`**: a possible mistake, with an `id` that stays the same across its states. Each one goes `suspected` → `confirmed`, or `resolved` (a self-correction), or `uncertain` (the audio was too unclear to judge); `confirmed` is final. `suspected` is the checker's working state, not for display: show a mistake once it is `confirmed`. It carries `errorClass`, `location`, and the `expected`/`observed` phonemes. In a declared passage a mistake can be sent `suspected` again with `due: true` once it is likely: an omission once the reciter has read on past it (`refinements.omissionDue`), a wrong or added word once it passes all its confirmation asks but the wait (`refinements.markWhenSure`). It is an early signal, not a decision: show it, and take it down if it then ends `resolved` or `uncertain`. With `markWhenSure`, a mistake where the reading stopped is decided on its evidence when the session ends, so a slip on the last word before a stop is marked.
+- **`capabilities`** comes first. It lists which error classes the model supports and which it doesn't, and carries `modelVersion` (the model id), `modelRelease`, `referenceVersion`, `sdkVersion`, `modelSha256`, `tier` and `backend`. Both model sets support the four memorization classes `wrong_word`, `omitted_word`, `added_word` and `skipped_passage`.
+- **`position`**: where the reciter is. `observed` lists candidates, best first, each with a `word` (`{surah, ayah, word}`, 1-based word index), a `span` and a `confidence`. `state` is `acquiring`, `locked`, `ambiguous` or `lost`. While `ambiguous`, `hypotheses` can list the competing places, best first. In memorization sessions `expected` is the passage word the reciter should be on.
+- **`checker`**: a possible mistake, with an `id` that stays the same across its states. Each one goes `suspected` → `confirmed`, or `resolved` (a self-correction), or `uncertain` (the audio was too unclear to judge). It carries `errorClass`, `location`, and the `expected`/`observed` phonemes. For a word recited more than once, `occurrence` can say which recitation the decision belongs to.
 
 `timeMs` on `position` and `checker` events is the session audio clock: ms of 16 kHz audio delivered since the first sample. `session.now()` reads the same clock. `ayahsRecited(events)` gives the ayahs recited, in order.
 
@@ -95,19 +95,20 @@ The event schema is versioned (`v: 1`). Every session sends three kinds of event
 - A session is one take. `end()` drains the audio and decides every open mistake. It is idempotent, and after it starts `pushAudio` rejects with `SessionEndedError`. To start again, start a new session.
 - `dispose()` drops a session's subscribers and buffers. `tilawa.dispose()` disposes every session and releases the model.
 - `session.id` is a uuid. `session.startedAt` is the wall-clock time of the first sample, and `session.policy` is the policy with its defaults filled in.
-- Policy: `confirm` (`{ after: "delay", ms }` or `{ after: "next-word" }`), `minConfidence` (default 0.6), `countSelfCorrections` (default false: resolved mistakes aren't in `mistakes()`), and `refinements` (`Refinements`: refinements of the 1.0.0-rc.1 engine's rules, each on unless set false, which restores its rc.1 rule, but `markWhenSure`, off unless set true; each field's behaviour and risk are under `Refinements` in `docs/api.md`).
+- Policy: `confirm` (`{ after: "delay", ms }` or `{ after: "next-word" }`), `minConfidence` (default 0.6), and `countSelfCorrections` (default false: resolved mistakes aren't in `mistakes()`).
 
 ## Models and hosting
 
 | Tier | Model | Size | Picked when |
 |---|---|---|---|
-| `full` | `spliced-clean@1-int8` | 68 MB | default |
-| `lite` | `spliced-clean-lite@1-int8` | 25 MB | `tier: "auto"` on a device reporting under 4 GB of memory, on iPhone and iPad, or on other mobiles without WebGPU |
+| `full` | `tilawa-v2-full-c16-l128-int8@1` | 68 MB | default |
+| `lite` | `tilawa-v2-lite-c16-l128-int8@1` | 25 MB | `tier: "auto"` on a device reporting under 4 GB of memory, on iPhone and iPad, or on another phone or tablet |
 
-By default the browser entry loads from `https://tilawa.dev/v1/`: models from `models/<id>/<version>/model.onnx`, the reference from `reference/ref-v2.json`, and the onnxruntime-web WASM files from `runtime/ort/<version>/`. These files are immutable; a new model or reference gets a new path. Downloads are checked against the sha256 in the bundled registry.
+By default the browser entry loads from `https://tilawa.dev/v2/`: models from `models/<id>/<version>/model.onnx`, the reference from `reference/ref-v3.json`, and the onnxruntime-web WASM files from `runtime/ort/<version>/`. These files are immutable; a new model or reference gets a new path. Downloads are checked against the sha256 in the bundled registry.
 
+- **The 1.0 models**: pass `models: "v1"` to load `spliced-clean@1-int8` and `spliced-clean-lite@1-int8` with `ref-v2` from `https://tilawa.dev/v1/`.
 - **Self-hosting**: mirror that layout and pass `assetBase`.
-- **Offline**: pass `reference` (import `@tilawa/core/assets/ref-v2.json`) and a `model` you loaded with `loadWebModel` / `loadNodeModel`. If you serve the WASM files yourself, pass `wasmPaths` to `loadWebModel` (with your own `model`, `createTilawa` doesn't use it).
+- **Offline**: pass `reference` (import `@tilawa/core/assets/ref-v3.json`; `ref-v2.json` for the 1.0 models) and a `model` you loaded with `loadWebModel` / `loadNodeModel`. If you serve the WASM files yourself, pass `wasmPaths` to `loadWebModel` (with your own `model`, `createTilawa` doesn't use it).
 
 Load failures reject `createTilawa` with `TilawaLoadError` (`stage`: `model` or `reference`), `ModelIntegrityError` or `ModelBudgetError`. Pass `signal` to cancel a download.
 
@@ -118,9 +119,9 @@ Load failures reject `createTilawa` with `TilawaLoadError` (`stage`: `model` or 
 | `@tilawa/core` | Runtime-neutral engine: `createEngine`, event types, `loadReferenceIndex`, the model registry, `ayahsRecited`, errors |
 | `@tilawa/core/web` | `createTilawa`, `prepareMicrophone`, `loadWebModel`, `startMicrophone`, `cacheStorage`, `decodeWav` |
 | `@tilawa/core/node` | `createTilawa`, `loadNodeModel`, `loadNodeTier`, `fsStorage`, `readWav` |
-| `@tilawa/core/react-native` | `createTilawa`, `loadNativeModel`. Experimental: not yet validated on devices |
+| `@tilawa/core/react-native` | `createTilawa`, `loadNativeModel`. Experimental: not yet validated on devices. `onnxruntime-react-native` 1.24.3 needs [four build fixes](https://github.com/yazinsai/tilawa/blob/main/docs/support.md#building-onnxruntime-react-native-1243) |
 | `@tilawa/core/report` | Opt-in problem reports (no audio is kept or sent unless the app asks) |
-| `@tilawa/core/assets/*.json` | `ref-v2.json`, `phrases-v1.json` |
+| `@tilawa/core/assets/*.json` | `ref-v3.json`, `ref-v2.json`, `phrases-v1.json` |
 
 ## Documentation
 
@@ -129,13 +130,18 @@ Load failures reject `createTilawa` with `TilawaLoadError` (`stage`: `model` or 
 - [Support matrix](https://github.com/yazinsai/tilawa/blob/main/docs/support.md): browsers, Node, React Native, model sizes
 - [Self-hosting and offline use](https://github.com/yazinsai/tilawa/blob/main/docs/self-hosting.md)
 - [Reporting](https://github.com/yazinsai/tilawa/blob/main/docs/reporting.md): opt-in problem reports
+- [Upgrading from 1.0 to 2.0](https://github.com/yazinsai/tilawa/blob/main/docs/migration-1.0-to-2.0.md)
 - [Migrating from 0.x](https://github.com/yazinsai/tilawa/blob/main/docs/migration-0.x-to-1.0.md)
 - [Model card](https://github.com/yazinsai/tilawa/blob/main/docs/model-card.md)
 - Contributors: [recite at tilawa.dev/help](https://github.com/yazinsai/tilawa/blob/main/docs/contributing-recordings.md), [privacy](https://github.com/yazinsai/tilawa/blob/main/docs/privacy.md)
 
+## Built with Tilawa
+
+- [Tilawa Hifz (تلاوة)](https://0br19n.github.io/tilawa-web/): a free Quran memorization app for Android and the web. A mushaf page follows your recitation and turns itself; a daily hifz plan counts repetitions of new pages and schedules near and far revision; verses can be hidden, or the page layout removed entirely, while you recite. Runs offline. Source: [0Br19n/tilawa-web](https://github.com/0Br19n/tilawa-web) (CC BY-NC-SA 4.0).
+
 ## Licence and credits
 
-The code is MIT. The listener model is trained and evaluated on tlog (Tarteel, CC-BY) and Quranic Universal Ayahs / the QUD alignment benchmark (QUD Technologies, CC-BY). It is distilled from `obadx/muaalem-model-v3_2` (MIT) and uses the `quran-transcript` phoneme inventory (MIT). The architecture and export follow k2-fsa icefall (Apache-2.0). The Quran text derives from Tanzil. Full notices: [NOTICE.md](https://github.com/yazinsai/tilawa/blob/main/NOTICE.md).
+The code is MIT. The v2 models are trained on `tarteel-ai/tlog` (Tarteel, CC-BY-4.0); `Salama1429/tarteel-ai-everyayah-Quran`, `azizbekphd/ikhlas_recitations`, `obadx/muaalem-annotated-v3`, `obadx/qdat` and `sobolev210/quran-recitation-errors` (MIT); `fawazahmed0/quran-audio` (CC0-1.0); `rabah2026/Quran-Ayah-Corpus` and `zaibihassan/Quranic-Recitation-Data` (Apache-2.0); and consented contributor recordings (`help/v1`, `field-dev-v2`). The list is in each model's manifest (`trainingSources`). The 1.0 listener model is trained and evaluated on tlog (Tarteel, CC-BY) and Quranic Universal Ayahs / the QUD alignment benchmark (QUD Technologies, CC-BY). It is distilled from `obadx/muaalem-model-v3_2` (MIT) and uses the `quran-transcript` phoneme inventory (MIT). The architecture and export follow k2-fsa icefall (Apache-2.0). The Quran text derives from Tanzil. Full notices: [NOTICE.md](https://github.com/yazinsai/tilawa/blob/main/NOTICE.md).
 
 ## This repository
 

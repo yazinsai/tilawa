@@ -21,7 +21,11 @@ export class PosteriorFrames {
    */
   private readonly chains = new Map<string, { from: number; nll: number }>();
 
-  constructor(private readonly size: number) {}
+  /**
+   * `boundaryId`: a word-boundary token (`ref-v3` `|`) whose probability is merged into blank, exactly, in every
+   * row. Label sequences never carry it, so its mass is timing, not identity. Omitted, rows are unchanged.
+   */
+  constructor(private readonly size: number, private readonly boundaryId?: number) {}
 
   get startFrame() {
     return this.start;
@@ -90,6 +94,11 @@ export class PosteriorFrames {
       if (p[i] === 0) p[i] = rest;
       total += p[i];
     }
+    const b = this.boundaryId;
+    if (b !== undefined && b > 0 && b <= this.size) {
+      p[0] += p[b];
+      p[b] = 0;
+    }
     row = new Float64Array(this.size + 1);
     for (let i = 0; i <= this.size; i++) row[i] = Math.log(Math.max(MIN_P, p[i] / total));
     this.cache.set(frame, row);
@@ -105,56 +114,63 @@ export class PosteriorFrames {
    * recurrence; it does not replace them with blank or modify stored evidence.
    */
   nll(labels: ArrayLike<number>, from: number, to: number, repeats?: ReadonlyArray<readonly [number, number]>, cut?: readonly [number, number]): number {
-    if (repeats || cut || from < this.start) return this.forward(labels, from, to, repeats, cut);
+    if (repeats || cut || from < this.start) return ctcNll((f) => this.row(f), labels, from, to, repeats, cut);
     const key = `${from} ${to} ${Array.prototype.join.call(labels, ",")}`;
     const known = this.chains.get(key);
     if (known) return known.nll;
-    const nll = this.forward(labels, from, to);
+    const nll = ctcNll((f) => this.row(f), labels, from, to);
     // A bound on what is kept, far above a window's questions; forgetting only means asking again.
     if (this.chains.size >= 4096) this.chains.clear();
     this.chains.set(key, { from, nll });
     return nll;
   }
+}
 
-  private forward(labels: ArrayLike<number>, from: number, to: number, repeats?: ReadonlyArray<readonly [number, number]>, cut?: readonly [number, number]): number {
-    const L = labels.length;
-    // Excise frames, rather than forcing them to blank. The state distribution carries directly
-    // across the cut, exactly as it would on the concatenated remaining rows.
-    if (cut && from >= cut[0] && from < cut[1]) from = cut[1];
-    if (to <= from) return L ? Infinity : 0;
-    const S = 2 * L + 1;
-    // Each state's token and whether it may skip the blank before it, once: the app runs this in
-    // JavaScriptCore without a JIT, where a call per cell costs more than the cell's arithmetic.
-    const token = new Int32Array(S);
-    const skips = new Uint8Array(S);
-    for (let s = 1; s < S; s += 2) token[s] = labels[(s - 1) >> 1];
-    for (let s = 3; s < S; s += 2) skips[s] = token[s] !== token[s - 2] ? 1 : 0;
-    const back = repeatBack(repeats, L);
-    let prev = new Float64Array(S).fill(-Infinity);
-    let next = new Float64Array(S);
-    const r0 = this.row(from);
-    prev[0] = r0[0];
-    if (L) prev[1] = r0[token[1]];
-    for (let f = from + 1; f < to; f++) {
-      if (cut && f >= cut[0] && f < cut[1]) continue;
-      const row = this.row(f);
-      next[0] = prev[0] + row[0];
-      for (let s = 1; s < S; s++) {
-        let a = logAdd(prev[s], prev[s - 1]);
-        if (skips[s] === 1) a = logAdd(a, prev[s - 2]);
-        if (back && (s & 1) === 1) {
-          const extra = back[(s - 1) >> 1];
-          for (let k = 0; k < extra.length; k++) a = logAdd(a, prev[extra[k]]);
-        }
-        next[s] = a + row[token[s]];
+/**
+ * CTC negative log-likelihood of `labels` over frames `[from, to)` of any log-probability rows (blank at 0). The sum
+ * {@link PosteriorFrames.nll} runs, shared with the dense multi-head rows.
+ */
+export function ctcNll(
+  rowAt: (frame: number) => ArrayLike<number>, labels: ArrayLike<number>, from: number, to: number,
+  repeats?: ReadonlyArray<readonly [number, number]>, cut?: readonly [number, number],
+): number {
+  const L = labels.length;
+  // Excise frames, rather than forcing them to blank. The state distribution carries directly
+  // across the cut, exactly as it would on the concatenated remaining rows.
+  if (cut && from >= cut[0] && from < cut[1]) from = cut[1];
+  if (to <= from) return L ? Infinity : 0;
+  const S = 2 * L + 1;
+  // Each state's token and whether it may skip the blank before it, once: the app runs this in
+  // JavaScriptCore without a JIT, where a call per cell costs more than the cell's arithmetic.
+  const token = new Int32Array(S);
+  const skips = new Uint8Array(S);
+  for (let s = 1; s < S; s += 2) token[s] = labels[(s - 1) >> 1];
+  for (let s = 3; s < S; s += 2) skips[s] = token[s] !== token[s - 2] ? 1 : 0;
+  const back = repeatBack(repeats, L);
+  let prev = new Float64Array(S).fill(-Infinity);
+  let next = new Float64Array(S);
+  const r0 = rowAt(from);
+  prev[0] = r0[0];
+  if (L) prev[1] = r0[token[1]];
+  for (let f = from + 1; f < to; f++) {
+    if (cut && f >= cut[0] && f < cut[1]) continue;
+    const row = rowAt(f);
+    next[0] = prev[0] + row[0];
+    for (let s = 1; s < S; s++) {
+      let a = logAdd(prev[s], prev[s - 1]);
+      if (skips[s] === 1) a = logAdd(a, prev[s - 2]);
+      if (back && (s & 1) === 1) {
+        const extra = back[(s - 1) >> 1];
+        for (let k = 0; k < extra.length; k++) a = logAdd(a, prev[extra[k]]);
       }
-      const swap = prev;
-      prev = next;
-      next = swap;
+      next[s] = a + row[token[s]];
     }
-    const end = L ? logAdd(prev[S - 1], prev[S - 2]) : prev[0];
-    return -end;
+    const swap = prev;
+    prev = next;
+    next = swap;
   }
+  const end = L ? logAdd(prev[S - 1], prev[S - 2]) : prev[0];
+  return -end;
 }
 
 /** States that may re-enter each label, for contiguous repeat arcs. Null when there are none. */
@@ -178,7 +194,7 @@ function repeatBack(repeats: ReadonlyArray<readonly [number, number]> | undefine
   return any ? lists.map((xs) => Int32Array.from(xs)) : null;
 }
 
-function logAdd(a: number, b: number): number {
+export function logAdd(a: number, b: number): number {
   if (a === -Infinity) return b;
   if (b === -Infinity) return a;
   return a > b ? a + Math.log1p(Math.exp(b - a)) : b + Math.log1p(Math.exp(a - b));

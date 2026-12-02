@@ -18,7 +18,7 @@ persistent storage mounted at `/app/storage`.
 | `POST /help/api/v2/admin/purge[?retentionDays=N]` | admin | Purges deleted reports older than the retention window. Returns `{purged:[ids]}`. |
 | `GET /help/api/v2/legacy/submissions` | admin | Read-only copy of the v1 `submissions.jsonl`, byte for byte. Each row keeps its original `consent` version. |
 | `OPTIONS` on the two `reports` paths | anyone | CORS preflight. Allowlisted origins only. POST is allowed on `/reports` and DELETE on `/reports/:id`. No credentials. |
-| `GET/HEAD /v1/*` | anyone | Immutable assets from `ASSETS_V1_DIR`: `Cache-Control: public, max-age=31536000, immutable`, `Access-Control-Allow-Origin: *`, CORP `cross-origin`, single-range `Range` support. |
+| `GET/HEAD /v2/*`, `/v1/*` | anyone | Immutable SDK assets from `ASSETS_V2_DIR` and `ASSETS_V1_DIR`: `Cache-Control: public, max-age=31536000, immutable`, `Access-Control-Allow-Origin: *`, CORP `cross-origin`, single-range `Range` support. |
 
 "Admin" means `Authorization: Bearer $HELP_ADMIN_TOKEN` or the signed `/admin`
 session cookie (from `ADMIN_PASSWORD`). Anonymous reads get `401`. Nothing on
@@ -37,8 +37,9 @@ v1 changes: `/help/api/submit`, `/subscribe`, `/export`, `/subscribers` and
 | `HELP_DELETE_RETENTION_DAYS` | `30` | How long a soft-deleted report keeps its audio before `purge` may drop it. |
 | `HELP_MIN_FREE_BYTES` | `1073741824` | New reports get `507` when the storage filesystem has less free space than this. |
 | `HELP_V2_DIR` | `$HELP_DATA_DIR/v2` | Storage root. `HELP_DATA_DIR` defaults to `./storage/help`, which is `/app/storage/help` in the container. |
-| `HELP_ISOLATION` | unset | `1` adds COOP `same-origin` + COEP `require-corp` to `/help*` (needed for threaded WASM inference under the V1 SDK). `/help` self-hosts its fonts and bundles the SDK, so nothing on the page is cross-origin except the model and runtime under `assetBase` (`/v1/`, served with CORP `cross-origin`). |
-| `ASSETS_V1_DIR` | `./dist/v1` | Directory served at `/v1/`. Fill it at build or deploy time. Never commit model files. |
+| `HELP_ISOLATION` | unset | `1` adds COOP `same-origin` + COEP `require-corp` to `/help*` (needed for threaded WASM inference under the V1 SDK). `/help` self-hosts its fonts and bundles the SDK, so nothing on the page is cross-origin except the model and runtime under `assetBase` (`/v2/`, served with CORP `cross-origin`). |
+| `ASSETS_V2_DIR` | `./dist/v2` | Directory served at `/v2/` (the 2.0 default models). Fill it at build or deploy time. Never commit model files. |
+| `ASSETS_V1_DIR` | `./dist/v1` | Directory served at `/v1/` (the 1.0 models). Same rules. |
 | `IP_SALT` | random per boot | Salt for IP hashes, shared by the v1 and v2 rate limiters. v2 never stores IP hashes. |
 | `HELP_ADMIN_TOKEN`, `ADMIN_PASSWORD` | unset | Admin bearer and `/admin` password. With neither set, every admin route is closed. |
 

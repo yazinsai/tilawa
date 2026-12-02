@@ -98,8 +98,7 @@ describe("repeat", () => {
 
   it("keeps the position on a single repeated word", () => {
     const events = stream(from, to, [{ kind: "repeat", from: at(from, w(2, 255, 11)), to: at(from, w(2, 255, 12)) }]);
-    // With refinements.confirmAdvance no transient 12 shows on the repeat's first sound (a sound not heard as written for 12),
-    // so the repeat is told by its run.
+    // With consonantConfirm / rivalHold no transient 12 shows on the repeat's first sound, so the repeat is told by its run.
     const words = lockedWords(events, true);
     expect(followedBy(words, "2:255:11", ["2:255:11", "2:255:12"])).toBe(true);
     // The second 11 is a new run starting at the repeated word, not a jump elsewhere.
@@ -202,8 +201,8 @@ describe("streaming equivalence", () => {
       return after;
     };
     const summary = (e: PositionEvent) => ({ state: e.state, word: e.observed[0]?.word });
-    // The defaults (`confirmAdvance` and `onsetRun` on) and rc.1's rules alike: a lock shows the word a run would show.
-    for (const refinements of [undefined, { confirmAdvance: false, onsetRun: false }]) {
+    // The defaults (confirmAdvance/onsetRun off) and opt-in display rules alike: a lock shows the word a run would show.
+    for (const refinements of [undefined, { confirmAdvance: true, onsetRun: true }]) {
       const reference = run(1, refinements);
       for (const size of [2, 3, 5, 8, 13, 21, 64, total]) {
         const got = run(size, refinements);

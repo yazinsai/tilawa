@@ -1,6 +1,6 @@
 # Self-hosting and offline use
 
-By default, `@tilawa/core/web` downloads the model, the Quran reference and the ONNX Runtime files from `https://tilawa.dev/v1/`, once, and keeps them in the browser's Cache API. You don't need anything on this page to get started.
+By default, `@tilawa/core/web` downloads the model, the Quran reference and the ONNX Runtime files from `https://tilawa.dev/v2/`, once, and keeps them in the browser's Cache API. You don't need anything on this page to get started.
 
 Read on if you want to:
 
@@ -8,20 +8,21 @@ Read on if you want to:
 - make your app work without any request to tilawa.dev, or
 - use an onnxruntime-web version that tilawa.dev doesn't host.
 
-## The `/v1/` layout
+## The `/v2/` layout
 
 ```
-v1/
-  manifest.json                                   every file below: path, bytes, sha256
-  models/spliced-clean/1-int8/model.onnx          full tier, 67,759,744 bytes
-  models/spliced-clean/1-int8/manifest.json       its model manifest
-  models/spliced-clean-lite/1-int8/model.onnx     lite tier, 24,650,054 bytes
-  models/spliced-clean-lite/1-int8/manifest.json
-  reference/ref-v2.json                           the Quran reference, 4,749,281 bytes
-  runtime/ort/<version>/ort-wasm-simd-threaded*   onnxruntime-web's .wasm and .mjs files
+v2/
+  manifest.json                                             every file below: path, bytes, sha256
+  models/tilawa-v2-full-c16-l128-int8/1/model.onnx          full tier, 67,805,289 bytes
+  models/tilawa-v2-full-c16-l128-int8/1/manifest.json       its model manifest
+  models/tilawa-v2-lite-c16-l128-int8/1/model.onnx          lite tier, 24,684,101 bytes
+  models/tilawa-v2-lite-c16-l128-int8/1/manifest.json
+  reference/ref-v3.json                                     the Quran reference, 8,517,218 bytes
+  runtime/ort/<version>/ort-wasm-simd-threaded*             onnxruntime-web's .wasm and .mjs files
 ```
 
 - Paths are `models/<id>/<version>/<file>`. The SDK's bundled registry (`MODEL_REGISTRY`) holds each tier's relative path, size and sha256.
+- `https://tilawa.dev/v1/` has the same layout for the 1.0 models (`models/spliced-clean/1-int8/`, `models/spliced-clean-lite/1-int8/`, `reference/ref-v2.json`; registry `MODEL_REGISTRY_V1`). You need it only for `models: "v1"`.
 - Every file except the top-level `manifest.json` is immutable. A new model, reference or runtime gets a new path. Nothing is overwritten.
 - The model `manifest.json` describes the model's inputs, states and phoneme inventory. The browser SDK reads it from its bundled registry, not from the server. Node's `modelDir` option reads it from disk (download both files of a tier into one directory).
 
@@ -32,7 +33,7 @@ v1/
  "schema": 1,
  "ort": "1.30.0",
  "files": [
-  { "path": "models/spliced-clean/1-int8/model.onnx", "bytes": 67759744, "sha256": "714e98ad…" },
+  { "path": "models/tilawa-v2-full-c16-l128-int8/1/model.onnx", "bytes": 67805289, "sha256": "755f72bd…" },
   …
  ]
 }
@@ -46,8 +47,8 @@ v1/
 import { createTilawa } from "@tilawa/core/web";
 
 const tilawa = await createTilawa({
-  // A mirror of https://tilawa.dev/v1/. Models, the reference and the onnxruntime-web files all load from here.
-  assetBase: "https://cdn.example.com/tilawa/v1/",
+  // A mirror of https://tilawa.dev/v2/. Models, the reference and the onnxruntime-web files all load from here.
+  assetBase: "https://cdn.example.com/tilawa/v2/",
 });
 console.log(tilawa.model.backend);
 ```
@@ -55,12 +56,12 @@ console.log(tilawa.model.backend);
 With `assetBase` set, the SDK fetches:
 
 - the model from `<assetBase>models/<id>/<version>/model.onnx`,
-- the reference from `<assetBase>reference/ref-v2.json`,
+- the reference from `<assetBase>reference/ref-v3.json` (`ref-v2.json` with `models: "v1"`),
 - the onnxruntime-web files from `<assetBase>runtime/ort/<version>/`, where `<version>` is the onnxruntime-web version in your bundle. Pass `wasmPaths` to load them from somewhere else.
 
 On Node, `assetBase` only moves the model download: the reference ships inside the package.
 
-### Mirror tilawa.dev/v1
+### Mirror tilawa.dev/v2
 
 Copy the files listed in `manifest.json` and check each one:
 
@@ -75,8 +76,8 @@ interface AssetManifest {
   files: { path: string; bytes: number; sha256: string }[];
 }
 
-const source = "https://tilawa.dev/v1/";
-const out = "public/tilawa/v1"; // served by your app as /tilawa/v1/
+const source = "https://tilawa.dev/v2/";
+const out = "public/tilawa/v2"; // served by your app as /tilawa/v2/
 
 const manifest = (await (await fetch(source + "manifest.json")).json()) as AssetManifest;
 for (const file of manifest.files) {
@@ -92,13 +93,13 @@ await writeFile(join(out, "manifest.json"), JSON.stringify(manifest, null, 1));
 console.log(`Mirrored ${manifest.files.length} files (onnxruntime-web ${manifest.ort})`);
 ```
 
-You can skip the tier you don't use, but `tier: "auto"` may pick either one.
+You can skip the tier you don't use, but `tier: "auto"` may pick either one. To mirror the 1.0 models for `models: "v1"`, run the same script with `https://tilawa.dev/v1/`.
 
 ### A different onnxruntime-web version
 
 If your app bundles an onnxruntime-web version that the mirror doesn't have, copy that version's runtime files from your own `node_modules/onnxruntime-web/dist/` into `runtime/ort/<your version>/`. The files are the `ort-wasm-simd-threaded*.wasm` and `.mjs` files that `onnxruntime-web/all` loads. Or put them anywhere and pass `wasmPaths`.
 
-In this repository, `web/frontend/scripts/prepare-v1-assets.mjs` builds the whole tree, runtime included, from the locked onnxruntime-web version, and checks every model against the registry.
+In this repository, `web/frontend/scripts/prepare-assets.mjs` builds the whole tree (`--set v2`, or `--set v1` for `/v1/`), runtime included, from the locked onnxruntime-web version, and checks every model against the registry.
 
 ## Fully offline
 
@@ -106,11 +107,11 @@ The app can avoid any network request for Tilawa files by serving them itself an
 
 ```ts
 import { MODEL_REGISTRY, withBase } from "@tilawa/core";
-import type { ReferenceAsset } from "@tilawa/core";
-import reference from "@tilawa/core/assets/ref-v2.json" with { type: "json" };
+import type { ReferenceAssetV3 } from "@tilawa/core";
+import reference from "@tilawa/core/assets/ref-v3.json" with { type: "json" };
 import { cacheStorage, createTilawa, loadWebModel } from "@tilawa/core/web";
 
-const base = "/tilawa/v1/"; // served by your app, same layout as https://tilawa.dev/v1/
+const base = "/tilawa/v2/"; // served by your app, same layout as https://tilawa.dev/v2/
 
 const model = await loadWebModel({
   tier: "lite",
@@ -118,7 +119,7 @@ const model = await loadWebModel({
   storage: cacheStorage("tilawa-models"),
   wasmPaths: `${base}runtime/ort/1.30.0/`, // the onnxruntime-web version your app installs
 });
-const tilawa = await createTilawa({ reference: reference as unknown as ReferenceAsset, model });
+const tilawa = await createTilawa({ reference: reference as unknown as ReferenceAssetV3, model });
 
 // ...sessions as usual...
 
@@ -128,7 +129,7 @@ await model.backend.release(); // you loaded the model, so you release it
 
 Notes:
 
-- `reference` skips the reference download. `ref-v2.json` is 4.7 MB, so bundling it grows your bundle by that much. Serving it from `assetBase` and letting the SDK cache it is often better.
+- `reference` skips the reference download. It must match the model: `ref-v3.json` for the v2 models, `ref-v2.json` (with `ReferenceAsset` and `MODEL_REGISTRY_V1`) for the 1.0 models. `ref-v3.json` is 8.5 MB, so bundling it grows your bundle by that much. Serving it from `assetBase` and letting the SDK cache it is often better.
 - When you pass `model`, `createTilawa` doesn't load one, and its `wasmPaths`, `providers` and `threads` options are unused. Give them to `loadWebModel`.
 - `loadWebModel` defaults to `tier: "full"` and to the registry's relative paths, which resolve against the page. Use `withBase` to point them at your files.
 - You own a model you loaded: `tilawa.dispose()` doesn't release it.
@@ -137,7 +138,7 @@ Notes:
 
 ## Headers
 
-Serve the files with these headers. `https://tilawa.dev/v1/` does.
+Serve the files with these headers. `https://tilawa.dev/v2/` and `/v1/` do.
 
 | Header | Value | Why |
 |---|---|---|

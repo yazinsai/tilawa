@@ -1,7 +1,8 @@
 import { serveStatic } from "@hono/node-server/serve-static";
 import { Hono } from "hono";
 import { adminApp } from "./admin.js";
-import { createAssetsV1 } from "./assets.js";
+import { createBlog } from "./blog.js";
+import { createAssets } from "./assets.js";
 import { diagnosticsApp } from "./diagnostics.js";
 import { helpApi } from "./help/index.js";
 import { configFromEnv, createHelpV2 } from "./help/v2.js";
@@ -19,11 +20,16 @@ export function createApp(env = process.env) {
     await next();
     const path = c.req.path;
     c.header("X-Content-Type-Options", "nosniff");
-    if (path.startsWith("/v1/")) return; // assets set their own cache/CORP/CORS headers
+    if (/^\/v[12]\//.test(path)) return; // assets set their own cache/CORP/CORS headers
     const data = DATA_PATH.test(path);
     if (data) {
       c.header("Cache-Control", "no-store");
       c.header("Cross-Origin-Resource-Policy", "same-origin");
+    }
+    if (path === "/blog" || path.startsWith("/blog/")) {
+      // No COEP: posts embed images from RankFirst's CDN.
+      c.header("Cache-Control", "public, max-age=300");
+      return;
     }
     if (isHelp(path)) {
       if (!data) c.header("Cache-Control", "no-cache");
@@ -39,7 +45,7 @@ export function createApp(env = process.env) {
     // COOP/COEP for SharedArrayBuffer on the demo.
     c.header("Cross-Origin-Opener-Policy", "same-origin");
     c.header("Cross-Origin-Embedder-Policy", "require-corp");
-    if (path === "/sw.js" || path === "/index.html" || path === "/") {
+    if (path === "/sw.js" || path === "/index.html" || path === "/" || path === "/ar/") {
       c.header("Cache-Control", "no-cache, no-store, must-revalidate");
     } else if (path.startsWith("/assets/")) {
       c.header("Cache-Control", "public, max-age=31536000, immutable");
@@ -58,14 +64,21 @@ export function createApp(env = process.env) {
   app.route("/api/diagnostics", diagnosticsApp);
   app.route("/admin", adminApp);
 
-  // Immutable V1 assets (models / reference / runtime).
-  app.route("/v1", createAssetsV1(env.ASSETS_V1_DIR ?? "./dist/v1"));
+  // Immutable SDK assets (models / reference / runtime): the 1.0 set and the v2 set the demo uses.
+  app.route("/v1", createAssets(env.ASSETS_V1_DIR ?? "./dist/v1"));
+  app.route("/v2", createAssets(env.ASSETS_V2_DIR ?? "./dist/v2"));
 
   // Mistake-recording site: static page in dist/help, API here. v2 first.
   app.route("/help/api/v2", helpV2.app);
   app.route("/help/api", helpApi);
+  // The Arabic home page.
+  app.get("/ar", (c) => c.redirect("/ar/", 301));
+  app.get("/ar/", serveStatic({ root: "./dist", path: "ar/index.html" }));
+
   app.get("/help", (c) => c.redirect("/help/", 301));
   app.get("/help/", serveStatic({ root: "./dist", path: "help/index.html" }));
+
+  app.route("/", createBlog({ apiKey: env.RANKFIRST_API_KEY, webhookSecret: env.RANKFIRST_WEBHOOK_SECRET, apiUrl: env.RANKFIRST_API_URL }));
 
   // Serve static files from Vite build
   app.use("/*", serveStatic({ root: "./dist" }));
