@@ -333,6 +333,74 @@ def test_omission_addition_pairs(pool_clips, kind):
         check_word_audio(ctl, pool_clips)
 
 
+TAJWEED_KEYS = [(2, 255), (2, 2), (2, 5), (1, 7), (112, 3), (2, 21), (2, 6)]
+FLIPPED = {"tafkheem_swap": "tafkheem", "ghunna_drop": "ghunna", "qalqalah_drop": "qalqalah"}
+
+
+@pytest.fixture(scope="module")
+def tajweed_pool():
+    return E.ReciterPool([make_clip(*k, phones=True) for k in TAJWEED_KEYS])
+
+
+def host_aux(pool: E.ReciterPool, ci: int, key: str) -> np.ndarray:
+    i = E.AUX.index(key)
+    return np.array([int(d) for d in "0".join(f[1][i] for f in pool.labels[ci])], np.int8)
+
+
+@pytest.mark.parametrize("kind", E.AUX_EDITS)
+def test_tajweed_pair_flips_one_aux_label_and_keeps_text(tajweed_pool, kind):
+    pool, key, made = tajweed_pool, FLIPPED[kind], 0
+    for seed in range(4):
+        for ci in range(len(pool.clips)):
+            pair = pool.minimal_pair(ci, kind, np.random.default_rng(seed))
+            if pair is None:
+                continue
+            err, ctl = pair
+            host = "|".join(f[0] for f in pool.labels[ci])
+            check_pair(err, ctl, host)
+            assert err.text == ctl.text == host and err.meta["edit"] == kind and len(err.splices) == 2
+            for k in E.AUX:  # the control keeps every label; the error flips exactly one
+                np.testing.assert_array_equal(ctl.aux[k], host_aux(pool, ci, k))
+                changed = np.flatnonzero(err.aux[k] != ctl.aux[k])
+                assert len(changed) == (1 if k == key else 0)
+            j = int(np.flatnonzero(err.aux[key] != ctl.aux[key])[0])
+            ch, was, now = err.text[j], int(ctl.aux[key][j]), int(err.aux[key][j])
+            assert ch == err.meta["char"]
+            if kind == "tafkheem_swap":
+                assert {was, now} == {0, 2} and (str(was), str(now)) == (err.meta["from"], err.meta["to"])
+            elif kind == "ghunna_drop":
+                assert (was, now) == (2, 0) and ctl.aux["gem"][j] == 0
+            else:
+                assert ch in E.QALQALAH and was in (1, 2) and now == 0
+            # same host audio up to the edit, different audio inside it
+            a = err.splices[0][0] - FADE
+            np.testing.assert_array_equal(err.wav[:a], ctl.wav[:a])
+            n = min(len(err.wav), len(ctl.wav))
+            assert E.rms(err.wav[a:n] - ctl.wav[a:n]) > 1e-3
+            made += 1
+    assert made >= 3
+
+
+def test_tafkheem_swap_needs_a_same_letter_opposite_class_donor():
+    # 112:3 alone: its only tafkheem 0/2 phones have no same-letter, same-gem token of the other class
+    pool = E.ReciterPool([make_clip(112, 3, phones=True)])
+    assert pool.minimal_pair(0, "tafkheem_swap", np.random.default_rng(0)) is None
+    assert pool.minimal_pair(0, "qalqalah_drop", np.random.default_rng(0)) is not None
+
+
+@pytest.mark.parametrize("span_ms", [10.0, 450.0])
+def test_phone_edits_skip_misaligned_spans(span_ms):
+    clips = [make_clip(*k, phones=True) for k in TAJWEED_KEYS]
+    kinds = (*E.DURATION_EDITS, *E.AUX_EDITS)
+    assert all(any(E.ReciterPool(clips).minimal_pair(ci, k, np.random.default_rng(0)) for ci in range(len(clips)))
+               for k in kinds)
+    for c in clips:  # every phone too short (aligner squeezed it) or too long (absorbed a pause)
+        c.phone_cuts_ms = [(t0, t0 + span_ms) for t0, _ in c.phone_cuts_ms]
+    pool = E.ReciterPool(clips)
+    blocked = kinds if span_ms < 100 else (*E.AUX_EDITS, "shadda_drop", "shadda_add")
+    assert all(pool.minimal_pair(ci, k, np.random.default_rng(0)) is None for ci in range(len(clips)) for k in blocked)
+
+
 def test_unknown_kind_raises(pool_clips):
     pool = E.ReciterPool(list(pool_clips.values()))
     with pytest.raises(ValueError):

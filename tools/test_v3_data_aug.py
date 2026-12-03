@@ -51,7 +51,7 @@ def test_no_repeat_tokens_across_ref_v3_edits():
     """Every edit kind on a spread of ref-v3 ayahs (every 40th): labels never repeat a token (`finish` raises if
     they would) and every example is internally consistent."""
     keys = list(REF)[::40]
-    kinds = ("consonant", "vowel", *E.DURATION_EDITS)
+    kinds = ("consonant", "vowel", *E.DURATION_EDITS, *E.AUX_EDITS)
     made = defaultdict(int)
     for g in range(0, len(keys), 8):
         clips = [make_clip(*k, phones=True) for k in keys[g : g + 8]]
@@ -241,12 +241,13 @@ def test_e3pp_modes_default_and_opt_in():
 
 
 def test_online_v3_modes_generate():
-    entries = [_entry(make_clip(*k, phones=True)) for k in [(1, a) for a in range(1, 8)] + [(112, 3)]]
+    keys = [(1, a) for a in range(1, 8)] + [(112, 3), (2, 6)]
+    entries = [_entry(make_clip(*k, phones=True)) for k in keys]
     cfg = {**CFG, "e3pp_modes": T.E3_MODES_V3}
     entries = T.online_entries(entries, cfg)
     gen = T.OnlineE3PP(entries, cfg)
     host = "r1-1-1"
-    for mode in ("shadda_drop", "shadda_add", "madd_short"):
+    for mode in ("shadda_drop", "shadda_add", "madd_short", "tafkheem_swap", "ghunna_drop", "qalqalah_drop"):
         err = gen.generate(next(e for e in entries if e.get("_e3pp") == (host, mode, 0)))
         ctl = gen.generate(next(e for e in entries if e.get("_e3pp") == (host, mode, 1)))
         assert err["e3pp_kind"] == "minimal_pair_error" and ctl["e3pp_kind"] == "minimal_pair_control"
@@ -363,14 +364,21 @@ def test_source_profiles():
     full = dict(p_tempo=1, p_rir=1, p_noise=1, p_eq=1, p_agc=1, p_clip=1, p_band=1, p_codec=1, p_vtlp=1, p_dropout=1)
     aug = A.PhoneAug(noises, rirs, codec_backend="sim", **full)
     x = speechlike(0.5)
-    light_ok = {"source", "speed", "tempo", "vtlp", "gain_db"}
     for seed in range(6):
-        for src in ("phone_crowd", "learner_real"):
-            r = aug(x, np.random.default_rng(seed), source=src)
-            assert set(r.params) <= light_ok and "vtlp" in r.params and abs(r.params["gain_db"]) <= 6
-            assert np.all(r.conf == 1.0)
         r = aug(x, np.random.default_rng(seed), source="e3pp")
         assert {"rir", "noise", "eq", "dropout", "agc", "clip", "band", "codec", "vtlp"} <= set(r.params)
+    # phone audio gets the same stages at the light profile's rates, so "undegraded" never identifies a source
+    n, seen = 100, defaultdict(int)
+    for seed in range(n):
+        for src in ("phone_crowd", "learner_real"):
+            r = aug(x[:4000], np.random.default_rng(seed), source=src)
+            assert "vtlp" in r.params and abs(r.params["gain_db"]) <= 6
+            for k in r.params:
+                seen[k] += 1
+    light = A.PROFILES["phone_crowd"]
+    for stage, p in (("rir", light.room), ("noise", light.room), ("eq", light.device), ("band", light.device),
+                     ("codec", light.codec), ("dropout", light.codec)):
+        assert abs(seen[stage] / (2 * n) - p) < 0.1, (stage, seen[stage])
     # the full profile is exactly the profile-free chain
     for seed in range(4):
         a = A.PhoneAug(noises, rirs, codec_backend="sim")
