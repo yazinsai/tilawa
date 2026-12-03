@@ -208,7 +208,8 @@ def ensemble_pronun_outputs(ens, waves: list[Any], device, *, chunk_s: float = C
                 if key in o1:
                     h1_b[name] = o1[key].float().cpu()
                 if key in o2:
-                    h2_b[name] = _regrid(o2[key].float().cpu(), l20_2, l20_1, l20_1.max().item())
+                    t20_max = h1_b[name].shape[1] if name in h1_b else int(l20_1.max().item())
+                    h2_b[name] = _regrid(o2[key].float().cpu(), l20_2, l20_1, t20_max)
                 if name in h1_b and name in h2_b:
                     p = _prob_average(h1_b[name].softmax(-1), h2_b[name].softmax(-1), ens.w1, ens.w2)
                     he_b[name] = torch.log(p.clamp_min(1e-8))
