@@ -79,6 +79,27 @@ describe("memorization errors", () => {
     expect(events[1].timeMs).toBeLessThan(ended * 20);
   });
 
+  it("confirms an omitted word and a skipped passage a few words on with confirmOmission, in a declared passage", () => {
+    const to = w(2, 257, 5);
+    const confirmedAt = (edits: Edit[], policy: CheckerOptions["policy"], declared = true) => {
+      const f = syntheticFixture(index, { id: "c", from, to, edits, chunkSize: 8 });
+      const events = confirmed(replayChecked(index, f, {}, { policy, ...(declared && { passage: { from, to } }) }));
+      expect(events).toHaveLength(1);
+      return events[0].timeMs;
+    };
+    // Where 2:255 ends in the clean recitation: later than in one with words left out.
+    const ayahEnds = syntheticFixture(index, { id: "c", from, to: w(2, 255, 50) }).evidence[0].phonemes.at(-1)!.end * 20;
+    const early = { confirmOmission: { afterWords: 3 } };
+    for (const edits of [
+      [{ kind: "del", at: at(target), count: text(target).length }],
+      [{ kind: "del", at: at(w(2, 255, 30)), count: at(w(2, 255, 40)) - at(w(2, 255, 30)) }],
+    ] as Edit[][]) {
+      expect(confirmedAt(edits, {})).toBeGreaterThan(ayahEnds); // the two-ayah rule
+      expect(confirmedAt(edits, early)).toBeLessThan(ayahEnds);
+      expect(confirmedAt(edits, early, false)).toBe(confirmedAt(edits, {}, false)); // free recitation: unchanged
+    }
+  }, 60_000);
+
   it("doesn't count vowels and a glottal stop between words as an added word", () => {
     expect(confirmed(run([{ kind: "ins", at: at(target), text: "ااءِ" }]))).toEqual([]);
   });
