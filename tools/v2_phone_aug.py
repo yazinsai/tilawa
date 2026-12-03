@@ -12,8 +12,9 @@ encoder is missing). Every stage after the tempo change keeps sample alignment (
 filters, RIR from its direct path, codec delay removed by cross-correlation), so `times_ms` only moves with the
 speed/tempo factor.
 
-`source` picks a `SourceAugProfile` (PLAN-v3 §3.C): the full chain for clean studio audio, a light tempo / VTLP / gain
-chain for audio that already came through a phone (no double degradation). `PhoneAug()` defaults are the v2 chain;
+`source` picks a `SourceAugProfile` (PLAN-v3 §3.C): the full chain for clean studio audio, a lighter chain for audio
+that already came through a phone. The light chain keeps some room / device / codec degradation: with none, raw phone
+acoustics alone identified `phone_crowd` (tlog, 28% `وa`-initial) and teachers learned to emit a leading `وa` on it. `PhoneAug()` defaults are the v2 chain;
 `V3` turns on VTLP, dropouts and the v3 bitrate range.
 
 `conf` (one value per 20 ms frame, 0..1): ~1.0 for clean high-SNR audio; lowered smoothly by local SNR, clipping,
@@ -371,7 +372,7 @@ class SourceAugProfile:
 
 
 _FULL = SourceAugProfile()
-_LIGHT = SourceAugProfile(room=0.0, device=0.0, codec=0.0, gain_db=6.0)  # already came through a phone mic + codec
+_LIGHT = SourceAugProfile(room=0.35, device=0.35, codec=0.25, gain_db=6.0)  # already came through a phone mic + codec
 PROFILES = {"clean_mushaf": _FULL, "e3pp": _FULL, "broad_arabic": SourceAugProfile(room=0.5, device=0.5, codec=0.5),
             "phone_crowd": _LIGHT, "learner_real": _LIGHT}
 V3 = {"p_vtlp": 0.3, "p_dropout": 0.15, "kbps": (12.0, 48.0), "codec_backend": "auto"}  # PLAN-v3 §3.C settings

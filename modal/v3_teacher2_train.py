@@ -212,17 +212,8 @@ def run_ddp_worker(cfg: dict[str, Any]) -> dict[str, Any]:
                                             "qalqalah", "speech_state")},
         aux_warmup_steps=int(cfg["aux_warmup_steps"]), aux_ramp_steps=int(cfg["aux_ramp_steps"])))
 
-    state = {"epoch": 0, "step": 0, "skipped_nonfinite": 0}
-    rolling: list[Path] = []
     latest = run_dir / "ckpt.pt"
-    if latest.exists():
-        ck = torch.load(latest, map_location="cpu", weights_only=False)
-        raw_model.load_state_dict(ck["model"])
-        opt.load_state_dict(ck["opt"])
-        sched.load_state_dict(ck["sched"])
-        state = ck["state"]
-        rolling = [Path(p) for p in ck.get("rolling_ckpts", []) if Path(p).exists()]
-        emit("resume", **state)
+    state, rolling = v2.restore_or_init(raw_model, opt, sched, latest, cfg, emit)
 
     def atomic_save(payload: dict[str, Any], path: Path) -> None:
         torch.save(payload, path.with_suffix(".pt.tmp"))
@@ -389,9 +380,9 @@ if modal is not None:
     @app.local_entrypoint()
     def modal_main(name: str = DEFAULTS["name"], pretrained_name: str = DEFAULTS["pretrained_name"],
                    smoke: bool = False, dry_run: bool = False, max_hours: float = 0.0, epochs: int = 8,
-                   max_steps: int = 0, manifest_path: str = DEFAULTS["manifest_path"]):
+                   max_steps: int = 0, manifest_path: str = DEFAULTS["manifest_path"], init_from: str = ""):
         cfg = {**DEFAULTS, "name": name, "pretrained_name": pretrained_name, "smoke": smoke, "max_hours": max_hours,
-               "epochs": epochs, "max_steps": max_steps, "manifest_path": manifest_path}
+               "epochs": epochs, "max_steps": max_steps, "manifest_path": manifest_path, "init_from": init_from}
         if dry_run:
             _print_dry_run(cfg)
         elif smoke:
@@ -409,6 +400,7 @@ def _print_dry_run(cfg: dict[str, Any]) -> None:
         "name": cfg["name"],
         "backbone": cfg["pretrained_name"],
         "backbone_license": check_backbone_license(cfg["pretrained_name"]),
+        "init_from": cfg.get("init_from") or None,
         "front_end": "Wav2Vec2FeatureExtractor (zero-mean unit-variance 16 kHz waveform) -> CNN -> Transformer @ 20 ms",
         "gpus": "1x L40S/L4/A100 (smoke)" if cfg.get("smoke") else "8x H100/H200/A100-80GB DDP (torchrun)",
         "out_dir": f"tilawa-v2-teacher:/runs/{cfg['name']}/",

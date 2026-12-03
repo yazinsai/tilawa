@@ -124,6 +124,9 @@ FORBIDDEN_HOLDOUT_SPLITS |= FORBIDDEN_DEV
 DEFAULTS: dict[str, Any] = {
     "name": "super-teacher-v2",
     "pretrained_name": "facebook/w2v-bert-2.0",
+    # Warm start (polish): a checkpoint whose "model" weights seed a fresh run (new optimizer, LR schedule from
+    # step 0). Ignored once the run has its own ckpt.pt, so a crashed polish resumes from that.
+    "init_from": "",
     "manifest_path": "/data/manifests/corpus-v2.json",
     "shards_root": "/data/shards",
     "out_root": "/teacher/runs",
@@ -987,6 +990,27 @@ def build_optimizer_and_scheduler(model, cfg: dict[str, Any], total_steps: int, 
     return opt, sched
 
 
+def restore_or_init(raw_model, opt, sched, latest_ckpt: Path, cfg: dict[str, Any], emit) -> tuple[dict, list[Path]]:
+    """Resume model + optimizer + schedule from the run's own `latest_ckpt`; else warm-start the model weights from
+    `cfg["init_from"]` (strict) with the fresh optimizer and schedule. Returns (state, rolling checkpoints)."""
+    import torch
+
+    state: dict[str, Any] = {"epoch": 0, "step": 0, "skipped_nonfinite": 0}
+    if latest_ckpt.exists():
+        ck = torch.load(latest_ckpt, map_location="cpu", weights_only=False)
+        raw_model.load_state_dict(ck["model"])
+        opt.load_state_dict(ck["opt"])
+        sched.load_state_dict(ck["sched"])
+        rolling = [Path(p) for p in ck.get("rolling_ckpts", []) if Path(p).exists()]
+        emit("resume", **ck["state"], rolling_ckpts=[p.name for p in rolling])
+        return ck["state"], rolling
+    if cfg.get("init_from"):
+        ck = torch.load(cfg["init_from"], map_location="cpu", weights_only=False)
+        raw_model.load_state_dict(ck["model"], strict=True)
+        emit("init_from", path=str(cfg["init_from"]), source_step=(ck.get("state") or {}).get("step"))
+    return state, []
+
+
 def average_last_k_checkpoints(ckpt_paths: list[Path], out_path: Path) -> Path:
     import torch
     from v2_teacher_model import average_state_dicts
@@ -1246,17 +1270,8 @@ def run_ddp_worker(cfg: dict[str, Any]) -> dict[str, Any]:
         )
     )
 
-    state = {"epoch": 0, "step": 0, "skipped_nonfinite": 0}
-    rolling_ckpts: list[Path] = []
     latest_ckpt = run_dir / "ckpt.pt"
-    if latest_ckpt.exists():
-        ck = torch.load(latest_ckpt, map_location="cpu", weights_only=False)
-        raw_model.load_state_dict(ck["model"])
-        opt.load_state_dict(ck["opt"])
-        sched.load_state_dict(ck["sched"])
-        state = ck["state"]
-        rolling_ckpts = [Path(p) for p in ck.get("rolling_ckpts", []) if Path(p).exists()]
-        emit("resume", **state, rolling_ckpts=[p.name for p in rolling_ckpts])
+    state, rolling_ckpts = restore_or_init(raw_model, opt, sched, latest_ckpt, cfg, emit)
 
     def commit_vol() -> None:
         if modal is not None and not modal.is_local():
@@ -1579,6 +1594,7 @@ if modal is not None:
         wandb_project: str = "",
         dev_manifests: str = "auto",
         manifest_path: str = DEFAULTS["manifest_path"],
+        init_from: str = "",
     ):
         cfg = {
             **DEFAULTS,
@@ -1594,6 +1610,7 @@ if modal is not None:
             "aux_warmup_steps": aux_warmup_steps,
             "wandb_project": wandb_project,
             "dev_manifests": dev_manifests,
+            "init_from": init_from,
         }
         if dry_run:
             _print_dry_run(cfg)
@@ -1611,6 +1628,7 @@ def _print_dry_run(cfg: dict[str, Any]) -> None:
         "mode": "dry-run",
         "name": cfg["name"],
         "backbone": cfg["pretrained_name"],
+        "init_from": cfg.get("init_from") or None,
         "gpus": "1x L40S/L4 (smoke)" if cfg.get("smoke") else "8x H100 DDP (torchrun)",
         "precision": "bf16 + gradient_checkpointing",
         "bucket_weights": cfg["bucket_weights"],
