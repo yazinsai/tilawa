@@ -10,6 +10,7 @@ import { createField, type Field } from "./field";
 import { createMushaf, type Mushaf } from "./mushaf";
 import { startIllustrations } from "./illustrations";
 import { AR, t } from "./i18n";
+import { armCue, cue, cueEnabled, setCueEnabled } from "./lib/cue";
 import { EXPLAIN, isShown } from "./lib/explain";
 import { ayahKey, displayIndex, indexQuran, surahList, type QuranText, type QuranVerse } from "./lib/quran-words";
 import { prepareMic } from "./lib/mic";
@@ -187,14 +188,15 @@ async function start(passage?: MemorizationPassage) {
   starting = true;
   // Before any await: keeps the tap's user gesture for iOS audio (listen() takes ownership).
   let prepared = prepareMic();
+  armCue();
   try {
     show("loading");
     const [tilawa, quran] = await Promise.all([loadTilawa(), loadQuran()]);
     mushaf?.setText(quran);
     show("mic-pending");
-    const session = passage
-      ? tilawa.startMemorization(passage, { confirm: { after: "next-word" } })
-      : tilawa.startFreeRecitation();
+    // A wrong word is confirmed when the next one starts, not after the default 2.5 s wait.
+    const policy = { confirm: { after: "next-word" } } as const;
+    const session = passage ? tilawa.startMemorization(passage, policy) : tilawa.startFreeRecitation(policy);
     const current: Take = { session, mic: null, events: [], view: new RecitationView(quran, passage ?? null) };
     session.subscribe((e) => {
       current.events.push(e);
@@ -213,6 +215,7 @@ async function start(passage?: MemorizationPassage) {
     }
     take = current;
     show("listening");
+    void holdWake();
   } catch (e) {
     prepared?.release();
     if (e instanceof Error && e.name === "AbortError") return show("idle");
@@ -228,6 +231,9 @@ async function stop() {
   const t = take;
   if (!t) return;
   $<HTMLButtonElement>("btn-stop").disabled = true;
+  t.view.quiet = true; // end() confirms every open mistake at once: the summary reports those
+  void wake?.release().catch(() => {});
+  wake = null;
   stopVoiceMonitor();
   try {
     await t.mic?.stop(); // ends the session: its final events arrive through subscribe
@@ -298,6 +304,19 @@ function showMicError(e: unknown) {
   $("mic-error-detail").textContent = detail;
   show("mic-error");
 }
+
+// Keeps the screen on while reciting. The browser drops the lock when the tab is hidden, so take it again on return.
+let wake: WakeLockSentinel | null = null;
+async function holdWake() {
+  try {
+    wake = (await navigator.wakeLock?.request("screen")) ?? null;
+  } catch {
+    /* unsupported, or refused (battery saver) */
+  }
+}
+document.addEventListener("visibilitychange", () => {
+  if (take && document.visibilityState === "visible") void holdWake();
+});
 
 // The voice level, 0 to 1, on the page: the dock meter, the bars by the place, and the live mic all follow it.
 const voice = new VoiceMonitor();
@@ -406,6 +425,8 @@ class RecitationView {
   private readonly marks = new Map<string, CheckerEvent>();
   private readonly ayah = $("ayah");
   readonly quran: QuranText;
+  /** Set when the take is stopping: no more alerts. */
+  quiet = false;
 
   constructor(quran: QuranText, passage: MemorizationPassage | null) {
     this.quran = quran;
@@ -497,12 +518,20 @@ class RecitationView {
 
   private checker(e: CheckerEvent) {
     if (!isShown(e)) return;
-    if (e.state === "confirmed") {
+    if (e.state === "suspected") {
+      // A missed word the reciter has read on past: marked and sounded now, as a word still owed. Its note comes with
+      // the confirmation, which waits until two ayahs on.
+      if (!e.due || this.marks.has(e.id)) return;
+      this.marks.set(e.id, e);
+      this.applyMark(e);
+      if (!this.quiet) cue();
+    } else if (e.state === "confirmed") {
+      if (!this.marks.has(e.id) && !this.quiet) cue();
       this.marks.set(e.id, e);
       this.applyMark(e);
       this.addNote(e);
-    } else if (e.state === "resolved" && this.marks.delete(e.id)) {
-      // A self-correction: take the note back.
+    } else if (this.marks.delete(e.id)) {
+      // A self-correction, or a word still owed that was too unclear to judge: take the mark and its note back.
       document.querySelector(`[data-note="${CSS.escape(e.id)}"]`)?.remove();
       this.spanFor(e.location)?.classList.remove("mark");
       mushaf?.mark(e.location.surah, e.location.ayah, displayIndex(e.location.surah, e.location.ayah, e.location.word), false);
@@ -604,6 +633,13 @@ $<HTMLFormElement>("passage-form").addEventListener("submit", (ev) => {
 
 // ---------------------------------------------------------------------------------------------------------------
 // Buttons
+
+const cueToggle = $<HTMLInputElement>("cue-toggle");
+cueToggle.checked = cueEnabled();
+cueToggle.addEventListener("change", () => {
+  setCueEnabled(cueToggle.checked);
+  armCue(); // switched on mid-take: this change is the gesture that unlocks audio
+});
 
 $("btn-start").addEventListener("click", () => void start());
 $("btn-again").addEventListener("click", () => void start());
