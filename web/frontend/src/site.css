@@ -202,6 +202,8 @@ body:not([data-view="listening"], [data-view="stopped"]) .notes-wrap { display: 
 
 /* Under the hero: the quieter controls. */
 .strip { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; padding: 8px var(--pad) 40px; font-size: 14px; }
+.toggle { display: flex; align-items: center; gap: 10px; min-height: 44px; font-weight: 600; cursor: pointer; }
+.toggle input { width: 18px; height: 18px; accent-color: var(--white); cursor: pointer; }
 .disclosure summary { cursor: pointer; font-weight: 600; min-height: 44px; display: flex; align-items: center; gap: 8px; }
 .disclosure summary::before { content: "+"; font-weight: 400; width: 12px; }
 .disclosure[open] summary::before { content: "−"; }
