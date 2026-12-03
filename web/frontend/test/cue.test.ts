@@ -45,3 +45,14 @@ it("stays silent when switched off, and remembers the choice", async () => {
   vi.resetModules();
   expect((await import("../src/lib/cue")).cueEnabled()).toBe(false);
 });
+
+it("hands the alert to the Android app when it is there", async () => {
+  const alarm = vi.fn();
+  vi.stubGlobal("TilawaApp", { alarm });
+  const { armCue, cue } = await import("../src/lib/cue");
+  armCue();
+  cue(1000);
+  expect(alarm).toHaveBeenCalledOnce();
+  expect(tones).toBe(0);
+  vi.unstubAllGlobals();
+});
