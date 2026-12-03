@@ -168,11 +168,13 @@ body[data-input="silent"] .level::before, body[data-input="muted"] .level::befor
 body[data-view="stopped"] .verse-wrap { display: none; }
 
 /* Notes: each confirmed mistake. */
+.place.away { color: var(--heat); }
 .notes-wrap { padding-top: 12px; }
 body:not([data-view="listening"], [data-view="stopped"]) .notes-wrap { display: none; }
 .notes-title { font-size: 14px; font-weight: 600; margin-bottom: 8px; }
 .notes { list-style: none; display: flex; flex-wrap: wrap; gap: 8px; }
 .note { display: flex; flex-direction: column; gap: 2px; padding: 8px 14px; border-radius: 12px; background: var(--heat); color: var(--blue-deep); max-width: 100%; }
+.note[data-class="moved"] { background: var(--white); } /* a change of surah is not a mistake */
 .note-head { font-size: 13px; font-weight: 700; display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
 .note-word { font: 400 20px/1.5 var(--quran); }
 .note-text { font-size: 14px; line-height: 1.4; }
