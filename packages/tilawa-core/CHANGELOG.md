@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.1.0
+
+Engine re-vendored at `9ac9e4a0`: the PR #47 refinements that measured better on the v2 models, on by default.
+
+- **About twice as fast.** The engine uses about half the CPU per second of audio, with the same results.
+- **Declared passages lock sooner.** On /help recordings the first lock in a declared passage comes at 2.1 s instead of 3.0 s (median), and 99.3% of takes lock instead of 97.7%. When the reciter starts at another ayah than the declared one, the tracker moves there and `position` events can carry `withdrawn`, words shown earlier that should go dark again.
+- **Fewer false jumps.** The tracker needs more of a word heard before it moves on (one to three fewer false jumps per lab variant).
+- **Omissions shown earlier.** In a declared passage, a suspected omission the reciter has read past is sent again with `due: true`, about 1.1 s sooner than confirmation (23 of 23 confirmed later). Apps may show it as a word still owed and must take it down if it ends `resolved` or `uncertain`.
+- **`policy.refinements`** (type `Refinements`): set any of `declaredStart`, `declaredLeadIn`, `declaredMove`, `noLostBeforeLock`, `passageWindow`, `consonantConfirm`, `rivalHold`, `restartNoEntry` or `omissionDue` to `false` to get 2.0's behaviour for that rule.
+
 ## 2.0.2
 
 Engine re-vendored at `22ceb063`.
