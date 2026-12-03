@@ -128,13 +128,12 @@ def collect_split_items(ens, entries: list[dict[str, Any]], cfg: dict[str, Any],
 
 
 def _decoders(w1: float, w2: float, temp1: float, temp2: float) -> dict[str, Any]:
-    from v3_teacher_ensemble import greedy_ids
+    from v3_teacher_ensemble import fuse_ctc_log_probs, greedy_ids
 
     return {
         "teacher1": lambda it: greedy_ids(it["lp1"]),
         "teacher2": lambda it: greedy_ids(it.get("lp2_raw", it["lp2"])),  # its own grid, untouched by the warp
-        # `lp2` is already spike-aligned to `lp1`; argmax of log_softmax(z) == argmax of z
-        "ensemble": lambda it: greedy_ids(w1 * it["lp1"] / temp1 + w2 * it["lp2"] / temp2),
+        "ensemble": lambda it: greedy_ids(fuse_ctc_log_probs(it["lp1"], it["lp2"], w1=w1, w2=w2, temp1=temp1, temp2=temp2)),
     }
 
 
@@ -304,8 +303,8 @@ def checkpoint1_report(
         raise ValueError(f"No calibration items in {CALIBRATION_SPLITS}")
     refs = [it["ref"] for it in calib]
     temps = {}
-    for key, name in (("lp1", "teacher1"), ("lp2", "teacher2")):
-        lps = [it[key] for it in calib]
+    for key, name in (("lp1", "teacher1"), ("lp2_raw", "teacher2")):
+        lps = [it.get(key, it["lp2"]) for it in calib]
         t = fit_temperature(lps, refs)
         temps[name] = {"temp": t, "nll_t1": round(ctc_nll(lps, refs, 1.0), 5), "nll_fit": round(ctc_nll(lps, refs, t), 5)}
     decoders = _decoders(w1, w2, temps["teacher1"]["temp"], temps["teacher2"]["temp"])
