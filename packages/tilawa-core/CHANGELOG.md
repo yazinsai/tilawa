@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+Engine re-vendored at `851ca792`.
+
+- **`policy.confirmOmission`** (#59). `confirm` never applied to `omitted_word` and `skipped_passage`: they are confirmed once the reader is two ayahs past the gap, or when the session ends, which in a long ayah is tens of seconds. `{ afterWords: n }` also confirms one, in a declared passage, once the `confirm` delay has passed and `n` words after the gap were heard right (the moment the `due` event is sent, with `n` in place of two). Off by default; `confirmed` is final, so with it on a reader who goes back for the word after that keeps the mistake. Free recitation keeps the two-ayah rule. `session.policy.confirmOmission` is set when the session asked for it.
+- **Docs.** `docs/api.md` now states the two-ayah rule and documents `CheckerEvent.due`.
+
 ## 2.1.0
 
 Engine re-vendored at `9ac9e4a0`: the PR #47 refinements that measured better on the v2 models, on by default.

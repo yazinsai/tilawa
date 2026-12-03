@@ -1,6 +1,6 @@
 {
   "repo": "github.com/yazinsai/tilawa",
-  "commit": "9ac9e4a01c4424718578d11804b57647273afbb3",
+  "commit": "851ca79264c0f0015a2195ce72e4cb6446170973",
   "files": {
     "assets/phrases-v1.json": "0277d8dd78d6042795c1332b5a322d08eb71e262a79ce8887b6d66b08c53f688",
     "assets/ref-v2.json": "f236384ea91e81ad554ba2777bc4073c3ff41e34120343a8a474571c577b7727",
@@ -10,7 +10,7 @@
     "src/engine/boundary-windows.ts": "f2a58f86ca752ab323331671ec22f9aa1a354bd2601b44526bd9ff94c854b8dd",
     "src/engine/checker-lexical.ts": "ededdbaef7faa7211495b0203fb69fa8989003414363e2f8767663d97127f0f4",
     "src/engine/checker-swap-tail.ts": "af5be23ceb7f09db75817939183d189842b99387d1d8d7a9077cd24d899d9b98",
-    "src/engine/checker.ts": "9f6326d31c56782f5af325590764cf944402362f6dafeae31758d5b9e63b6e5c",
+    "src/engine/checker.ts": "ad04398993bb1ca9d82f1d42a0dab8e6506fb9d01ae87691804b67902b73b86e",
     "src/engine/ctc.ts": "09ea5d952cfdfd7bf3b2d9370ba409ff14717e9f908db4a617ba7be5bf438589",
     "src/engine/disambiguation.ts": "da3a304ea07eea81ad8e34e649f354129a54ca2ed64eea1a3b235378dbe44ef3",
     "src/engine/duration.ts": "0677c6eb75e1415afd9e7a9e542250835151bc0d7416de36f7a7f4c8b9a8bd49",
@@ -51,7 +51,7 @@
     "src/runtime/react-native.ts": "1f26b29e4b9fd75d5d35c7e05a0ee61b3ffdde0a463b986cc7a3a9e28ad7c042",
     "src/runtime/registry.ts": "a2c2b081c273ebd9fa32dfcae25a64ec1431f7a4f4ca96cdb07b91e35f237d98",
     "src/runtime/seam-insertion.ts": "f231cca2687c47a6af0700a73b2aefa244aced5f8fe6a37fd4c6075fa2258602",
-    "src/runtime/session.ts": "9baf41b8224b17ee0a350adc800dd5821080ed6817efef381350cd2434d6ea3e",
+    "src/runtime/session.ts": "896deb117f9d664633f98e3517fdb4d91b8ae2abc5aa8c5c00fee7219f145652",
     "src/runtime/snr.ts": "1432b2e11d764d9276d746b738797450ffc993b9189ea4172258342783431766",
     "src/runtime/wav.ts": "6ed9ba467f10563ca4bacb371aa4dea05a632964dd126dc7934bbb9c818fab5a",
     "src/runtime/web.ts": "289468345e082ece4f689556d34d01de87f0a7e961775f76e0644dc8c0df4b89",

@@ -41,6 +41,8 @@ export type EngineEvent = PositionEvent | CheckerEvent | CapabilityEvent;
 export interface ResolvedSessionPolicy {
   countSelfCorrections: boolean;
   confirm: { after: "delay"; ms: number } | { after: "next-word" };
+  /** Absent unless the session asked for it: omissions then wait for the two-ayah rule. */
+  confirmOmission?: { afterWords: number };
   minConfidence: number;
   evidenceMs: number;
 }
@@ -124,6 +126,7 @@ export function resolvePolicy(p: SessionPolicy = {}, frameMs: number): ResolvedS
   return {
     countSelfCorrections: p.countSelfCorrections ?? DEFAULTS.policy.countSelfCorrections,
     confirm: p.confirm ? { ...p.confirm } : { ...DEFAULTS.policy.confirm },
+    ...(p.confirmOmission && { confirmOmission: { ...p.confirmOmission } }),
     minConfidence: p.minConfidence ?? DEFAULTS.policy.minConfidence,
     evidenceMs: p.evidenceMs ?? frameMs,
   };
