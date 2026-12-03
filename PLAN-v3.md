@@ -109,13 +109,13 @@ Strict licensing firewall from `PLAN-v2.md` §2.C remains 100% unchanged (**MIT 
 - **Teacher 2:** Diverse clean-room **~300–600M second backbone** (e.g., `facebook/mms-300m` / `w2v2-xls-r-300m` or `nvidia/stt_ar_fastconformer` / large non-streaming Conformer, verified MIT/Apache-2.0) fine-tuned on the exact same `ref-v3` + 20 ms heads.
 - **Ensemble extraction:** Average calibrated log-posteriors across both Teachers + extract **both mid (L12) and top (L24)** hidden states (higher-fidelity PCA-384 or dual 256+256) + 20 ms `speech_state`, `timing`, `gem`, `boundary`, and articulatory soft targets.
 
-### B. Two-Stage "Causal Bridge" Distillation (Closing the 3×–5× Gap)
-Stealing the exact mechanism that let 25 MB `v2-lite` beat 68 MB `v2-full`:
+### B. Two-Stage "Causal Bridge" Distillation & Low-Latency Word Timing (Closing the 3×–5× Gap Without Delay Drift)
+Stealing the exact mechanism that let 25 MB `v2-lite` beat 68 MB `v2-full` — while fixing v2's **+240 ms word-start timing lag** (Qira'ah QDC benchmark: v1 median word-start 100 ms / 53 ms de-biased / +83 ms offset vs v2 243 ms / 100 ms de-biased / +240 ms offset):
 1. **Stage A — Causal Bridge Teacher (~120–150M Zipformer2-L, streaming):**
-   - Distilled from the offline Super-Teacher Ensemble using a **wider bounded monotonic delay window** (`0..200 ms`, i.e., delays `0,1,2,3,4,5`) and **annealed temperature (`T = 2.0 → 1.0`)** so causal frames aren't penalized for natural lookahead lag.
-   - Trained with **fixed right-context lookahead** (see below) and `left = 256` from epoch 1.
+   - Distilled from the offline Super-Teacher Ensemble with **zero KD delay slack (`kd_delays = "0"`, never widening to `0..5`!)**, optional **FastEmit CTC delay penalty** (`fastemit_lambda`), and **annealed temperature (`T = 2.0 → 1.0`)** so the streaming model emits sharply on acoustic onset instead of waiting for free slack.
+   - Trained with `left = 256` from epoch 1.
 2. **Stage B — Shipping `Tilawa-v3-full` (≤65 MB) & `Tilawa-v3-lite` (≤25 MB):**
-   - Distilled jointly from **BOTH the Offline Super-Teacher Ensemble AND the Live Causal Bridge Teacher** on **100% of batches** (including `E3+++`, reclaimed `tlog`, and noisy augmented batches!).
+   - Distilled jointly from **BOTH the Offline Super-Teacher Ensemble AND the Live Causal Bridge Teacher** on **100% of batches** (including `E3+++`, reclaimed `tlog`, and noisy augmented batches!) with **`kd_delays = "0"`** (plus FastEmit if validated in Phase 2 Ablation E).
    - **Every head gets live zero-lag causal distillation**, including **`inter1_log_probs`** (eliminating the v2 `full` honesty gap!) and the 20 ms heads (`timing`, `gem`, `boundary`, `speech_state`, articulatory).
    - **Lightweight adapter branch for articulatory heads:** Route `tafkheem` / `ghunna` / `qalqalah` through a small dedicated 1-layer residual adapter off the 50 Hz tap so their contrastive gradients never trade off against primary phoneme PER.
 
@@ -157,14 +157,16 @@ Stealing the exact mechanism that let 25 MB `v2-lite` beat 68 MB `v2-full`:
 2. **Go/No-Go Checkpoint 1:** Ensemble must clear **`< 0.35%` studio PER**, **`< 0.55%` phone PER**, **`≥ 97%` minimal-pair honesty**, and **> 0.90 AUC** on contrastive shadda/tafkheem/ghunna/qalqalah dev checks before extracting targets.
 3. Extract ensemble multi-layer targets (L12 + L24 + full 38-class posteriors + 20 ms heads) across the clean corpus **AND** consensus-filter the ~455k discarded `tlog` clips into a new **as-said real-phone distillation bucket**.
 
-### Phase 2 — Causal Bridge Teacher & 4 Focused Ablations (Days 6–8 | ~$700–$1,000 Modal)
-1. Train the **Causal Bridge Teacher (~120–150M Zipformer2-L)** from the offline Super-Teacher Ensemble (`delays = 0..5`, annealed temperature `2.0 → 1.0`, `l256`).
-2. Run **4 cheap, decisive student ablations** (1,500h / 8 epochs each, dev splits only):
+### Phase 2 — Causal Bridge Teacher & 5 Focused Ablations (Days 6–8 | ~$750–$1,050 Modal)
+1. Build **`timing-bench-v3`** on Modal (`tilawa-private-eval:/phase5-inputs/timing-bench-v3/`): reproduces the Qira'ah QDC word-segment timing benchmark across 9 reciters × 6 surahs (Al-Fatiha `1`, Ar-Rahman `55`, Al-Mulk `67`, An-Naba `78`, Ad-Duha `93`, Al-Ikhlas `112`; excluding wholesale-shifted files and word 0), measuring raw & de-biased median word-start/end error, median offset, `% within 100 ms`, `% within 250 ms` via CTC Viterbi alignment + SDK `startMemorization` cross-check for **v1, v2, and every v3 candidate** (plus phone/learner timing where timed labels exist).
+2. Train the **Causal Bridge Teacher (~120–150M Zipformer2-L)** from the offline Super-Teacher Ensemble (**`kd_delays = "0"`**, annealed temperature `2.0 → 1.0`, `l256`, optional FastEmit validated first).
+3. Run **5 cheap, decisive student ablations** (1,500h / 8 epochs each, dev splits + `timing-bench-v3` only):
    - **Ablation A (Lookahead):** Fixed 120–160 ms right-context lookahead vs v2 block-chunking.
    - **Ablation B (Reclaimed Phone Data):** Adding consensus-filtered as-said `tlog` distillation bucket vs clean-only.
    - **Ablation C (Silence Representation):** 20 ms `speech_state` head alone vs `speech_state` + explicit CTC `<pause>` (≥ 300 ms).
    - **Ablation D (Pronunciation Branch):** Shared encoder vs lightweight dedicated articulatory adapter + contrastive hard-phone weighting.
-3. **Go/No-Go Checkpoint 2:** Winning ablation recipe must push streaming `lite`/`full` dev phone PER **below 1.2%** on `lab-practice` phone (down from 2.48%) and deliver a sharp jump on `pronun-bench-v3` dev before launching Phase 3.
+   - **Ablation E (Emission Latency / Timing Gate):** `kd_delays = "0"` vs `kd_delays = "0" + FastEmit` vs `kd_delays = "0,1,2"`, scored jointly on **`timing-bench-v3`** AND phone PER / `pronun-bench-v3` dev; pick the winner by both.
+4. **Go/No-Go Checkpoint 2:** Winning ablation recipe must push streaming `lite`/`full` dev phone PER **below 1.2%** on `lab-practice` phone (down from 2.48%), deliver a sharp jump on `pronun-bench-v3` dev, **AND match or beat v1 on `timing-bench-v3` studio audio** (`median word-start <= 100 ms` raw / `<= 53 ms` de-biased, `median offset <= +83 ms`, `within 100 ms >= 52%`, `within 250 ms >= 83%`, `word-end <= 89 ms`) before launching Phase 3.
 
 ### Phase 3 — Full-Scale `Tilawa-v3-full` & `Tilawa-v3-lite` (Days 9–11 | ~$1,400–$2,000 Modal)
 1. Train **`Tilawa-v3-full` (≤65 MB int8)** and **`Tilawa-v3-lite` (≤25 MB int8)** for 25 epochs with **Dual-Teacher Distillation** (Offline Ensemble + Live Causal Bridge on 100% of batches and all heads including `inter1`), true post-augmentation `conf`, and Stage 2 learner adaptation + last-5 checkpoint averaging.
@@ -193,5 +195,6 @@ Run ONE frozen pass of `Tilawa-v3-full` and `Tilawa-v3-lite` across all untouche
 | **Unseen Learner Known-Passage P / R** *(388 clips)* | 93.3% / 80.0% | 91.9% / 81.4% | **≥ 96% / ≥ 92%** *(0 clean FW)* |
 | **Pronunciation Mode — Makharij & Harakat F1** | *(ignored by checker)* | *(ignored by checker)* | **≥ 90% P / ≥ 85% R** *(≤ 0.15 FW/5m on clean phones)* |
 | **Pronunciation Mode — Shadda / Madd / Tajweed F1** | *(unwired / non-contrastive)* | *(unwired / non-contrastive)* | **≥ 88% P / ≥ 80% R** across shadda, madd, ghunna, tafkheem, qalqalah |
+| **Word Timing — Studio QDC** *(9 reciters × 6 surahs)* | 243 ms raw / 100 ms de-biased *(v1: 100 / 53 ms)* | ~243 ms / ~100 ms | **≤ 100 ms raw / ≤ 53 ms de-biased, offset ≤ +83 ms, ≥ 52% @100ms, ≥ 83% @250ms, end ≤ 89 ms** *(match/beat v1)* |
 | **Size (int8) & Browser WASM Speed** | 24.7 MB / 20× RT | 67.8 MB / 13× RT | **≤ 65 MB & ≤ 25 MB / ≥ 12×–18× RT (≤ 480 ms hop)** |
 | **License** | MIT + CC-BY-4.0 | MIT + CC-BY-4.0 | **100% Clean-Room MIT + CC-BY-4.0** |
