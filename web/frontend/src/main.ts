@@ -27,6 +27,12 @@ const ASSET_BASE = new URL(import.meta.env.VITE_TILAWA_ASSET_BASE ?? "/v2/", loc
 const params = new URLSearchParams(location.search);
 // Not in the UI: lets tests and developers pin a tier (?tier=lite).
 const TIER = params.get("tier") === "lite" || params.get("tier") === "full" ? (params.get("tier") as "lite" | "full") : "auto";
+/**
+ * ?app: the page is the Android app (web/android). A phone's main thread cannot resample the microphone, run the
+ * model and draw in real time, so the browser captures at 16 kHz and the model runs in onnxruntime-web's worker.
+ * The models are in the package, so the engine loads at launch instead of on Start.
+ */
+const APP = params.has("app");
 
 void cleanupOldClient().then((r) => {
   if (r.databases.length || r.caches.length || r.serviceWorkers)
@@ -119,7 +125,10 @@ function loadTilawa(): Promise<Tilawa> {
   let cached = true;
   tilawaPromise = Promise.all([import("@tilawa/core/web"), import("onnxruntime-web/all")]).then(([web, ort]) => {
     ortVersion = ort.env.versions?.web ?? "";
+    if (APP) ort.env.wasm.proxy = true;
     return web.createTilawa({
+      // The app reads its models from the package each launch: a second copy in Cache Storage only adds a way to fail.
+      ...(APP && { storage: { get: async () => null, put: async () => {}, delete: async () => {}, keys: async () => [] } }),
       assetBase: ASSET_BASE,
       tier: TIER,
       signal: abort.signal,
@@ -187,7 +196,7 @@ async function start(passage?: MemorizationPassage) {
   if (starting || take) return;
   starting = true;
   // Before any await: keeps the tap's user gesture for iOS audio (listen() takes ownership).
-  let prepared = prepareMic();
+  let prepared = prepareMic(APP ? 16000 : undefined);
   armCue();
   try {
     show("loading");
@@ -738,3 +747,11 @@ async function loadBlog() {
 void loadBlog().catch(() => {});
 
 show("idle");
+
+if (APP) {
+  document.documentElement.classList.add("bundled");
+  // Frees the model copy that app builds before this one kept in Cache Storage.
+  void globalThis.caches?.delete("tilawa-models").catch(() => {});
+  void loadTilawa().catch(() => {});
+  void loadQuran().catch(() => {});
+}

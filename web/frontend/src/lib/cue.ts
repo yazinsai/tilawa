@@ -2,6 +2,8 @@
 const KEY = "tilawa:cue";
 const GAP_MS = 400; // one cue for a burst of flags
 
+/** The Android app (web/android) sounds the alert itself on the alarm stream, so it does not depend on the media volume. */
+const app = (globalThis as { TilawaApp?: { alarm(): void } }).TilawaApp;
 let ctx: AudioContext | null = null;
 let last = -Infinity;
 let on = (() => {
@@ -25,7 +27,7 @@ export function setCueEnabled(value: boolean) {
 
 /** Call inside a tap: iOS Safari only plays audio from a context created or resumed in a user gesture. */
 export function armCue() {
-  if (!on || typeof AudioContext === "undefined") return;
+  if (!on || app || typeof AudioContext === "undefined") return;
   ctx ??= new AudioContext();
   void ctx.resume().catch(() => {});
 }
@@ -34,6 +36,7 @@ export function cue(now = performance.now()) {
   if (!on || now - last < GAP_MS) return;
   last = now;
   navigator.vibrate?.(200);
+  if (app) return app.alarm();
   if (ctx?.state !== "running") return;
   const t = ctx.currentTime;
   const osc = ctx.createOscillator();
