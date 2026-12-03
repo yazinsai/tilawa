@@ -95,7 +95,7 @@ The event schema is versioned (`v: 1`). Every session sends three kinds of event
 - A session is one take. `end()` drains the audio and decides every open mistake. It is idempotent, and after it starts `pushAudio` rejects with `SessionEndedError`. To start again, start a new session.
 - `dispose()` drops a session's subscribers and buffers. `tilawa.dispose()` disposes every session and releases the model.
 - `session.id` is a uuid. `session.startedAt` is the wall-clock time of the first sample, and `session.policy` is the policy with its defaults filled in.
-- Policy: `confirm` (`{ after: "delay", ms }` or `{ after: "next-word" }`), `minConfidence` (default 0.6), and `countSelfCorrections` (default false: resolved mistakes aren't in `mistakes()`).
+- Policy: `confirm` (`{ after: "delay", ms }` or `{ after: "next-word" }`, for wrong and added words), `confirmOmission` (`{ afterWords }`: confirm a missed word or skipped passage a few words on instead of two ayahs on), `minConfidence` (default 0.6), and `countSelfCorrections` (default false: resolved mistakes aren't in `mistakes()`).
 
 ## Models and hosting
 
