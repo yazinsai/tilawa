@@ -5,7 +5,8 @@ waveform -> CNN feature encoder -> Transformer -> 20 ms frames, then the exact h
 semantics of Teacher 1 (`tools/v2_teacher_model.SuperTeacherModel`), so `SuperTeacherCriterion`, the v2 eval loop and
 `pack_teacher_targets` take either teacher.
 
-The ensemble averages temperature-calibrated log-posteriors for the CTC (40 ms) and timing (20 ms) distributions,
+The ensemble warps Teacher 2 onto Teacher 1's frames along their matched CTC spikes (`align_ctc_posteriors`), then
+averages temperature-calibrated log-posteriors for the CTC (40 ms) and timing (20 ms) distributions,
 averages the other 20 ms heads in probability space, keeps Teacher 1's hidden states for hidden-state KD, and reports
 how much the two teachers disagree (`inter_teacher_per`).
 """
@@ -24,6 +25,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 from v2_teacher_model import (
+    BLANK_ID,
     SAMPLE_RATE,
     SuperTeacherConfig,
     SuperTeacherModel,
@@ -280,11 +282,170 @@ def align_time_grid(x: torch.Tensor, target_len: int, *, max_mismatch: int = 2) 
     return x
 
 
-def _regrid(x2: torch.Tensor, lens2: torch.Tensor, lens1: torch.Tensor, t1_max: int) -> torch.Tensor:
-    """Batch [B, T2, ...] on Teacher 2's grid -> [B, t1_max, ...] on Teacher 1's grid (zeros past each length)."""
+@dataclass(frozen=True)
+class SpikeAlignment:
+    """Where each Teacher 1 frame reads Teacher 2 from, for one utterance.
+
+    `idx40` [T1_40] / `idx20` [T1_20] are Teacher 2 frame indices (monotone except where a lone spike was snapped),
+    `lag_40ms` is the median Teacher 2 - Teacher 1 spike lag over the anchors (the `_estimate_lag` mode without
+    anchors), and `anchors` are the matched (t1, t2) 40 ms spike frames, each mapped exactly.
+    """
+
+    idx40: torch.Tensor
+    idx20: torch.Tensor | None
+    lag_40ms: float
+    anchors: tuple[tuple[int, int], ...]
+
+
+def ctc_spikes(log_probs: torch.Tensor) -> list[tuple[int, int]]:
+    """Greedy CTC runs of one unpadded [T, V] posterior as (peak frame, token); blank runs are skipped."""
+    lp = log_probs.detach().float().cpu()
+    ids = lp.argmax(-1).tolist()
+    spikes, t = [], 0
+    while t < len(ids):
+        e = t
+        while e + 1 < len(ids) and ids[e + 1] == ids[t]:
+            e += 1
+        if ids[t] != BLANK_ID:
+            spikes.append((t + int(lp[t:e + 1, ids[t]].argmax()), ids[t]))
+        t = e + 1
+    return spikes
+
+
+def _nonblank_mass(log_probs: torch.Tensor) -> np.ndarray:
+    return (1.0 - log_probs.detach().float().cpu()[:, BLANK_ID].exp()).clamp_min(0.0).numpy()
+
+
+def _estimate_lag(s1: list[tuple[int, int]], s2: list[tuple[int, int]], max_lag: int) -> int:
+    """Most common Teacher 2 - Teacher 1 frame offset between same-token spikes within `max_lag` (40 ms frames).
+
+    Matching token identity keeps neighbouring phones from flattening the peak; a [1, 2, 1] smoothing over lags absorbs
+    phone-to-phone jitter. Ties go to the smaller |lag|; no same-token pair at all returns 0.
+    """
+    if not s1 or not s2:
+        return 0
+    (f1, k1), (f2, k2) = np.array(s1).T, np.array(s2).T
+    d = f2[None, :] - f1[:, None]
+    d = d[(k1[:, None] == k2[None, :]) & (np.abs(d) <= max_lag)]
+    hist = np.bincount(d + max_lag, minlength=2 * max_lag + 1).astype(np.float64)
+    score = np.convolve(hist, [0.25, 0.5, 0.25], mode="same")
+    if score.max() <= 0.0:
+        return 0
+    best = np.flatnonzero(score == score.max())
+    return int(best[np.argmin(np.abs(best - max_lag))]) - max_lag
+
+
+def _match_spikes(s1: list[tuple[int, int]], s2: list[tuple[int, int]], lag0: int,
+                  max_drift: int) -> list[tuple[int, int]]:
+    """Banded monotone alignment of two spike sequences; returns matched (i, j) spike indices.
+
+    Same token scores 2, a substitution 1 (so the disagreeing frames still line up), gaps 0, and a pair only counts
+    when its lag is within `max_drift` of `lag0`; a tiny penalty on |lag - lag0| breaks ties. With zero gap cost each
+    DP row is a running max, so the whole table is O(len(s1)) vector ops.
+    """
+    if not s1 or not s2:
+        return []
+    f1, k1 = np.array(s1).T
+    f2, k2 = np.array(s2).T
+    dev = np.abs(f2[None, :] - f1[:, None] - lag0).astype(np.float64)
+    w = np.where(k1[:, None] == k2[None, :], 2.0, 1.0) - 1e-3 * dev
+    w[dev > max_drift] = -np.inf
+    n1, n2 = len(s1), len(s2)
+    H = np.zeros((n1 + 1, n2 + 1))
+    for i in range(1, n1 + 1):
+        H[i, 1:] = np.maximum.accumulate(np.maximum(H[i - 1, 1:], H[i - 1, :-1] + w[i - 1]))
+    pairs, i, j = [], n1, n2
+    while i > 0 and j > 0:
+        if H[i, j] == H[i - 1, j]:
+            i -= 1
+        elif H[i, j] == H[i, j - 1]:
+            j -= 1
+        else:
+            pairs.append((i - 1, j - 1))
+            i, j = i - 1, j - 1
+    return pairs[::-1]
+
+
+def _round(x: np.ndarray) -> np.ndarray:
+    return np.floor(x + 0.5).astype(np.int64)
+
+
+def align_ctc_posteriors(
+    lp1: torch.Tensor,
+    lp2: torch.Tensor,
+    *,
+    t1_20: int | None = None,
+    t2_20: int | None = None,
+    max_lag: int = 12,
+    max_drift: int = 8,
+) -> SpikeAlignment:
+    """Spike-anchored monotone map from Teacher 1's 40 ms grid onto Teacher 2's, for unpadded [T1, V] / [T2, V].
+
+    Teacher 2 fires its CTC spikes a variable 3-8 frames after Teacher 1, so frame-by-frame fusion multiplies one
+    teacher's spike by the other's blank. Here the greedy spikes of both are matched (`_match_spikes`, banded around the
+    `_estimate_lag` lag), every matched pair becomes an exact anchor, and the lag is linearly interpolated between
+    anchors (held at the boundary anchors' lag outside them; constant without anchors). Teacher 2 is then read at the
+    nearest frame, never interpolated, so one-frame spikes stay one-frame spikes. Unmatched spikes are snapped within
+    one frame onto the other teacher's most non-blank frame, so a phone only one teacher heard meets the other's partial
+    evidence for it instead of a hard blank. The 20 ms map is the same lag curve at twice the rate.
+    """
+    T1, T2 = int(lp1.shape[0]), int(lp2.shape[0])
+    s1, s2 = ctc_spikes(lp1), ctc_spikes(lp2)
+    lag0 = _estimate_lag(s1, s2, max_lag)
+    pairs = _match_spikes(s1, s2, lag0, max_drift)
+    a1 = np.array([s1[i][0] for i, _ in pairs], dtype=np.float64)
+    a2 = np.array([s2[j][0] for _, j in pairs], dtype=np.float64)
+
+    def lag_at(t: np.ndarray) -> np.ndarray:  # Teacher 2 - Teacher 1 lag at Teacher 1 (fractional 40 ms) frame t
+        return np.interp(t, a1, a2 - a1) if len(pairs) else np.full(t.shape, float(lag0))
+
+    def inv_lag_at(t2: np.ndarray) -> np.ndarray:  # the same curve indexed by Teacher 2 frame
+        return np.interp(t2, a2, a2 - a1) if len(pairs) else np.full(t2.shape, float(lag0))
+
+    t = np.arange(T1, dtype=np.float64)
+    idx40 = np.clip(_round(t + lag_at(t)), 0, T2 - 1)
+    anchored1 = {int(x) for x in a1}
+    anchored2 = {int(x) for x in a2}
+    nb1, nb2 = _nonblank_mass(lp1), _nonblank_mass(lp2)
+
+    for f, _ in s1:  # Teacher 1 phone Teacher 2 did not emit: read Teacher 2's most non-blank nearby frame
+        if f not in anchored1:
+            cand = [c for c in (idx40[f], idx40[f] - 1, idx40[f] + 1) if 0 <= c < T2 and c not in anchored2]
+            if cand:
+                idx40[f] = max(cand, key=lambda c: nb2[c])
+    taken = anchored1 | {f for f, _ in s1}
+    for f, _ in s2:  # Teacher 2 phone Teacher 1 did not emit: place it on Teacher 1's most non-blank nearby frame
+        if f not in anchored2:
+            c0 = int(np.clip(np.floor(f - inv_lag_at(np.array([float(f)]))[0] + 0.5), 0, T1 - 1))
+            cand = [c for c in (c0, c0 - 1, c0 + 1) if 0 <= c < T1 and c not in taken]
+            if cand:
+                c = max(cand, key=lambda c: nb1[c])
+                idx40[c] = f
+                taken.add(c)
+
+    idx20 = None
+    if t1_20 is not None:
+        t20 = np.arange(int(t1_20), dtype=np.float64)
+        n2 = int(t2_20) if t2_20 is not None else 2 * T2
+        idx20 = torch.from_numpy(np.clip(_round(t20 + 2.0 * lag_at(t20 / 2.0)), 0, n2 - 1))
+    lag = float(np.median(a2 - a1)) if len(pairs) else float(lag0)
+    return SpikeAlignment(torch.from_numpy(idx40), idx20, lag,
+                          tuple((int(x), int(y)) for x, y in zip(a1, a2)))
+
+
+def align_teacher_outputs(out1: dict[str, Any], out2: dict[str, Any]) -> list[SpikeAlignment]:
+    """`align_ctc_posteriors` per utterance of two padded teacher batches."""
+    l40_1, l20_1 = out1["lengths_40ms"].tolist(), out1["lengths_20ms"].tolist()
+    l40_2, l20_2 = out2["lengths_40ms"].tolist(), out2["lengths_20ms"].tolist()
+    return [align_ctc_posteriors(out1["log_probs"][b, :l40_1[b]], out2["log_probs"][b, :l40_2[b]],
+                                 t1_20=l20_1[b], t2_20=l20_2[b]) for b in range(len(l40_1))]
+
+
+def warp_teacher2_to_teacher1(x2: torch.Tensor, idx: list[torch.Tensor], t1_max: int) -> torch.Tensor:
+    """Batch [B, T2, ...] on Teacher 2's grid -> [B, t1_max, ...] read at `idx[b]` (zeros past each length)."""
     y = x2.new_zeros((x2.shape[0], t1_max, *x2.shape[2:]))
-    for b, (l2, l1) in enumerate(zip(lens2.tolist(), lens1.tolist())):
-        y[b, :l1] = align_time_grid(x2[b, :l2], l1)
+    for b, ix in enumerate(idx):
+        y[b, :len(ix)] = x2[b, ix.to(x2.device)]
     return y
 
 
@@ -307,20 +468,28 @@ def ensemble_teacher_outputs(
 ) -> dict[str, Any]:
     """Combine two teachers' forward outputs on Teacher 1's frame grid.
 
+    Teacher 2 is first warped onto Teacher 1's frames with `align_ctc_posteriors` (one spike-anchored map per
+    utterance, applied to its 40 ms CTC and to all of its 20 ms heads), since its spikes and the heads trained against
+    them run 3-8 40 ms frames late.
     - `log_probs` (40 ms) and `timing_log_probs` (20 ms): `log_softmax(w1 * lp1 / T1 + w2 * lp2 / T2)`.
     - `gem`/`tafkheem`/`ghunna`/`qalqalah`/`speech_state` and `boundary`/`conf`: weighted probability average, returned
       as logits (log-probabilities for multi-class, log-odds for the one-logit heads). A head only one teacher has
       passes through.
     - Teacher 1's `lengths_*` and `hidden_40ms` (L12 + L24 hidden-state KD) are kept.
     - Extras: `log_probs_t1` / `log_probs_t2` (uncalibrated, both on Teacher 1's grid, for calibration and eval),
-      `inter_teacher_per` [B] (edit distance of the two greedy decodes over Teacher 1's length) and, with a
-      `speech_state` head, `active_speech_ratio` [B] (mean ensemble P(speech) over valid 20 ms frames).
+      `log_probs_t2_raw` / `lengths_40ms_t2` (Teacher 2 on its own grid, for its own decode), `median_lag_40ms` [B]
+      (Teacher 2 - Teacher 1 spike lag), `inter_teacher_per` [B] (edit distance between the two teachers' own greedy
+      decodes over Teacher 1's hypothesis length) and, with a `speech_state` head, `active_speech_ratio` [B] (mean
+      ensemble P(speech) over valid 20 ms frames).
     """
     l20, l40 = out1["lengths_20ms"], out1["lengths_40ms"]
     lp1 = out1["log_probs"].float()
-    lp2 = _regrid(out2["log_probs"].float(), out2["lengths_40ms"], l40, lp1.shape[1])
+    lp2_raw = out2["log_probs"].float()
+    aligns = align_teacher_outputs(out1, out2)
+    idx40, idx20 = [a.idx40 for a in aligns], [a.idx20 for a in aligns]
+    lp2 = warp_teacher2_to_teacher1(lp2_raw, idx40, lp1.shape[1])
     tl1 = out1["timing_log_probs"].float()
-    tl2 = _regrid(out2["timing_log_probs"].float(), out2["lengths_20ms"], l20, tl1.shape[1])
+    tl2 = warp_teacher2_to_teacher1(out2["timing_log_probs"].float(), idx20, tl1.shape[1])
 
     out: dict[str, Any] = {
         "log_probs": F.log_softmax(w1 * lp1 / temp1 + w2 * lp2 / temp2, dim=-1),
@@ -329,6 +498,9 @@ def ensemble_teacher_outputs(
         "lengths_20ms": l20,
         "log_probs_t1": lp1,
         "log_probs_t2": lp2,
+        "log_probs_t2_raw": lp2_raw,
+        "lengths_40ms_t2": out2["lengths_40ms"],
+        "median_lag_40ms": torch.tensor([a.lag_40ms for a in aligns], dtype=torch.float32),
     }
     for name in MULTICLASS_HEADS + BINARY_HEADS:
         key = f"{name}_logits"
@@ -337,7 +509,7 @@ def ensemble_teacher_outputs(
         if key not in out2:
             out[key] = out1[key]
             continue
-        a2 = _regrid(out2[key].float(), out2["lengths_20ms"], l20, out1["boundary_logits"].shape[1])
+        a2 = warp_teacher2_to_teacher1(out2[key].float(), idx20, out1["boundary_logits"].shape[1])
         if key not in out1:
             out[key] = a2
             continue
@@ -352,10 +524,10 @@ def ensemble_teacher_outputs(
         out["hidden_40ms"] = out1["hidden_40ms"]
 
     g1 = lp1.argmax(-1).cpu()
-    g2 = lp2.argmax(-1).cpu()
+    g2 = lp2_raw.argmax(-1).cpu()
     per = []
-    for b, t in enumerate(l40.tolist()):
-        h1, h2 = ctc_greedy_decode(g1[b, :t]), ctc_greedy_decode(g2[b, :t])
+    for b, (t, t2) in enumerate(zip(l40.tolist(), out2["lengths_40ms"].tolist())):
+        h1, h2 = ctc_greedy_decode(g1[b, :t]), ctc_greedy_decode(g2[b, :t2])
         per.append(edit_distance(h1, h2) / max(1, len(h1)))
     out["inter_teacher_per"] = torch.tensor(per, dtype=torch.float32)
     if "speech_state_logits" in out:
