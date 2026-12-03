@@ -32,6 +32,8 @@ from v2_teacher_model import (  # noqa: E402
     SuperTeacherCriterion,
     SuperTeacherModel,
     LossWeights,
+    ctc_greedy_decode,
+    edit_distance,
     unpack_teacher_targets,
 )
 from v3_teacher_ensemble import (  # noqa: E402
@@ -39,9 +41,12 @@ from v3_teacher_ensemble import (  # noqa: E402
     Wav2Vec2SuperTeacher,
     Wav2Vec2TeacherConfig,
     WaveFeatureExtractor,
+    align_ctc_posteriors,
+    align_teacher_outputs,
     align_time_grid,
     check_backbone_license,
     ctc_nll,
+    ctc_spikes,
     ensemble_teacher_outputs,
     fit_temperature,
     load_any_teacher,
@@ -50,6 +55,7 @@ from v3_teacher_ensemble import (  # noqa: E402
 
 SR = 16_000
 REF = [3, 32, 13, 25, 32, 1, 24, 34, 27, 32]
+PRONUN_HEADS = ("gem", "tafkheem", "ghunna", "qalqalah")
 NO_DROPOUT = dict(hidden_dropout=0.0, attention_dropout=0.0, activation_dropout=0.0, feat_proj_dropout=0.0)
 
 
@@ -238,22 +244,27 @@ def test_ensemble_math_temperatures_and_off_by_one_grid() -> None:
     out2 = _fake_out(lp2, [7, 4], [13, 7], seed=2, t20=13)  # +1 and -1 frame vs Teacher 1 at 20 ms
     w1, w2, T1, T2 = 0.55, 0.45, 1.3, 0.8
     ens = ensemble_teacher_outputs(out1, out2, w1=w1, w2=w2, temp1=T1, temp2=T2)
+    al = align_teacher_outputs(out1, out2)
+    i40, i20 = al[0].idx40, al[0].idx20
 
     assert ens["log_probs"].shape == lp1.shape and ens["timing_log_probs"].shape == (2, 12, VOCAB_SIZE)
     assert ens["lengths_40ms"] is out1["lengths_40ms"] and ens["hidden_40ms"] is out1["hidden_40ms"]
-    expected = F.log_softmax(w1 * lp1[0] / T1 + w2 * lp2[0, :6] / T2, dim=-1)
+    expected = F.log_softmax(w1 * lp1[0] / T1 + w2 * lp2[0, i40] / T2, dim=-1)
     torch.testing.assert_close(ens["log_probs"][0], expected)
-    # Utterance 1 (Teacher 2 one 20 ms frame short): its last frame repeats into Teacher 1's grid.
-    t2_last = out2["timing_log_probs"][1, 6]
+    # Utterance 1 (Teacher 2 one 20 ms frame short): every read stays inside Teacher 2's 7 frames.
+    assert al[1].idx20.shape == (8,) and 0 <= int(al[1].idx20.min()) and int(al[1].idx20.max()) <= 6
+    t2_read = out2["timing_log_probs"][1, al[1].idx20[7]]
     torch.testing.assert_close(ens["timing_log_probs"][1, 7],
-                               F.log_softmax(w1 * out1["timing_log_probs"][1, 7] / T1 + w2 * t2_last / T2, dim=-1))
-    p_bnd = (w1 * torch.sigmoid(out1["boundary_logits"][0]) + w2 * torch.sigmoid(out2["boundary_logits"][0, :12])) / (w1 + w2)
+                               F.log_softmax(w1 * out1["timing_log_probs"][1, 7] / T1 + w2 * t2_read / T2, dim=-1))
+    p_bnd = (w1 * out1["boundary_logits"][0].sigmoid() + w2 * out2["boundary_logits"][0, i20].sigmoid()) / (w1 + w2)
     torch.testing.assert_close(torch.sigmoid(ens["boundary_logits"][0]), p_bnd)
-    p_gem = (w1 * out1["gem_logits"][0].softmax(-1) + w2 * out2["gem_logits"][0, :12].softmax(-1)) / (w1 + w2)
+    p_gem = (w1 * out1["gem_logits"][0].softmax(-1) + w2 * out2["gem_logits"][0, i20].softmax(-1)) / (w1 + w2)
     torch.testing.assert_close(ens["gem_logits"][0].softmax(-1), p_gem)
     ss = ens["speech_state_logits"].softmax(-1)[1, :8, 1]
     assert math.isclose(float(ens["active_speech_ratio"][1]), float(ss.mean()), rel_tol=1e-5)
-    torch.testing.assert_close(ens["log_probs_t2"][0], lp2[0, :6])
+    torch.testing.assert_close(ens["log_probs_t2"][0], lp2[0, i40])
+    torch.testing.assert_close(ens["log_probs_t2_raw"], lp2)
+    assert ens["lengths_40ms_t2"].tolist() == [7, 4] and ens["median_lag_40ms"].shape == (2,)
 
 
 def test_inter_teacher_per_counts_greedy_disagreement() -> None:
@@ -265,6 +276,167 @@ def test_inter_teacher_per_counts_greedy_disagreement() -> None:
     out2 = _fake_out(onehot(b), [6], [12], seed=2, t20=12)
     assert math.isclose(float(ensemble_teacher_outputs(out1, out2)["inter_teacher_per"][0]), 1 / 3, rel_tol=1e-6)
     assert float(ensemble_teacher_outputs(out1, out1)["inter_teacher_per"][0]) == 0.0
+
+
+# ---------------------------------------------------------------------------
+# Spike-anchored Teacher 2 -> Teacher 1 alignment
+# ---------------------------------------------------------------------------
+
+def _posterior(rng: np.random.Generator, T: int, spikes: dict[int, dict[int, float]]) -> torch.Tensor:
+    """[T, V] log-probs: ~0.98 blank everywhere, plus `spikes[frame] = {token: prob}` (blank takes the rest)."""
+    P = np.concatenate([np.full((T, 1), 0.98), rng.dirichlet(np.full(VOCAB_SIZE - 1, 0.5), size=T) * 0.02], 1)
+    for f, mass in spikes.items():
+        row = rng.dirichlet(np.full(VOCAB_SIZE - 1, 0.5)) * 0.03
+        for tok, pr in mass.items():
+            row[tok - 1] += pr
+        P[f] = np.concatenate([[max(1e-3, 1.0 - row.sum())], row])
+    return torch.tensor(np.log(P / P.sum(1, keepdims=True)), dtype=torch.float32)
+
+
+def _noisy_teacher(rng: np.random.Generator, ref: list[int], frames: list[int], T: int, err: float) -> torch.Tensor:
+    """One-frame CTC spikes at `frames`; `err` of phones go wrong (60% low-confidence substitutions, 20% deletions
+    keeping partial mass, 20% become low-confidence insertions elsewhere)."""
+    spikes: dict[int, dict[int, float]] = {}
+    for x, f in zip(ref, frames):
+        r = rng.random()
+        if r < 0.6 * err:
+            wrong = int(rng.choice([v for v in range(1, VOCAB_SIZE) if v != x]))
+            spikes[f] = {wrong: rng.uniform(0.42, 0.55), x: rng.uniform(0.2, 0.3)}
+        elif r < 0.8 * err:
+            spikes[f] = {x: rng.uniform(0.25, 0.35)}
+        else:
+            spikes[f] = {x: rng.uniform(0.7, 0.92)}
+    busy = {g for f in frames for g in (f - 1, f, f + 1)}
+    for f in rng.integers(0, T, size=int(round(0.2 * err * len(ref)))).tolist():
+        if f not in busy:
+            spikes[f] = {int(rng.integers(1, VOCAB_SIZE)): rng.uniform(0.42, 0.55)}
+    return _posterior(rng, T, spikes)
+
+
+def _variable_lag_utterance(rng: np.random.Generator, n: int = 60) -> tuple[list[int], list[int], list[int], int]:
+    """Reference, Teacher 1 spike frames (1-8 frames apart), Teacher 2 frames 3-8 later with +-2 jitter per phone."""
+    ref: list[int] = []
+    while len(ref) < n:
+        x = int(rng.integers(1, VOCAB_SIZE))
+        if not ref or x != ref[-1]:
+            ref.append(x)
+    f1 = np.cumsum([6] + rng.integers(1, 9, size=n - 1).tolist()).tolist()
+    lags = [int(rng.integers(3, 9))]
+    for k in range(1, n):  # keep Teacher 2's spikes strictly ordered
+        lo = max(3, lags[-1] - 2, lags[-1] - (f1[k] - f1[k - 1] - 1))
+        lags.append(int(np.clip(lags[-1] + rng.integers(-2, 3), lo, 8)))
+    return ref, f1, [a + b for a, b in zip(f1, lags)], f1[-1] + 20
+
+
+def _greedy(lp: torch.Tensor) -> list[int]:
+    return ctc_greedy_decode(lp.argmax(-1))
+
+
+def _per(pairs: list[tuple[list[int], list[int]]]) -> float:
+    return sum(edit_distance(h, r) for h, r in pairs) / sum(len(r) for _, r in pairs)
+
+
+def test_ctc_spikes_collapse_runs_to_their_peak() -> None:
+    lp = _posterior(np.random.default_rng(0), 10, {2: {5: 0.6}, 3: {5: 0.9}, 4: {5: 0.7}, 7: {9: 0.9}})
+    assert ctc_spikes(lp) == [(3, 5), (7, 9)]
+
+
+def test_spike_alignment_fusion_beats_both_teachers_under_variable_lag() -> None:
+    rng = np.random.default_rng(0)
+    w1, w2 = 0.55, 0.45
+    systems: dict[str, list] = {k: [] for k in ("t1", "t2", "unaligned", "geometric", "arithmetic")}
+    lag_err, blank = [], []
+    for _ in range(40):
+        ref, f1, f2, T = _variable_lag_utterance(rng)
+        lp1, lp2 = _noisy_teacher(rng, ref, f1, T, 0.10), _noisy_teacher(rng, ref, f2, T, 0.10)
+        al = align_ctc_posteriors(lp1, lp2)
+        lp2a = lp2[al.idx40]
+        anchors = dict(al.anchors)
+        assert all(int(al.idx40[a]) == b for a, b in anchors.items())  # every anchor maps spike-to-spike
+        systems["t1"].append((_greedy(lp1), ref))
+        systems["t2"].append((_greedy(lp2), ref))
+        systems["unaligned"].append((_greedy(w1 * lp1 + w2 * lp2), ref))
+        systems["geometric"].append((_greedy(w1 * lp1 + w2 * lp2a), ref))
+        systems["arithmetic"].append((_greedy(torch.log(w1 * lp1.exp() + w2 * lp2a.exp())), ref))
+        lag_err.append(abs(al.lag_40ms - float(np.median(np.subtract(f2, f1)))))
+        blank.append(float((lp1.argmax(-1) == 0).float().mean()))
+    per = {k: _per(v) for k, v in systems.items()}
+    print({k: round(v, 4) for k, v in per.items()}, "blank frames", round(float(np.mean(blank)), 3))
+    assert np.mean(blank) > 0.75 and max(lag_err) <= 1.0
+    assert 0.06 < per["t1"] < 0.12 and 0.06 < per["t2"] < 0.12
+    assert per["unaligned"] > 0.40
+    for fused in ("geometric", "arithmetic"):
+        assert per[fused] < min(per["t1"], per["t2"]) and per[fused] < 0.05, (fused, per)
+
+
+def test_minimal_pair_and_deletion_survive_a_five_frame_lag() -> None:
+    rng = np.random.default_rng(1)
+    canon_a, honest_i, x = 4, 7, 11
+    ref = [3, honest_i, 9, x, 12]
+    f1 = [10, 14, 19, 23, 28]
+    T = 45
+    # Teacher 1 canonicalizes phone 1 (hears `a`) and drops phone 3; Teacher 2 hears both, 5 frames late.
+    lp1 = _posterior(rng, T, {10: {3: 0.9}, 14: {canon_a: 0.5, honest_i: 0.3}, 19: {9: 0.9}, 23: {x: 0.3},
+                              28: {12: 0.9}})
+    lp2 = _posterior(rng, T, {f + 5: {tok: 0.9} for f, tok in zip(f1, ref)})
+    al = align_ctc_posteriors(lp1, lp2)
+    assert al.lag_40ms == 5.0 and int(al.idx40[14]) == 19 and int(al.idx40[23]) == 28
+    assert _greedy(lp2[al.idx40]) == ref
+    w1, w2 = 0.55, 0.45
+    assert _greedy(w1 * lp1 + w2 * lp2[al.idx40]) == ref  # honest `i` and the dropped phone both survive
+    unaligned = _greedy(w1 * lp1 + w2 * lp2)
+    assert honest_i not in unaligned and edit_distance(unaligned, ref) >= 3
+
+
+def test_20ms_heads_follow_the_spike_map() -> None:
+    rng = np.random.default_rng(2)
+    T40, T20 = 30, 60
+    f1 = [6, 11, 16, 21]
+    toks = [3, 8, 13, 18]
+    out1 = _fake_out(_posterior(rng, T40, {f: {k: 0.9} for f, k in zip(f1, toks)}).unsqueeze(0), [T40], [T20],
+                     seed=1, t20=T20)
+    out2 = _fake_out(_posterior(rng, T40, {f + 5: {k: 0.9} for f, k in zip(f1, toks)}).unsqueeze(0), [T40], [T20],
+                     seed=2, t20=T20)
+    for out, peak in ((out1, 25), (out2, 35)):  # Teacher 2's gem/tafkheem peak sits 10 x 20 ms later
+        out["gem_logits"] = torch.full((1, T20, 2), -4.0)
+        out["gem_logits"][0, :, 0] = 4.0
+        out["gem_logits"][0, peak, :] = torch.tensor([-4.0, 4.0])
+        out["tafkheem_logits"] = torch.full((1, T20, 3), -4.0)
+        out["tafkheem_logits"][0, :, 1] = 4.0
+        out["tafkheem_logits"][0, peak, :] = torch.tensor([4.0, -4.0, -4.0])
+    al = align_teacher_outputs(out1, out2)[0]
+    assert al.lag_40ms == 5.0 and int(al.idx20[25]) == 35 and al.idx20.tolist()[:50] == list(range(10, 60))
+    ens = ensemble_teacher_outputs(out1, out2)
+    gem = ens["gem_logits"][0].softmax(-1)[:, 1]
+    assert int(gem.argmax()) == 25 and float(gem[25]) > 0.99 and float(gem[35]) < 0.6
+    taf = ens["tafkheem_logits"][0].softmax(-1)[:, 0]
+    assert int(taf.argmax()) == 25 and float(taf[25]) > 0.99
+
+
+def test_alignment_edge_cases_silence_single_spike_and_padding() -> None:
+    rng = np.random.default_rng(3)
+    silence = _posterior(rng, 12, {})
+    al = align_ctc_posteriors(silence, _posterior(rng, 13, {}), t1_20=24, t2_20=25)
+    assert al.anchors == () and al.lag_40ms == 0.0
+    assert al.idx40.tolist() == list(range(12)) and al.idx20.tolist() == list(range(24))
+    al = align_ctc_posteriors(silence, _posterior(rng, 12, {4: {6: 0.9}}))  # only Teacher 2 speaks
+    assert al.anchors == () and int(al.idx40.max()) <= 11
+
+    one1, one2 = _posterior(rng, 20, {5: {6: 0.9}}), _posterior(rng, 20, {12: {6: 0.9}})
+    al = align_ctc_posteriors(one1, one2, t1_20=40, t2_20=40)
+    assert al.anchors == ((5, 12),) and al.lag_40ms == 7.0
+    assert al.idx40.tolist() == [min(t + 7, 19) for t in range(20)] and int(al.idx20[10]) == 24
+
+    # Teacher 2's batch padded wider (and one utterance one frame longer) than Teacher 1's.
+    lp1 = torch.stack([_posterior(rng, 16, {3: {5: 0.9}, 9: {6: 0.9}}), _posterior(rng, 16, {})])
+    lp2 = torch.stack([_posterior(rng, 22, {7: {5: 0.9}, 13: {6: 0.9}}), _posterior(rng, 22, {})])
+    out1 = _fake_out(lp1, [16, 10], [32, 19], seed=1, t20=32)
+    out2 = _fake_out(lp2, [17, 10], [34, 20], seed=2, t20=44)
+    ens = ensemble_teacher_outputs(out1, out2)
+    assert ens["log_probs"].shape == (2, 16, VOCAB_SIZE) and ens["gem_logits"].shape == (2, 32, 2)
+    assert ens["median_lag_40ms"].tolist() == [4.0, 0.0]
+    assert torch.equal(ens["log_probs_t2"][1, 10:], torch.zeros(6, VOCAB_SIZE))
+    assert _greedy(ens["log_probs"][0]) == [5, 6] and ens["inter_teacher_per"].tolist() == [0.0, 0.0]
 
 
 def test_fit_temperature_minimizes_dev_ctc_nll() -> None:
@@ -343,19 +515,44 @@ def test_ensemble_teacher_targets_round_trip_through_student_unpack(tmp_path: Pa
     assert json.loads(rec["word_cuts_ms"])
 
 
+def test_ensemble_pronun_outputs_put_every_system_on_teacher1_grid(tmp_path: Path) -> None:
+    from v3_ensemble_extract import _decoders, ensemble_pronun_outputs
+
+    p1, p2, _, _ = _save_ckpts(tmp_path)
+    m1, _ = load_any_teacher(p1, "cpu", distill_layers=(2, 4))
+    m2, _ = load_any_teacher(p2, "cpu")
+    ens = EnsembleTeacher(m1, m2).eval()
+    waves = _waves(2.5, 0.7, 1.3)
+    posts = ensemble_pronun_outputs(ens, waves, torch.device("cpu"), chunk_s=1.0)  # chunked + mixed padding
+    dec = _decoders(0.55, 0.45, 1.0, 1.0)
+    for w, rec in zip(waves, posts):
+        t40 = rec["lp1"].shape[0]
+        assert rec["lp2"].shape == rec["lp1"].shape and abs(rec["lp2_raw"].shape[0] - t40) <= 3
+        assert isinstance(rec["lag_40ms"], float)
+        t20 = rec["heads"]["teacher1"]["gem"].shape[0]
+        assert abs(t20 - len(w) / 320) <= 4
+        for system in ("teacher1", "teacher2", "ensemble"):
+            assert {k: v.shape[0] for k, v in rec["heads"][system].items()} == dict.fromkeys(PRONUN_HEADS, t20)
+            assert all(torch.isfinite(v).all() for v in rec["heads"][system].values())
+            assert all(0 <= x < VOCAB_SIZE for x in dec[system](rec))
+
+
 def test_checkpoint1_report_refuses_holdouts_and_fails_closed() -> None:
     from v3_ensemble_extract import checkpoint1_report
 
     g = torch.Generator().manual_seed(9)
     item = {"lp1": torch.randn(20, VOCAB_SIZE, generator=g).log_softmax(-1),
             "lp2": torch.randn(20, VOCAB_SIZE, generator=g).log_softmax(-1), "ref": REF, "canonical": None,
-            "device": "studio"}
+            "device": "studio", "lag_40ms": 5.0}
     with pytest.raises(ValueError, match="Holdout"):
         checkpoint1_report({"gold-dev": [item], "lab-exam": [item]})
     report = checkpoint1_report({"gold-dev": [item]})
     assert set(report["systems"]) == {"teacher1", "teacher2", "ensemble"}
     assert report["systems"]["ensemble"]["studio"]["clips"] == 1
+    assert report["alignment"]["gold-dev"]["median_lag_40ms"] == 5.0
     assert report["gates"]["go"] is False  # random teachers, no e1b-dev, no bench
+    assert {r["gate"] for r in report["gates"]["rows"][:3]} == {
+        "studio_per < 0.035", "phone_per < 0.04", "minimal_pair_honesty >= 0.85"}
 
 
 # ---------------------------------------------------------------------------
