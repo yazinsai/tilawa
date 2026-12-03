@@ -249,13 +249,13 @@ def test_ensemble_math_temperatures_and_off_by_one_grid() -> None:
 
     assert ens["log_probs"].shape == lp1.shape and ens["timing_log_probs"].shape == (2, 12, VOCAB_SIZE)
     assert ens["lengths_40ms"] is out1["lengths_40ms"] and ens["hidden_40ms"] is out1["hidden_40ms"]
-    expected = F.log_softmax(w1 * lp1[0] / T1 + w2 * lp2[0, i40] / T2, dim=-1)
+    expected = torch.log(((w1 * F.softmax(lp1[0] / T1, dim=-1) + w2 * F.softmax(lp2[0, i40] / T2, dim=-1)) / (w1 + w2)).clamp_min(1e-8))
     torch.testing.assert_close(ens["log_probs"][0], expected)
     # Utterance 1 (Teacher 2 one 20 ms frame short): every read stays inside Teacher 2's 7 frames.
     assert al[1].idx20.shape == (8,) and 0 <= int(al[1].idx20.min()) and int(al[1].idx20.max()) <= 6
     t2_read = out2["timing_log_probs"][1, al[1].idx20[7]]
-    torch.testing.assert_close(ens["timing_log_probs"][1, 7],
-                               F.log_softmax(w1 * out1["timing_log_probs"][1, 7] / T1 + w2 * t2_read / T2, dim=-1))
+    expected_t = torch.log(((w1 * F.softmax(out1["timing_log_probs"][1, 7] / T1, dim=-1) + w2 * F.softmax(t2_read / T2, dim=-1)) / (w1 + w2)).clamp_min(1e-8))
+    torch.testing.assert_close(ens["timing_log_probs"][1, 7], expected_t)
     p_bnd = (w1 * out1["boundary_logits"][0].sigmoid() + w2 * out2["boundary_logits"][0, i20].sigmoid()) / (w1 + w2)
     torch.testing.assert_close(torch.sigmoid(ens["boundary_logits"][0]), p_bnd)
     p_gem = (w1 * out1["gem_logits"][0].softmax(-1) + w2 * out2["gem_logits"][0, i20].softmax(-1)) / (w1 + w2)

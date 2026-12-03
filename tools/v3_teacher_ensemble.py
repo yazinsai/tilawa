@@ -297,19 +297,25 @@ class SpikeAlignment:
     anchors: tuple[tuple[int, int], ...]
 
 
-def ctc_spikes(log_probs: torch.Tensor) -> list[tuple[int, int]]:
-    """Greedy CTC runs of one unpadded [T, V] posterior as (peak frame, token); blank runs are skipped."""
+def _ctc_runs(log_probs: torch.Tensor) -> list[tuple[int, int, int, int]]:
+    """Greedy non-blank CTC runs of one unpadded [T, V] posterior as (start, end, peak, token)."""
     lp = log_probs.detach().float().cpu()
     ids = lp.argmax(-1).tolist()
-    spikes, t = [], 0
+    runs, t = [], 0
     while t < len(ids):
         e = t
         while e + 1 < len(ids) and ids[e + 1] == ids[t]:
             e += 1
         if ids[t] != BLANK_ID:
-            spikes.append((t + int(lp[t:e + 1, ids[t]].argmax()), ids[t]))
+            peak = t + int(lp[t:e + 1, ids[t]].argmax())
+            runs.append((t, e, peak, ids[t]))
         t = e + 1
-    return spikes
+    return runs
+
+
+def ctc_spikes(log_probs: torch.Tensor) -> list[tuple[int, int]]:
+    """Greedy CTC runs of one unpadded [T, V] posterior as (peak frame, token); blank runs are skipped."""
+    return [(peak, tok) for _, _, peak, tok in _ctc_runs(log_probs)]
 
 
 def _nonblank_mass(log_probs: torch.Tensor) -> np.ndarray:
@@ -390,7 +396,9 @@ def align_ctc_posteriors(
     evidence for it instead of a hard blank. The 20 ms map is the same lag curve at twice the rate.
     """
     T1, T2 = int(lp1.shape[0]), int(lp2.shape[0])
-    s1, s2 = ctc_spikes(lp1), ctc_spikes(lp2)
+    r1, r2 = _ctc_runs(lp1), _ctc_runs(lp2)
+    s1 = [(p, k) for _, _, p, k in r1]
+    s2 = [(p, k) for _, _, p, k in r2]
     lag0 = _estimate_lag(s1, s2, max_lag)
     pairs = _match_spikes(s1, s2, lag0, max_drift)
     a1 = np.array([s1[i][0] for i, _ in pairs], dtype=np.float64)
@@ -408,12 +416,35 @@ def align_ctc_posteriors(
     anchored2 = {int(x) for x in a2}
     nb1, nb2 = _nonblank_mass(lp1), _nonblank_mass(lp2)
 
+    # Prevent spike cloning: a Teacher 1 blank/other-phone frame must never duplicate an already-anchored
+    # Teacher 2 non-blank spike run (which would create spurious doubled phones under arithmetic fusion).
+    owned_t1_run: dict[int, int] = {}
+    owned_t2_run: dict[int, int] = {}
+    for pair_id, (i, j) in enumerate(pairs):
+        for f1 in range(r1[i][0], r1[i][1] + 1):
+            owned_t1_run[f1] = pair_id
+        for f2 in range(r2[j][0], r2[j][1] + 1):
+            owned_t2_run[f2] = pair_id
+    t2_blanks = np.flatnonzero(lp2.detach().float().cpu().argmax(-1).numpy() == BLANK_ID)
+    if len(t2_blanks) > 0:
+        for f1 in range(T1):
+            f2 = int(idx40[f1])
+            owner2 = owned_t2_run.get(f2)
+            if owner2 is not None and owned_t1_run.get(f1) != owner2:
+                pos = int(np.searchsorted(t2_blanks, f2))
+                cands = []
+                if pos < len(t2_blanks):
+                    cands.append(int(t2_blanks[pos]))
+                if pos > 0:
+                    cands.append(int(t2_blanks[pos - 1]))
+                idx40[f1] = min(cands, key=lambda c: abs(c - f2))
+
     for f, _ in s1:  # Teacher 1 phone Teacher 2 did not emit: read Teacher 2's most non-blank nearby frame
         if f not in anchored1:
-            cand = [c for c in (idx40[f], idx40[f] - 1, idx40[f] + 1) if 0 <= c < T2 and c not in anchored2]
+            cand = [c for c in (idx40[f], idx40[f] - 1, idx40[f] + 1) if 0 <= c < T2 and c not in owned_t2_run]
             if cand:
                 idx40[f] = max(cand, key=lambda c: nb2[c])
-    taken = anchored1 | {f for f, _ in s1}
+    taken = set(owned_t1_run) | {f for f, _ in s1}
     for f, _ in s2:  # Teacher 2 phone Teacher 1 did not emit: place it on Teacher 1's most non-blank nearby frame
         if f not in anchored2:
             c0 = int(np.clip(np.floor(f - inv_lag_at(np.array([float(f)]))[0] + 0.5), 0, T1 - 1))
@@ -451,6 +482,26 @@ def warp_teacher2_to_teacher1(x2: torch.Tensor, idx: list[torch.Tensor], t1_max:
 
 def _prob_average(p1: torch.Tensor, p2: torch.Tensor, w1: float, w2: float) -> torch.Tensor:
     return (w1 * p1 + w2 * p2) / (w1 + w2)
+
+
+def fuse_ctc_log_probs(
+    lp1: torch.Tensor,
+    lp2: torch.Tensor,
+    *,
+    w1: float = 0.55,
+    w2: float = 0.45,
+    temp1: float = 1.0,
+    temp2: float = 1.0,
+) -> torch.Tensor:
+    """Calibrated arithmetic probability mixture of aligned CTC posteriors.
+
+    Geometric log-prob averaging multiplies spiky CTC phones by blanks whenever two heterogeneous teachers have
+    even a 1-frame non-peak edge offset, collapsing ~4-6% of phones to blank. Arithmetic probability averaging
+    preserves every phone while smoothly combining confidence on disagreements.
+    """
+    p1 = F.softmax(lp1.float() / temp1, dim=-1)
+    p2 = F.softmax(lp2.float() / temp2, dim=-1)
+    return torch.log(_prob_average(p1, p2, w1, w2).clamp_min(1e-8))
 
 
 MULTICLASS_HEADS = ("gem", "tafkheem", "ghunna", "qalqalah", "speech_state")
@@ -492,9 +543,9 @@ def ensemble_teacher_outputs(
     tl2 = warp_teacher2_to_teacher1(out2["timing_log_probs"].float(), idx20, tl1.shape[1])
 
     out: dict[str, Any] = {
-        "log_probs": F.log_softmax(w1 * lp1 / temp1 + w2 * lp2 / temp2, dim=-1),
+        "log_probs": fuse_ctc_log_probs(lp1, lp2, w1=w1, w2=w2, temp1=temp1, temp2=temp2),
         "lengths_40ms": l40,
-        "timing_log_probs": F.log_softmax(w1 * tl1 / temp1 + w2 * tl2 / temp2, dim=-1),
+        "timing_log_probs": fuse_ctc_log_probs(tl1, tl2, w1=w1, w2=w2, temp1=temp1, temp2=temp2),
         "lengths_20ms": l20,
         "log_probs_t1": lp1,
         "log_probs_t2": lp2,
