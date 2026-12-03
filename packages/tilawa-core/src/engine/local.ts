@@ -1,4 +1,4 @@
-import { UNIT, deletionCost, insertionCost, subCost } from "./fuzzy.js";
+import { CONSONANTS, UNIT, deletionCost, insertionCost, subCost } from "./fuzzy.js";
 import type { ReferenceIndex } from "./reference.js";
 
 /**
@@ -30,6 +30,42 @@ export interface LocalPosition {
   recentCost: number;
   /** Weighted cost of the last observed phoneme, in plain edits. */
   stepCost: number;
+  /**
+   * Phonemes of the current word (the one holding `offset - 1`) heard exactly as written along the best path, counted
+   * from that word's start; 0 at a word the run entered by a jump arc's deletion or has not matched yet.
+   */
+  wordMatches: number;
+  /**
+   * The current word's consonants heard exactly as written along the best path, a doubled consonant (a shadda: a sun
+   * letter, idgham) once; 0 at a word not matched yet. Counted only with `countConsonants`.
+   */
+  consonantMatches: number;
+  /**
+   * Phonemes of the word before the current one heard exactly as written along the best path; 0 when the path entered
+   * the current word by a jump arc, or left the word before out whole. Counted only with `countConsonants` (and
+   * `countMatches`).
+   */
+  previousMatches: number;
+}
+
+/** What the search counts beyond its position, and where a declared passage bounds it. */
+export interface LocalSearchOptions {
+  /** `false` leaves `wordMatches` at 0 and skips counting it (the tracker reads it for `consonantConfirm` and `rivalHold`). */
+  countMatches?: boolean;
+  /** Count `consonantMatches` and `previousMatches` (the tracker reads them only for `consonantConfirm` and `rivalHold`). */
+  countConsonants?: boolean;
+  /**
+   * refinements.passageWindow: the declared passage, as the phonemes from its first word's start to its last word's
+   * end. While the search's position is inside it, no jump arc lands past its end: the search leaves the passage
+   * forward only by reading on, in order, from its last word. Its window, its steps, a jump back (before the passage's
+   * start too) and a search whose position is past the end, where the reciter read on, are as without it.
+   */
+  passage?: { from: number; to: number };
+  /**
+   * refinements.restartNoEntry: a jump arc back to the first word of the surah the search is in costs a plain jump: a
+   * restart, not an entry into the surah, which pays `SURAH_ENTRY`.
+   */
+  restartNoEntry?: boolean;
 }
 
 export interface LocalSearch {
@@ -45,7 +81,17 @@ export interface LocalSearch {
  * Streaming alignment around a bookmark: one DP column over a window of nearby ayahs, advanced one observed phoneme at
  * a time, with jump arcs from the best state to any word start in the window. Work per phoneme is bounded by the window.
  */
-export function createLocalSearch(index: ReferenceIndex, start: Omit<LocalPosition, "recentCost" | "stepCost">): LocalSearch {
+export function createLocalSearch(
+  index: ReferenceIndex,
+  start: Omit<LocalPosition, "recentCost" | "stepCost" | "wordMatches" | "consonantMatches" | "previousMatches"> & {
+    wordMatches?: number;
+    consonantMatches?: number;
+  },
+  options: LocalSearchOptions = {},
+): LocalSearch {
+  const counting = options.countMatches !== false;
+  const consonants = options.countConsonants === true && counting;
+  const passage = options.passage;
   const ref = index.phonemes;
   const ayahOfWord: number[] = [];
   const ayahStart: number[] = [];
@@ -68,6 +114,12 @@ export function createLocalSearch(index: ReferenceIndex, start: Omit<LocalPositi
   let cost = new Float64Array(0);
   let origin = new Int32Array(0);
   let edits = new Int32Array(0);
+  /** Exact matches of each state's current word along its best path (`LocalPosition.wordMatches`). */
+  let matches = new Int32Array(0);
+  /** Exact consonant matches of each state's current word along its best path (`LocalPosition.consonantMatches`). */
+  let consonantHits = new Int32Array(0);
+  /** Exact matches of the word before each state's current word along its best path (`LocalPosition.previousMatches`). */
+  let previous = new Int32Array(0);
   let best = start.offset;
   let ayah = -1;
   const recent: number[] = [];
@@ -81,54 +133,88 @@ export function createLocalSearch(index: ReferenceIndex, start: Omit<LocalPositi
     const c = new Float64Array(newHi - newLo + 1).fill(Infinity);
     const o = new Int32Array(c.length);
     const e = new Int32Array(c.length);
+    const m = new Int32Array(counting ? c.length : 0);
+    const q = new Int32Array(consonants ? c.length : 0);
+    const r = new Int32Array(consonants ? c.length : 0);
     for (let i = 0; i < c.length; i++) {
       const old = newLo + i - lo;
       if (old >= 0 && old < cost.length) {
         c[i] = cost[old];
         o[i] = origin[old];
         e[i] = edits[old];
+        if (counting) m[i] = matches[old];
+        if (consonants) {
+          q[i] = consonantHits[old];
+          r[i] = previous[old];
+        }
       }
     }
     lo = newLo;
     cost = c;
     origin = o;
     edits = e;
+    matches = m;
+    consonantHits = q;
+    previous = r;
   };
 
   recentre(start.offset);
   cost[start.offset - lo] = 0;
   origin[start.offset - lo] = start.origin;
   edits[start.offset - lo] = start.edits;
-
+  if (counting) matches[start.offset - lo] = start.wordMatches ?? 0;
+  if (consonants) consonantHits[start.offset - lo] = start.consonantMatches ?? 0;
 
   return {
     step(p) {
       const n = cost.length;
       const base = cost[best - lo];
+      // refinements.passageWindow: from inside the declared passage, no jump lands past its end.
+      const jumpsTo = passage && best >= passage.from && best <= passage.to ? passage.to : Infinity;
       const c = new Float64Array(n);
       const o = new Int32Array(n);
       const e = new Int32Array(n);
+      const m = new Int32Array(counting ? n : 0);
+      const q = new Int32Array(consonants ? n : 0);
+      const r = new Int32Array(consonants ? n : 0);
       for (let i = 0; i < n; i++) {
         const at = lo + i;
         let bc = cost[i] + insertionCost(ref, at, p);
         let bo = origin[i];
         let be = edits[i] + 1;
+        let bm = counting ? matches[i] : 0;
+        let bq = consonants ? consonantHits[i] : 0;
+        let br = consonants ? previous[i] : 0;
         if (i > 0) {
           const s = subCost(ref[at - 1], p) + entry(at - 1);
           const edit = ref[at - 1] === p ? 0 : 1;
+          // Consuming a word's first phoneme starts counting that word's matches afresh.
+          const opens = wordStarts.has(at - 1);
+          // A consonant heard as written counts once however long it is held: a doubled one is one consonant.
+          const hit = consonants && edit === 0 && CONSONANTS.has(p) && (opens || ref[at - 2] !== p) ? 1 : 0;
           // On a tie, consuming the reference beats an insertion, so a correct recitation keeps advancing.
           if (cost[i - 1] + s <= bc) {
             bc = cost[i - 1] + s;
             bo = origin[i - 1];
             be = edits[i - 1] + edit;
+            if (counting) bm = (opens ? 0 : matches[i - 1]) + 1 - edit;
+            if (consonants) {
+              bq = (opens ? 0 : consonantHits[i - 1]) + hit;
+              br = opens ? matches[i - 1] : previous[i - 1];
+            }
           }
           const from = at - 1;
-          if (from !== best && wordStarts.has(from)) {
-            const j = base + JUMP_COST + Math.abs(from - best) * JUMP_DISTANCE + s + (entry(at - 1) ? 0 : crossing(from));
+          if (from !== best && from < jumpsTo && wordStarts.has(from)) {
+            // refinements.restartNoEntry: back to the first word of the surah the search is in is a restart, no entry.
+            const enter = entry(at - 1) && !(options.restartNoEntry && !crossing(from)) ? entry(at - 1) : 0;
+            const j = base + JUMP_COST + Math.abs(from - best) * JUMP_DISTANCE + s - entry(at - 1) + enter + (entry(at - 1) ? 0 : crossing(from));
             if (j < bc) {
               bc = j;
               bo = from;
               be = edit;
+              bm = 1 - edit;
+              bq = hit;
+              br = 0;
             }
           }
           const d = c[i - 1] + deletionCost(ref, at - 1) + entry(at - 1);
@@ -136,11 +222,21 @@ export function createLocalSearch(index: ReferenceIndex, start: Omit<LocalPositi
             bc = d;
             bo = o[i - 1];
             be = e[i - 1] + 1;
+            if (counting) bm = opens ? 0 : m[i - 1];
+            if (consonants) {
+              bq = opens ? 0 : q[i - 1];
+              br = opens ? m[i - 1] : r[i - 1];
+            }
           }
         }
         c[i] = bc;
         o[i] = bo;
         e[i] = be;
+        if (counting) m[i] = bm;
+        if (consonants) {
+          q[i] = bq;
+          r[i] = br;
+        }
       }
 
       // Lowest cost wins; ties go to the state nearest plain forward progress.
@@ -155,19 +251,29 @@ export function createLocalSearch(index: ReferenceIndex, start: Omit<LocalPositi
       cost = c;
       origin = o;
       edits = e;
+      matches = m;
+      consonantHits = q;
+      previous = r;
       best = lo + k;
       recentre(best);
     },
     position() {
       const i = best - lo;
       const recentCost = recent.length ? recent.reduce((a, b) => a + b, 0) / UNIT / recent.length : 0;
-      return { offset: best, origin: origin[i], edits: edits[i], recentCost, stepCost: (recent.at(-1) ?? 0) / UNIT };
+      return {
+        offset: best, origin: origin[i], edits: edits[i], recentCost, stepCost: (recent.at(-1) ?? 0) / UNIT,
+        wordMatches: counting ? matches[i] : 0, consonantMatches: consonants ? consonantHits[i] : 0, previousMatches: consonants ? previous[i] : 0,
+      };
     },
     // Steps replace the arrays rather than writing into them, so a saved state can share them.
-    save: () => ({ lo, cost, origin, edits, best, ayah, recent: [...recent] }),
+    save: () => ({ lo, cost, origin, edits, matches, consonantHits, previous, best, ayah, recent: [...recent] }),
     restore(state) {
-      const s = state as { lo: number; cost: typeof cost; origin: typeof origin; edits: typeof edits; best: number; ayah: number; recent: number[] };
-      ({ lo, cost, origin, edits, best, ayah } = s);
+      const s = state as {
+        lo: number; cost: typeof cost; origin: typeof origin; edits: typeof edits; matches: typeof matches;
+        consonantHits: typeof consonantHits; previous: typeof previous;
+        best: number; ayah: number; recent: number[];
+      };
+      ({ lo, cost, origin, edits, matches, consonantHits, previous, best, ayah } = s);
       recent.splice(0, recent.length, ...s.recent);
     },
   };

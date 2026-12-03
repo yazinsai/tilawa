@@ -15,6 +15,7 @@ import type {
   EngineOptions as ResearchEngineOptions,
   MemorizationPassage,
   Session as ResearchSession,
+  Refinements,
   SessionPolicy,
 } from "./runtime/session.js";
 import { DEFAULTS } from "./defaults.js";
@@ -22,7 +23,7 @@ import { SessionEndedError } from "./errors.js";
 import { uuid } from "./util.js";
 import { SDK_VERSION } from "./version.js";
 
-export type { MemorizationPassage, SessionPolicy };
+export type { MemorizationPassage, Refinements, SessionPolicy };
 
 /** Schema v1 `capabilities`, plus the optional fields V1 adds. */
 export interface CapabilityEvent extends ResearchCapabilityEvent {
