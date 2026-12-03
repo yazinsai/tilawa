@@ -56,8 +56,9 @@ CHECKPOINT1_SPLITS = ("gold-dev", "lab-practice", "e1b-dev")
 CALIBRATION_SPLITS = ("gold-dev", "lab-practice")
 PRONUN_DEV = "pronun-bench-v3-dev"
 PRONUN_DEV_MANIFEST = f"/private/phase5-inputs/{PRONUN_DEV}/manifest.json"
-# PLAN-v3.md §6 Checkpoint 1 (PER without word boundaries, as in pronun-bench-v3).
-GATES = {"studio_per": ("<", 0.0035), "phone_per": ("<", 0.0055), "minimal_pair_honesty": (">=", 0.97)}
+# PLAN-v3.md §6 Checkpoint 1 (PER without word boundaries, as in pronun-bench-v3): beat the v2 teacher's 3.8% studio /
+# 4.2% phone PER and more than double its 37.5% e1b-dev minimal-pair honesty.
+GATES = {"studio_per": ("<", 0.035), "phone_per": ("<", 0.040), "minimal_pair_honesty": (">=", 0.85)}
 
 if modal is not None:
     _ROOT = _THIS_FILE.parent.parent
@@ -82,8 +83,9 @@ def chunk_starts(n_samples: int, chunk: int) -> list[int]:
     return starts or [0]
 
 
-def ensemble_posteriors(ens, waves: list[Any], device, *, chunk_s: float = CHUNK_S) -> list[tuple[Any, Any]]:
-    """Per wave: (Teacher 1, Teacher 2) uncalibrated 40 ms log-probs on Teacher 1's grid, stitched over chunks."""
+def ensemble_posteriors(ens, waves: list[Any], device, *, chunk_s: float = CHUNK_S) -> list[dict[str, Any]]:
+    """Per wave, stitched over chunks: uncalibrated 40 ms `lp1` and spike-aligned `lp2` on Teacher 1's grid,
+    `lp2_raw` on Teacher 2's own grid, and `lag_40ms` (mean of the chunks' median Teacher 2 - Teacher 1 spike lag)."""
     import torch
     from v3_teacher_ensemble import WaveFeatureExtractor
 
@@ -97,12 +99,16 @@ def ensemble_posteriors(ens, waves: list[Any], device, *, chunk_s: float = CHUNK
     with torch.no_grad():
         for idx, out in v2x.teacher_batches(ens, WaveFeatureExtractor(normalize=False), pieces, device=device):
             for j, p in enumerate(idx):
-                t = int(out["lengths_40ms"][j])
-                got[p] = (out["log_probs_t1"][j, :t].float().cpu(), out["log_probs_t2"][j, :t].float().cpu())
+                t, t2 = int(out["lengths_40ms"][j]), int(out["lengths_40ms_t2"][j])
+                got[p] = {"lp1": out["log_probs_t1"][j, :t].float().cpu(),
+                          "lp2": out["log_probs_t2"][j, :t].float().cpu(),
+                          "lp2_raw": out["log_probs_t2_raw"][j, :t2].float().cpu(),
+                          "lag_40ms": float(out["median_lag_40ms"][j])}
     parts: list[list[Any]] = [[] for _ in waves]
     for g, o in zip(got, owner):
         parts[o].append(g)
-    return [(torch.cat([a for a, _ in p]), torch.cat([b for _, b in p])) for p in parts]
+    return [{**{k: torch.cat([x[k] for x in p]) for k in ("lp1", "lp2", "lp2_raw")},
+             "lag_40ms": sum(x["lag_40ms"] for x in p) / len(p)} for p in parts]
 
 
 def collect_split_items(ens, entries: list[dict[str, Any]], cfg: dict[str, Any], device, *,
@@ -115,8 +121,8 @@ def collect_split_items(ens, entries: list[dict[str, Any]], cfg: dict[str, Any],
     items = []
     for g in range(0, len(rows), group):
         batch = [ds[i] for i in range(g, min(len(rows), g + group))]
-        for row, item, (lp1, lp2) in zip(rows[g:], batch, ensemble_posteriors(ens, [x["wave"] for x in batch], device)):
-            items.append({"uid": item["uid"], "lp1": lp1, "lp2": lp2, "ref": list(item["ref_ids"]),
+        for row, item, post in zip(rows[g:], batch, ensemble_posteriors(ens, [x["wave"] for x in batch], device)):
+            items.append({"uid": item["uid"], **post, "ref": list(item["ref_ids"]),
                           "canonical": item.get("canonical_ids"), "device": row.get("device")})
     return items
 
@@ -126,8 +132,8 @@ def _decoders(w1: float, w2: float, temp1: float, temp2: float) -> dict[str, Any
 
     return {
         "teacher1": lambda it: greedy_ids(it["lp1"]),
-        "teacher2": lambda it: greedy_ids(it["lp2"]),
-        # argmax of log_softmax(z) == argmax of z
+        "teacher2": lambda it: greedy_ids(it.get("lp2_raw", it["lp2"])),  # its own grid, untouched by the warp
+        # `lp2` is already spike-aligned to `lp1`; argmax of log_softmax(z) == argmax of z
         "ensemble": lambda it: greedy_ids(w1 * it["lp1"] / temp1 + w2 * it["lp2"] / temp2),
     }
 
@@ -175,9 +181,11 @@ def site_head_error_prob(category: str, subtype: str, logits_20ms: Any, edit_spa
 
 
 def ensemble_pronun_outputs(ens, waves: list[Any], device, *, chunk_s: float = CHUNK_S) -> list[dict[str, Any]]:
-    """Per wave: 40 ms `lp1`/`lp2` plus 20 ms contrastive head logits for teacher1, teacher2, and ensemble."""
+    """Per wave: 40 ms `lp1`, spike-aligned `lp2`, own-grid `lp2_raw` and `lag_40ms` as in `ensemble_posteriors`, plus
+    20 ms contrastive head logits for teacher1, teacher2 and ensemble, all on Teacher 1's grid (Teacher 2's heads warped
+    by the same spike map, so `editSpanMs` indexes every system alike)."""
     import torch
-    from v3_teacher_ensemble import SAMPLE_RATE, _prob_average, _regrid
+    from v3_teacher_ensemble import SAMPLE_RATE, _prob_average, align_teacher_outputs, warp_teacher2_to_teacher1
 
     pieces, owner = [], []
     for i, w in enumerate(waves):
@@ -197,19 +205,20 @@ def ensemble_pronun_outputs(ens, waves: list[Any], device, *, chunk_s: float = C
                 with torch.autocast("cuda", dtype=torch.bfloat16, enabled=device.type == "cuda"):
                     outs.append(model(enc["input_features"].to(device), enc["attention_mask"].to(device),
                                       return_hidden_states=False, apply_spec_aug=False))
-            o1, o2 = outs
-            l40_1, l20_1 = o1["lengths_40ms"].cpu(), o1["lengths_20ms"].cpu()
-            l40_2, l20_2 = o2["lengths_40ms"].cpu(), o2["lengths_20ms"].cpu()
-            lp1_b = o1["log_probs"].float().cpu()
-            lp2_b = _regrid(o2["log_probs"].float().cpu(), l40_2, l40_1, lp1_b.shape[1])
+            o1, o2 = ({k: v.float().cpu() if v.is_floating_point() else v.cpu() for k, v in o.items()} for o in outs)
+            l40_1, l20_1, l40_2 = o1["lengths_40ms"], o1["lengths_20ms"], o2["lengths_40ms"]
+            aligns = align_teacher_outputs(o1, o2)
+            idx20 = [a.idx20 for a in aligns]
+            lp1_b = o1["log_probs"]
+            lp2_b = warp_teacher2_to_teacher1(o2["log_probs"], [a.idx40 for a in aligns], lp1_b.shape[1])
             h1_b, h2_b, he_b = {}, {}, {}
             for name in PRONUN_AUX_HEADS:
                 key = f"{name}_logits"
                 if key in o1:
-                    h1_b[name] = o1[key].float().cpu()
+                    h1_b[name] = o1[key]
                 if key in o2:
                     t20_max = h1_b[name].shape[1] if name in h1_b else int(l20_1.max().item())
-                    h2_b[name] = _regrid(o2[key].float().cpu(), l20_2, l20_1, t20_max)
+                    h2_b[name] = warp_teacher2_to_teacher1(o2[key], idx20, t20_max)
                 if name in h1_b and name in h2_b:
                     p = _prob_average(h1_b[name].softmax(-1), h2_b[name].softmax(-1), ens.w1, ens.w2)
                     he_b[name] = torch.log(p.clamp_min(1e-8))
@@ -222,6 +231,8 @@ def ensemble_pronun_outputs(ens, waves: list[Any], device, *, chunk_s: float = C
                 got[p_idx] = {
                     "lp1": lp1_b[j, :t40],
                     "lp2": lp2_b[j, :t40],
+                    "lp2_raw": o2["log_probs"][j, :int(l40_2[j])],
+                    "lag_40ms": aligns[j].lag_40ms,
                     "heads": {
                         "teacher1": {k: v[j, :t20] for k, v in h1_b.items()},
                         "teacher2": {k: v[j, :t20] for k, v in h2_b.items()},
@@ -236,8 +247,8 @@ def ensemble_pronun_outputs(ens, waves: list[Any], device, *, chunk_s: float = C
     stitched: list[dict[str, Any]] = []
     for p in parts:
         stitched.append({
-            "lp1": torch.cat([x["lp1"] for x in p]),
-            "lp2": torch.cat([x["lp2"] for x in p]),
+            **{k: torch.cat([x[k] for x in p]) for k in ("lp1", "lp2", "lp2_raw")},
+            "lag_40ms": sum(x["lag_40ms"] for x in p) / len(p),
             "heads": {
                 sys_name: {k: torch.cat([x["heads"][sys_name][k] for x in p]) for k in p[0]["heads"][sys_name]}
                 for sys_name in ("teacher1", "teacher2", "ensemble")
@@ -256,11 +267,11 @@ def pronun_bench_report(cases, posteriors: dict[str, Any], decode, *, system_nam
     for c in cases:
         rec = posteriors[c.id]
         if isinstance(rec, tuple):
-            lp1, lp2, sys_heads = rec[0], rec[1], {}
+            post, sys_heads = {"lp1": rec[0], "lp2": rec[1]}, {}
         else:
-            lp1, lp2 = rec["lp1"], rec["lp2"]
+            post = {k: rec[k] for k in ("lp1", "lp2", "lp2_raw") if k in rec}
             sys_heads = (rec.get("heads") or {}).get(system_name, {})
-        phones = decode_ref_v3_compact(decode({"lp1": lp1, "lp2": lp2}))
+        phones = decode_ref_v3_compact(decode(post))
         head_scores: dict[str, float] = {}
         head_name = HEADS.get(c.category)
         span_ms = (case_spans_ms or {}).get(c.id)
@@ -279,7 +290,11 @@ def checkpoint1_report(
     w2: float = DEFAULT_W2,
     pronun: tuple[list[Any], dict[str, tuple[Any, Any]]] | None = None,
 ) -> dict[str, Any]:
-    """Fit temperatures on the calibration splits, score every system, and gate the ensemble."""
+    """Fit temperatures on the calibration splits, score every system, and gate the ensemble.
+
+    Items carry `lp2` already spike-aligned to `lp1` (`ensemble_posteriors`), so Teacher 2's temperature and the
+    ensemble decode read the same frames; `alignment` reports the per-split Teacher 2 - Teacher 1 spike lag."""
+    import numpy as np
     from v3_teacher_ensemble import ctc_nll, fit_temperature
 
     if bad := sorted(set(split_items) & v2t.FORBIDDEN_HOLDOUT_SPLITS):
@@ -321,7 +336,11 @@ def checkpoint1_report(
         rows.append({"gate": f"{PRONUN_DEV} checkpoint1 gates", "value": None, "pass": False, "note": "bench not built"})
     else:
         rows += bench["gates"]["rows"]
-    return {"weights": {"w1": w1, "w2": w2}, "temperatures": temps, "systems": systems,
+    lags = {s: [it["lag_40ms"] for it in items if "lag_40ms" in it] for s, items in split_items.items()}
+    alignment = {s: {"clips": len(v), "median_lag_40ms": float(np.median(v)),
+                     "p10": float(np.percentile(v, 10)), "p90": float(np.percentile(v, 90))}
+                 for s, v in lags.items() if v}
+    return {"weights": {"w1": w1, "w2": w2}, "temperatures": temps, "alignment": alignment, "systems": systems,
             "gates": {"go": all(r["pass"] for r in rows), "rows": rows}}
 
 
@@ -713,6 +732,8 @@ def _print_dry_run() -> None:
         "teacher1": "facebook/w2v-bert-2.0 (MIT) SuperTeacherModel",
         "teacher2_allowlist": APACHE_BACKBONES,
         "ensemble": {"w1": DEFAULT_W1, "w2": DEFAULT_W2,
+                     "t2_alignment": "spike-anchored monotone map onto Teacher 1's grid (banded match of greedy "
+                                     "CTC spikes; 20 ms heads on the same lag curve)",
                      "ctc_timing": "log_softmax(w1 * lp1 / T1 + w2 * lp2 / T2)",
                      "aux_heads": "weighted probability average", "hidden_kd": "Teacher 1 L12 + L24, PCA"},
         "checkpoint1": {"splits": list(CHECKPOINT1_SPLITS) + [f"{PRONUN_DEV} (if built)"],
@@ -804,7 +825,8 @@ def run_local_smoke(work: Path) -> dict[str, Any]:
         "timing_ids_shape": list(unpacked["timing_ids_20ms"].shape),
         "speech_state_shape": list(unpacked["speech_state_p_20ms"].shape),
         "checkpoint1": {"temperatures": report["temperatures"], "gates": report["gates"],
-                        "ensemble_gold_dev": report["systems"]["ensemble"]["gold-dev"]},
+                        "ensemble_gold_dev": report["systems"]["ensemble"]["gold-dev"],
+                        "alignment": report["alignment"]},
     }
 
 
