@@ -15,6 +15,7 @@ export type {
   MemorizationPassage,
   ResolvedSessionPolicy,
   Session,
+  Refinements,
   SessionPolicy,
   SessionState,
   TilawaSession,
