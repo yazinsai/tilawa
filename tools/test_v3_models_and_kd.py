@@ -564,14 +564,17 @@ def test_trainers_wire_v3_phone_aug_source_and_e3pp_modes() -> None:
     assert taug.phone_aug.p_vtlp > 0.0 and taug.phone_aug.p_dropout > 0.0
 
     wav = np.sin(2 * np.pi * 220 * np.arange(SR, dtype=np.float32) / SR) * 0.25
-    # Under source="phone_crowd", neither trainer should apply heavy studio-only degradations (EQ/band/codec/clip).
-    for seed in range(12):
-        _, _, _, sp = saug(wav, np.random.default_rng(seed), bucket="phone_crowd")
-        _, _, tp = taug(wav, "phone_crowd", np.random.default_rng(seed))
-        for params in (sp, tp):
+    # Both trainers pass the bucket as `source`, and phone_crowd still gets some room / device / codec stages:
+    # raw, undegraded phone audio must not be a shortcut that identifies the bucket.
+    degradations = {"eq", "band", "codec", "clip", "agc", "noise", "rir", "dropout"}
+    for name, run in (("student", lambda seed: saug(wav, np.random.default_rng(seed), bucket="phone_crowd")[3]),
+                      ("teacher", lambda seed: taug(wav, "phone_crowd", np.random.default_rng(seed))[2])):
+        seen = set()
+        for seed in range(40):
+            params = run(seed)
             assert params.get("source") == "phone_crowd"
-            for forbidden in ("eq", "band", "codec", "clip", "agc", "noise", "rir", "dropout"):
-                assert forbidden not in params
+            seen |= degradations & set(params)
+        assert seen, f"{name}: phone_crowd never degraded"
 
 
 def test_teacher_run_ddp_worker_v3_smoke(tmp_path: Path) -> None:

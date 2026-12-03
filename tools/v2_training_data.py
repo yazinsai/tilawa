@@ -376,10 +376,13 @@ def read_wave(entry: dict):
 
 E3_MODES = ("random", "consonant", "vowel", "concat", "word", "restart")
 # E3+++ (PLAN-v3 §3.B): opt in with cfg["e3pp_modes"] = E3_MODES_V3.
-E3_MODES_V3 = E3_MODES + ("shadda_drop", "shadda_add", "madd_short", "foreign")
-PAIRED_MODES = frozenset({"consonant", "vowel", "shadda_drop", "shadda_add", "madd_short"})  # error + control
+E3_MODES_V3 = E3_MODES + ("shadda_drop", "shadda_add", "madd_short", "foreign",
+                          "tafkheem_swap", "ghunna_drop", "qalqalah_drop")
+PAIRED_MODES = frozenset({"consonant", "vowel", "shadda_drop", "shadda_add", "madd_short",
+                          "tafkheem_swap", "ghunna_drop", "qalqalah_drop"})  # error + control
 _E3_DUR_MULT = {"random": 1.25, "consonant": 1.0, "vowel": 1.0, "concat": 2.0, "word": 1.4, "restart": 1.5,
-                "shadda_drop": 1.0, "shadda_add": 1.05, "madd_short": 0.95, "foreign": 1.4}
+                "shadda_drop": 1.0, "shadda_add": 1.05, "madd_short": 0.95, "foreign": 1.4,
+                "tafkheem_swap": 1.0, "ghunna_drop": 1.0, "qalqalah_drop": 1.0}
 
 
 def e3pp_modes(cfg: dict) -> tuple[str, ...]:
@@ -432,6 +435,8 @@ def online_entries(entries: list[dict], cfg: dict) -> list[dict]:
 
 
 # Anti-LM mode weights for E3+++ (keeps random + consonant/vowel strong instead of diluted by shadda/madd).
+# Relative weights: `paired_bucket_sample` normalizes over the modes present. The tajweed modes came later and
+# ride on top, so the older modes keep their ratios.
 E3_V3_MODE_WEIGHTS: dict[str, float] = {
     "random": 0.25,
     "consonant": 0.25,
@@ -443,6 +448,24 @@ E3_V3_MODE_WEIGHTS: dict[str, float] = {
     "concat": 0.03,
     "word": 0.03,
     "restart": 0.03,
+    "tafkheem_swap": 0.03,
+    "ghunna_drop": 0.03,
+    "qalqalah_drop": 0.03,
+}
+# Tajweed polish (a short warm-started run): contrastive pairs for every aux head, sums to 1.
+E3_V3_POLISH_MODE_WEIGHTS: dict[str, float] = {
+    "random": 0.16,
+    "consonant": 0.16,
+    "vowel": 0.12,
+    "shadda_drop": 0.10,
+    "shadda_add": 0.10,
+    "madd_short": 0.06,
+    "tafkheem_swap": 0.10,
+    "ghunna_drop": 0.08,
+    "qalqalah_drop": 0.08,
+    "foreign": 0.02,
+    "concat": 0.01,
+    "restart": 0.01,
 }
 
 
