@@ -1172,10 +1172,75 @@ def _fit_frames(x: torch.Tensor, T: int) -> torch.Tensor:
     return torch.cat([x, x[:, -1:].expand(x.shape[0], T - x.shape[1])], dim=1)
 
 
+class _FastEmitGrad(torch.autograd.Function):
+    """Identity on per-utterance CTC NLL `[B]` whose backward adds `grad_nll[b] * extra[:, b]` to `log_probs`."""
+
+    @staticmethod
+    def forward(ctx, nll: torch.Tensor, log_probs: torch.Tensor, extra: torch.Tensor) -> torch.Tensor:
+        ctx.save_for_backward(extra)
+        return nll.clone()
+
+    @staticmethod
+    def backward(ctx, grad_nll: torch.Tensor):
+        (extra,) = ctx.saved_tensors
+        return grad_nll, grad_nll[None, :, None] * extra, None
+
+
+def fastemit_ctc_loss(
+    log_probs: torch.Tensor,
+    targets: torch.Tensor,
+    input_lengths: torch.Tensor,
+    target_lengths: torch.Tensor,
+    *,
+    blank: int = BLANK_ID,
+    fastemit_lambda: float = 0.0,
+    reduction: str = "mean",
+    zero_infinity: bool = True,
+) -> torch.Tensor:
+    """`F.ctc_loss` on log-softmax `log_probs` `[T, B, V]` with FastEmit (Yu et al. 2021) emission regularization.
+
+    FastEmit multiplies the true gradient of the NLL w.r.t. each non-blank log-probability, `-gamma_k`, by
+    `1 + lambda` and leaves blank's `-gamma_blank` alone. Through log_softmax this adds
+    `lambda * (p_j * (1 - gamma_blank) - [j != blank] * gamma_j)` to the gradient of logit `j`, pushing blank down
+    and the aligned label up wherever the alignment emits, and adding nothing on frames it spends on blank.
+
+    PyTorch's CTC backward returns `p - gamma` rather than `-gamma` (the `p` cancels in log_softmax backward),
+    so scaling its output would scale `p` too. Instead `gamma` comes from a detached side pass, and the extra
+    `-lambda * gamma_k` reaches non-blank `log_probs` scaled by each utterance's upstream gradient. The forward
+    value is exactly `F.ctc_loss`, and `fastemit_lambda == 0` is `F.ctc_loss` itself.
+    """
+    if not fastemit_lambda >= 0.0:
+        raise ValueError(f"fastemit_lambda must be >= 0, got {fastemit_lambda}")
+    if fastemit_lambda == 0.0 or not log_probs.requires_grad:
+        return F.ctc_loss(log_probs, targets, input_lengths, target_lengths, blank=blank,
+                          reduction=reduction, zero_infinity=zero_infinity)
+    input_lengths = torch.as_tensor(input_lengths, device=log_probs.device)
+    target_lengths = torch.as_tensor(target_lengths, device=log_probs.device)
+    with torch.enable_grad():
+        x = log_probs.detach().requires_grad_(True)
+        side = F.ctc_loss(x, targets, input_lengths, target_lengths, blank=blank, reduction="none", zero_infinity=False)
+        (g,) = torch.autograd.grad(side.sum(), x)
+    T = x.shape[0]
+    alignable = (torch.arange(T, device=x.device)[:, None] < input_lengths[None, :]) & torch.isfinite(side)[None, :]
+    gamma = torch.where(alignable[..., None], x.detach().exp() - g, torch.zeros_like(g))
+    extra = -fastemit_lambda * gamma
+    extra[..., blank] = 0.0
+    nll = F.ctc_loss(log_probs, targets, input_lengths, target_lengths, blank=blank,
+                     reduction="none", zero_infinity=zero_infinity)
+    nll = _FastEmitGrad.apply(nll, log_probs, extra)
+    if reduction == "none":
+        return nll
+    if reduction == "sum":
+        return nll.sum()
+    return (nll / target_lengths.to(nll.dtype).clamp_min(1)).mean()
+
+
 @dataclass
 class StudentLossWeights:
     ctc: float = 1.0
     inter1_ctc: float = 0.3
+    # FastEmit on both CTC heads (0.0 = plain CTC, bit-identical to v2; PLAN-v3 Phase 2 Ablation E)
+    fastemit_lambda: float = 0.0
     # Super-Teacher (600M w2v-bert-2.0) distillation
     kd_mode: str = "posterior_hidden"  # none | posterior | posterior_hidden
     kd_weight: float = 0.5
@@ -1372,12 +1437,13 @@ class StudentDistillationCriterion(nn.Module):
 
         # 1. Primary 40 ms CTC loss
         ctc_loss = (
-            F.ctc_loss(
+            fastemit_ctc_loss(
                 log_probs.transpose(0, 1),
                 ctc_targets_concat.to(device=device, dtype=torch.long),
                 lengths_40,
                 ctc_target_lens.to(device=device, dtype=torch.long),
                 blank=BLANK_ID,
+                fastemit_lambda=self.w.fastemit_lambda,
                 reduction="sum",
                 zero_infinity=True,
             )
@@ -1393,12 +1459,13 @@ class StudentDistillationCriterion(nn.Module):
         if "inter1_log_probs" in outputs and self.w.inter1_ctc > 0.0:
             inter1_lp = outputs["inter1_log_probs"].float()
             inter1_ctc = (
-                F.ctc_loss(
+                fastemit_ctc_loss(
                     inter1_lp.transpose(0, 1),
                     ctc_targets_concat.to(device=device, dtype=torch.long),
                     lengths_40,
                     ctc_target_lens.to(device=device, dtype=torch.long),
                     blank=BLANK_ID,
+                    fastemit_lambda=self.w.fastemit_lambda,
                     reduction="sum",
                     zero_infinity=True,
                 )

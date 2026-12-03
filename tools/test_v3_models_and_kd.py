@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import itertools
 import math
 import sys
 from pathlib import Path
@@ -33,6 +34,7 @@ from v2_student_model import (  # noqa: E402
     StudentLossWeights,
     TilawaV2Student,
     bounded_monotonic_posterior_kd,
+    fastemit_ctc_loss,
     hard_phone_class_weights,
     kd_temperature_at,
     parse_hidden_spec,
@@ -346,6 +348,95 @@ def test_l12_l24_hidden_kd_through_collate() -> None:
 
 
 # ---------------------------------------------------------------------------
+# 3b. Zero-delay KD + FastEmit CTC (PLAN-v3 §4.B, Phase 2 Ablation E)
+# ---------------------------------------------------------------------------
+
+def _brute_force_ctc_posteriors(lp: torch.Tensor, target: list[int]) -> torch.Tensor:
+    """Label posteriors `gamma[t, k]` from every length-T path that collapses to `target`."""
+    T, V = lp.shape
+    t_idx = torch.arange(T)
+    gamma = torch.zeros(T, V, dtype=torch.float64)
+    for path in itertools.product(range(V), repeat=T):
+        collapsed = [k for i, k in enumerate(path) if k != BLANK_ID and (i == 0 or path[i - 1] != k)]
+        if collapsed == target:
+            gamma[t_idx, list(path)] += lp.double()[t_idx, list(path)].sum().exp()
+    return gamma / gamma[0].sum()
+
+
+@pytest.mark.parametrize("reduction", ["sum", "mean"])
+def test_fastemit_ctc_matches_yu_2021_exactly(reduction: str) -> None:
+    lam, T, V = 0.5, 5, 3
+    torch.manual_seed(12)
+    logits = torch.randn(T, 3, V)
+    logits[0, 0, BLANK_ID] += 12.0  # utterance 0 opens on near-certain silence
+    targets = torch.tensor([[1, 2], [2, 1], [1, 1]])
+    in_lens = torch.tensor([5, 4, 2])  # utterance 1 has a padded frame; "1 1" cannot align in 2 frames
+    tgt_lens = torch.tensor([2, 2, 2])
+
+    def run(loss_fn, **kw):
+        z = logits.clone().requires_grad_(True)
+        lp = F.log_softmax(z, dim=-1)
+        lp.retain_grad()
+        loss = loss_fn(lp, targets, in_lens, tgt_lens, reduction=reduction, zero_infinity=True, **kw)
+        loss.backward()
+        return loss, z.grad, lp.grad
+
+    ref, dz_ref, dlp_ref = run(F.ctc_loss)
+    plain, dz_plain, dlp_plain = run(fastemit_ctc_loss, fastemit_lambda=0.0)
+    assert torch.equal(plain, ref) and torch.equal(dz_plain, dz_ref) and torch.equal(dlp_plain, dlp_ref)
+    fe, dz, dlp = run(fastemit_ctc_loss, fastemit_lambda=lam)
+    assert torch.equal(fe, ref)  # FastEmit only reshapes the gradient
+
+    p = logits.double().softmax(dim=-1)
+    nonblank = torch.ones(V, dtype=torch.float64)
+    nonblank[BLANK_ID] = 0.0
+    for b in (0, 1):
+        L = int(in_lens[b])
+        c = 1.0 if reduction == "sum" else 1.0 / (3 * 2)
+        gamma = _brute_force_ctc_posteriors(F.log_softmax(logits[:L, b], dim=-1), targets[b].tolist())
+        pb = p[:L, b]
+        close = dict(atol=1e-5, rtol=1e-4)
+        # True dL/dlog p_k is -gamma_k; PyTorch reports it plus p. FastEmit scales only non-blank by 1 + lam.
+        torch.testing.assert_close(dlp_ref[:L, b].double() - c * pb, -c * gamma, **close)
+        torch.testing.assert_close(dlp[:L, b].double() - c * pb, -c * gamma * (1 + lam * nonblank), **close)
+        # Yu et al. 2021 Eq. 7 through log_softmax
+        fastemit_dz = lam * (pb * (1 - gamma[:, BLANK_ID : BLANK_ID + 1]) - nonblank * gamma)
+        torch.testing.assert_close(dz[:L, b].double(), c * (pb - gamma + fastemit_dz), **close)
+        # Blank is pushed down wherever the alignment emits, and silence is left alone
+        emitting = gamma[:, BLANK_ID] < 0.999
+        blank_push = (dz[:L, b, BLANK_ID] - dz_ref[:L, b, BLANK_ID]).double()
+        assert emitting.any() and (blank_push[emitting] > 0).all()
+        if b == 0:
+            assert gamma[0, BLANK_ID] > 0.999 and (dz[0, 0] - dz_ref[0, 0]).abs().max() < 1e-4
+    assert (dz[4:, 1] == 0).all() and (dz[:, 2] == 0).all()  # padded frames and unalignable utterances
+    with pytest.raises(ValueError):
+        fastemit_ctc_loss(F.log_softmax(logits, dim=-1), targets, in_lens, tgt_lens, fastemit_lambda=-0.1)
+
+
+def test_criterion_zero_delay_kd_with_fastemit_trains_both_ctc_heads() -> None:
+    feats = [np.random.default_rng(20 + i).standard_normal((n, 80)).astype(np.float32) for i, n in enumerate((120, 104))]
+    T20 = [(f.shape[0] - 7) // 2 for f in feats]
+    torch.manual_seed(13)
+    batch = _student_batch(feats, [_teacher_record((t + 1) // 2, t) for t in T20], [np.ones(1), np.ones(1)])
+    student = _tiny_student().train()
+    out = student(batch["feats"], batch["feat_lens"])
+    runs = {}
+    for lam in (0.0, 0.005):
+        student.zero_grad()
+        crit = StudentDistillationCriterion(StudentLossWeights(kd_delays=(0,), fastemit_lambda=lam))
+        losses = crit(out, batch["ctc_targets_concat"], batch["ctc_target_lens"], **_criterion_kwargs(batch))
+        losses["loss"].backward(retain_graph=True)
+        grads = {n: p.grad.clone() for n, p in student.named_parameters() if p.grad is not None}
+        assert torch.isfinite(losses["loss"]) and all(torch.isfinite(g).all() for g in grads.values())
+        runs[lam] = (losses, grads)
+    (plain, g_plain), (fe, g_fe) = runs[0.0], runs[0.005]
+    for key in ("loss", "ctc", "inter1_ctc", "kd_post"):
+        assert torch.equal(fe[key], plain[key])
+    for head in ("ctc_output.1.weight", "inter1_head.weight"):
+        assert not torch.equal(g_fe[head], g_plain[head])
+
+
+# ---------------------------------------------------------------------------
 # 4. Articulatory adapter, hard-phone weighting, bridge profile
 # ---------------------------------------------------------------------------
 
@@ -411,14 +502,19 @@ def test_bridge_profile_is_a_120_to_150m_zipformer2_l() -> None:
 def test_resolve_config_accepts_v3_knobs() -> None:
     from v2_student_train import DEFAULTS, build_student_and_criterion, resolve_config
 
-    cfg = resolve_config({"size": "bridge", "kd_delays": "0,1,2,3,4,5", "kd_temp_start": 2.0, "kd_temp_end": 1.0,
-                          "articulatory_adapter": True, "hard_phone_weight": 2.0})
+    assert DEFAULTS["kd_delays"] == "0" and DEFAULTS["fastemit_lambda"] == 0.0
+    cfg = resolve_config({"size": "bridge", "kd_delays": "0", "fastemit_lambda": 0.005, "kd_temp_start": 2.0,
+                          "kd_temp_end": 1.0, "articulatory_adapter": True, "hard_phone_weight": 2.0})
     assert cfg["size"] == "bridge" and DEFAULTS["kd_temp_start"] == DEFAULTS["kd_temp_end"] == 1.0
-    with pytest.raises(ValueError):
-        resolve_config({"kd_temp_schedule": "step"})
+    for bad in ({"kd_temp_schedule": "step"}, {"fastemit_lambda": -0.001}):
+        with pytest.raises(ValueError):
+            resolve_config(bad)
     model, crit = build_student_and_criterion({**cfg, "size": "tiny"})
     assert model.articulatory_adapter is not None and model.speech_state_head is not None
-    assert crit.w.kd_delays == (0, 1, 2, 3, 4, 5) and crit.w.kd_temperature == 2.0 and crit.w.hard_phone_weight == 2.0
+    assert crit.w.kd_delays == (0,) and crit.w.fastemit_lambda == 0.005
+    assert crit.w.kd_temperature == 2.0 and crit.w.hard_phone_weight == 2.0
+    _, ablation_e = build_student_and_criterion({**resolve_config({"kd_delays": "0,1,2"}), "size": "tiny"})
+    assert ablation_e.w.kd_delays == (0, 1, 2) and ablation_e.w.fastemit_lambda == 0.0
 
 
 # ---------------------------------------------------------------------------

@@ -11,7 +11,7 @@ training (5,000h / 15-20 epochs on 8x H100 DDP):
       Compares scratch, English LibriSpeech-M, and Stage 0 Arabic-pretrained initialization.
   - Ablation 2 (`--vocab ref_v3|legacy_43 --use-aux-20ms --use-inter1`):
       Compares factorized 38-token atomic `ref-v3` + `|` + 20 ms aux + `inter1` vs legacy 43-single.
-  - Ablation 3 (`--kd-mode none|posterior|posterior_hidden --kd-delays 0,1,2 --hidden-kd-weight`):
+  - Ablation 3 (`--kd-mode none|posterior|posterior_hidden --kd-delays 0 --hidden-kd-weight`):
       Full-distribution 38-class fp16 delayed monotonic posterior KD (ZERO top-5 truncation!)
       + intermediate hidden-state distillation from 600M `w2v-bert-2.0` (respecting E3++ `kd_mask`).
   - Ablation 4 (`--e3pp-word-ratio 0.0|0.10|0.20 --phone-aug on|off`):
@@ -188,7 +188,8 @@ DEFAULTS: dict[str, Any] = {
     # Ablation 3: Foundation Distillation Depth
     "kd_mode": "posterior_hidden",     # none | posterior | posterior_hidden
     "kd_weight": 0.5,
-    "kd_delays": "0,1,2",              # bounded monotonic 0 / 40 / 80 ms; v3 bridge: "0,1,2,3,4,5"
+    "kd_delays": "0",                  # v3: zero slack past the teacher; Ablation E compares v2's "0,1,2"
+    "fastemit_lambda": 0.0,            # FastEmit on both CTC heads (0 = plain CTC, bit-identical to v2; swept in Ablation E)
     "kd_temp_start": 1.0,              # KD temperature annealed start -> end over the run (v3: 2.0 -> 1.0)
     "kd_temp_end": 1.0,
     "kd_temp_schedule": "cosine",      # cosine | linear
@@ -581,6 +582,8 @@ def resolve_config(overrides: dict[str, Any] | None = None) -> dict[str, Any]:
             raise ValueError(f"Invalid {key}: {cfg[key]!r}")
     if int(cfg["epochs"]) < 1 or float(cfg["max_hours"]) < 0:
         raise ValueError("epochs must be positive and max_hours nonnegative")
+    if not float(cfg["fastemit_lambda"]) >= 0.0:
+        raise ValueError(f"fastemit_lambda must be >= 0, got {cfg['fastemit_lambda']!r}")
     return cfg
 
 
@@ -1960,9 +1963,10 @@ def build_student_and_criterion(cfg: dict[str, Any], *, causal_teacher=None):
     lw = StudentLossWeights(
         ctc=float(cfg.get("w_ctc", 1.0)),
         inter1_ctc=float(cfg.get("w_inter1", 0.3)) if scfg.use_inter1 else 0.0,
+        fastemit_lambda=float(cfg.get("fastemit_lambda", 0.0)),
         kd_mode=kd_mode,
         kd_weight=float(cfg.get("kd_weight", 0.5)) if kd_mode != "none" else 0.0,
-        kd_delays=parse_int_tuple(cfg.get("kd_delays", "0,1,2")),
+        kd_delays=parse_int_tuple(cfg.get("kd_delays", "0")),
         kd_temperature=float(cfg.get("kd_temp_start", 1.0)),
         hard_phone_weight=float(cfg.get("hard_phone_weight", 1.0)),
         hidden_kd_weight=float(cfg.get("hidden_kd_weight", 0.25)) if kd_mode == "posterior_hidden" else 0.0,
@@ -2516,7 +2520,8 @@ if modal is not None:
         use_inter1: bool = True,
         kd_mode: str = "posterior_hidden",
         kd_weight: float = 0.5,
-        kd_delays: str = "0,1,2",
+        kd_delays: str = DEFAULTS["kd_delays"],
+        fastemit_lambda: float = 0.0,
         kd_temp_start: float = 1.0,
         kd_temp_end: float = 1.0,
         hard_phone_weight: float = 1.0,
@@ -2559,6 +2564,7 @@ if modal is not None:
             "kd_mode": kd_mode,
             "kd_weight": kd_weight,
             "kd_delays": kd_delays,
+            "fastemit_lambda": fastemit_lambda,
             "kd_temp_start": kd_temp_start,
             "kd_temp_end": kd_temp_end,
             "hard_phone_weight": hard_phone_weight,
@@ -2613,6 +2619,7 @@ def _build_arg_parser() -> argparse.ArgumentParser:
     p.add_argument("--kd-mode", choices=["none", "posterior", "posterior_hidden"], default=DEFAULTS["kd_mode"])
     p.add_argument("--kd-weight", type=float, default=DEFAULTS["kd_weight"])
     p.add_argument("--kd-delays", type=str, default=DEFAULTS["kd_delays"])
+    p.add_argument("--fastemit-lambda", type=float, default=DEFAULTS["fastemit_lambda"])
     p.add_argument("--kd-temp-start", type=float, default=DEFAULTS["kd_temp_start"])
     p.add_argument("--kd-temp-end", type=float, default=DEFAULTS["kd_temp_end"])
     p.add_argument("--kd-temp-schedule", choices=["cosine", "linear"], default=DEFAULTS["kd_temp_schedule"])
@@ -2649,7 +2656,7 @@ def _cli() -> None:
     cfg = {**DEFAULTS}
     for k in (
         "name", "size", "stage", "init", "init_ckpt", "vocab", "use_aux_20ms", "use_inter1",
-        "enable_articulatory", "kd_mode", "kd_weight", "kd_delays", "hidden_kd_weight",
+        "enable_articulatory", "kd_mode", "kd_weight", "kd_delays", "fastemit_lambda", "hidden_kd_weight",
         "kd_temp_start", "kd_temp_end", "kd_temp_schedule", "hard_phone_weight", "enable_speech_state",
         "articulatory_adapter", "detach_articulatory_backbone",
         "teacher_targets_dir", "learner_targets_dir", "teacher_hidden_layers", "teacher_hidden_dim",
