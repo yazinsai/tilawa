@@ -317,6 +317,29 @@ def test_wide_kd_delays_recover_a_4_frame_teacher_lag() -> None:
     assert (delays[:, lag:] == lag).all()
 
 
+def test_negative_kd_delays_align_early_student_to_late_teacher() -> None:
+    from v2_student_model import align_20ms_indices_from_40ms_delays
+
+    torch.manual_seed(9)
+    B, T, lead = 3, 60, 5
+    core = F.log_softmax(torch.randn(B, T - lead, VOCAB_SIZE) * 3, dim=-1)
+    # Trailing silence frames at end of student, leading silence at start of +5-frame-late teacher.
+    student = torch.cat([core, core[:, -1:].expand(B, lead, VOCAB_SIZE)], dim=1)
+    teacher = torch.cat([core[:, :1].expand(B, lead, VOCAB_SIZE), core], dim=1)
+    lens = torch.full((B,), T)
+    zero_only, _, _ = bounded_monotonic_posterior_kd(student, teacher, lens, lens, delays=(0,))
+    neg_loss, delays, aligned = bounded_monotonic_posterior_kd(
+        student, teacher, lens, lens, delays=tuple(range(-7, 1))
+    )
+    assert neg_loss < 1e-4 < zero_only
+    assert (delays[:, :-lead - 1] == -lead).all()
+    expected = torch.arange(T - lead).unsqueeze(0).expand(B, T - lead) + lead
+    assert torch.equal(aligned[:, :-lead], expected)
+    # 20 ms alignment shifts by the exact same negative offset (2 * lead frames).
+    idx20 = align_20ms_indices_from_40ms_delays(delays, T * 2, lens * 2, T * 2)
+    assert (idx20[:, :-2 * (lead + 1)] == torch.arange(T * 2 - 2 * (lead + 1)).unsqueeze(0) + 2 * lead).all()
+
+
 def test_kd_temperature_schedule() -> None:
     assert kd_temperature_at(0, 100, 1.0, 1.0) == 1.0 == kd_temperature_at(77, 100, 1.0, 1.0)
     for sched in ("cosine", "linear"):

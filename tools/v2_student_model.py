@@ -967,7 +967,9 @@ def bounded_monotonic_posterior_kd(
         teacher_log_probs: [B, T_t, V] teacher 40 ms full-distribution log-probabilities (fp16/fp32).
         student_lens: [B] valid student 40 ms lengths.
         teacher_lens: [B] valid teacher 40 ms lengths.
-        delays: sorted non-negative integer frame delays (default `(0, 1, 2)` = `0/40/80 ms`).
+        delays: sorted integer frame delays (`t_teacher = clamp(t_student - d, 0, T_t - 1)`).
+            Negative `d` lets the student emit earlier than a late bidirectional teacher
+            (e.g. `(-7, ..., 0)` for a +300 ms `w2v-bert` teacher); positive `d` allows later emission.
         kd_mask: optional [B, T_s] float/bool mask (`1.0` keep KD, `0.0` mask edited seam).
         temperature: softmax temperature `T` (scales KL by `T^2`).
         class_weights: optional [V] per-class weights; each frame is weighted by the expected class
@@ -980,8 +982,8 @@ def bounded_monotonic_posterior_kd(
     B, T_s, V = student_log_probs.shape
     T_t = teacher_log_probs.shape[1]
     delay_list = sorted({int(d) for d in delays})
-    if not delay_list or delay_list[0] < 0:
-        raise ValueError(f"delays must be non-empty non-negative ints, got {delays}")
+    if not delay_list:
+        raise ValueError(f"delays must be non-empty ints, got {delays}")
 
     s_lp = student_log_probs.float()
     t_lp = teacher_log_probs.to(device=device, dtype=torch.float32)
