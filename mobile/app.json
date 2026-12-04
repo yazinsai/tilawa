@@ -1,0 +1,66 @@
+{
+  "expo": {
+    "name": "Tilawa",
+    "slug": "tilawa",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "scheme": "tilawa",
+    "userInterfaceStyle": "dark",
+    "backgroundColor": "#0f1899",
+    "android": {
+      "package": "dev.tilawa.app",
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/icon/adaptive-foreground.png",
+        "backgroundImage": "./assets/icon/adaptive-background.png",
+        "monochromeImage": "./assets/icon/monochrome.png"
+      },
+      "predictiveBackGestureEnabled": false,
+      "permissions": [
+        "android.permission.RECORD_AUDIO"
+      ]
+    },
+    "plugins": [
+      "expo-router",
+      "expo-asset",
+      [
+        "expo-splash-screen",
+        {
+          "backgroundColor": "#1b29e0",
+          "image": "./assets/icon/splash.png",
+          "imageWidth": 120
+        }
+      ],
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "minSdkVersion": 24
+          }
+        }
+      ],
+      [
+        "react-native-audio-api",
+        {
+          "iosBackgroundMode": false,
+          "androidForegroundService": false,
+          "androidPermissions": [
+            "android.permission.RECORD_AUDIO"
+          ]
+        }
+      ],
+      "./plugins/with-ort",
+      "expo-localization"
+    ],
+    "experiments": {
+      "typedRoutes": true
+    },
+    "owner": "zameel7",
+    "extra": {
+      "router": {},
+      "eas": {
+        "projectId": "cae16d4a-7969-40f4-b5c2-83fff5f273a1"
+      }
+    }
+  }
+}

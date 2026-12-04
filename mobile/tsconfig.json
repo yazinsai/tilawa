@@ -1,0 +1,15 @@
+{
+  "extends": "expo/tsconfig.base",
+  "compilerOptions": {
+    "strict": true,
+    "lib": ["ES2023", "DOM"],
+    "resolveJsonModule": true,
+    "paths": {
+      "@/*": ["./src/*"],
+      "@tilawa-web/*": ["../web/frontend/src/*"],
+      "@tilawa-data/*": ["../web/frontend/public/*"]
+    }
+  },
+  "include": ["**/*.ts", "**/*.tsx", ".expo/types/**/*.ts", "expo-env.d.ts", "src/types.d.ts"],
+  "exclude": ["tools", "node_modules"]
+}
