@@ -144,7 +144,7 @@ export default function Reader() {
 
       {/* Notes: confirmed mistakes, in the site's orange. */}
       {(rec.notes.length > 0 || example?.note) && (
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.notes}>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0 }} contentContainerStyle={styles.notes}>
           {example?.note ? <Note label={example.note.label} word={example.note.word} /> : null}
           {rec.notes.map((n) => (
             <Note key={n.id} label={`${EXPLAIN[n.errorClass]?.label ?? 'Check'} · ${n.location.surah}:${n.location.ayah}`} text={EXPLAIN[n.errorClass]?.text} />
@@ -276,7 +276,7 @@ const styles = StyleSheet.create({
   place: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 20, paddingBottom: 4, zIndex: 2 },
   hintWrap: { position: 'absolute', left: 0, right: 0, bottom: 12, alignItems: 'center', paddingHorizontal: 24 },
   hint: { borderRadius: 12, paddingHorizontal: 16, paddingVertical: 7, shadowColor: '#05083c', shadowOpacity: 0.4, shadowRadius: 14, shadowOffset: { width: 0, height: 8 }, elevation: 6 },
-  notes: { paddingHorizontal: 20, paddingTop: 10, gap: 8 },
+  notes: { paddingHorizontal: 20, paddingTop: 10, gap: 8, alignItems: 'flex-start' },
   note: { paddingHorizontal: 14, paddingVertical: 8, borderRadius: 12, maxWidth: 300, gap: 2 },
   dock: { paddingHorizontal: 20, paddingTop: 14, paddingBottom: 12, gap: 10 },
   live: { flexDirection: 'row', alignItems: 'center', gap: 14 },
