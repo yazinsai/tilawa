@@ -4,6 +4,8 @@ An Android app built on `@tilawa/core`: recite anywhere in the Quran and an open
 
 Status: **experimental**. Android only. `@tilawa/core`'s React Native entry is itself marked experimental.
 
+**Try it:** download the preview APK from [Releases](https://github.com/zameel7/tilawa/releases/tag/mobile-v0.1.0) (`tilawa-preview.apk`, about 270 MB), open it on an Android phone and allow installing from that source.
+
 ## How it is built
 
 - **Recognition**: `@tilawa/core/react-native` with `onnxruntime-react-native`, Lite model (about 33 MB, downloaded once into the app's documents). Microphone audio comes from `react-native-audio-api` at 16 kHz and is pushed into a free-recitation session. Nothing leaves the phone.
