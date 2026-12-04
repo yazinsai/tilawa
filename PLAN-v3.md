@@ -71,6 +71,8 @@ However, inserting `<sil>` directly into the primary 40 ms CTC label sequence ha
 
 Strict licensing firewall from `PLAN-v2.md` §2.C remains 100% unchanged (**MIT / Apache-2.0 / CC-BY-4.0 / CC0 / Consented only** — zero Quran-Lab/NPL, zero NC/free-app-only datasets, strict blocklist on all holdout reciters/speakers).
 
+> **Model-card disclosure — Quran Lab held-out reciters (`namedReciters.quranLabV1` in `tools/bench_v2_blocklist.json`):** Sahl Yassin (`shl.ysn`), Akram AlAlaqimy (`akrm.alkm`, `akrm.akm`), and Abdul Muhsin Al-Qasim (`abtmhsn.ksm`) are held out across every source (`fawazahmed0`, `Salama1429`, `rabah2026`, `zaibihassan`) so Tilawa v3 students and checkpoint selection never train on Quran Lab's `tarteel-ai/everyayah` PER benchmark reciters. Transparent caveat for the v3 model card: these three reciters were present in `corpus-v2` (~70.4h / 21,916 clips across four sources) during Phase 1 teacher training before the leak was caught and blocked prior to Phase 2 student distillation.
+
 ### A. Reclaim ~455,000 Discarded Crowd Phone Clips Safely (As-Said Soft Distillation Only)
 - Run our new **Super-Teacher Ensemble** over the previously discarded `tarteel-ai/tlog` clips (`115,613` deviant + `~340,000` ambiguous/unclean).
 - **Strict consensus filter (zero textbook labels used):**

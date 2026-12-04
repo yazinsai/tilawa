@@ -288,6 +288,16 @@ def load_blocklist_sets(blocklist_path: str | Path) -> dict[str, set[str]]:
         for key in ("nameEn", "folder"):
             if r.get(key):
                 reciters.add(str(r[key]).strip().lower())
+    for r in (named.get("quranLabV1") or {}).get("reciters", []):
+        for key in ("nameEn", "nameAr", "readId"):
+            if r.get(key) is not None:
+                reciters.add(str(r[key]).strip().lower())
+        if r.get("readId") is not None:
+            reciters.add(f"lab:{r['readId']}".lower())
+        for list_key in ("reciterIds", "aliases"):
+            for val in r.get(list_key) or []:
+                if val:
+                    reciters.add(str(val).strip().lower())
     for spk in (doc.get("helpV1Eval") or {}).get("speakersAll", []):
         reciters.add(str(spk).strip().lower())
     for spk in (doc.get("qdatBench") or {}).get("speakerPrefixes", []):
@@ -730,6 +740,8 @@ class CorpusV2Dataset:
         self.synthetic = synthetic
         self.augmenter = TeacherAugmenter(cfg) if train else None
         self.e3pp = OnlineE3PP(entries, cfg) if any(e.get("_e3pp") for e in entries) else None
+        from v2_training_data import load_ref_v3_patch
+        self.ref_v3_patch = load_ref_v3_patch(cfg.get("ref_v3_path"))
 
     def __len__(self) -> int:
         return len(self.entries)
@@ -770,6 +782,9 @@ class CorpusV2Dataset:
 
         entry = self.entries[idx]
         entry = self.e3pp.generate(entry) if entry.get("_e3pp") and not entry.get("_online_generated") else full_record(entry)
+        if getattr(self, "ref_v3_patch", None):
+            from v2_training_data import apply_ref_v3_patch
+            entry = apply_ref_v3_patch(entry, self.ref_v3_patch)
         wave = self._read_waveform(entry)
         bucket = entry.get("bucket_canonical") or canonical_bucket(str(entry.get("bucket", "clean_mushaf")))
 

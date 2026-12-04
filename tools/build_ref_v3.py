@@ -140,6 +140,7 @@ PROFILE = dict(
 _TAA_MARBUTA_TANWEEN_FATH_IQLAB = re.compile(r"\u0629\u064b\u06e2$")
 _END_HAA_SAKIN = re.compile(r"\u062d\u0652$")
 _END_TANWEEN_DETERMINER = re.compile(r"([\u064b\u064c\u064d])[\u06e2\u06ed]([\u0627\u0649]?)$")
+_TANWEEN_END = re.compile(r"[\u064b\u064c\u064d][\u06e2\u06ed]?[\u0627\u0649]?$")
 _END_CROSS_AYAH_MADD = re.compile(r"\u0653(?=\u0627\u06df$|$)")
 _MUQATTAAT_WORDS = frozenset(_uthmani_alph.hrof_moqtaa_disassemble.keys())
 
@@ -407,17 +408,41 @@ def phonetize_to_units(
         )
 
         # Emit short vowel if present in residual (`َ`, `ِ`, `ُ`, `۪` imalah-fatha, `ؙ` rawm-damma).
+        has_short_vowel = False
         for rc in resid:
             if rc in ("َ", "۪"):
                 units.append(AtomicUnit(char="a", word_idx=wi))
+                has_short_vowel = True
             elif rc == "ِ":
                 units.append(AtomicUnit(char="i", word_idx=wi))
+                has_short_vowel = True
             elif rc in ("ُ", "ؙ"):
                 units.append(AtomicUnit(char="u", word_idx=wi))
+                has_short_vowel = True
             elif rc in ("ڇ", "ۜ"):
                 pass  # qalqalah already encoded in aux; sakt sits at word boundary `|`
             else:
                 raise ValueError(f"Unsupported residual char {hex(ord(rc))} ({rc!r}) in {chunk!r}")
+
+        # In `quran-transcript==0.6.4`, tasheel hamza (`ٲ`, e.g. 41:44 `ءَا۬عْجَمِىٌّۭ` and the 6
+        # `ءَآل` tasheel alternates) omits the trailing fatha `َ` from `resid`, even though every
+        # Hafs tasheel hamza is a softened fatha'd hamza (*hamza musahhalah maftuhah* -> `ءa`).
+        if first == "ٲ" and not has_short_vowel:
+            units.append(AtomicUnit(char="a", word_idx=wi))
+
+    # Fix `quran-transcript==0.6.4` iltiqa' al-sakinayn omission: when a word ends in tanween
+    # before a word starting with hamzat al-wasl + bare ikhfaa noon (`ٱن` without explicit sukun,
+    # e.g. 4:171 `ثَلَـٰثَةٌ ٱنتَهُوا۟`, 6:65, 6:99, 22:11, 62:11), quran-transcript emits bare `ن`
+    # without its connecting kasra `i`. Restore `i` (aux all-zero) on that final `ن`.
+    for wi in range(len(words) - 1):
+        if _TANWEEN_END.search(words[wi]) and words[wi + 1].startswith("\u0671"):
+            last_idx = -1
+            for idx in range(len(units) - 1, -1, -1):
+                if units[idx].word_idx == wi:
+                    last_idx = idx
+                    break
+            if last_idx >= 0 and units[last_idx].char == "ن":
+                units.insert(last_idx + 1, AtomicUnit(char="i", word_idx=wi))
 
     return units
 

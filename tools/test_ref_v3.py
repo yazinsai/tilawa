@@ -402,11 +402,51 @@ def test_hafs_seven_alifs_and_special_stops(ayah_map: dict) -> None:
     assert _word_span(a1141, 5) == "مaجرAهA"
     a4144 = ayah_map[(41, 44)]
     tasheel_idx = a4144["w"].index("ءَا۬عْجَمِىٌّۭ")
-    assert _word_span(a4144, tasheel_idx).startswith("ءaءعجaمiي")
+    assert _word_span(a4144, tasheel_idx) == "ءaءaعجaمiيu"
+    assert a4144["waqf"][tasheel_idx] == ["ءaءaعجaمiي"]
+    assert a4144["iso"][tasheel_idx] == ["ءaءaعجaمiي"]
     a7527 = ayah_map[(75, 27)]
     assert a7527["p"] == "وaقIلa|مaن|رAق"      # sakt prevents idgham of ن into ر
     a8314 = ayah_map[(83, 14)]
     assert _word_span(a8314, 1) == "بaل" and _word_span(a8314, 2) == "رAنa"
+
+
+def test_quran_lab_ref_v3_regressions(ayah_map: dict) -> None:
+    """Regressions for the 6 ayahs reported by Quran Lab (5 tanween+wasl kasra + 41:44 tasheel fatha)."""
+    # 5 ayahs: tanween before hamzat al-wasl + bare ikhfaa noon (`ٱن`) MUST carry connecting kasra `i`.
+    tanween_wasl_cases = [
+        (4, 171, 30, "ثaلAثaتuنi", "ںتaهU"),
+        (6, 65, 20, "بaعضiنi", "ںظuر"),
+        (6, 99, 31, "مuتaشAبiهiنi", "ںظuرU"),
+        (22, 11, 14, "فiتنaتuنi", "ںقaلaبa"),
+        (62, 11, 4, "لaهوaنi", "ںفaضU"),
+    ]
+    for s, a, wi, exp_w0, exp_w1 in tanween_wasl_cases:
+        ay = ayah_map[(s, a)]
+        assert _word_span(ay, wi) == exp_w0, f"{s}:{a} word[{wi}] mismatch"
+        assert _word_span(ay, wi + 1) == exp_w1, f"{s}:{a} word[{wi+1}] mismatch"
+        for field in ("gem", "madd", "tafkheem", "ghunna", "qalqalah"):
+            assert len(ay["aux"][field]) == len(ay["p"])
+            assert _word_aux(ay, wi, field)[-1] == "0"
+
+    # 41:44 tasheel hamza (`ءَا۬عْجَمِىٌّۭ`) + the 6 `ءَآل` tasheel alternates carry fatha `a`.
+    a4144 = ayah_map[(41, 44)]
+    ti = a4144["w"].index("ءَا۬عْجَمِىٌّۭ")
+    assert _word_span(a4144, ti) == "ءaءaعجaمiيu"
+    assert a4144["waqf"][ti] == ["ءaءaعجaمiي"]
+    assert a4144["iso"][ti] == ["ءaءaعجaمiي"]
+    for s, a, needle, exp_alt in (
+        (6, 143, "ءَآلذَّكَرَيْنِ", "ءaءaذaكaرaين"),
+        (6, 144, "ءَآلذَّكَرَيْنِ", "ءaءaذaكaرaين"),
+        (10, 51, "ءَآلْـَٔـٰنَ", "ءaءaلءAن"),
+        (10, 59, "ءَآللَّهُ", "ءaءaلAه"),
+        (10, 91, "ءَآلْـَٔـٰنَ", "ءaءaلءAن"),
+        (27, 59, "ءَآللَّهُ", "ءaءaلAه"),
+    ):
+        ay = ayah_map[(s, a)]
+        wi = ay["w"].index(needle)
+        assert exp_alt in ay["waqf"][wi]
+        assert exp_alt in ay["iso"][wi]
 
 
 def test_shadda_at_waqf_and_madd_leen(ayah_map: dict) -> None:
