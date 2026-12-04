@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+<g id="mark" transform="translate(512 515.8) scale(0.95)">
+<defs><mask id="m" maskUnits="userSpaceOnUse" x="-400" y="-400" width="800" height="800">
+<path d="M0,-100 C-80,-150 -200,-150 -266,-122 L-266,98 C-200,70 -80,70 0,120 Z" fill="#fff"/><path d="M0,-100 C80,-150 200,-150 266,-122 L266,98 C200,70 80,70 0,120 Z" fill="#fff"/>
+<rect x="-13" y="-160" width="26" height="300" fill="#000"/>
+<rect x="-230" y="-92" width="172" height="32" rx="16" fill="#000" transform="rotate(6 -144 -76)"/><rect x="-230" y="-32" width="66" height="32" rx="16" fill="#000" transform="rotate(6 -197 -16)"/><rect x="-146" y="-23" width="88" height="32" rx="16" fill="#000" transform="rotate(6 -102 -7)"/><rect x="-230" y="28" width="132" height="32" rx="16" fill="#000" transform="rotate(6 -164 44)"/>
+<path d="M0,-100 C18,-196 86,-258 170,-270 C194,-188 198,-88 184,-6 C116,6 44,52 0,120 Z" fill="#000" stroke="#000" stroke-width="44" stroke-linejoin="round"/><path d="M0,-100 C18,-196 86,-258 170,-270 C194,-188 198,-88 184,-6 C116,6 44,52 0,120 Z" fill="#fff"/>
+<path d="M-24,112 L24,112 L24,262 L0,236 L-24,262 Z" fill="#000" stroke="#000" stroke-width="40" stroke-linejoin="round"/><path d="M-24,112 L24,112 L24,262 L0,236 L-24,262 Z" fill="#fff"/>
+</mask></defs><rect x="-400" y="-400" width="800" height="800" fill="#fff" mask="url(#m)"/>
+</g>
+</svg>

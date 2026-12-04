@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+<defs>
+<radialGradient id="bgG" cx="50%" cy="36%" r="78%"><stop offset="0" stop-color="#2536f5"/><stop offset=".55" stop-color="#1b29e0"/><stop offset="1" stop-color="#0f1899"/></radialGradient>
+<linearGradient id="ribG" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#e87a1e"/><stop offset=".25" stop-color="#ffa34d"/><stop offset="1" stop-color="#ff9434"/></linearGradient>
+<linearGradient id="pgL" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#fcfbf7"/><stop offset=".8" stop-color="#f5edd9"/><stop offset="1" stop-color="#e3d5b0"/></linearGradient>
+<linearGradient id="pgR" x1="1" y1="0" x2="0" y2="0"><stop offset="0" stop-color="#fcfbf7"/><stop offset=".8" stop-color="#f5edd9"/><stop offset="1" stop-color="#e3d5b0"/></linearGradient>
+<linearGradient id="turnG" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#eadfc2"/><stop offset=".45" stop-color="#fcfbf7"/><stop offset="1" stop-color="#ffffff"/></linearGradient>
+</defs><g id="bg"><rect width="1024" height="1024" fill="url(#bgG)"/></g><g id="mark" transform="translate(512 512) scale(1.18)">
+<g fill="#f5edd9"><rect x="-214" y="-214" width="428" height="428" rx="14" transform="rotate(0)"/><rect x="-214" y="-214" width="428" height="428" rx="14" transform="rotate(45)"/></g>
+<g fill="none" stroke="#dcbc75" stroke-width="9"><rect x="-186" y="-186" width="372" height="372" rx="6" transform="rotate(0)"/><rect x="-186" y="-186" width="372" height="372" rx="6" transform="rotate(45)"/></g>
+<circle r="168" fill="#f5edd9"/>
+<path d="M0,-62 C-45,-92 -110,-92 -150,-76 L-150,62 C-110,46 -45,46 0,78 C45,46 110,46 150,62 L150,-76 C110,-92 45,-92 0,-62 Z" fill="#1b29e0"/>
+<path d="M-16,40 L16,40 L16,150 L0,132 L-16,150 Z" fill="#c9560a"/>
+<rect x="-5" y="-62" width="10" height="110" fill="#f5edd9"/>
+</g>
+</svg>
