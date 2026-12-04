@@ -92,6 +92,62 @@ EVAL_ONLY_SOURCES: list[dict[str, str]] = [
     },
 ]
 
+# External benchmark holdout reciters promised excluded from training (Quran Lab PER benchmark,
+# tarteel-ai/everyayah test clips). Block across EVERY source and reciter_id spelling.
+QURAN_LAB_RECITERS: list[dict[str, Any]] = [
+    {
+        "readId": 32,
+        "nameEn": "Sahl Yassin",
+        "nameAr": "سهل ياسين",
+        "reciterIds": ["shl.ysn"],
+        "aliases": [
+            "Sahl Yasin",
+            "Sahl Yaseen",
+            "Sahl_Yassin_128kbps",
+            "Sahl Yasin (Murattal)",
+            "sahl_yassin_mp3quran",
+        ],
+        "source": "tarteel-ai/everyayah (Quran Lab PER benchmark)",
+        "split": "external_eval",
+    },
+    {
+        "readId": 10,
+        "nameEn": "Akram AlAlaqimy",
+        "nameAr": "أكرم العلاقمي",
+        "reciterIds": ["akrm.alkm", "akrm.akm"],
+        "aliases": [
+            "Akram Alalaqmi",
+            "Akram Al-Alaqmy",
+            "Akram Al-Alaqimy",
+            "Akram Al Alaqimy",
+            "Akram_AlAlaqimy_128kbps",
+            "Akram Al-Alaqimy (Murattal)",
+            "akram_al_alaqmi_qdc",
+        ],
+        "source": "tarteel-ai/everyayah (Quran Lab PER benchmark)",
+        "split": "external_eval",
+    },
+    {
+        "readId": 67,
+        "nameEn": "Abdul Muhsin Al-Qasim",
+        "nameAr": "عبدالمحسن القاسم",
+        "reciterIds": ["abtmhsn.ksm"],
+        "aliases": [
+            "Abdulmohsen Al-Qasim",
+            "Abdulmuhsin Al-Qasim",
+            "Abdul Mohsen Al-Qasim",
+            "Abdelmohsen Al-Qasim",
+            "Abdul Muhsin Al Qasim",
+            "AbdulMuhsin al-Qasim (Murattal)",
+            "Abdul_Muhsin_Al_Qasim_192kbps",
+            "Muhsin_Al_Qasim_192kbps",
+            "abdulmohsin_al_qasim_qdc",
+        ],
+        "source": "tarteel-ai/everyayah (Quran Lab PER benchmark)",
+        "split": "external_eval",
+    },
+]
+
 
 def build_blocklist() -> dict[str, Any]:
     lab_doc = json.loads(LAB_RECITERS_PATH.read_text(encoding="utf-8"))
@@ -163,7 +219,8 @@ def build_blocklist() -> dict[str, Any]:
             "labRecitersPractice": sum(r["split"] == "practice" for r in lab_reciters),
             "labRecitersExam": sum(r["split"] == "exam" for r in lab_reciters),
             "zaibihassanReciters": len(zaib_reciters),
-            "totalNamedProfessionalReciters": len(lab_reciters) + len(zaib_reciters),
+            "quranLabReciters": len(QURAN_LAB_RECITERS),
+            "totalNamedProfessionalReciters": len(lab_reciters) + len(zaib_reciters) + len(QURAN_LAB_RECITERS),
             "qdatBenchClipIds": len(qdat_clip_ids),
             "qdatBenchUniquePcmSha256": len(qdat_pcm_sha256),
             "qdatBenchSpeakerPrefixes": len(qdat_speaker_prefixes),
@@ -196,6 +253,14 @@ def build_blocklist() -> dict[str, Any]:
                 "evalSurahs": [36, 55, 67, 78, 112, 113, 114],
                 "policy": "Block ALL surahs (not only eval surahs) of these 15 reciters from training.",
                 "reciters": zaib_reciters,
+            },
+            "quranLabV1": {
+                "benchmark": "Quran Lab PER benchmark (tarteel-ai/everyayah held-out test reciters)",
+                "policy": (
+                    "Exclude Sahl Yassin, Akram AlAlaqimy, and Abdul Muhsin Al-Qasim across EVERY source "
+                    "and reciter_id spelling from all training, distillation, and checkpoint selection."
+                ),
+                "reciters": QURAN_LAB_RECITERS,
             },
         },
         "qdatBench": {
@@ -284,20 +349,33 @@ def is_blocked_reciter(
     blocklist: dict[str, Any],
     name_en: str = "",
     name_ar: str = "",
+    reciter_id: str = "",
 ) -> dict[str, Any] | None:
-    """Return matching blocklist entry if a reciter name matches any of the 47 blocked named reciters."""
+    """Return matching blocklist entry if a reciter matches any blocked named reciter (50 total)."""
     cand_en = en_tokens(name_en) if name_en else []
     cand_ar = ar_tokens(name_ar) if name_ar else []
+    cand_id = reciter_id.strip().lower() if reciter_id else ""
 
+    named = blocklist["namedReciters"]
     entries = [
-        *blocklist["namedReciters"]["labV1"],
-        *blocklist["namedReciters"]["zaibihassanV1"]["reciters"],
+        *named["labV1"],
+        *named["zaibihassanV1"]["reciters"],
+        *(named.get("quranLabV1") or {}).get("reciters", []),
     ]
     for entry in entries:
-        if cand_en and entry.get("nameEn"):
-            m = same_person(cand_en, en_tokens(entry["nameEn"]))
-            if m:
-                return {"entry": entry, "match": f"en {m[0]} {m[1]:.2f}"}
+        if cand_id:
+            known_ids = {str(v).strip().lower() for v in (entry.get("reciterIds") or [])}
+            if entry.get("readId") is not None:
+                known_ids.add(str(entry["readId"]).strip().lower())
+                known_ids.add(f"lab:{entry['readId']}".lower())
+            if cand_id in known_ids:
+                return {"entry": entry, "match": f"id exact {cand_id}"}
+        if cand_en:
+            for en_cand in [entry.get("nameEn"), *(entry.get("aliases") or [])]:
+                if en_cand:
+                    m = same_person(cand_en, en_tokens(en_cand))
+                    if m:
+                        return {"entry": entry, "match": f"en {m[0]} {m[1]:.2f}"}
         if cand_ar and entry.get("nameAr"):
             m = same_person(cand_ar, ar_tokens(entry["nameAr"]))
             if m:
@@ -364,8 +442,10 @@ def main() -> None:
         # Verify internal consistency & zero cross-list collisions between lab and zaibihassan
         lab = doc["namedReciters"]["labV1"]
         zaib = doc["namedReciters"]["zaibihassanV1"]["reciters"]
+        qlab = (doc["namedReciters"].get("quranLabV1") or {}).get("reciters", [])
         assert len(lab) == 32, len(lab)
         assert len(zaib) == 15, len(zaib)
+        assert len(qlab) == 3, len(qlab)
         assert len(doc["goldPerV1"]["tlogKeys"]) == 191
         assert len(doc["goldPerV1"]["helpClipIds"]) == 42
         assert len(doc["helpV1Eval"]["speakersAll"]) == 30

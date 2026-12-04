@@ -359,7 +359,7 @@ if modal is not None:
 
 from v2_training_data import (manifest_entries, full_record, read_wave, OnlineE3PP, paired_bucket_sample,
                               prepare_training_data, FORBIDDEN_DEV, parquet_row, load_blocklist_sets,
-                              is_blocked_entry)
+                              is_blocked_entry, load_ref_v3_patch, apply_ref_v3_patch)
 FORBIDDEN_HOLDOUT_SPLITS |= FORBIDDEN_DEV
 DEFAULTS.update(dev_manifests="auto", private_eval_root="/private",
                 field_split_path="", eval_each_epoch=True, phase2_dev_only=False, require_legacy_targets=False)
@@ -682,6 +682,7 @@ def load_corpus_entries(
 ) -> tuple[list[dict[str, Any]], dict[str, list[dict[str, Any]]], dict[str, Any]]:
     """Load corpus manifest / shard scan with strict blocklist & stage filtering."""
     blocklist = load_blocklist_sets(cfg["blocklist_path"])
+    ref_v3_patch = load_ref_v3_patch(cfg.get("ref_v3_path")) if str(cfg["vocab"]).lower() == "ref_v3" else {}
     mpath = Path(cfg["manifest_path"])
     shards_root = Path(cfg["shards_root"])
     stage = str(cfg["stage"]).lower()
@@ -766,6 +767,8 @@ def load_corpus_entries(
             stats["skipped_duration"] += 1
             continue
 
+        if ref_v3_patch:
+            entry = apply_ref_v3_patch(entry, ref_v3_patch)
         ids = normalize_target_ids(entry, vocab, cfg.get("ref_v2_path"))
         if cfg.get("require_legacy_targets") and vocab != "legacy_43":
             if not normalize_target_ids(entry, "legacy_43", cfg.get("ref_v2_path")):
@@ -1419,6 +1422,7 @@ class StudentV2Dataset:
         self.kd_augmenter = (StudentPhoneAugmenter({**cfg, "tempo_min": 1., "tempo_max": 1.})
                              if train and teacher_store and not self.kd_warp_tempo else None)
         self.e3pp = OnlineE3PP(entries, cfg) if any(e.get("_e3pp") for e in entries) else None
+        self.ref_v3_patch = load_ref_v3_patch(cfg.get("ref_v3_path")) if str(cfg.get("vocab", "ref_v3")).lower() == "ref_v3" else {}
 
     def __len__(self) -> int:
         return len(self.entries)
@@ -1458,6 +1462,8 @@ class StudentV2Dataset:
 
         entry = self.entries[idx]
         entry = self.e3pp.generate(entry) if entry.get("_e3pp") and not entry.get("_online_generated") else full_record(entry)
+        if self.ref_v3_patch:
+            entry = apply_ref_v3_patch(entry, self.ref_v3_patch)
         wave = self._read_waveform(entry)
         bucket = entry.get("bucket_canonical") or canonical_bucket(str(entry.get("bucket", "clean_mushaf")))
 

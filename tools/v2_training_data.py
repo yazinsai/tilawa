@@ -796,6 +796,16 @@ def load_blocklist_sets(blocklist_path: str | Path) -> dict[str, set[str]]:
         for key in ("nameEn", "folder"):
             if r.get(key):
                 reciters.add(str(r[key]).strip().lower())
+    for r in (named.get("quranLabV1") or {}).get("reciters", []):
+        for key in ("nameEn", "nameAr", "readId"):
+            if r.get(key) is not None:
+                reciters.add(str(r[key]).strip().lower())
+        if r.get("readId") is not None:
+            reciters.add(f"lab:{r['readId']}".lower())
+        for list_key in ("reciterIds", "aliases"):
+            for val in r.get(list_key) or []:
+                if val:
+                    reciters.add(str(val).strip().lower())
     for spk in (doc.get("helpV1Eval") or {}).get("speakersAll", []):
         reciters.add(str(spk).strip().lower())
     for spk in (doc.get("qdatBench") or {}).get("speakerPrefixes", []):
@@ -834,6 +844,71 @@ def is_blocked_entry(entry: dict, blocklist: dict[str, set[str]]) -> bool:
     if reciter and reciter in blocklist["reciters"]:
         return True
     return False
+
+
+# Six ayahs whose `ref-v3.json` labels were fixed after `corpus-v2` was frozen:
+# 4:171, 6:65, 6:99, 22:11, 62:11 (missing connecting kasra `i` on tanween before `ٱن`),
+# and 41:44 (missing fatha `a` on tasheel hamza `ءَا۬عْجَمِىٌّۭ`).
+REF_V3_PATCHED_AYAHS: frozenset[tuple[int, int]] = frozenset({
+    (4, 171),
+    (6, 65),
+    (6, 99),
+    (22, 11),
+    (62, 11),
+    (41, 44),
+})
+
+
+def load_ref_v3_patch(ref_v3_path: str | Path | None) -> dict[tuple[int, int], tuple[list[int], dict[str, str]]]:
+    """Load fixed `(ref_v3_ids, aux)` for the 6 patched ayahs from `ref-v3.json`."""
+    if not ref_v3_path:
+        return {}
+    p = Path(ref_v3_path)
+    if not p.is_file():
+        return {}
+    from v2_teacher_model import encode_ref_v3_compact
+    doc = json.loads(p.read_text(encoding="utf-8"))
+    out: dict[tuple[int, int], tuple[list[int], dict[str, str]]] = {}
+    for ay in doc.get("ayahs") or ():
+        key = (int(ay["s"]), int(ay["a"]))
+        if key in REF_V3_PATCHED_AYAHS:
+            out[key] = (encode_ref_v3_compact(ay["p"]), dict(ay["aux"]))
+    return out
+
+
+def apply_ref_v3_patch(
+    entry: dict,
+    ref_patch: dict[tuple[int, int], tuple[list[int], dict[str, str]]],
+) -> dict:
+    """Refresh stale `corpus-v2` `ref_v3_ids` / `aux` on canonical single-ayah clips in `REF_V3_PATCHED_AYAHS`."""
+    if not ref_patch or entry.get("_online_generated"):
+        return entry
+    if entry.get("target_kind") in ("ensemble_as_said_reclaimed", "super_teacher_as_said", "acoustic_pseudo_label"):
+        return entry
+    bucket = entry.get("bucket_canonical") or entry.get("bucket")
+    if bucket not in (None, "clean_mushaf"):
+        return entry
+    surah, ayah = entry.get("surah"), entry.get("ayah")
+    if surah is None or ayah is None:
+        return entry
+    key = (int(surah), int(ayah))
+    patched = ref_patch.get(key)
+    if patched is None:
+        return entry
+    if entry.get("ayah_end", ayah) != ayah:
+        return entry
+    if not entry.get("complete_ayah", not entry.get("is_resegmented", False)):
+        return entry
+    if not entry.get("waqf_final", True):
+        return entry
+    ids, aux = patched
+    updated = dict(entry)
+    updated["ref_v3_ids"] = list(ids)
+    if "target_ids" in updated:
+        updated["target_ids"] = list(ids)
+    if updated.get("aux") is not None or "aux" in updated:
+        updated["aux"] = dict(aux)
+    return updated
 
 
 def _private_path(manifest: Path, relative: str) -> str:
