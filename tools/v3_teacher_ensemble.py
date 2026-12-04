@@ -516,31 +516,40 @@ def ensemble_teacher_outputs(
     w2: float = 0.45,
     temp1: float = 1.0,
     temp2: float = 1.0,
+    anchor: str = "teacher1",
 ) -> dict[str, Any]:
-    """Combine two teachers' forward outputs on Teacher 1's frame grid.
+    """Combine two teachers' forward outputs on either Teacher 1's or Teacher 2's frame grid.
 
-    Teacher 2 is first warped onto Teacher 1's frames with `align_ctc_posteriors` (one spike-anchored map per
-    utterance, applied to its 40 ms CTC and to all of its 20 ms heads), since its spikes and the heads trained against
-    them run 3-8 40 ms frames late.
-    - `log_probs` (40 ms) and `timing_log_probs` (20 ms): `log_softmax(w1 * lp1 / T1 + w2 * lp2 / T2)`.
-    - `gem`/`tafkheem`/`ghunna`/`qalqalah`/`speech_state` and `boundary`/`conf`: weighted probability average, returned
-      as logits (log-probabilities for multi-class, log-odds for the one-logit heads). A head only one teacher has
-      passes through.
-    - Teacher 1's `lengths_*` and `hidden_40ms` (L12 + L24 hidden-state KD) are kept.
-    - Extras: `log_probs_t1` / `log_probs_t2` (uncalibrated, both on Teacher 1's grid, for calibration and eval),
-      `log_probs_t2_raw` / `lengths_40ms_t2` (Teacher 2 on its own grid, for its own decode), `median_lag_40ms` [B]
-      (Teacher 2 - Teacher 1 spike lag), `inter_teacher_per` [B] (edit distance between the two teachers' own greedy
-      decodes over Teacher 1's hypothesis length) and, with a `speech_state` head, `active_speech_ratio` [B] (mean
-      ensemble P(speech) over valid 20 ms frames).
+    When `anchor == "teacher1"` (legacy), Teacher 2 is warped onto Teacher 1's frames.
+    When `anchor == "teacher2"` (v3 timing-safe), Teacher 1 (`w2v-bert`, +300 ms / 125 ms jitter) is warped onto
+    Teacher 2's (`wav2vec2` XLS-R, +90 ms / v1-locked) frames along their matched CTC spikes, preserving ensemble
+    phonetic accuracy on an acoustically anchored timeline without early madd consonant hallucinations.
     """
-    l20, l40 = out1["lengths_20ms"], out1["lengths_40ms"]
-    lp1 = out1["log_probs"].float()
+    if anchor not in ("teacher1", "teacher2"):
+        raise ValueError(f"anchor must be 'teacher1' or 'teacher2', got {anchor!r}")
+    lp1_raw = out1["log_probs"].float()
     lp2_raw = out2["log_probs"].float()
-    aligns = align_teacher_outputs(out1, out2)
-    idx40, idx20 = [a.idx40 for a in aligns], [a.idx20 for a in aligns]
-    lp2 = warp_teacher2_to_teacher1(lp2_raw, idx40, lp1.shape[1])
-    tl1 = out1["timing_log_probs"].float()
-    tl2 = warp_teacher2_to_teacher1(out2["timing_log_probs"].float(), idx20, tl1.shape[1])
+
+    if anchor == "teacher1":
+        l20, l40 = out1["lengths_20ms"], out1["lengths_40ms"]
+        aligns = align_teacher_outputs(out1, out2)
+        idx40, idx20 = [a.idx40 for a in aligns], [a.idx20 for a in aligns]
+        lp1 = lp1_raw
+        lp2 = warp_teacher2_to_teacher1(lp2_raw, idx40, lp1.shape[1])
+        tl1 = out1["timing_log_probs"].float()
+        tl2 = warp_teacher2_to_teacher1(out2["timing_log_probs"].float(), idx20, tl1.shape[1])
+        t20_max = tl1.shape[1]
+        lags = [a.lag_40ms for a in aligns]
+    else:
+        l20, l40 = out2["lengths_20ms"], out2["lengths_40ms"]
+        aligns = align_teacher_outputs(out2, out1)
+        idx40, idx20 = [a.idx40 for a in aligns], [a.idx20 for a in aligns]
+        lp2 = lp2_raw
+        lp1 = warp_teacher2_to_teacher1(lp1_raw, idx40, lp2.shape[1])
+        tl2 = out2["timing_log_probs"].float()
+        tl1 = warp_teacher2_to_teacher1(out1["timing_log_probs"].float(), idx20, tl2.shape[1])
+        t20_max = tl2.shape[1]
+        lags = [-a.lag_40ms for a in aligns]
 
     out: dict[str, Any] = {
         "log_probs": fuse_ctc_log_probs(lp1, lp2, w1=w1, w2=w2, temp1=temp1, temp2=temp2),
@@ -551,34 +560,52 @@ def ensemble_teacher_outputs(
         "log_probs_t2": lp2,
         "log_probs_t2_raw": lp2_raw,
         "lengths_40ms_t2": out2["lengths_40ms"],
-        "median_lag_40ms": torch.tensor([a.lag_40ms for a in aligns], dtype=torch.float32),
+        "median_lag_40ms": torch.tensor(lags, dtype=torch.float32),
     }
     for name in MULTICLASS_HEADS + BINARY_HEADS:
         key = f"{name}_logits"
         if key not in out1 and key not in out2:
             continue
-        if key not in out2:
-            out[key] = out1[key]
-            continue
-        a2 = warp_teacher2_to_teacher1(out2[key].float(), idx20, out1["boundary_logits"].shape[1])
-        if key not in out1:
-            out[key] = a2
-            continue
-        a1 = out1[key].float()
+        if anchor == "teacher1":
+            if key not in out2:
+                out[key] = out1[key]
+                continue
+            a2 = warp_teacher2_to_teacher1(out2[key].float(), idx20, t20_max)
+            if key not in out1:
+                out[key] = a2
+                continue
+            a1 = out1[key].float()
+        else:
+            if key not in out1:
+                out[key] = out2[key]
+                continue
+            a1 = warp_teacher2_to_teacher1(out1[key].float(), idx20, t20_max)
+            if key not in out2:
+                out[key] = a1
+                continue
+            a2 = out2[key].float()
         if name in BINARY_HEADS:
             p = _prob_average(torch.sigmoid(a1), torch.sigmoid(a2), w1, w2).clamp(1e-6, 1 - 1e-6)
             out[key] = torch.log(p) - torch.log1p(-p)
         else:
             p = _prob_average(a1.softmax(-1), a2.softmax(-1), w1, w2)
             out[key] = torch.log(p.clamp_min(1e-8))
-    if "hidden_40ms" in out1:
+    if anchor == "teacher2":
+        if "hidden_40ms" in out2:
+            out["hidden_40ms"] = out2["hidden_40ms"]
+        elif "hidden_40ms" in out1:
+            out["hidden_40ms"] = {
+                layer: warp_teacher2_to_teacher1(h, idx40, lp2.shape[1])
+                for layer, h in out1["hidden_40ms"].items()
+            }
+    elif "hidden_40ms" in out1:
         out["hidden_40ms"] = out1["hidden_40ms"]
 
-    g1 = lp1.argmax(-1).cpu()
+    g1 = lp1_raw.argmax(-1).cpu()
     g2 = lp2_raw.argmax(-1).cpu()
     per = []
-    for b, (t, t2) in enumerate(zip(l40.tolist(), out2["lengths_40ms"].tolist())):
-        h1, h2 = ctc_greedy_decode(g1[b, :t]), ctc_greedy_decode(g2[b, :t2])
+    for b, (t1, t2) in enumerate(zip(out1["lengths_40ms"].tolist(), out2["lengths_40ms"].tolist())):
+        h1, h2 = ctc_greedy_decode(g1[b, :t1]), ctc_greedy_decode(g2[b, :t2])
         per.append(edit_distance(h1, h2) / max(1, len(h1)))
     out["inter_teacher_per"] = torch.tensor(per, dtype=torch.float32)
     if "speech_state_logits" in out:
@@ -634,17 +661,20 @@ class EnsembleTeacher(nn.Module):
     """
 
     def __init__(self, teacher1: nn.Module, teacher2: nn.Module, *, w1: float = 0.55, w2: float = 0.45,
-                 temp1: float = 1.0, temp2: float = 1.0):
+                 temp1: float = 1.0, temp2: float = 1.0, anchor: str = "teacher1"):
         super().__init__()
         if not isinstance(teacher2, Wav2Vec2SuperTeacher) or isinstance(teacher1, Wav2Vec2SuperTeacher):
             raise TypeError("EnsembleTeacher expects (w2v-bert Teacher 1, wav2vec2 Teacher 2)")
+        if anchor not in ("teacher1", "teacher2"):
+            raise ValueError(f"anchor must be 'teacher1' or 'teacher2', got {anchor!r}")
         self.teacher1, self.teacher2 = teacher1, teacher2
         self.fe1, self.fe2 = feature_extractor_for(teacher1), feature_extractor_for(teacher2)
         self.w1, self.w2, self.temp1, self.temp2 = float(w1), float(w2), float(temp1), float(temp2)
+        self.anchor = anchor
 
     @property
     def config(self):
-        return self.teacher1.config
+        return self.teacher2.config if self.anchor == "teacher2" else self.teacher1.config
 
     def forward(self, input_values: torch.Tensor, attention_mask: torch.Tensor | None = None, *,
                 return_hidden_states: bool = False, apply_spec_aug: bool = False) -> dict[str, Any]:
@@ -653,12 +683,15 @@ class EnsembleTeacher(nn.Module):
         wav = input_values.detach().float().cpu().numpy()
         waves = [wav[b, :n] for b, n in enumerate(attention_mask.sum(dim=1).tolist())]
         dev = input_values.device
+        h1 = return_hidden_states and self.anchor == "teacher1"
+        h2 = return_hidden_states and self.anchor == "teacher2"
         outs = []
-        for model, fe, hidden in ((self.teacher1, self.fe1, return_hidden_states), (self.teacher2, self.fe2, False)):
+        for model, fe, hidden in ((self.teacher1, self.fe1, h1), (self.teacher2, self.fe2, h2)):
             enc = fe(waves, sampling_rate=SAMPLE_RATE, return_tensors="pt", padding=True)
             outs.append(model(enc["input_features"].to(dev), enc["attention_mask"].to(dev),
                               return_hidden_states=hidden, apply_spec_aug=False))
-        return ensemble_teacher_outputs(*outs, w1=self.w1, w2=self.w2, temp1=self.temp1, temp2=self.temp2)
+        return ensemble_teacher_outputs(*outs, w1=self.w1, w2=self.w2, temp1=self.temp1, temp2=self.temp2,
+                                        anchor=self.anchor)
 
 
 def greedy_ids(log_probs: torch.Tensor | np.ndarray) -> list[int]:

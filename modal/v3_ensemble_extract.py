@@ -538,12 +538,13 @@ def load_projectors(out_dir: Path, layers) -> tuple[dict[int, Any], dict[str, st
     return projectors, sha
 
 
-def load_ensemble(ckpt1: str, ckpt2: str, device, layers, *, w1: float, w2: float, temp1: float, temp2: float):
+def load_ensemble(ckpt1: str, ckpt2: str, device, layers, *, w1: float, w2: float, temp1: float, temp2: float,
+                  anchor: str = "teacher1"):
     from v3_teacher_ensemble import EnsembleTeacher, load_any_teacher
 
-    t1, _ = load_any_teacher(ckpt1, device, distill_layers=tuple(layers))
-    t2, _ = load_any_teacher(ckpt2, device)
-    return EnsembleTeacher(t1, t2, w1=w1, w2=w2, temp1=temp1, temp2=temp2).eval()
+    t1, _ = load_any_teacher(ckpt1, device, distill_layers=tuple(layers) if anchor == "teacher1" else None)
+    t2, _ = load_any_teacher(ckpt2, device, distill_layers=tuple(layers) if anchor == "teacher2" else None)
+    return EnsembleTeacher(t1, t2, w1=w1, w2=w2, temp1=temp1, temp2=temp2, anchor=anchor).eval()
 
 
 # ---------------------------------------------------------------------------
@@ -636,6 +637,7 @@ if modal is not None:
         full_timing_fp16: bool = modal.parameter(default=False)
         weights: str = modal.parameter(default=f"{DEFAULT_W1},{DEFAULT_W2}")
         temps: str = modal.parameter(default="1.0,1.0")
+        anchor: str = modal.parameter(default="teacher1")
         artifact_key: str = modal.parameter(default="")
 
         @modal.enter()
@@ -649,12 +651,13 @@ if modal is not None:
             layers = v2x.parse_layer_list(self.hidden_layers)
             w1, w2 = (float(x) for x in self.weights.split(","))
             temp1, temp2 = (float(x) for x in self.temps.split(","))
-            self.ens = load_ensemble(self.ckpt1, self.ckpt2, self.device, layers, w1=w1, w2=w2, temp1=temp1, temp2=temp2)
+            self.ens = load_ensemble(self.ckpt1, self.ckpt2, self.device, layers, w1=w1, w2=w2, temp1=temp1, temp2=temp2,
+                                     anchor=self.anchor)
             self.fe = WaveFeatureExtractor(normalize=False)
             self.projectors, pca_sha = ({}, {}) if self.hidden_dim <= 0 else load_projectors(
                 Path(f"/data/teacher-targets/{self.tag}"), layers)
             self.extraction_config = {
-                "version": 3, "ensemble": True, "ckpt1": v2x.checkpoint_identity(self.ckpt1),
+                "version": 3, "ensemble": True, "anchor": self.anchor, "ckpt1": v2x.checkpoint_identity(self.ckpt1),
                 "ckpt2": v2x.checkpoint_identity(self.ckpt2), "weights": [w1, w2], "temperatures": [temp1, temp2],
                 "layers": list(layers), "hidden_dim": self.hidden_dim, "timing_topk": self.timing_topk,
                 "full_timing_fp16": self.full_timing_fp16, "skip_pseudo_labels": True, "pca_sha256": pca_sha}
@@ -679,8 +682,8 @@ if modal is not None:
                     temp1: float = 1.0, temp2: float = 1.0, pca_frames: int = v2x.DEFAULT_PCA_FRAMES,
                     timing_topk: int = v2x.DEFAULT_TIMING_TOPK, full_timing_fp16: bool = False,
                     shards_root: str = "/data/manifests/corpus-v2.json", limit: int = 0,
-                    overwrite: bool = False) -> dict[str, Any]:
-        """Teacher 1 PCA, then both teachers on every shard in parallel, then manifest + `uid_index.sqlite3`.
+                    overwrite: bool = False, anchor: str = "teacher1") -> dict[str, Any]:
+        """Anchor-teacher PCA, then both teachers on every shard in parallel, then manifest + `uid_index.sqlite3`.
         Pass the temperatures `evaluate_checkpoint1` fitted."""
         data_vol.reload()
         teacher_vol.reload()
@@ -688,14 +691,16 @@ if modal is not None:
         shards = v2x.discover_shards(shards_root)[: limit or None]
         if not shards:
             raise RuntimeError(f"No shards under {shards_root}")
-        pca_info = fit_teacher1_pca.remote(ckpt1=ckpt1, tag=tag, hidden_layers=hidden_layers, hidden_dim=hidden_dim,
+        pca_ckpt = ckpt2 if anchor == "teacher2" else ckpt1
+        pca_info = fit_teacher1_pca.remote(ckpt1=pca_ckpt, tag=tag, hidden_layers=hidden_layers, hidden_dim=hidden_dim,
                                            pca_frames=pca_frames, shards_root=shards_root, overwrite=overwrite)
         print(json.dumps({"event": "pca_ready", **pca_info}), flush=True)
         worker = EnsembleExtractorWorker(
             ckpt1=ckpt1, ckpt2=ckpt2, tag=tag, hidden_layers=hidden_layers, hidden_dim=hidden_dim,
             timing_topk=timing_topk, full_timing_fp16=full_timing_fp16, weights=f"{w1},{w2}", temps=f"{temp1},{temp2}",
+            anchor=anchor,
             # Warm workers must reload weights/bases after an overwrite.
-            artifact_key=hashlib.sha256(json.dumps({"ckpt1": v2x.checkpoint_identity(ckpt1),
+            artifact_key=hashlib.sha256(json.dumps({"anchor": anchor, "ckpt1": v2x.checkpoint_identity(ckpt1),
                                                     "ckpt2": v2x.checkpoint_identity(ckpt2), "pca": pca_info},
                                                    sort_keys=True).encode()).hexdigest())
         root = str(v2x.corpus_shards_root(shards_root))
@@ -707,7 +712,7 @@ if modal is not None:
             results.append(rec)
         data_vol.reload()
         manifest = v2x.write_targets_manifest(
-            f"/data/teacher-targets/{tag}", results, tag=tag, ensemble=True, ckpt1=ckpt1, ckpt2=ckpt2,
+            f"/data/teacher-targets/{tag}", results, tag=tag, ensemble=True, anchor=anchor, ckpt1=ckpt1, ckpt2=ckpt2,
             weights=[w1, w2], temperatures=[temp1, temp2], hidden_layers=list(v2x.parse_layer_list(hidden_layers)),
             hidden_dim=hidden_dim, timing_topk=timing_topk, full_timing_fp16=full_timing_fp16, pca=pca_info)
         data_vol.commit()

@@ -193,6 +193,36 @@ def teacher_runner(ckpt: Path) -> tuple[str, Runner]:
     return "ref_v3", run
 
 
+def ensemble_runner(ckpt1: Path, ckpt2: Path, *, w1: float = 0.45, w2: float = 0.55,
+                    temp1: float = 1.4123, temp2: float = 1.5451, anchor: str = "teacher2") -> tuple[str, Runner]:
+    """Two-teacher calibrated ensemble scored over TEACHER_WINDOW_S windows with TEACHER_CONTEXT_S context."""
+    import torch
+    from v3_teacher_ensemble import EnsembleTeacher, WaveFeatureExtractor, load_any_teacher
+
+    dev = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    t1, _ = load_any_teacher(ckpt1, dev)
+    t2, _ = load_any_teacher(ckpt2, dev)
+    ens = EnsembleTeacher(t1, t2, w1=w1, w2=w2, temp1=temp1, temp2=temp2, anchor=anchor).to(dev).eval()
+    fe = WaveFeatureExtractor(normalize=False)
+
+    def run(wave: np.ndarray) -> Posteriors:
+        hop, ctx = int(TEACHER_WINDOW_S * SR), int(TEACHER_CONTEXT_S * SR)
+        parts: dict[str, list[np.ndarray]] = defaultdict(list)
+        for a in range(0, len(wave), hop):
+            lo, hi = max(0, a - ctx), min(len(wave), a + hop + ctx)
+            enc = fe([wave[lo:hi]], sampling_rate=SR, return_tensors="pt")
+            with torch.no_grad():
+                out = ens(enc["input_features"].to(dev), enc["attention_mask"].to(dev))
+            for h, frame_ms in tb.FRAME_MS.items():
+                x = out[h][0].float().cpu().numpy()
+                keep_lo = round((a - lo) / SR * 1000 / frame_ms)
+                keep_hi = keep_lo + round((min(a + hop, len(wave)) - a) / SR * 1000 / frame_ms)
+                parts[h].append(x[keep_lo:keep_hi])
+        return {h: np.concatenate(v) for h, v in parts.items()}
+
+    return "ref_v3", run
+
+
 def load_runner(kind: str, model: str, chunk: int, left: int) -> tuple[str, Runner]:
     path = Path(model)
     if kind == "onnx":
@@ -420,6 +450,28 @@ def evaluate_teacher(model: str, tag: str, include_eval: bool = False, baseline:
                      export_posteriors: bool = False) -> dict[str, Any]:
     """Score an offline Super-Teacher checkpoint (GPU)."""
     return _evaluate_remote(model, "teacher", tag, 0, 0, include_eval, baseline, export_posteriors)
+
+
+@fn(image=image, volumes=volumes, gpu="L4", cpu=8, memory=49152, timeout=4 * 3600)
+def evaluate_ensemble(ckpt1: str, ckpt2: str, tag: str, w1: float = 0.45, w2: float = 0.55,
+                      temp1: float = 1.4123, temp2: float = 1.5451, anchor: str = "teacher2",
+                      include_eval: bool = False, baseline: str = "", export_posteriors: bool = False) -> dict[str, Any]:
+    """Score a calibrated two-teacher ensemble on L4 GPU (verifies anchor clock & madd word endings)."""
+    private_vol.reload()
+    suite = suite_dir()
+    runs = suite / "runs"
+    base = tb.studio_overall(json.loads((runs / f"{baseline}.json").read_text(encoding="utf-8"))) if baseline else None
+    vocab, run = ensemble_runner(Path(ckpt1), Path(ckpt2), w1=w1, w2=w2, temp1=temp1, temp2=temp2, anchor=anchor)
+    report, preds = evaluate(run=run, vocab=vocab, model=f"ensemble({anchor}):{ckpt1}+{ckpt2}", suite=suite,
+                             ref_root=Path("/repo"), include_eval=include_eval, baseline_v1=base,
+                             export=suite / "posteriors" / tag if export_posteriors else None)
+    report.update({"tag": tag, "kind": "ensemble", "anchor": anchor, "weights": [w1, w2], "temps": [temp1, temp2],
+                   "baseline": baseline or None})
+    runs.mkdir(parents=True, exist_ok=True)
+    (runs / f"{tag}.json").write_text(json.dumps(report, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+    (runs / f"{tag}.predictions.json").write_text(json.dumps(preds) + "\n", encoding="utf-8")
+    private_vol.commit()
+    return report
 
 
 def _modal_main(build: bool = False, overwrite: bool = False, model: str = "", kind: str = "onnx", tag: str = "",

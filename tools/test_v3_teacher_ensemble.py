@@ -656,3 +656,52 @@ def test_pronun_bench_report_scores_contrastive_head_aucs() -> None:
         assert rep["categories"][cat]["auc"] == pytest.approx(1.0)
         assert rep["categories"][cat]["headScored"] == 2
 
+
+def test_ensemble_anchor_teacher2_uses_t2_grid_and_hidden() -> None:
+    rng = np.random.default_rng(7)
+    ref = [4, 7, 11, 15, 20]
+    f_t2 = [5, 11, 17, 23, 29]
+    f_t1 = [f + 5 for f in f_t2]  # Teacher 1 sits 5 frames (+200 ms) late
+    T = 42
+    lp1 = _posterior(rng, T, {f: {tok: 0.9} for f, tok in zip(f_t1, ref)}).unsqueeze(0)
+    lp2 = _posterior(rng, T - 1, {f: {tok: 0.9} for f, tok in zip(f_t2, ref)}).unsqueeze(0)
+    out1 = _fake_out(lp1, [T], [2 * T], seed=11, t20=2 * T)
+    out2 = _fake_out(lp2, [T - 1], [2 * (T - 1)], seed=12, t20=2 * (T - 1))
+    out2["hidden_40ms"] = {24: torch.randn(1, T - 1, 16), 48: torch.randn(1, T - 1, 16)}
+
+    ens_t1 = ensemble_teacher_outputs(out1, out2, w1=0.45, w2=0.55, anchor="teacher1")
+    ens_t2 = ensemble_teacher_outputs(out1, out2, w1=0.45, w2=0.55, anchor="teacher2")
+
+    assert ens_t2["lengths_40ms"] is out2["lengths_40ms"]
+    assert ens_t2["lengths_20ms"] is out2["lengths_20ms"]
+    assert ens_t2["hidden_40ms"] is out2["hidden_40ms"]
+    assert [f for f, _ in ctc_spikes(ens_t2["log_probs"][0])] == f_t2
+    assert [f for f, _ in ctc_spikes(ens_t1["log_probs"][0])] == f_t1
+    assert float(ens_t2["median_lag_40ms"][0]) == pytest.approx(-5.0)
+    assert float(ens_t1["median_lag_40ms"][0]) == pytest.approx(-5.0)
+    assert float(ens_t2["inter_teacher_per"][0]) == pytest.approx(float(ens_t1["inter_teacher_per"][0]))
+
+
+def test_ensemble_anchor_teacher2_beats_both_teachers_on_t2_clock() -> None:
+    rng = np.random.default_rng(13)
+    w1, w2 = 0.45, 0.55
+    t1_pairs, t2_pairs, ens_pairs = [], [], []
+    spike_shifts = []
+    for _ in range(30):
+        ref, f2, f1, T = _variable_lag_utterance(rng)  # f1 sits 3-8 frames AFTER f2
+        lp1 = _noisy_teacher(rng, ref, f1, T, err=0.10)
+        lp2 = _noisy_teacher(rng, ref, f2, T, err=0.10)
+        out1 = _fake_out(lp1.unsqueeze(0), [T], [2 * T], seed=1, t20=2 * T)
+        out2 = _fake_out(lp2.unsqueeze(0), [T], [2 * T], seed=2, t20=2 * T)
+        ens = ensemble_teacher_outputs(out1, out2, w1=w1, w2=w2, anchor="teacher2")
+        t1_pairs.append((_greedy(lp1), ref))
+        t2_pairs.append((_greedy(lp2), ref))
+        ens_pairs.append((_greedy(ens["log_probs"][0]), ref))
+        sp_ens = ctc_spikes(ens["log_probs"][0])
+        sp_t2 = ctc_spikes(lp2)
+        if sp_ens and sp_t2:
+            spike_shifts.append(abs(sp_ens[0][0] - sp_t2[0][0]))
+    assert _per(ens_pairs) < 0.5 * min(_per(t1_pairs), _per(t2_pairs))
+    assert float(np.median(spike_shifts)) <= 1.0
+
+
