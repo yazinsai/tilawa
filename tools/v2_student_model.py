@@ -318,16 +318,23 @@ class StudentConfig:
         return cls(**data)
 
 
-def resolve_student_tap_for_teacher_layer(teacher_layer: int) -> int:
-    """Map a Super-Teacher Conformer layer index (1..24) to a Zipformer2 tap index.
+def resolve_student_tap_for_teacher_layer(
+    teacher_layer: int,
+    all_layers: tuple[int, ...] | list[int] | None = None,
+) -> int:
+    """Map a Super-Teacher layer index (24-layer w2v-bert OR 48-layer XLS-R) to a Zipformer2 tap index.
 
     Returns:
       - `3` (middle-deepest Zipformer2 stack, ds=8 bottleneck, D=512 full / 256 lite)
-        for middle teacher layers (`<= 16`, e.g. layer 12).
+        for the lower/mid teacher layer (e.g. L12 of 24-layer w2v-bert or L24 of 48-layer XLS-R).
       - `-1` (final 40 ms encoder output `h_40`, D=512 full / 256 lite)
-        for top teacher layers (`> 16`, e.g. layer 24).
+        for the upper/top teacher layer (e.g. L24 of w2v-bert or L48 of XLS-R).
     """
-    return 3 if int(teacher_layer) <= 16 else -1
+    layer = int(teacher_layer)
+    if all_layers and len(all_layers) >= 2:
+        hi = max(int(x) for x in all_layers)
+        return 3 if layer < hi else -1
+    return 3 if layer <= 16 else -1
 
 
 def compute_safe_left_context_chunks(
@@ -536,8 +543,9 @@ class TilawaV2Student(nn.Module):
 
         # 4. Training-Only Intermediate Representation Projectors (DISCARDED at ONNX export!)
         self.hidden_projectors = nn.ModuleDict()
+        all_teacher_layers = sorted(self.config.teacher_hidden_spec.keys())
         for layer_idx, out_dim in sorted(self.config.teacher_hidden_spec.items()):
-            tap_idx = resolve_student_tap_for_teacher_layer(layer_idx)
+            tap_idx = resolve_student_tap_for_teacher_layer(layer_idx, all_teacher_layers)
             in_dim = self.full_dim if tap_idx == -1 else dims[tap_idx]
             self.hidden_projectors[str(layer_idx)] = nn.Sequential(
                 nn.LayerNorm(in_dim),
@@ -767,9 +775,10 @@ class TilawaV2Student(nn.Module):
 
             if return_hidden_states and len(self.hidden_projectors) > 0:
                 projected: dict[int, torch.Tensor] = {}
+                all_teacher_layers = [int(k) for k in self.hidden_projectors.keys()]
                 for layer_str, proj in self.hidden_projectors.items():
                     layer_idx = int(layer_str)
-                    tap_idx = resolve_student_tap_for_teacher_layer(layer_idx)
+                    tap_idx = resolve_student_tap_for_teacher_layer(layer_idx, all_teacher_layers)
                     projected[layer_idx] = proj(_get_tap_40(tap_idx)).float()
                 out["projected_hidden"] = projected
 
