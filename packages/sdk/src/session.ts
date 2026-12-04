@@ -25,6 +25,11 @@ export interface SessionPolicy {
   countSelfCorrections?: boolean;
   /** When a suspected wrong or added word is confirmed. Default 2.5 s after it. */
   confirm?: CheckerPolicy["confirm"];
+  /**
+   * `confirm` does not apply to an omitted word or a skipped passage: one is confirmed two ayahs on, or at the end.
+   * `{ afterWords: n }` also confirms one in a declared passage once `n` words after it were heard right. Default: off.
+   */
+  confirmOmission?: CheckerPolicy["confirmOmission"];
   /** Below this mean decoder confidence an error ends `uncertain`. Default 0.6. */
   minConfidence?: number;
   /**
@@ -118,7 +123,7 @@ export function createEngine(options: EngineOptions): Engine {
     const checkerOptions = {
       phrases,
       policy: {
-        countResolved: policy.countSelfCorrections ?? false, confirm: policy.confirm, minConfidence: policy.minConfidence, refinements: policy.refinements,
+        countResolved: policy.countSelfCorrections ?? false, confirm: policy.confirm, confirmOmission: policy.confirmOmission, minConfidence: policy.minConfidence, refinements: policy.refinements,
       },
       ...(passage && { passage }),
     };
