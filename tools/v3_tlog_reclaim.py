@@ -488,11 +488,14 @@ def merge_reclaimed_into_manifest_overlay(
     out_manifest_path: str | Path,
     *,
     blocklist_path: str | Path = BLOCKLIST_PATH,
+    dedup_audio_hashes: bool = False,
 ) -> dict:
     """Write `out_manifest_path` (+ `<stem>.entries.jsonl`) = base entries + reclaimed entries.
 
-    Never touches the base manifest. Raises on any UID or audio-hash duplicate, any blocklist hit,
-    or any reclaimed entry that is not an as-said ensemble row.
+    Never touches the base manifest. Always raises on any duplicate UID, any blocklist hit,
+    or any reclaimed entry that is not an as-said ensemble row. Duplicate audio hashes raise
+    by default, or are skipped when `dedup_audio_hashes=True` (real `tlog` shards contain
+    cross-shard and base-corpus duplicate PCM clips).
     """
     import hashlib
 
@@ -505,7 +508,7 @@ def merge_reclaimed_into_manifest_overlay(
     tmp = entries_path.with_name(entries_path.name + ".tmp")
     entries_path.parent.mkdir(parents=True, exist_ok=True)
     uids, hashes = set(), set()
-    counts = {"base": 0, "base_s": 0.0, "reclaimed": 0, "reclaimed_s": 0.0}
+    counts = {"base": 0, "base_s": 0.0, "reclaimed": 0, "reclaimed_s": 0.0, "skipped_dup_audio": 0}
     digest = hashlib.sha256()
     try:
         with open(tmp, "w") as stream:
@@ -532,14 +535,17 @@ def merge_reclaimed_into_manifest_overlay(
                     if (entry.get("target_kind") != TARGET_KIND or entry.get("source") != SOURCE
                             or entry.get("surah") is not None or entry.get("aux") is not None):
                         raise ValueError(f"non as-said reclaimed entry {entry.get('uid')}")
-                    if entry["uid"] in uids:
-                        raise ValueError(f"duplicate UID {entry['uid']}")
-                    if entry["audio_sha256"] in hashes:
-                        raise ValueError(f"duplicate audio hash for {entry['uid']}")
                     if is_blocked_entry(entry, firewall) or firewall_reason(
                             firewall, key=entry["tlog_key"], uid=entry["uid"], source=entry["source"],
                             audio_sha256=entry["audio_sha256"]):
                         raise ValueError(f"blocklist hit for {entry['uid']}")
+                    if entry["uid"] in uids:
+                        raise ValueError(f"duplicate UID {entry['uid']}")
+                    if entry["audio_sha256"] in hashes:
+                        if dedup_audio_hashes:
+                            counts["skipped_dup_audio"] += 1
+                            continue
+                        raise ValueError(f"duplicate audio hash for {entry['uid']}")
                     uids.add(entry["uid"])
                     hashes.add(entry["audio_sha256"])
                     emit(entry)
@@ -561,7 +567,8 @@ def merge_reclaimed_into_manifest_overlay(
         hours=(counts["base_s"] + counts["reclaimed_s"]) / 3600,
         reclaimed={"source": SOURCE, "target_kind": TARGET_KIND, "bucket": BUCKET,
                    "tlog_revision": TLOG_REVISION, "utterances": counts["reclaimed"],
-                   "hours": counts["reclaimed_s"] / 3600},
+                   "hours": counts["reclaimed_s"] / 3600,
+                   "skipped_duplicate_audio_hashes": counts["skipped_dup_audio"]},
         verification={"uid_duplicates": 0, "audio_hash_duplicates": 0, "blocklist_hits": 0,
                       "canonical_targets": 0},
     )
