@@ -150,37 +150,28 @@ def student_runner(ckpt: Path, chunk: int, left: int) -> tuple[str, Runner]:
     import torch
     from v2_student_model import load_student_checkpoint
 
-    model, _ = load_student_checkpoint(ckpt)
-    model.eval()
+    dev = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    model, _ = load_student_checkpoint(ckpt, map_location="cpu")
+    model = model.to(dev).eval()
 
     def run(wave: np.ndarray) -> Posteriors:
         with torch.no_grad():
-            out = model.stream_utterance_pytorch(fbank(wave), chunk=chunk, left=left)
-        return {h: out[h].float().numpy() for h in tb.FRAME_MS if h in out}
+            out = model.stream_utterance_pytorch(fbank(wave).to(dev), chunk=chunk, left=left)
+        return {h: out[h].float().cpu().numpy() for h in tb.FRAME_MS if h in out}
 
     return model.config.vocab, run
 
 
 def teacher_runner(ckpt: Path) -> tuple[str, Runner]:
-    """An offline Super-Teacher checkpoint, run over TEACHER_WINDOW_S windows with TEACHER_CONTEXT_S context each side
-    (its attention is quadratic in length); each window keeps the frames of its centre."""
+    """An offline Super-Teacher checkpoint (w2v-bert or wav2vec2), run over TEACHER_WINDOW_S windows with
+    TEACHER_CONTEXT_S context each side; each window keeps the frames of its centre."""
     import torch
-    from transformers import SeamlessM4TFeatureExtractor, Wav2Vec2BertConfig
-    from v2_teacher_model import SuperTeacherConfig, SuperTeacherModel
+    from v3_teacher_ensemble import feature_extractor_for, load_any_teacher
 
     dev = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    ck = torch.load(ckpt, map_location="cpu", weights_only=False)
-    mcfg = SuperTeacherConfig.from_dict(ck["model_config"])
-    if ck.get("cfg", {}).get("tiny_backbone"):
-        bcfg = Wav2Vec2BertConfig(hidden_size=mcfg.hidden_size, num_hidden_layers=mcfg.num_hidden_layers,
-                                  num_attention_heads=4, intermediate_size=mcfg.hidden_size * 2,
-                                  conv_depthwise_kernel_size=7, feature_projection_input_dim=160)
-    else:
-        bcfg = Wav2Vec2BertConfig.from_pretrained(mcfg.pretrained_name)
-    model = SuperTeacherModel.from_backbone_config(bcfg, mcfg)
-    model.load_state_dict(ck["model"], strict=True)
+    model, _ = load_any_teacher(ckpt, dev)
     model = model.to(dev).eval()
-    fe = SeamlessM4TFeatureExtractor(feature_size=80, sampling_rate=SR, num_mel_bins=80, padding_value=0.0, stride=2)
+    fe = feature_extractor_for(model)
 
     def run(wave: np.ndarray) -> Posteriors:
         hop, ctx = int(TEACHER_WINDOW_S * SR), int(TEACHER_CONTEXT_S * SR)
@@ -188,8 +179,10 @@ def teacher_runner(ckpt: Path) -> tuple[str, Runner]:
         for a in range(0, len(wave), hop):
             lo, hi = max(0, a - ctx), min(len(wave), a + hop + ctx)
             enc = fe([wave[lo:hi]], sampling_rate=SR, return_tensors="pt")
+            inp = enc["input_features"] if "input_features" in enc else enc["input_values"]
+            mask = enc.get("attention_mask")
             with torch.no_grad():
-                out = model(enc["input_features"].to(dev), enc["attention_mask"].to(dev))
+                out = model(inp.to(dev), mask.to(dev) if mask is not None else None)
             for h, frame_ms in tb.FRAME_MS.items():
                 x = out[h][0].float().cpu().numpy()
                 keep_lo = round((a - lo) / SR * 1000 / frame_ms)
@@ -359,6 +352,7 @@ if modal is not None:
         .add_local_file(ROOT / "packages/core/assets/ref-v3.json", "/repo/packages/core/assets/ref-v3.json")
         .add_local_file(ROOT / "packages/core/assets/ref-v2.json", "/repo/packages/core/assets/ref-v2.json")
         .add_local_file(ROOT / "tools/v3_timing_bench.py", "/repo/tools/v3_timing_bench.py")
+        .add_local_file(ROOT / "tools/v3_teacher_ensemble.py", "/repo/tools/v3_teacher_ensemble.py")
         .add_local_file(ROOT / "tools/v2_teacher_model.py", "/repo/tools/v2_teacher_model.py")
         .add_local_file(ROOT / "tools/v2_student_model.py", "/repo/tools/v2_student_model.py")
         .add_local_file(ROOT / "tools/student.py", "/repo/tools/student.py")
@@ -412,6 +406,13 @@ def evaluate_model(model: str, kind: str, tag: str, chunk: int = 16, left: int =
                    baseline: str = "", export_posteriors: bool = False) -> dict[str, Any]:
     """Score a student checkpoint or a streaming ONNX export (CPU) on the studio suite and the lab phone slice."""
     return _evaluate_remote(model, kind, tag, chunk, left, include_eval, baseline, export_posteriors)
+
+
+@fn(image=image, volumes=volumes, gpu="L4", cpu=8, memory=32768, timeout=4 * 3600)
+def evaluate_student_gpu(model: str, tag: str, chunk: int = 16, left: int = 128, include_eval: bool = False,
+                         baseline: str = "", export_posteriors: bool = False) -> dict[str, Any]:
+    """Score a PyTorch student checkpoint on L4 GPU (~20x faster than CPU streaming)."""
+    return _evaluate_remote(model, "student", tag, chunk, left, include_eval, baseline, export_posteriors)
 
 
 @fn(image=image, volumes=volumes, gpu="L4", cpu=8, memory=32768, timeout=4 * 3600)
