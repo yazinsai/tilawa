@@ -202,6 +202,7 @@ DEFAULTS: dict[str, Any] = {
     # Ablation 4: E3++ Anti-LM & Phone/WebRTC Augmentation
     "e3pp_word_ratio": 0.175,          # 0.0 | 0.10 | 0.20 (random-order word stream share)
     "e3pp_modes": "",                  # "" = v2 E3_MODES; "v3" = E3_MODES_V3; or comma-separated modes
+    "e3pp_mode_weights": None,         # optional per-mode weight dict (e.g. E3_V3_POLISH_MODE_WEIGHTS)
     "phone_aug": "on",                 # on | off
     "phone_aug_preset": "v2",          # v2 | v3 (v3 enables VTLP, WebRTC NS dropouts, 12-48 kbps real codecs)
     "codec_backend": "",               # "" = auto under v3 / sim under v2; or explicit "auto" | "ffmpeg" | "sim"
@@ -1169,6 +1170,7 @@ class BucketBalancedBatchSampler:
         entries: list[dict[str, Any]],
         *,
         bucket_weights: dict[str, float],
+        e3pp_mode_weights: dict[str, float] | None = None,
         max_batch_s: float = 600.0,
         epoch_size: int | None = None,
         rank: int = 0,
@@ -1181,6 +1183,7 @@ class BucketBalancedBatchSampler:
     ):
         self.entries = entries
         self.bucket_weights = dict(bucket_weights)
+        self.e3pp_mode_weights = dict(e3pp_mode_weights) if e3pp_mode_weights else None
         self.max_batch_s = float(max_batch_s)
         # Budget train-time silence padding: the dataset may pad a clip by up to this much (capped at
         # max_clip_s), and the collate pads every clip to the batch's longest padded clip.
@@ -1224,7 +1227,8 @@ class BucketBalancedBatchSampler:
         sampled: list[int] = []
         for b in present:
             target_n = max(1, int(round(self.epoch_size * probs[b])))
-            sampled.extend(paired_bucket_sample(self.entries, self.by_bucket[b], target_n, rng))
+            mw = self.e3pp_mode_weights if b == "e3pp" else None
+            sampled.extend(paired_bucket_sample(self.entries, self.by_bucket[b], target_n, rng, mode_weights=mw))
         rng.shuffle(sampled)
         return sampled
 
@@ -2081,19 +2085,18 @@ def run_ddp_worker(cfg: dict[str, Any]) -> dict[str, Any]:
     random.seed(int(cfg["seed"]) + rank)
 
     run_dir = Path(cfg["out_root"]) / cfg["name"]
-    log_f = None
+    log_path = run_dir / "log.jsonl"
     if is_main:
         run_dir.mkdir(parents=True, exist_ok=True)
-        log_f = open(run_dir / "log.jsonl", "a", encoding="utf-8")
 
     def emit(event: str, **kw: Any) -> None:
         if not is_main:
             return
         rec = {"event": event, "t": round(time.time(), 3), **kw}
-        print(json.dumps(rec, ensure_ascii=False), flush=True)
-        if log_f is not None:
-            log_f.write(json.dumps(rec, ensure_ascii=False) + "\n")
-            log_f.flush()
+        line = json.dumps(rec, ensure_ascii=False)
+        print(line, flush=True)
+        with open(log_path, "a", encoding="utf-8") as lf:
+            lf.write(line + "\n")
 
     if cfg.get("vocab", "ref_v3") == "ref_v3" and Path(cfg.get("ref_v3_path", "")).exists():
         verify_ref_v3_json(cfg["ref_v3_path"])
@@ -2154,19 +2157,22 @@ def run_ddp_worker(cfg: dict[str, Any]) -> dict[str, Any]:
     training_sources = collect_training_sources(train_entries, cfg, inherited=inherited_sources)
     emit("training_sources", count=len(training_sources), sources=training_sources)
 
-    # Optional extracted 600M Super-Teacher target store
+    # Optional extracted Super-Teacher target store(s): comma-separated dirs combine clean + reclaimed targets.
     teacher_store = None
     if str(cfg["stage"]).lower() != "pretrain_arabic" and str(cfg["kd_mode"]).lower() != "none":
-        tdir = cfg.get("teacher_targets_dir", "")
-        if tdir and Path(tdir).exists():
+        raw_tdirs = [d.strip() for d in str(cfg.get("teacher_targets_dir") or "").split(",") if d.strip()]
+        tdirs = [d for d in raw_tdirs if Path(d).exists()]
+        if tdirs:
             ldir = str(cfg.get("learner_targets_dir") or "")
-            extra = [ldir] if str(cfg["stage"]).lower() == "learner_adapt" and ldir and Path(ldir).exists() else []
-            teacher_store = TeacherTargetStore(tdir, extra_dirs=extra)
+            extra = list(tdirs[1:])
+            if str(cfg["stage"]).lower() == "learner_adapt" and ldir and Path(ldir).exists():
+                extra.append(ldir)
+            teacher_store = TeacherTargetStore(tdirs[0], extra_dirs=extra)
             # Collation drops KD for any batch with one uncovered row, so a UID gap
             # (e.g. corpus regenerated after extraction) silently disables KD.
             cached = [e for e in train_entries if not e.get("_e3pp")]
             covered = sum(str(e.get("uid", "")) in teacher_store for e in cached)
-            emit("teacher_targets", dir=tdir, extra_dirs=extra, indexed_uids=len(teacher_store),
+            emit("teacher_targets", dir=tdirs[0], extra_dirs=extra, indexed_uids=len(teacher_store),
                  train_rows=len(cached), covered_rows=covered, coverage=round(covered / max(1, len(cached)), 4))
 
     raw_model, criterion = build_student_and_criterion(cfg, causal_teacher=causal_teacher)
@@ -2179,6 +2185,7 @@ def run_ddp_worker(cfg: dict[str, Any]) -> dict[str, Any]:
     sampler = BucketBalancedBatchSampler(
         train_entries,
         bucket_weights=bucket_weights,
+        e3pp_mode_weights=cfg.get("e3pp_mode_weights"),
         max_batch_s=float(cfg["max_batch_s_per_gpu"]),
         rank=rank,
         world_size=world_size,
@@ -2416,8 +2423,6 @@ def run_ddp_worker(cfg: dict[str, Any]) -> dict[str, Any]:
     }
     if is_main:
         emit("done", **summary)
-        if log_f is not None:
-            log_f.close()
 
     if is_distributed:
         dist.destroy_process_group()
@@ -2455,12 +2460,17 @@ if modal is not None:
         data_vol.reload()
         student_vol.reload()
         cfg = dict(cfg)
-        # Stage once per warm container onto local SSD (reused across sequential Phase 2/3 runs).
+        # Stage once per warm container onto local SSD (supports comma-separated clean + reclaimed stores).
         if (str(cfg.get("stage", "")).lower() != "pretrain_arabic" and
                 str(cfg.get("kd_mode", "none")).lower() != "none" and
-                cfg.get("teacher_targets_dir") and Path(cfg["teacher_targets_dir"]).exists()):
-            cfg["teacher_targets_dir"] = _stage_targets_once(
-                Path(cfg["teacher_targets_dir"]), Path("/tmp/tilawa-teacher-targets-cache"), "teacher_targets")
+                cfg.get("teacher_targets_dir")):
+            raw_tdirs = [d.strip() for d in str(cfg["teacher_targets_dir"]).split(",") if d.strip()]
+            staged_tdirs = [
+                _stage_targets_once(Path(d), Path(f"/tmp/tilawa-teacher-targets-cache-{i}"), f"teacher_targets_{i}")
+                if Path(d).exists() else d
+                for i, d in enumerate(raw_tdirs)
+            ]
+            cfg["teacher_targets_dir"] = ",".join(staged_tdirs)
         # Learner targets get their own cache root, so they never evict the primary cache.
         if (str(cfg.get("stage", "")).lower() == "learner_adapt" and
                 cfg.get("learner_targets_dir") and Path(cfg["learner_targets_dir"]).exists()):
@@ -2495,6 +2505,19 @@ if modal is not None:
     def train_ddp(args: dict[str, Any]) -> dict[str, Any]:
         cfg = {**DEFAULTS, **args}
         return _launch_torchrun(cfg, nproc=8)
+
+    @app.function(
+        gpu=["H200:4", "H100:4", "B200:4", "A100-80GB:4"],
+        cpu=24,
+        memory=131072,
+        volumes={"/data": data_vol, "/student": student_vol, "/cache": cache_vol, "/private": private_vol},
+        secrets=[hf_secret],
+        timeout=24 * 60 * 60,
+    )
+    def train_ddp_4gpu(args: dict[str, Any]) -> dict[str, Any]:
+        """4-GPU DDP student training (allows 2 Phase 2 ablations in parallel inside a 10-GPU quota)."""
+        cfg = {**DEFAULTS, "grad_accum": 2, **args}
+        return _launch_torchrun(cfg, nproc=4)
 
     @app.function(
         gpu="H100:1",
