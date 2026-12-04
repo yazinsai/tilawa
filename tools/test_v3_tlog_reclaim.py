@@ -315,6 +315,15 @@ def test_overlay_refuses_duplicates_blocklist_and_canonical_rows(tmp_path: Path)
     with pytest.raises(ValueError, match="overwrite"):
         merge_reclaimed_into_manifest_overlay(base, index_path, base)
 
+    # With dedup_audio_hashes=True, duplicate PCM hashes are skipped cleanly while blocklist still raises.
+    dup_base = _base_manifest(tmp_path / "dup-audio-dedup", original=entry["audio_sha256"])
+    dup_idx = dup_base.parent / "reclaimed.jsonl"
+    dup_idx.write_text(json.dumps(entry) + "\n")
+    doc = merge_reclaimed_into_manifest_overlay(dup_base, dup_idx, out, dedup_audio_hashes=True)
+    assert doc["reclaimed"]["utterances"] == 0
+    assert doc["reclaimed"]["skipped_duplicate_audio_hashes"] == 1
+    assert doc["verification"]["audio_hash_duplicates"] == 0
+
 
 def test_shard_writer_rejects_duplicates_and_empty(tmp_path: Path) -> None:
     rec = _record(row=1)

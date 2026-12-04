@@ -47,6 +47,26 @@ for _candidate in (str(_THIS_FILE.parent.parent / "tools"), str(_THIS_FILE.paren
     if _candidate not in sys.path and os.path.isdir(_candidate):
         sys.path.insert(0, _candidate)
 
+_RECLAIM_LIB_MOD = None
+
+
+def _reclaim_lib():
+    """Load `tools/v3_tlog_reclaim.py` explicitly so Modal's `/root/v3_tlog_reclaim.py` never shadows it."""
+    global _RECLAIM_LIB_MOD
+    if _RECLAIM_LIB_MOD is not None:
+        return _RECLAIM_LIB_MOD
+    import importlib.util
+    for cand in (_THIS_FILE.parent.parent / "tools/v3_tlog_reclaim.py", Path("/root/tools/v3_tlog_reclaim.py")):
+        if cand.is_file():
+            spec = importlib.util.spec_from_file_location("_tilawa_tools_v3_tlog_reclaim", cand)
+            assert spec is not None and spec.loader is not None
+            mod = importlib.util.module_from_spec(spec)
+            sys.modules[spec.name] = mod
+            spec.loader.exec_module(mod)
+            _RECLAIM_LIB_MOD = mod
+            return mod
+    raise FileNotFoundError("Could not locate tools/v3_tlog_reclaim.py")
+
 try:
     import modal
     if not hasattr(modal, "App"):  # The repo's own `modal/` dir can shadow the package.
@@ -195,8 +215,14 @@ def reclaim_shard_rows(
     extraction_config: dict | None = None,
 ) -> tuple[list[dict], dict]:
     """Gate, run both teachers, and write one reclaimed shard. Returns `(index_entries, report)`."""
-    from v3_tlog_reclaim import (ReclaimThresholds, evaluate_consensus_clip, flac_bytes, is_candidate_tlog_row,
-                                 pcm_sha256, reclaimed_record, write_reclaimed_shard)
+    lib = _reclaim_lib()
+    ReclaimThresholds = lib.ReclaimThresholds
+    evaluate_consensus_clip = lib.evaluate_consensus_clip
+    flac_bytes = lib.flac_bytes
+    is_candidate_tlog_row = lib.is_candidate_tlog_row
+    pcm_sha256 = lib.pcm_sha256
+    reclaimed_record = lib.reclaimed_record
+    write_reclaimed_shard = lib.write_reclaimed_shard
     thresholds = thresholds or ReclaimThresholds()
     counts: Counter = Counter()
     candidates: dict[int, dict] = {}
@@ -293,7 +319,7 @@ def checkpoint_identity(path: str) -> dict:
 def finish_run(paths: dict[str, Path], results: list[dict], *, base_manifest: str | Path, **metadata) -> dict:
     """Teacher index + targets manifest, reclaimed index, overlay, summary. Overlay only when all ran."""
     from v2_teacher_extract import write_targets_manifest
-    from v3_tlog_reclaim import merge_reclaimed_into_manifest_overlay
+    merge_reclaimed_into_manifest_overlay = _reclaim_lib().merge_reclaimed_into_manifest_overlay
     targets = paths["targets"]
     failed = [r for r in results if "error" in r]
     written = [r for r in results if r.get("path")]
@@ -308,7 +334,9 @@ def finish_run(paths: dict[str, Path], results: list[dict], *, base_manifest: st
     os.replace(tmp, index_path)
     overlay = None
     if not failed:
-        overlay = merge_reclaimed_into_manifest_overlay(base_manifest, index_path, paths["overlay"])
+        overlay = merge_reclaimed_into_manifest_overlay(
+            base_manifest, index_path, paths["overlay"], dedup_audio_hashes=True,
+        )
     reasons: Counter = Counter()
     for r in results:
         reasons.update(r.get("reasons", {}))
@@ -340,7 +368,7 @@ if modal is not None:
         def load(self):
             import torch
             from v2_teacher_model import HiddenStateProjector
-            from v3_tlog_reclaim import load_firewall
+            load_firewall = _reclaim_lib().load_firewall
             for vol in (data_vol, teacher_vol, tlog_vol, student_vol):
                 vol.reload()
             self.device = torch.device("cuda")
@@ -359,7 +387,8 @@ if modal is not None:
         def reclaim_shard(self, name: str, cfg: dict) -> dict:
             import pyarrow.parquet as pq
             from huggingface_hub import hf_hub_download
-            from v3_tlog_reclaim import TLOG_REPO, TLOG_REVISION, ReclaimThresholds
+            lib = _reclaim_lib()
+            TLOG_REPO, TLOG_REVISION, ReclaimThresholds = lib.TLOG_REPO, lib.TLOG_REVISION, lib.ReclaimThresholds
             paths = {k: Path(v) for k, v in cfg["paths"].items()}
             report_path = paths["targets"] / "reports" / f"{name}.json"
             if report_path.exists() and not cfg.get("overwrite"):
@@ -410,7 +439,8 @@ if modal is not None:
                     shards: str = "", limit_shards: int = 0, limit_rows: int = 0, smoke: bool = False,
                     overwrite: bool = False, w1: float = 0.55, w2: float = 0.45,
                     temp1: float = 1.0, temp2: float = 1.0) -> dict:
-        from v3_tlog_reclaim import TLOG_REVISION, ReclaimThresholds, load_ingested_keys
+        lib = _reclaim_lib()
+        TLOG_REVISION, ReclaimThresholds, load_ingested_keys = lib.TLOG_REVISION, lib.ReclaimThresholds, lib.load_ingested_keys
         for vol in (data_vol, teacher_vol, tlog_vol, student_vol):
             vol.reload()
         paths = output_paths(smoke)
@@ -473,7 +503,10 @@ if modal is not None:
 
 def print_dry_run() -> None:
     import importlib.util
-    from v3_tlog_reclaim import SOURCE, TARGET_KIND, TLOG_REPO, TLOG_REVISION, ReclaimThresholds
+    lib = _reclaim_lib()
+    SOURCE, TARGET_KIND, TLOG_REPO, TLOG_REVISION, ReclaimThresholds = (
+        lib.SOURCE, lib.TARGET_KIND, lib.TLOG_REPO, lib.TLOG_REVISION, lib.ReclaimThresholds
+    )
     plan = {
         "mode": "dry-run", "app": "tilawa-v3-tlog-reclaim", "source": SOURCE, "target_kind": TARGET_KIND,
         "tlog": {"repo": TLOG_REPO, "revision": TLOG_REVISION, "pass1": f"{PASS1_DIR}/<shard>.parquet",
@@ -518,7 +551,10 @@ def run_local_smoke() -> dict:
     import torch
     from v2_teacher_model import unpack_teacher_targets
     from v2_training_data import TeacherTargetIndex, full_record, iter_manifest_entries, iter_shard_rows, read_wave
-    from v3_tlog_reclaim import TARGET_KIND, flac_bytes, load_firewall, load_ingested_keys, pcm_sha256, reclaimed_uid
+    lib = _reclaim_lib()
+    TARGET_KIND, flac_bytes, load_firewall, load_ingested_keys, pcm_sha256, reclaimed_uid = (
+        lib.TARGET_KIND, lib.flac_bytes, lib.load_firewall, lib.load_ingested_keys, lib.pcm_sha256, lib.reclaimed_uid
+    )
 
     device = torch.device("cpu")
     t1 = build_tiny_teacher(0)
