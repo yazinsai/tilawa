@@ -38,6 +38,7 @@ from v2_teacher_model import (
     pack_teacher_targets,
 )
 from v2_training_data import is_blocked_entry, iter_manifest_entries, load_blocklist_sets
+from v3_teacher_ensemble import align_ctc_posteriors, fuse_ctc_log_probs
 
 TLOG_REPO = "tarteel-ai/tlog"
 # Same pinned CC-BY-4.0 revision `modal/v2_corpus_ingest.py` verified.
@@ -80,24 +81,34 @@ def _log_softmax(x: np.ndarray) -> np.ndarray:
     return x - np.log(np.exp(x).sum(axis=-1, keepdims=True))
 
 
-def _pool_categorical(a, b, w1: float, w2: float, t1: float, t2: float, n: int) -> np.ndarray | None:
-    """Weighted log-linear pooling of temperature-calibrated categorical heads (log-probs out)."""
+def _pool_categorical(a, b, w1: float, w2: float, t1: float, t2: float, n: int,
+                      idx2: np.ndarray | None = None) -> np.ndarray | None:
+    """Weighted probability mixture of temperature-calibrated categorical heads (log-probs out)."""
     if a is None and b is None:
         return None
     if b is None:
         return _log_softmax(_np(a)[:n] / t1)
+    b_arr = _np(b)[idx2] if idx2 is not None else _np(b)[:n]
     if a is None:
-        return _log_softmax(_np(b)[:n] / t2)
-    return _log_softmax(w1 * _log_softmax(_np(a)[:n] / t1) + w2 * _log_softmax(_np(b)[:n] / t2))
+        return _log_softmax(b_arr / t2)
+    p1 = np.exp(_log_softmax(_np(a)[:n] / t1))
+    p2 = np.exp(_log_softmax(b_arr / t2))
+    return np.log(np.clip(w1 * p1 + w2 * p2, 1e-8, 1.0)).astype(np.float32)
 
 
-def _pool_binary(a, b, w1: float, w2: float, t1: float, t2: float, n: int) -> np.ndarray:
-    """The same pooling for one-logit Bernoulli heads: a weighted mean of calibrated logits."""
+def _pool_binary(a, b, w1: float, w2: float, t1: float, t2: float, n: int,
+                 idx2: np.ndarray | None = None) -> np.ndarray:
+    """Weighted probability mixture for one-logit Bernoulli heads (log-odds out)."""
     if b is None:
-        return _np(a)[:n].reshape(n) / t1
+        return (_np(a)[:n].reshape(n) / t1).astype(np.float32)
+    b_arr = (_np(b)[idx2] if idx2 is not None else _np(b)[:n]).reshape(n)
     if a is None:
-        return _np(b)[:n].reshape(n) / t2
-    return w1 * _np(a)[:n].reshape(n) / t1 + w2 * _np(b)[:n].reshape(n) / t2
+        return (b_arr / t2).astype(np.float32)
+    a_arr = _np(a)[:n].reshape(n)
+    p1 = 1.0 / (1.0 + np.exp(-np.clip(a_arr / t1, -30.0, 30.0)))
+    p2 = 1.0 / (1.0 + np.exp(-np.clip(b_arr / t2, -30.0, 30.0)))
+    p = np.clip(w1 * p1 + w2 * p2, 1e-6, 1.0 - 1e-6)
+    return np.log(p / (1.0 - p)).astype(np.float32)
 
 
 def _as_said_ids(frame_ids) -> list[int]:
@@ -142,10 +153,10 @@ def evaluate_consensus_clip(
     w1, w2 = w1 / total, w2 / total
     lp1, lp2 = _np(t1_out["log_probs"]), _np(t2_out["log_probs"])
     tl1, tl2 = _np(t1_out["timing_log_probs"]), _np(t2_out["timing_log_probs"])
-    # Frontends may disagree by one 40 ms frame (two 20 ms frames); anything more is a different clip.
-    if abs(len(lp1) - len(lp2)) > 1 or abs(len(tl1) - len(tl2)) > 2:
+    # Frontends may disagree by up to two 40 ms frames (four 20 ms frames); anything more is a different clip.
+    if abs(len(lp1) - len(lp2)) > 2 or abs(len(tl1) - len(tl2)) > 4:
         return False, "frame_grid_mismatch", None
-    t40, t20 = min(len(lp1), len(lp2)), min(len(tl1), len(tl2))
+    t40, t20 = len(lp1), len(tl1)
     if duration_s is None:
         duration_s = t20 * FRAME_MS_20 / 1000.0
     if not duration_s >= th.min_duration_s:
@@ -153,25 +164,31 @@ def evaluate_consensus_clip(
     if not duration_s <= th.max_duration_s:
         return False, "too_long", None
 
-    lp40 = _pool_categorical(lp1, lp2, w1, w2, temp1, temp2, t40)
+    import torch
+    lp1_t, lp2_t = torch.from_numpy(lp1), torch.from_numpy(lp2)
+    aln_spikes = align_ctc_posteriors(lp1_t, lp2_t, t1_20=t20, t2_20=len(tl2))
+    idx40 = aln_spikes.idx40.numpy()
+    idx20 = aln_spikes.idx20.numpy()
+    lp40 = fuse_ctc_log_probs(lp1_t, lp2_t[aln_spikes.idx40], w1=w1, w2=w2, temp1=temp1, temp2=temp2).numpy()
     ss = _pool_categorical(t1_out.get("speech_state_logits"), t2_out.get("speech_state_logits"),
-                           w1, w2, temp1, temp2, t20)
+                           w1, w2, 1.0, 1.0, t20, idx2=idx20)
     if ss is None:
         return False, "missing_speech_state", None
-    conf_logit = _pool_binary(t1_out["conf_logits"], t2_out["conf_logits"], w1, w2, temp1, temp2, t20)
+    conf_logit = _pool_binary(t1_out["conf_logits"], t2_out["conf_logits"], w1, w2, 1.0, 1.0, t20, idx2=idx20)
 
     active = ss.argmax(axis=-1) == SPEECH
     active_ratio = float(active.mean()) if t20 else 0.0
     conf_p = 1.0 / (1.0 + np.exp(-np.clip(conf_logit, -30.0, 30.0)))
     mean_conf = float(conf_p[active].mean()) if active.any() else 0.0
 
-    ids1, ids2 = _as_said_ids(lp1[:t40].argmax(-1)), _as_said_ids(lp2[:t40].argmax(-1))
+    ids1, ids2 = _as_said_ids(lp1.argmax(-1)), _as_said_ids(lp2.argmax(-1))
     ids = _as_said_ids(lp40.argmax(-1))
     phones = [t for t in ids if t != WORD_BOUNDARY_ID]
     phone_per = _per([t for t in ids1 if t != WORD_BOUNDARY_ID], [t for t in ids2 if t != WORD_BOUNDARY_ID])
     full_per = _per(ids1, ids2)
     metrics = {"active_speech_ratio": round(active_ratio, 5), "mean_conf": round(mean_conf, 5),
                "inter_teacher_per": round(phone_per, 5), "inter_teacher_full_per": round(full_per, 5),
+               "median_lag_40ms": round(float(aln_spikes.lag_40ms), 3),
                "n_phones": len(phones)}
 
     reason = None
@@ -198,16 +215,16 @@ def evaluate_consensus_clip(
     phone_cuts = [[s20 * FRAME_MS_20, min(e20 * FRAME_MS_20, end_ms)]
                   for tok, (s20, e20) in zip(ids, aln.token_spans_20ms) if tok != WORD_BOUNDARY_ID]
 
-    def pair(key):
-        return _pool_categorical(t1_out.get(key), t2_out.get(key), w1, w2, temp1, temp2, t20)
+    def pair(key, t1_val=1.0, t2_val=1.0):
+        return _pool_categorical(t1_out.get(key), t2_out.get(key), w1, w2, t1_val, t2_val, t20, idx2=idx20)
 
     packed = pack_teacher_targets(
         log_probs_40ms=lp40,
         hidden_40ms={layer: _np(h)[:t40] for layer, h in (t1_out.get("hidden_40ms") or {}).items()},
-        timing_log_probs_20ms=pair("timing_log_probs"),
+        timing_log_probs_20ms=pair("timing_log_probs", temp1, temp2),
         gem_logits_20ms=pair("gem_logits"),
         boundary_logits_20ms=_pool_binary(t1_out["boundary_logits"], t2_out["boundary_logits"],
-                                          w1, w2, temp1, temp2, t20),
+                                          w1, w2, 1.0, 1.0, t20, idx2=idx20),
         conf_logits_20ms=conf_logit,
         tafkheem_logits_20ms=pair("tafkheem_logits"),
         ghunna_logits_20ms=pair("ghunna_logits"),
