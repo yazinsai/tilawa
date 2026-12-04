@@ -181,7 +181,7 @@ nav a:hover,.release:hover .release-more,.kicker a:hover{text-decoration:underli
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
 `;
 
-function page(o: { title: string; description: string; path: string; image?: string | null; hero: string; body: string; cover?: boolean; jsonLd?: object }): string {
+export function page(o: { title: string; description: string; path: string; image?: string | null; hero: string; body: string; cover?: boolean; jsonLd?: object; cta?: boolean }): string {
   const url = SITE + o.path;
   return `<!doctype html>
 <html lang="en">
@@ -209,11 +209,11 @@ ${o.path === RELEASE ? "" : `<a class="release" href="${RELEASE}"><span>Tilawa V
 </div>
 <div class="hero-body">${o.hero}</div>
 </header>
-<main class="paper">${o.body}${CTA}</main>
+<main class="paper">${o.body}${o.cta === false ? "" : CTA}</main>
 <footer class="colophon">
 <a class="wordmark" href="/" aria-label="Tilawa"><span>tilawa</span><span lang="ar">تلاوة</span></a>
 <p>Free and open source. Runs on your device; your audio is never uploaded.</p>
-<nav aria-label="Footer"><a href="/help/">Help improve Tilawa</a><a href="/blog">Blog</a><a href="https://www.npmjs.com/package/@tilawa/core" target="_blank" rel="noopener">npm</a><a href="${GITHUB}" target="_blank" rel="noopener">GitHub</a></nav>
+<nav aria-label="Footer"><a href="/help/">Help improve Tilawa</a><a href="/blog">Blog</a><a href="https://www.npmjs.com/package/@tilawa/core" target="_blank" rel="noopener">npm</a><a href="${GITHUB}" target="_blank" rel="noopener">GitHub</a><a href="/support">Support</a><a href="/privacy">Privacy</a></nav>
 </footer>
 </body>
 </html>`;

@@ -5,6 +5,7 @@ import { createBlog } from "./blog.js";
 import { createAssets } from "./assets.js";
 import { diagnosticsApp } from "./diagnostics.js";
 import { helpApi } from "./help/index.js";
+import { createLegal } from "./legal.js";
 import { configFromEnv, createHelpV2 } from "./help/v2.js";
 import { reportsApp } from "./reports.js";
 
@@ -78,6 +79,7 @@ export function createApp(env = process.env) {
   app.get("/help", (c) => c.redirect("/help/", 301));
   app.get("/help/", serveStatic({ root: "./dist", path: "help/index.html" }));
 
+  app.route("/", createLegal());
   app.route("/", createBlog({ apiKey: env.RANKFIRST_API_KEY, webhookSecret: env.RANKFIRST_WEBHOOK_SECRET, apiUrl: env.RANKFIRST_API_URL }));
 
   // Serve static files from Vite build
