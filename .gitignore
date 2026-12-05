@@ -81,3 +81,7 @@ packages/sample/public/clips/
 !packages/tilawa-core/test/fixtures/tiny-v2/model.onnx
 !packages/sdk/test/fixtures/*.wav
 !web/frontend/e2e/fixtures/*.wav
+
+# Swift package build state
+.build/
+.swiftpm/
