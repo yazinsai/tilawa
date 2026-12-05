@@ -119,7 +119,7 @@ Load failures reject `createTilawa` with `TilawaLoadError` (`stage`: `model` or 
 | `@tilawa/core` | Runtime-neutral engine: `createEngine`, event types, `loadReferenceIndex`, the model registry, `ayahsRecited`, errors |
 | `@tilawa/core/web` | `createTilawa`, `prepareMicrophone`, `loadWebModel`, `startMicrophone`, `cacheStorage`, `decodeWav` |
 | `@tilawa/core/node` | `createTilawa`, `loadNodeModel`, `loadNodeTier`, `fsStorage`, `readWav` |
-| `@tilawa/core/react-native` | `createTilawa`, `loadNativeModel`. Experimental: not yet validated on devices. `onnxruntime-react-native` 1.24.3 needs [four build fixes](https://github.com/yazinsai/tilawa/blob/main/docs/support.md#building-onnxruntime-react-native-1243) |
+| `@tilawa/core/react-native` | `createTilawa`, `loadNativeModel`. Experimental: not yet validated on devices. `onnxruntime-react-native` 1.24.3 needs [four build fixes](https://github.com/yazinsai/tilawa/blob/main/docs/support.md#building-onnxruntime-react-native-1243). For a microphone, persistent model storage, the build fixes and React hooks, see [react-native-tilawa](https://github.com/ikismail/react-native-tilawa) (community) |
 | `@tilawa/core/report` | Opt-in problem reports (no audio is kept or sent unless the app asks) |
 | `@tilawa/core/assets/*.json` | `ref-v3.json`, `ref-v2.json`, `phrases-v1.json` |
 
@@ -138,6 +138,7 @@ Load failures reject `createTilawa` with `TilawaLoadError` (`stage`: `model` or 
 ## Built with Tilawa
 
 - [Tilawa Hifz (تلاوة)](https://0br19n.github.io/tilawa-web/): a free Quran memorization app for Android and the web. A mushaf page follows your recitation and turns itself; a daily hifz plan counts repetitions of new pages and schedules near and far revision; verses can be hidden, or the page layout removed entirely, while you recite. Runs offline. Source: [0Br19n/tilawa-web](https://github.com/0Br19n/tilawa-web) (CC BY-NC-SA 4.0).
+- [react-native-tilawa](https://github.com/ikismail/react-native-tilawa) ([npm](https://www.npmjs.com/package/react-native-tilawa)): an Expo module for using `@tilawa/core/react-native` in Expo and React Native apps. It adds a native microphone stream (16 kHz mono, voice processing off, interruptions reported), persistent model storage with resumable, sha256-checked downloads, a config plugin with the four `onnxruntime-react-native` 1.24.3 build fixes, and React hooks. Tested with live recitation on an Android phone (Galaxy S23 Ultra, Android 17); not yet on an iOS device. MIT.
 
 ## Licence and credits
 
