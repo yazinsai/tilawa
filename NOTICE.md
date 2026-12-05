@@ -56,3 +56,7 @@ These artefacts are **NPL-1.2 Derivatives** of Quran-Lab's Work. NPL-1.2 §7 is 
 NPL-1.2 §§3/5/9: you may not charge for the Work or any feature it powers; hosted use is free or cost recovery only. Every Derivative must be distributed under NPL-1.2 (or a later Quran-Lab version). See [`licenses/NPL-1.2.txt`](licenses/NPL-1.2.txt).
 
 Repository code and non-derived assets remain MIT.
+
+## tilawa.dev demo
+
+- **Quranic Universal Library** ([qul.tarteel.ai](https://qul.tarteel.ai/resources/transliteration)), by [Tarteel](https://tarteel.ai): the English transliteration in `web/frontend/data/english-wbw-transliteration.db`, shown under each word when the reader turns on **Transliteration**. Used under QUL's terms.

@@ -9,6 +9,8 @@
 export const PW = 1000;
 export const PH = 1470;
 export const FONT = '"Amiri Quran"';
+/** The Latin font of the transliteration under the words (the page's own font lacks ḥ, ʿ and the rest). */
+export const LATIN = '"Bricolage Grotesque Variable"';
 
 const INK = "#1f1a12";
 const COBALT = "#1c2ad2";
@@ -17,11 +19,12 @@ const GOLD_LIGHT = "#dcbc75";
 const PAPER = "#f5edd9";
 const HEAT = "#c9560a";
 
-export type Word = { k: string; a: string; text: string; x0: number; x1: number; y: number; end: boolean };
+export type Word = { k: string; a: string; text: string; x0: number; x1: number; y: number; end: boolean; /** Its transliteration, drawn in place of the Arabic (only on a page set in Latin). */ tr?: string };
 type Line = { kind: "text" | "sura" | "basmala" | "ghost"; y: number; words: Word[]; surah?: string; span?: [number, number] };
-export interface Layout { page: number; f: number; lines: Line[]; opening: boolean; head: [string, string]; number: string; words: Map<string, Word> }
+/** latin: the page is set in Latin, left to right (every word had a transliteration); otherwise in Arabic, right to left. */
+export interface Layout { page: number; f: number; /** The Latin words' size in page units (0.66 of f at the book's first size step, or larger). */ ls: number; /** The unit the cursor and word boxes are sized by: f, or less when a Latin line is set in two rows. */ u: number; latin: boolean; lines: Line[]; opening: boolean; head: [string, string]; number: string; words: Map<string, Word> }
 /** What the page holds: its ayahs in order (index: in the whole Quran), or null when the text isn't loaded yet. */
-export type Ayah = { surah: number; ayah: number; index: number; words: string[]; name: string };
+export type Ayah = { surah: number; ayah: number; index: number; words: string[]; name: string; /** Transliteration, one per display word (only when the book switch is on and the surah has arrived). */ tr?: string[] };
 
 /**
  * The printed page's lines (Madani mushaf, 15 lines): for each line, the code of its first token (ayah index × 256
@@ -54,6 +57,20 @@ function width(text: string): number {
     measure.font = `100px ${FONT}`;
     w = measure.measureText(text).width / 100;
     widths.set(text, w);
+  }
+  return w;
+}
+
+/** Latin words are drawn at this fraction of the page's size (f). */
+const LATIN_SCALE = 0.66, LATIN_MEASURE = 24;
+const latinWidths = new Map<string, number>();
+function latinWidth(text: string): number {
+  let w = latinWidths.get(text);
+  if (w === undefined) {
+    // The font's optical size follows the pixel size, and its letters widen as it falls: measure near the size drawn.
+    measure.font = `${LATIN_MEASURE}px ${LATIN}`;
+    w = measure.measureText(text).width / LATIN_MEASURE;
+    latinWidths.set(text, w);
   }
   return w;
 }
@@ -111,7 +128,7 @@ function drawOut(toks: Token[], f: number, W: number, minGap: number): string[] 
   return texts;
 }
 
-type Token = { text: string; k: string; a: string; end: boolean; w: number; code: number };
+type Token = { text: string; k: string; a: string; end: boolean; w: number; code: number; tr?: string };
 type Block = { kind: "sura"; surah: string } | { kind: "basmala" } | { kind: "run"; tokens: Token[] };
 
 /** Greedy lines for a run at font size f (page units); each line is a list of token indexes. */
@@ -129,6 +146,21 @@ function breakRun(tokens: Token[], f: number, W: number): number[][] {
   });
   if (line.length) lines.push(line);
   return lines;
+}
+
+/** A Latin line's rows at zoom z (greedy, widths in page units): indexes into toks. A marker stays with the word before it. */
+function breakRows(toks: Token[], f: number, z: number, W: number): number[][] {
+  const wOf = (t: Token) => t.w * f * (t.tr ? z : 1), space = 0.24 * f * z;
+  const rows: number[][] = [];
+  let row: number[] = [], used = 0;
+  toks.forEach((t, i) => {
+    const w = wOf(t), next = toks[i + 1]?.end ? space + wOf(toks[i + 1]) : 0;
+    if (row.length && !t.end && used + space + w + next > W) { rows.push(row); row = []; used = 0; }
+    used += (row.length ? space : 0) + w;
+    row.push(i);
+  });
+  if (row.length) rows.push(row);
+  return rows;
 }
 
 type Planned = { kind: "text" | "sura" | "basmala"; surah?: string; tokens?: Token[]; last?: boolean };
@@ -168,7 +200,11 @@ function printedPlan(tokens: Token[], printed: Printed, next: string, surahOf: (
   return plan;
 }
 
-export function layoutPage(page: number, ayahs: Ayah[] | null, head: [string, string], printed?: Printed | null, next = ""): Layout {
+/**
+ * latinZoom: how much larger than the page's first size the Latin words are set (1: the first size). A line that no
+ * longer fits the page's width breaks into two rows inside its own slot; the page keeps its lines.
+ */
+export function layoutPage(page: number, ayahs: Ayah[] | null, head: [string, string], printed?: Printed | null, next = "", latinZoom = 1): Layout {
   const opening = page <= 2;
   const [L, R, top, bottom, slots] = opening ? [250, 750, 470, 1110, 8] : [112, 888, 154, 1312, 15];
   const W = R - L, slot = (bottom - top) / slots;
@@ -177,12 +213,14 @@ export function layoutPage(page: number, ayahs: Ayah[] | null, head: [string, st
   if (!ayahs) {
     // Not loaded: lines of text drawn as strokes. A riffled page shows little more.
     for (let i = 0; i < slots; i++) lines.push({ kind: "ghost", y: top + slot * (i + 0.62), words: [] });
-    return { page, f: slot * 0.4, lines, opening, head, number, words };
+    return { page, f: slot * 0.4, ls: slot * 0.4 * LATIN_SCALE, u: slot * 0.4, latin: false, lines, opening, head, number, words };
   }
+  // The book switch gave every word a transliteration: the page is set in Latin.
+  const latin = ayahs.length > 0 && ayahs.every((x) => x.tr?.length === x.words.length && x.tr.every(Boolean));
   const blocks: Block[] = [];
   let run: Token[] | null = null;
   const all: Token[] = [];
-  for (const { surah, ayah, index, words: ws, name } of ayahs) {
+  for (const { surah, ayah, index, words: ws, name, tr } of ayahs) {
     if (ayah === 1) {
       blocks.push({ kind: "sura", surah: name });
       if (surah !== 1 && surah !== 9) blocks.push({ kind: "basmala" });
@@ -190,7 +228,7 @@ export function layoutPage(page: number, ayahs: Ayah[] | null, head: [string, st
     }
     if (!run) blocks.push({ kind: "run", tokens: (run = []) });
     const a = `${surah}:${ayah}`;
-    ws.forEach((text, w) => run!.push({ text, k: `${a}:${w}`, a, end: false, w: width(text), code: index * 256 + w + 1 }));
+    ws.forEach((text, w) => run!.push({ text, k: `${a}:${w}`, a, end: false, w: latin ? latinWidth(tr![w]) * LATIN_SCALE : width(text), code: index * 256 + w + 1, ...(latin ? { tr: tr![w] } : {}) }));
     const end = `۝${arabicDigits(ayah)}`;
     run.push({ text: end, k: `${a}:end`, a, end: true, w: width(end), code: index * 256 + 255 });
   }
@@ -215,6 +253,19 @@ export function layoutPage(page: number, ayahs: Ayah[] | null, head: [string, st
   else for (let n = 0; n < 16; n++) { const mid = (lo + hi) / 2; fits(mid) ? (lo = mid) : (hi = mid); }
   const f = lo;
 
+  // Bigger Latin: the largest zoom (up to the one asked, and the one two rows fit the slot at) at which every line
+  // breaks into at most two rows. Zoom 1 is the page as it always was: one row a line.
+  const S1 = f * LATIN_SCALE;
+  let z = 1;
+  if (latin && latinZoom > 1) {
+    const tokenLines = printPlan ? printPlan.filter((l) => l.kind === "text").map((l) => l.tokens!) : runs.flatMap((r) => breakRun(r.tokens, f, W).map((idx) => idx.map((j) => r.tokens[j])));
+    z = Math.min(latinZoom, (0.4 * slot) / S1);
+    while (z > 1 && !tokenLines.every((toks) => breakRows(toks, f, z, W).length <= 2)) z = Math.round((z - 0.02) * 100) / 100;
+    if (z < 1.001) z = 1;
+  }
+  const S = S1 * z;
+  let rowed = false;
+
   const plan: (Line & { tokens?: Token[]; idx?: number[]; last?: boolean })[] = [];
   if (printPlan) for (const p of printPlan) plan.push({ kind: p.kind, y: 0, words: [], surah: p.surah, tokens: p.tokens, idx: p.tokens?.map((_, i) => i), last: opening || p.last });
   else for (const b of blocks) {
@@ -234,24 +285,50 @@ export function layoutPage(page: number, ayahs: Ayah[] | null, head: [string, st
     line.span = [y0 + (pitch - slot) / 2, y0 + (pitch + slot) / 2];
     if (line.kind === "text") {
       const toks = line.idx!.map((j) => line.tokens![j]);
+      const rows = latin && z > 1 ? breakRows(toks, f, z, W) : [];
+      if (rows.length) {
+        const gap0 = 0.24 * f * z, rp = Math.min(slot / 2, 1.2 * S), mid = y0 + pitch / 2 + 0.26 * S;
+        if (rows.length > 1) rowed = true;
+        rows.forEach((idx, ri) => {
+          const rt = idx.map((j) => toks[j]), ws = rt.map((t) => t.w * f * (t.tr ? z : 1)), sum = ws.reduce((n, w) => n + w, 0);
+          const y = rows.length === 1 ? line.y : mid + (ri - (rows.length - 1) / 2) * rp;
+          // Rows run edge to edge; a line's last row is left-aligned with plain gaps (a single row follows the page's rule).
+          const lastRow = ri === rows.length - 1;
+          const justify = rt.length > 1 && !opening && (rows.length > 1 ? !lastRow : !line.last || sum + gap0 * (rt.length - 1) > W * 0.82);
+          const gap = justify ? (W - sum) / (rt.length - 1) : gap0;
+          let x = justify ? L : (rows.length > 1 && !opening) ? L : L + (W - sum - gap * (rt.length - 1)) / 2;
+          rt.forEach((t, j) => {
+            const word: Word = { k: t.k, a: t.a, text: t.text, x0: x, x1: x + ws[j], y, end: t.end };
+            if (t.tr) word.tr = t.tr;
+            line.words.push(word);
+            words.set(t.k, word);
+            x += ws[j] + gap;
+          });
+        });
+        if (rows.length > 1) line.y = line.words[0].y;
+      } else {
       const sum = toks.reduce((n, t) => n + t.w * f, 0);
       const minGap = 0.24 * f;
       // Every line runs edge to edge, except a surah's short last line, which is centred.
       const justify = toks.length > 1 && !opening && (!line.last || sum + minGap * (toks.length - 1) > W * 0.82);
-      const texts = justify ? drawOut(toks, f, W, minGap) : toks.map((t) => t.text);
-      const ws = texts.map((t) => width(t) * f), drawn = ws.reduce((n, w) => n + w, 0);
+      // Latin runs left to right with plain gaps; Arabic runs right to left, drawn out with kashida.
+      const texts = justify && !latin ? drawOut(toks, f, W, minGap) : toks.map((t) => t.text);
+      const ws = latin ? toks.map((t) => t.w * f) : texts.map((t) => width(t) * f), drawn = ws.reduce((n, w) => n + w, 0);
       const gap = justify ? (W - drawn) / (toks.length - 1) : minGap;
-      let x = justify ? R : R - (W - sum - gap * (toks.length - 1)) / 2;
+      const dir = latin ? 1 : -1;
+      let x = latin ? (justify ? L : L + (W - sum - gap * (toks.length - 1)) / 2) : justify ? R : R - (W - sum - gap * (toks.length - 1)) / 2;
       for (const [j, t] of toks.entries()) {
-        const word: Word = { k: t.k, a: t.a, text: texts[j], x0: x - ws[j], x1: x, y: line.y, end: t.end };
+        const word: Word = { k: t.k, a: t.a, text: texts[j], x0: latin ? x : x - ws[j], x1: latin ? x + ws[j] : x, y: line.y, end: t.end };
+        if (t.tr) word.tr = t.tr;
         line.words.push(word);
         words.set(t.k, word);
-        x -= ws[j] + gap;
+        x += dir * (ws[j] + gap);
+      }
       }
     }
     lines.push(line);
   });
-  return { page, f, lines, opening, head, number, words };
+  return { page, f, ls: S, u: rowed ? 0.76 * S : f, latin, lines, opening, head, number, words };
   }
 }
 
@@ -426,6 +503,20 @@ function paintBase(lay: Layout, scale: number): Canvas {
   return c;
 }
 
+/**
+ * Draws a word at its place. On a Latin page its transliteration is drawn left to right from x0 at 0.66 of the page's
+ * size; the ayah-end marker and every word of an Arabic page are Arabic, right-aligned at x1. The caller sets the font
+ * size to f and the fill; the context's alignment and direction are restored.
+ */
+function drawWord(g: Ctx, w: Word, ls: number) {
+  if (!w.tr || w.end) return void g.fillText(w.text, w.x1, w.y);
+  g.save();
+  g.direction = "ltr"; g.textAlign = "left";
+  g.font = `400 ${ls}px ${LATIN}`;
+  g.fillText(w.tr, w.x0, w.y);
+  g.restore();
+}
+
 const plainInk = (w: Word) => (w.end ? COBALT : INK);
 
 /** A page as it's printed: the bare page (for redrawing what a take lights) and the page with its words. */
@@ -437,7 +528,7 @@ export function inkPage(lay: Layout, scale: number): { base: Canvas; inked: Canv
   g.scale(scale, scale);
   g.direction = "rtl"; g.textAlign = "right"; g.textBaseline = "alphabetic";
   g.font = `${lay.f}px ${FONT}`;
-  for (const w of lay.words.values()) { g.fillStyle = plainInk(w); g.fillText(w.text, w.x1, w.y); }
+  for (const w of lay.words.values()) { g.fillStyle = plainInk(w); drawWord(g, w, lay.ls); }
   return { base, inked };
 }
 
@@ -506,7 +597,7 @@ export class PageArt {
    * region redrawn, in canvas pixels (null: nothing changed), so only that region needs uploading.
    */
   draw(l: Lights, now: number): { moving: boolean; dirty: Rect | null } {
-    const { lay } = this, f = lay.f;
+    const { lay } = this, f = lay.u;
     let moving = false;
     const box = (w: Word, padX = 0.12, top = 0.98, bottom = 0.6): Rect => [w.x0 - f * padX, w.y - f * top, w.x1 - w.x0 + 2 * f * padX, f * (top + bottom)];
 
@@ -606,10 +697,10 @@ export class PageArt {
       g.restore();
     }
     // The words: ink, cobalt once said, orange when worth a second look, paper on the cursor.
-    g.font = `${f}px ${FONT}`;
+    g.font = `${lay.f}px ${FONT}`;
     for (const [w, look] of touching) {
       g.fillStyle = look.ink;
-      g.fillText(w.text, w.x1, w.y);
+      drawWord(g, w, lay.ls);
       if (l.marks.has(w.k) && w.k !== l.current) {
         // A wavy rule under the word.
         g.strokeStyle = "rgba(201, 86, 10, 0.75)"; g.lineWidth = f * 0.045;
@@ -624,7 +715,7 @@ export class PageArt {
       g.globalAlpha = pill.alpha;
       g.beginPath(); g.roundRect(...pill.r, f * 0.32); g.clip();
       g.fillStyle = PAPER;
-      for (const [w] of touching) if (w.x1 > pill.r[0] && w.x0 < pill.r[0] + pill.r[2] && Math.abs(w.y - cur!.y) < f) g.fillText(w.text, w.x1, w.y);
+      for (const [w] of touching) if (w.x1 > pill.r[0] && w.x0 < pill.r[0] + pill.r[2] && Math.abs(w.y - cur!.y) < f) drawWord(g, w, lay.ls);
       g.restore();
     }
     g.restore();
