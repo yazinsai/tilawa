@@ -10,8 +10,9 @@ import { createField, type Field } from "./field";
 import { createMushaf, type Mushaf } from "./mushaf";
 import { startIllustrations } from "./illustrations";
 import { AR, t } from "./i18n";
+import { armCue, cue, cueEnabled, setCueEnabled } from "./lib/cue";
 import { EXPLAIN, isShown } from "./lib/explain";
-import { ayahKey, displayIndex, indexQuran, surahList, type QuranText, type QuranVerse } from "./lib/quran-words";
+import { ayahKey, changedSurah, displayIndex, indexQuran, surahList, type QuranText, type QuranVerse } from "./lib/quran-words";
 import { prepareMic } from "./lib/mic";
 import { VoiceMonitor, type VoiceInputState } from "./lib/voice-meter";
 import { cleanupOldClient } from "./migrate";
@@ -26,6 +27,12 @@ const ASSET_BASE = new URL(import.meta.env.VITE_TILAWA_ASSET_BASE ?? "/v2/", loc
 const params = new URLSearchParams(location.search);
 // Not in the UI: lets tests and developers pin a tier (?tier=lite).
 const TIER = params.get("tier") === "lite" || params.get("tier") === "full" ? (params.get("tier") as "lite" | "full") : "auto";
+/**
+ * ?app: the page is the Android app (web/android). A phone's main thread cannot resample the microphone, run the
+ * model and draw in real time, so the browser captures at 16 kHz and the model runs in onnxruntime-web's worker.
+ * The models are in the package, so the engine loads at launch instead of on Start.
+ */
+const APP = params.has("app");
 
 void cleanupOldClient().then((r) => {
   if (r.databases.length || r.caches.length || r.serviceWorkers)
@@ -118,7 +125,10 @@ function loadTilawa(): Promise<Tilawa> {
   let cached = true;
   tilawaPromise = Promise.all([import("@tilawa/core/web"), import("onnxruntime-web/all")]).then(([web, ort]) => {
     ortVersion = ort.env.versions?.web ?? "";
+    if (APP) ort.env.wasm.proxy = true;
     return web.createTilawa({
+      // The app reads its models from the package each launch: a second copy in Cache Storage only adds a way to fail.
+      ...(APP && { storage: { get: async () => null, put: async () => {}, delete: async () => {}, keys: async () => [] } }),
       assetBase: ASSET_BASE,
       tier: TIER,
       signal: abort.signal,
@@ -186,15 +196,16 @@ async function start(passage?: MemorizationPassage) {
   if (starting || take) return;
   starting = true;
   // Before any await: keeps the tap's user gesture for iOS audio (listen() takes ownership).
-  let prepared = prepareMic();
+  let prepared = prepareMic(APP ? 16000 : undefined);
+  armCue();
   try {
     show("loading");
     const [tilawa, quran] = await Promise.all([loadTilawa(), loadQuran()]);
     mushaf?.setText(quran);
     show("mic-pending");
-    const session = passage
-      ? tilawa.startMemorization(passage, { confirm: { after: "next-word" } })
-      : tilawa.startFreeRecitation();
+    // A wrong word is confirmed when the next one starts, not after the default 2.5 s wait.
+    const policy = { confirm: { after: "next-word" } } as const;
+    const session = passage ? tilawa.startMemorization(passage, policy) : tilawa.startFreeRecitation(policy);
     const current: Take = { session, mic: null, events: [], view: new RecitationView(quran, passage ?? null) };
     session.subscribe((e) => {
       current.events.push(e);
@@ -213,6 +224,7 @@ async function start(passage?: MemorizationPassage) {
     }
     take = current;
     show("listening");
+    void holdWake();
   } catch (e) {
     prepared?.release();
     if (e instanceof Error && e.name === "AbortError") return show("idle");
@@ -228,6 +240,9 @@ async function stop() {
   const t = take;
   if (!t) return;
   $<HTMLButtonElement>("btn-stop").disabled = true;
+  t.view.quiet = true; // end() confirms every open mistake at once: the summary reports those
+  void wake?.release().catch(() => {});
+  wake = null;
   stopVoiceMonitor();
   try {
     await t.mic?.stop(); // ends the session: its final events arrive through subscribe
@@ -237,11 +252,13 @@ async function stop() {
   take = null;
   $<HTMLButtonElement>("btn-stop").disabled = false;
   const mistakes = t.session.mistakes().filter(isShown);
-  $("summary").textContent = summary(t.view.quran, ayahsRecited(t.events), mistakes.length);
+  $("summary").textContent = summary(t.view.quran, ayahsRecited(t.events), mistakes.length) + (t.view.strays ? OUTSIDE : "");
   t.session.dispose();
   show("stopped");
   field?.lit(ayahsRecited(t.events).map((a) => field!.index(a.surah, a.ayah)));
 }
+
+const OUTSIDE = t(" Part of it was outside the passage you chose.", " وكان جزء منها خارج المقطع الذي اخترته.");
 
 function summary(quran: QuranText, recited: { surah: number; ayah: number }[], mistakes: number): string {
   if (!recited.length)
@@ -298,6 +315,19 @@ function showMicError(e: unknown) {
   $("mic-error-detail").textContent = detail;
   show("mic-error");
 }
+
+// Keeps the screen on while reciting. The browser drops the lock when the tab is hidden, so take it again on return.
+let wake: WakeLockSentinel | null = null;
+async function holdWake() {
+  try {
+    wake = (await navigator.wakeLock?.request("screen")) ?? null;
+  } catch {
+    /* unsupported, or refused (battery saver) */
+  }
+}
+document.addEventListener("visibilitychange", () => {
+  if (take && document.visibilityState === "visible") void holdWake();
+});
 
 // The voice level, 0 to 1, on the page: the dock meter, the bars by the place, and the live mic all follow it.
 const voice = new VoiceMonitor();
@@ -406,9 +436,19 @@ class RecitationView {
   private readonly marks = new Map<string, CheckerEvent>();
   private readonly ayah = $("ayah");
   readonly quran: QuranText;
+  /** Set when the take is stopping: no more alerts. */
+  quiet = false;
+  /** Times the reciter left the declared passage. */
+  strays = 0;
+  private readonly passage: MemorizationPassage | null;
+  /** The last locked word, and whether it was outside the declared passage. */
+  private at: WordRef | null = null;
+  private away = false;
 
   constructor(quran: QuranText, passage: MemorizationPassage | null) {
     this.quran = quran;
+    this.passage = passage;
+    $("place").classList.remove("away");
     this.ayah.replaceChildren();
     delete this.ayah.dataset.ref;
     delete this.ayah.dataset.word;
@@ -454,7 +494,36 @@ class RecitationView {
     if (!top || !locked) return void field?.search(e.observed.map((o) => field!.index(o.word.surah, o.word.ayah)));
     field?.lock(field.index(top.word.surah, top.word.ayah));
     $("hint").hidden = true;
+    this.place(top.word);
     this.showWord(top.word);
+  }
+
+  /**
+   * The engine follows a reciter who leaves the declared passage (a deliberate jump) and, in free recitation, one who
+   * carries on in another surah, without a checker event for either. Say so here.
+   */
+  private place(w: WordRef) {
+    const from = this.at;
+    this.at = w;
+    const p = this.passage;
+    const name = this.surahName(w.surah);
+    if (!p) {
+      if (from && changedSurah(this.quran, from, w)) {
+        const was = this.surahName(from.surah);
+        this.note("moved", `${t("Changed surah", "انتقال إلى سورة أخرى")} · ${w.surah}:${w.ayah}`, t(`It sounds like you moved from ${was} to ${name}.`, `يبدو أنك انتقلت من ${was} إلى ${name}.`));
+      }
+      return;
+    }
+    const away = w.surah !== p.surah || w.ayah < p.fromAyah || w.ayah > p.toAyah;
+    if (away && !this.away) {
+      this.strays++;
+      const heard = `${name} ${w.surah}:${w.ayah}`;
+      const chosen = `${this.surahName(p.surah)} ${p.surah}:${p.fromAyah}–${p.toAyah}`;
+      this.note("stray", `${t("Outside your passage", "خارج المقطع")} · ${w.surah}:${w.ayah}`, t(`This sounds like ${heard}, which isn't in the passage you chose (${chosen}).`, `يبدو أن هذا من ${heard}، وليس من المقطع الذي اخترته (${chosen}).`));
+      if (!this.quiet) cue();
+    }
+    this.away = away;
+    $("place").classList.toggle("away", away);
   }
 
   private showWord(w: WordRef) {
@@ -497,12 +566,20 @@ class RecitationView {
 
   private checker(e: CheckerEvent) {
     if (!isShown(e)) return;
-    if (e.state === "confirmed") {
+    if (e.state === "suspected") {
+      // A missed word the reciter has read on past: marked and sounded now, as a word still owed. Its note comes with
+      // the confirmation, which waits until two ayahs on.
+      if (!e.due || this.marks.has(e.id)) return;
+      this.marks.set(e.id, e);
+      this.applyMark(e);
+      if (!this.quiet) cue();
+    } else if (e.state === "confirmed") {
+      if (!this.marks.has(e.id) && !this.quiet) cue();
       this.marks.set(e.id, e);
       this.applyMark(e);
       this.addNote(e);
-    } else if (e.state === "resolved" && this.marks.delete(e.id)) {
-      // A self-correction: take the note back.
+    } else if (this.marks.delete(e.id)) {
+      // A self-correction, or a word still owed that was too unclear to judge: take the mark and its note back.
       document.querySelector(`[data-note="${CSS.escape(e.id)}"]`)?.remove();
       this.spanFor(e.location)?.classList.remove("mark");
       mushaf?.mark(e.location.surah, e.location.ayah, displayIndex(e.location.surah, e.location.ayah, e.location.word), false);
@@ -527,28 +604,33 @@ class RecitationView {
 
   private addNote(e: CheckerEvent & { errorClass: keyof typeof EXPLAIN }) {
     const { surah, ayah, word } = e.location;
+    const text = this.quran.get(ayahKey(surah, ayah))?.words[displayIndex(surah, ayah, word)];
+    const li = this.note(e.errorClass, `${EXPLAIN[e.errorClass].label} · ${surah}:${ayah}`, EXPLAIN[e.errorClass].text, text);
+    li.dataset.note = e.id;
+  }
+
+  private note(cls: string, heading: string, text: string, word?: string): HTMLLIElement {
     const li = document.createElement("li");
     li.className = "note";
-    li.dataset.note = e.id;
-    li.dataset.class = e.errorClass;
+    li.dataset.class = cls;
     const head = document.createElement("span");
     head.className = "note-head";
-    head.textContent = `${EXPLAIN[e.errorClass].label} · ${surah}:${ayah}`;
-    const text = this.quran.get(ayahKey(surah, ayah))?.words[displayIndex(surah, ayah, word)];
-    if (text) {
+    head.textContent = heading;
+    if (word) {
       const ar = document.createElement("span");
       ar.className = "note-word";
       ar.lang = "ar";
       ar.dir = "rtl";
-      ar.textContent = text;
+      ar.textContent = word;
       head.append(" ", ar);
     }
     const body = document.createElement("span");
     body.className = "note-text";
-    body.textContent = EXPLAIN[e.errorClass].text;
+    body.textContent = text;
     li.append(head, body);
     $("notes").append(li);
     $("notes-wrap").hidden = false;
+    return li;
   }
 }
 
@@ -605,6 +687,13 @@ $<HTMLFormElement>("passage-form").addEventListener("submit", (ev) => {
 // ---------------------------------------------------------------------------------------------------------------
 // Buttons
 
+const cueToggle = $<HTMLInputElement>("cue-toggle");
+cueToggle.checked = cueEnabled();
+cueToggle.addEventListener("change", () => {
+  setCueEnabled(cueToggle.checked);
+  armCue(); // switched on mid-take: this change is the gesture that unlocks audio
+});
+
 $("btn-start").addEventListener("click", () => void start());
 $("btn-again").addEventListener("click", () => void start());
 $("btn-retry-load").addEventListener("click", () => void start());
@@ -658,3 +747,11 @@ async function loadBlog() {
 void loadBlog().catch(() => {});
 
 show("idle");
+
+if (APP) {
+  document.documentElement.classList.add("bundled");
+  // Frees the model copy that app builds before this one kept in Cache Storage.
+  void globalThis.caches?.delete("tilawa-models").catch(() => {});
+  void loadTilawa().catch(() => {});
+  void loadQuran().catch(() => {});
+}

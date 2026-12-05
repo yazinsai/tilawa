@@ -168,11 +168,13 @@ body[data-input="silent"] .level::before, body[data-input="muted"] .level::befor
 body[data-view="stopped"] .verse-wrap { display: none; }
 
 /* Notes: each confirmed mistake. */
+.place.away { color: var(--heat); }
 .notes-wrap { padding-top: 12px; }
 body:not([data-view="listening"], [data-view="stopped"]) .notes-wrap { display: none; }
 .notes-title { font-size: 14px; font-weight: 600; margin-bottom: 8px; }
 .notes { list-style: none; display: flex; flex-wrap: wrap; gap: 8px; }
 .note { display: flex; flex-direction: column; gap: 2px; padding: 8px 14px; border-radius: 12px; background: var(--heat); color: var(--blue-deep); max-width: 100%; }
+.note[data-class="moved"] { background: var(--white); } /* a change of surah is not a mistake */
 .note-head { font-size: 13px; font-weight: 700; display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
 .note-word { font: 400 20px/1.5 var(--quran); }
 .note-text { font-size: 14px; line-height: 1.4; }
@@ -202,6 +204,8 @@ body:not([data-view="listening"], [data-view="stopped"]) .notes-wrap { display: 
 
 /* Under the hero: the quieter controls. */
 .strip { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; padding: 8px var(--pad) 40px; font-size: 14px; }
+.toggle { display: flex; align-items: center; gap: 10px; min-height: 44px; font-weight: 600; cursor: pointer; }
+.toggle input { width: 18px; height: 18px; accent-color: var(--white); cursor: pointer; }
 .disclosure summary { cursor: pointer; font-weight: 600; min-height: 44px; display: flex; align-items: center; gap: 8px; }
 .disclosure summary::before { content: "+"; font-weight: 400; width: 12px; }
 .disclosure[open] summary::before { content: "−"; }
@@ -332,6 +336,9 @@ h2 { font-size: clamp(30px, 4.8vw, 68px); line-height: 1; max-width: 16em; }
   .blog-list { grid-template-columns: repeat(3, 1fr); gap: 0 clamp(24px, 3vw, 48px); }
   .colophon { grid-template-columns: auto 1fr auto; align-items: center; gap: 32px; }
 }
+/* The Android app (?app, web/android) carries the models and is only the tool: nothing to download, nowhere to go. */
+.bundled :is(.release, .top nav, .net-only, #loading-detail, #tech, .paper, .developers, .colophon) { display: none; }
+.bundled .wordmark { pointer-events: none; } /* its link leaves ?app */
 /* ------------------------------------------------------------------------------------------- Arabic (/ar/) */
 html[lang="ar"] { --sans: "IBM Plex Sans Arabic", system-ui, sans-serif; }
 /* Arabic letters join: no tracking, and room for marks above and below. */
