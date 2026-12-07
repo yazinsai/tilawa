@@ -1,5 +1,6 @@
 import { serveStatic } from "@hono/node-server/serve-static";
 import { Hono } from "hono";
+import { compress } from "hono/compress";
 import { adminApp } from "./admin.js";
 import { createBlog } from "./blog.js";
 import { createAssets } from "./assets.js";
@@ -12,10 +13,16 @@ import { reportsApp } from "./reports.js";
 // Stored user data and admin pages: never cached, never embeddable cross-origin.
 const DATA_PATH = /^\/(?:api\/(?:reports|diagnostics)|admin|help\/api)(?:\/|$)/;
 const isHelp = (path: string) => path === "/help" || path.startsWith("/help/");
+// The hero's data and fonts: they change only with a deploy, so a day fresh and a week to revalidate in the background.
+const HERO_DATA = /^\/(?:mushaf\.json|field\.json|quran-text\.txt|quran\.json|fonts\/)/;
 
 export function createApp(env = process.env) {
   const app = new Hono();
   const helpV2 = createHelpV2(configFromEnv(env));
+
+  // Text responses go out compressed. The SDK assets (byte ranges, set headers) go as they are.
+  const gzip = compress();
+  app.use("*", (c, next) => (/^\/v[12]\//.test(c.req.path) ? next() : gzip(c, next)));
 
   app.use("*", async (c, next) => {
     await next();
@@ -50,6 +57,8 @@ export function createApp(env = process.env) {
       c.header("Cache-Control", "no-cache, no-store, must-revalidate");
     } else if (path.startsWith("/assets/")) {
       c.header("Cache-Control", "public, max-age=31536000, immutable");
+    } else if (HERO_DATA.test(path)) {
+      c.header("Cache-Control", "public, max-age=86400, stale-while-revalidate=604800");
     }
   });
 
