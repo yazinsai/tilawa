@@ -28,9 +28,11 @@ export interface Field {
 
 const ZOOM = 9;
 let dataPromise: Promise<Data> | null = null;
+/** field.json, fetched once for the whole page (the mushaf hero reads it too). */
+export const fetchFieldData = () => (dataPromise ??= fetch("/field.json").then((r) => r.json() as Promise<Data>));
 
 export async function createField(canvas: HTMLCanvasElement, tip?: HTMLElement, INK = "#fcfbf7"): Promise<Field> {
-  const data = await (dataPromise ??= fetch("/field.json").then((r) => r.json() as Promise<Data>));
+  const data = await fetchFieldData();
   const words = data.words, names = AR ? data.namesAr : data.names;
   const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
   const ctx = canvas.getContext("2d")!;

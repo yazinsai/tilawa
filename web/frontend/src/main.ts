@@ -40,27 +40,27 @@ const VIEWS: View[] = ["idle", "loading", "load-error", "mic-pending", "mic-erro
 let field: Pick<Field, "index" | "survey" | "search" | "lock" | "progress" | "lit"> | null = null;
 let mushaf: Mushaf | null = null;
 let example: { start(): void; stop(): void } | null = null;
+let hero: Promise<unknown>;
 if (params.get("hero") !== "field") {
   document.body.classList.add("hero-mushaf");
-  void createMushaf($("stage")).then((m) => {
+  hero = createMushaf($("stage")).then((m) => {
     field = mushaf = m;
     const ex = (example = createMushafExample(m, { status: $("example-status"), note: $("example-note") }));
-    // Turning pages by hand: the example steps aside, and every page gets its text.
+    // Turning pages by hand: the example steps aside.
     m.onUser = () => {
       if (document.body.dataset.view === "idle") ex.pause();
-      void loadQuran().then((q) => m.setText(q), () => {});
     };
     syncStage((document.body.dataset.view as View | undefined) ?? "idle");
   }, (e) => {
     // No WebGL2: the field instead.
     console.warn("mushaf unavailable:", e);
     document.body.classList.remove("hero-mushaf");
-    showField();
+    return showField();
   });
-} else showField();
+} else hero = showField();
 
 function showField() {
-  void createField($<HTMLCanvasElement>("field"), $("field-tip")).then((f) => {
+  return createField($<HTMLCanvasElement>("field"), $("field-tip")).then((f) => {
     field = f;
     example = createExample(f, { layer: $("example"), verse: $("example-verse"), status: $("example-status"), note: $("example-note") });
     syncStage((document.body.dataset.view as View | undefined) ?? "idle");
@@ -623,8 +623,6 @@ $("btn-copy").addEventListener("click", () => {
   });
 });
 
-startIllustrations();
-
 /** The three latest posts, from the blog's RSS feed. The section stays hidden if there's nothing to show. */
 async function loadBlog() {
   const res = await fetch("/blog/rss.xml");
@@ -655,6 +653,8 @@ async function loadBlog() {
   );
   $("blog").hidden = false;
 }
-void loadBlog().catch(() => {});
+// Below the fold, once the hero has had its turn.
+const below = () => { startIllustrations(); void loadBlog().catch(() => {}); };
+void hero.finally(() => ("requestIdleCallback" in window ? requestIdleCallback(below, { timeout: 2000 }) : setTimeout(below, 300)));
 
 show("idle");

@@ -6,6 +6,22 @@
 .hero-mushaf .stage { min-height: 58svh; }
 .hero-mushaf .dock, .hero-mushaf .notes-wrap { position: relative; z-index: 4; }
 
+/* Until the book's first frame: its silhouette where it opens, sized as layout() in mushaf.ts sizes the pages. */
+.book-placeholder { display: none; }
+.hero-mushaf .book-placeholder { display: block; position: absolute; inset: 40px 0 0; overflow: hidden; container-type: size; pointer-events: none; transition: opacity 0.4s, visibility 0s 0.4s; }
+.hero-mushaf .mushaf-ready .book-placeholder { opacity: 0; visibility: hidden; }
+.book-placeholder > div {
+  /* One page's width; a phone frames the right-hand page. */
+  --pw: min(100cqw - 34px, (100cqh - 50px) * 0.6803);
+  position: absolute; left: 50%; top: 50%; width: calc(var(--pw) * 2); aspect-ratio: 2000 / 1470;
+  translate: calc(-50% - var(--pw) / 2) -50%;
+  background: linear-gradient(90deg, #e9dcbd, #f5edd9 8%, #f5edd9 44%, #d6c59c 50%, #f5edd9 56%, #f5edd9 92%, #e9dcbd);
+  box-shadow: 0 0 0 calc(var(--pw) * 0.018) #121a80, 0 26px 60px -24px rgb(0 3 40 / 0.65);
+}
+@container (width >= 620px) and (aspect-ratio > 9 / 10) {
+  .book-placeholder > div { --pw: min((100cqw - 90px) / 2, (100cqh - 90px) * 0.6803); translate: -50% -50%; }
+}
+
 .mushaf { position: absolute; inset: 40px 0 0; outline: none; touch-action: pan-y; cursor: grab; -webkit-tap-highlight-color: transparent; }
 .mushaf:active { cursor: grabbing; }
 /* Headroom above the box (--lift): a page standing up mid-turn rises over what's above, instead of being cut off. */
