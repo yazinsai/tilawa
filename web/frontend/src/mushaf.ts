@@ -654,6 +654,9 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
     lights.current = lights.from = null;
     bump();
   }
+  // Turning on at a page's last word. Until the reciter moves on, that word doesn't pull the book back.
+  const END_TURN = 600;
+  let endTimer = 0, turnedFor: string | null = null;
   /** Frames the page an ayah is on (on a phone), turning to it first if it's elsewhere. */
   function show(i: number): Promise<void> {
     const p = pageOf(i);
@@ -695,12 +698,17 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
       if (indexes.length) void show(indexes[0]);
     },
     follow(s, a, w) {
-      const i = index(s, a), p = pageOf(i);
-      if (norm(p) !== at || focus !== (p % 2 ? "r" : "l")) void show(i);
+      const i = index(s, a), p = pageOf(i), k = `${s}:${a}:${w}`;
+      if (k !== turnedFor && (norm(p) !== at || focus !== (p % 2 ? "r" : "l"))) void show(i);
       if (lights.current) lights.said.add(lights.current);
       for (let j = 0; j < w; j++) lights.said.add(`${s}:${a}:${j}`);
-      const k = `${s}:${a}:${w}`;
-      if (k !== lights.current) { lights.from = lights.current; lights.current = k; lights.since = performance.now(); }
+      if (k !== lights.current) {
+        lights.from = lights.current; lights.current = k; lights.since = performance.now();
+        // The page's last word: once it's under way, turn to the next page so the reciter can read on.
+        clearTimeout(endTimer); turnedFor = null;
+        if (p < PAGES && i === pageStart[p] - 1 && w === (wordsOf(i)?.length ?? 0) - 1)
+          endTimer = setTimeout(() => { if (lights.current === k) { turnedFor = k; void show(i + 1); } }, END_TURN);
+      }
       bump();
     },
     mark(s, a, w, on) {
