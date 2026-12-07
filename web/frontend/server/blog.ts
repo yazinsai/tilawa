@@ -107,6 +107,9 @@ const GITHUB = "https://github.com/yazinsai/tilawa";
 const CSS = `
 @font-face{font-family:"Bricolage Grotesque Variable";font-style:normal;font-display:swap;font-weight:200 800;font-stretch:75% 100%;src:url(/fonts/bricolage-grotesque-latin.woff2) format("woff2-variations")}
 @font-face{font-family:"IBM Plex Sans Arabic";font-style:normal;font-display:swap;font-weight:500;src:url(/fonts/ibm-plex-sans-arabic-arabic-500.woff2) format("woff2");unicode-range:U+0600-06FF,U+0750-077F,U+0870-08FF,U+FB50-FDFF,U+FE70-FEFF}
+${[400, 600, 700].map((w) => `@font-face{font-family:"IBM Plex Sans Arabic";font-style:normal;font-display:swap;font-weight:${w};src:url(/fonts/ibm-plex-sans-arabic-arabic-${w}.woff2) format("woff2");unicode-range:U+0600-06FF,U+0750-077F,U+0870-08FF,U+FB50-FDFF,U+FE70-FEFF}`).join("\n")}
+html[lang=ar]{--sans:"IBM Plex Sans Arabic","Bricolage Grotesque Variable",system-ui,sans-serif}
+html[lang=ar] :is(h1,h2,h3){letter-spacing:0;font-weight:700}html[lang=ar] .hero h1{line-height:1.2}
 :root{--blue:#1b29e0;--blue-lit:#2536f5;--blue-deep:#0f1899;--white:#fcfbf7;--black:#101114;--paper:var(--white);--ink:#14151a;--ink-2:#55565e;--rule:#cfcfca;--panel:#efefeb;--link:var(--blue);--pad:clamp(20px,5vw,72px);--sans:"Bricolage Grotesque Variable",system-ui,sans-serif;--mono:ui-monospace,SFMono-Regular,Menlo,monospace;color-scheme:light}
 @media (prefers-color-scheme:dark){:root{--paper:var(--black);--ink:#f1f0ec;--ink-2:#a5a6ad;--rule:#2a2b32;--panel:#1d1e24;--link:#9aa1ff;color-scheme:dark}.prose pre{background:var(--panel)!important}}
 *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
@@ -181,16 +184,17 @@ nav a:hover,.release:hover .release-more,.kicker a:hover{text-decoration:underli
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
 `;
 
-export function page(o: { title: string; description: string; path: string; image?: string | null; hero: string; body: string; cover?: boolean; jsonLd?: object; cta?: boolean; css?: string }): string {
+export function page(o: { title: string; description: string; path: string; image?: string | null; hero: string; body: string; cover?: boolean; jsonLd?: object; cta?: boolean; css?: string; lang?: Lang; alt?: string }): string {
   const url = SITE + o.path;
+  const t = UI[o.lang ?? "en"];
   return `<!doctype html>
-<html lang="en">
+<html lang="${t.lang}" dir="${t.dir}">
 <head>
 <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <title>${esc(o.title)}</title>
 <meta name="description" content="${esc(o.description)}" />
 <meta name="theme-color" content="#1B29E0" />
-<link rel="canonical" href="${url}" /><link rel="icon" href="/icon-192.png" />
+<link rel="canonical" href="${url}" />${o.alt ? `<link rel="alternate" hreflang="${t.lang}" href="${url}" /><link rel="alternate" hreflang="${t.other.lang}" href="${SITE + o.alt}" />` : ""}<link rel="icon" href="/icon-192.png" />
 <link rel="preload" href="/fonts/bricolage-grotesque-latin.woff2" as="font" type="font/woff2" crossorigin />
 <link rel="alternate" type="application/rss+xml" title="Tilawa blog" href="${SITE}/blog/rss.xml" />
 <meta property="og:type" content="${o.jsonLd ? "article" : "website"}" /><meta property="og:site_name" content="Tilawa" />
@@ -201,26 +205,45 @@ ${o.jsonLd ? `<script type="application/ld+json">${JSON.stringify(o.jsonLd).repl
 <style>${CSS}${o.css ?? ""}</style>
 </head>
 <body${o.cover ? ` class="with-cover"` : ""}>
-${o.path === RELEASE ? "" : `<a class="release" href="${RELEASE}"><span>Tilawa V2 is out. State of the art, on your device.</span><span class="release-more">Read the release</span></a>`}
+${o.path === RELEASE ? "" : `<a class="release" href="${RELEASE}"><span>${t.release}</span><span class="release-more">${t.releaseMore}</span></a>`}
 <header class="hero">
 <div class="top">
 <a class="wordmark" href="/" aria-label="Tilawa"><span>tilawa</span><span lang="ar">تلاوة</span></a>
-<nav aria-label="Main navigation"><a class="wide-only" href="/#developers">Developers</a><a class="wide-only" href="/apps">Apps</a><a href="/blog">Blog</a><a href="${GITHUB}" target="_blank" rel="noopener">GitHub</a><a href="/ar/" lang="ar" hreflang="ar">العربية</a></nav>
+<nav aria-label="${t.mainNav}"><a class="wide-only" href="${t.home}#developers">${t.developers}</a><a class="wide-only" href="${t.apps}">${t.appsLabel}</a><a href="/blog">${t.blog}</a><a href="${GITHUB}" target="_blank" rel="noopener">GitHub</a><a href="${o.alt ?? t.other.home}" lang="${t.other.lang}" hreflang="${t.other.lang}">${t.other.name}</a></nav>
 </div>
 <div class="hero-body">${o.hero}</div>
 </header>
-<main class="paper">${o.body}${o.cta === false ? "" : CTA}</main>
+<main class="paper">${o.body}${o.cta === false ? "" : t.cta}</main>
 <footer class="colophon">
 <a class="wordmark" href="/" aria-label="Tilawa"><span>tilawa</span><span lang="ar">تلاوة</span></a>
-<p>Free and open source. Runs on your device; your audio is never uploaded.</p>
-<nav aria-label="Footer"><a href="/help/">Help improve Tilawa</a><a href="/apps">Apps</a><a href="/blog">Blog</a><a href="https://www.npmjs.com/package/@tilawa/core" target="_blank" rel="noopener">npm</a><a href="${GITHUB}" target="_blank" rel="noopener">GitHub</a><a href="/support">Support</a><a href="/privacy">Privacy</a></nav>
+<p>${t.colophon}</p>
+<nav aria-label="${t.footerNav}"><a href="/help/">${t.help}</a><a href="${t.apps}">${t.appsLabel}</a><a href="/blog">${t.blog}</a><a href="https://www.npmjs.com/package/@tilawa/core" target="_blank" rel="noopener">npm</a><a href="${GITHUB}" target="_blank" rel="noopener">GitHub</a>${t.lang === "en" ? `<a href="/support">Support</a><a href="/privacy">Privacy</a>` : ""}</nav>
 </footer>
 </body>
 </html>`;
 }
 
 const RELEASE = "/blog/tilawa-v2";
-const CTA = `<aside class="cta"><h2>Recite, and be followed word by word.</h2><p>Tilawa listens on your device, finds your place anywhere in the Quran and notes missed, added or different words. Nothing is uploaded.</p><a class="btn" href="/">Start reciting</a></aside>`;
+const cta = (h: string, p: string, btn: string, href: string) => `<aside class="cta"><h2>${h}</h2><p>${p}</p><a class="btn" href="${href}">${btn}</a></aside>`;
+
+// The shell's words in each language. Arabic strings match ar/index.html.
+export type Lang = "en" | "ar";
+const UI = {
+  en: {
+    lang: "en", dir: "ltr", home: "/", apps: "/apps", appsLabel: "Apps", developers: "Developers", blog: "Blog", mainNav: "Main navigation", footerNav: "Footer",
+    release: "Tilawa V2 is out. State of the art, on your device.", releaseMore: "Read the release",
+    colophon: "Free and open source. Runs on your device; your audio is never uploaded.", help: "Help improve Tilawa",
+    cta: cta("Recite, and be followed word by word.", "Tilawa listens on your device, finds your place anywhere in the Quran and notes missed, added or different words. Nothing is uploaded.", "Start reciting", "/"),
+    other: { lang: "ar", name: "العربية", home: "/ar/" },
+  },
+  ar: {
+    lang: "ar", dir: "rtl", home: "/ar/", apps: "/ar/apps", appsLabel: "التطبيقات", developers: "للمطورين", blog: "المدونة", mainNav: "التنقل الرئيسي", footerNav: "روابط التذييل",
+    release: "صدر تلاوة V2: الأدق في مجاله، ويعمل على جهازك.", releaseMore: "اقرأ الإعلان",
+    colophon: "مجاني ومفتوح المصدر. يعمل على جهازك، وصوتك لا يُرفع أبدًا.", help: "ساعدنا في تحسين تلاوة",
+    cta: cta("رتّل، ويتابعك كلمة بكلمة.", "تلاوة يستمع على جهازك، ويجد موضعك في أي مكان من القرآن، وينبّهك إلى الكلمات الناقصة أو الزائدة أو المختلفة. لا يُرفع شيء.", "ابدأ التلاوة", "/ar/"),
+    other: { lang: "en", name: "English", home: "/" },
+  },
+} as const;
 
 export function createBlog(cfg: BlogConfig) {
   const app = new Hono();
