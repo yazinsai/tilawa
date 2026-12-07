@@ -1,47 +1,69 @@
 import { Hono } from "hono";
-import { page } from "./blog.js";
+import { type Lang, page } from "./blog.js";
 
 /**
- * /apps: apps built on Tilawa, from the running thread at https://x.com/yazinsai/status/2108073614545170558.
+ * /apps and /ar/apps: apps built on Tilawa, from the running thread at https://x.com/yazinsai/status/2108073614545170558.
  * Screenshots and icons live in public/apps/<slug>.* (self-hosted: the site sends COEP require-corp).
  */
 
 type Link = "web" | "appStore" | "googlePlay" | "testflight" | "github";
-type App = { slug: string; name: string; by: string; blurb: string; platforms: string[]; links: Partial<Record<Link, string>>; shot: string; icon?: string; tweet: string };
+type App = { slug: string; name: string; by: string; blurb: string; ar: string; platforms: string[]; links: Partial<Record<Link, string>>; shot: string; icon?: string; tweet: string };
 
-const LINK_LABEL: Record<Link, string> = { appStore: "App Store", googlePlay: "Google Play", testflight: "TestFlight", web: "Website", github: "GitHub" };
+const THREAD = "https://x.com/yazinsai/status/2108073614545170558";
+
+// The page's words in each language. Store names stay as the stores write them.
+const T = {
+  en: {
+    path: "/apps", alt: "/ar/apps", by: "by", onX: "On X", shot: "screenshot", web: "Website",
+    platform: (p: string) => p,
+    title: "Apps built with Tilawa · Tilawa",
+    description: "Quran apps that use Tilawa to follow recitation word by word, on the reader's own device.",
+    hero: (n: number) => `<p class="kicker">Built with Tilawa</p><h1>Apps that listen to you recite.</h1><p class="lede">${n} apps use Tilawa to follow recitation and catch memorization slips, all on the reader's own device. <a href="/#developers">Add it to yours</a>.</p>`,
+    add: `Built something with Tilawa? <a href="${THREAD}" target="_blank" rel="noopener">Reply to the thread on X</a> and we'll add it here.`,
+  },
+  ar: {
+    path: "/ar/apps", alt: "/apps", by: "من", onX: "على X", shot: "لقطة شاشة", web: "الموقع",
+    platform: (p: string) => ({ iPhone: "آيفون", iPad: "آيباد", Android: "أندرويد", Web: "الويب", Mac: "ماك", Chrome: "كروم", Windows: "ويندوز", Linux: "لينكس" })[p] ?? p,
+    title: "تطبيقات مبنية على تلاوة · تلاوة",
+    description: "تطبيقات قرآنية تستخدم تلاوة لمتابعة التلاوة كلمةً بكلمة، على جهاز القارئ نفسه.",
+    hero: (n: number) => `<p class="kicker">مبني على تلاوة</p><h1>تطبيقات تستمع إليك وأنت تتلو.</h1><p class="lede">${n.toLocaleString("ar-EG")} تطبيقًا تستخدم تلاوة لمتابعة القراءة والتنبيه على أخطاء الحفظ، كلها على جهاز القارئ نفسه. <a href="/ar/#developers">أضِفه إلى تطبيقك</a>.</p>`,
+    add: `بنيت شيئًا بتلاوة؟ <a href="${THREAD}" target="_blank" rel="noopener">ردّ على السلسلة في X</a> وسنضيفه هنا.`,
+  },
+};
+
+const LINK_LABEL: Record<Exclude<Link, "web">, string> = { appStore: "App Store", googlePlay: "Google Play", testflight: "TestFlight", github: "GitHub" };
 const LINK_ORDER: Link[] = ["appStore", "googlePlay", "testflight", "web", "github"];
 
 const X = "https://x.com/";
 export const APPS: App[] = [
-  { slug: "sahab-hifz", name: "Sahab Hifz", by: "Sahab", blurb: "Recite from memory and see every mistake, with scheduled revision and tafsir.", platforms: ["iPhone", "iPad"], links: { appStore: "https://apps.apple.com/app/id6751061436", web: "https://sahabhifz.com" }, tweet: `${X}yazinsai/status/2108073619251138574` },
-  { slug: "nuqta", name: "Nuqta", by: "Nuqta", blurb: "Learn Quranic and classical Arabic through grammar taught from the Quran, real texts and daily review.", platforms: ["iPhone", "Android"], links: { appStore: "https://apps.apple.com/app/id6761494826", googlePlay: "https://play.google.com/store/apps/details?id=co.nuqta.app", web: "https://nuqta.co" }, tweet: `${X}yazinsai/status/2108227919432593454` },
-  { slug: "khatm", name: "Khatm", by: "@khatmapp", blurb: "Blocks distracting apps and sites until you read or recite a verse of the Quran.", platforms: ["iPhone", "Android", "Chrome"], links: { appStore: "https://apps.apple.com/app/id6742319173", googlePlay: "https://play.google.com/store/apps/details?id=com.codeturnal.Khatm", web: "https://khatm.app" }, tweet: `${X}yazinsai/status/2109937390387093947` },
-  { slug: "rusukh", name: "Rusūkh", by: "@mouchi6167", blurb: "A hifz planner that fits your week. Recite from memory and it follows you word by word, offline.", platforms: ["iPhone", "iPad"], links: { appStore: "https://apps.apple.com/app/id6784409889" }, tweet: `${X}mouchi6167/status/2113662114481217551` },
-  { slug: "al-quran-app", name: "Al Quran", by: "@al_quran_app", blurb: "Ad-free Quran with 50+ offline reciters. Recite any ayah aloud to jump straight to it.", platforms: ["iPhone", "Android"], links: { appStore: "https://apps.apple.com/app/id6804399573", googlePlay: "https://play.google.com/store/apps/details?id=com.quran.holyquran.app", web: "https://quran.huzaifasaeed.com" }, tweet: `${X}al_quran_app/status/2125095006650425818` },
-  { slug: "quran-pencil", name: "Quran Pencil", by: "@ruqqq", blurb: "A page-for-page printed mushaf that follows along as you recite. Free, no ads, no account.", platforms: ["iPhone", "Android"], links: { googlePlay: "https://play.google.com/store/apps/details?id=sg.ruqqq.quranpencil", testflight: "https://testflight.apple.com/join/RfNmkCSt", web: "https://quranpencil.pages.dev" }, tweet: `${X}ruqqq/status/2125122498522124741` },
-  { slug: "ansit", name: "Ansit", by: "Abdollah Kandrani", blurb: "Names the reciter playing nearby and follows along in the mushaf. 240+ reciters, tafsir and hifz tests.", platforms: ["iPhone", "iPad", "Mac"], links: { appStore: "https://apps.apple.com/app/id6821129228" }, tweet: `${X}yazinsai/status/2125575455075905914` },
-  { slug: "islameco", name: "Islam Eco", by: "@RichKlear", blurb: "Hide the verses and recite from memory with hints on wrong words, or count adhkar by voice.", platforms: ["Web"], links: { web: "https://islameco.com" }, tweet: `${X}RichKlear/status/2126031804264309097` },
-  { slug: "quranreel", name: "Quran Reel", by: "@Yiidiir", blurb: "Captions recitation clips word by word, with translation, as each ayah is recited. All in the browser.", platforms: ["Web"], links: { web: "https://quran-reel.com" }, tweet: `${X}yazinsai/status/2126914717017145589` },
-  { slug: "laqta", name: "Laqta", by: "@yaseentolba", blurb: "Swaps endless scrolling for short Quran moments, and follows along as you recite from memory.", platforms: ["iPhone", "iPad"], links: { appStore: "https://apps.apple.com/app/id6829483602", web: "https://getlaqta.app" }, tweet: `${X}yaseentolba/status/2127579274433438160` },
-  { slug: "quran-tajweed", name: "Quran Tajweed", by: "@_ksa402", blurb: "Open-source offline mushaf with colour-coded tajweed that scrolls along as you recite.", platforms: ["Android"], links: { github: "https://github.com/ksa402/Quran-Tajweed-Android" }, tweet: `${X}_ksa402/status/2128174464818884911` },
-  { slug: "waqt", name: "Waqt", by: "@lonum1rus", blurb: "Prayer times, Quran, adhkar and qibla in Dhivehi and English, made in the Maldives.", platforms: ["iPhone", "Android", "Wear OS", "Windows", "Mac", "Linux", "Google TV"], links: { appStore: "https://apps.apple.com/app/id6762373284", googlePlay: "https://play.google.com/store/apps/details?id=mv.waqt.app", web: "https://waqt.mv" }, tweet: `${X}lonum1rus/status/2114029744241217547` },
-  { slug: "sabaq", name: "Sabaq", by: "@LAS69_", blurb: "Learn to read and memorize the Quran, from the first letter to a whole surah, in French. It listens as you recite.", platforms: ["Web"], links: { web: "https://sabaq.fr" }, tweet: `${X}LAS69_/status/2129176459407417436` },
-  { slug: "myislamhub", name: "MyIslamHub", by: "@AbuZayd93", blurb: "A French Quran site whose recitation mode hides the page and reveals each word as you say it. Hafs, Warsh and Qalun.", platforms: ["Web"], links: { web: "https://myislamhub.com" }, tweet: `${X}AbuZayd93/status/2129592124152652126` },
+  { slug: "sahab-hifz", name: "Sahab Hifz", by: "Sahab", ar: "سمّع من حفظك وشاهد كل خطأ، مع مراجعة مجدولة وتفسير.", blurb: "Recite from memory and see every mistake, with scheduled revision and tafsir.", platforms: ["iPhone", "iPad"], links: { appStore: "https://apps.apple.com/app/id6751061436", web: "https://sahabhifz.com" }, tweet: `${X}yazinsai/status/2108073619251138574` },
+  { slug: "nuqta", name: "Nuqta", by: "Nuqta", ar: "تعلّم العربية القرآنية والفصحى بقواعد مأخوذة من القرآن ونصوص حقيقية ومراجعة يومية.", blurb: "Learn Quranic and classical Arabic through grammar taught from the Quran, real texts and daily review.", platforms: ["iPhone", "Android"], links: { appStore: "https://apps.apple.com/app/id6761494826", googlePlay: "https://play.google.com/store/apps/details?id=co.nuqta.app", web: "https://nuqta.co" }, tweet: `${X}yazinsai/status/2108227919432593454` },
+  { slug: "khatm", name: "Khatm", by: "@khatmapp", ar: "يحجب التطبيقات والمواقع المشتّتة حتى تقرأ آية من القرآن أو تتلوها.", blurb: "Blocks distracting apps and sites until you read or recite a verse of the Quran.", platforms: ["iPhone", "Android", "Chrome"], links: { appStore: "https://apps.apple.com/app/id6742319173", googlePlay: "https://play.google.com/store/apps/details?id=com.codeturnal.Khatm", web: "https://khatm.app" }, tweet: `${X}yazinsai/status/2109937390387093947` },
+  { slug: "rusukh", name: "Rusūkh", by: "@mouchi6167", ar: "مخطط حفظ يناسب أسبوعك. سمّع من حفظك ويتابعك كلمة بكلمة، دون إنترنت.", blurb: "A hifz planner that fits your week. Recite from memory and it follows you word by word, offline.", platforms: ["iPhone", "iPad"], links: { appStore: "https://apps.apple.com/app/id6784409889" }, tweet: `${X}mouchi6167/status/2113662114481217551` },
+  { slug: "al-quran-app", name: "Al Quran", by: "@al_quran_app", ar: "مصحف بلا إعلانات مع أكثر من ٥٠ قارئًا دون إنترنت. اتلُ أي آية بصوتك لتنتقل إليها مباشرة.", blurb: "Ad-free Quran with 50+ offline reciters. Recite any ayah aloud to jump straight to it.", platforms: ["iPhone", "Android"], links: { appStore: "https://apps.apple.com/app/id6804399573", googlePlay: "https://play.google.com/store/apps/details?id=com.quran.holyquran.app", web: "https://quran.huzaifasaeed.com" }, tweet: `${X}al_quran_app/status/2125095006650425818` },
+  { slug: "quran-pencil", name: "Quran Pencil", by: "@ruqqq", ar: "مصحف مطابق للمطبوع صفحةً بصفحة يتابعك وأنت تتلو. مجاني، بلا إعلانات ولا حساب.", blurb: "A page-for-page printed mushaf that follows along as you recite. Free, no ads, no account.", platforms: ["iPhone", "Android"], links: { googlePlay: "https://play.google.com/store/apps/details?id=sg.ruqqq.quranpencil", testflight: "https://testflight.apple.com/join/RfNmkCSt", web: "https://quranpencil.pages.dev" }, tweet: `${X}ruqqq/status/2125122498522124741` },
+  { slug: "ansit", name: "Ansit", by: "Abdollah Kandrani", ar: "يتعرّف على القارئ الذي تسمعه ويتابع التلاوة في المصحف. أكثر من ٢٤٠ قارئًا، مع التفسير واختبارات الحفظ.", blurb: "Names the reciter playing nearby and follows along in the mushaf. 240+ reciters, tafsir and hifz tests.", platforms: ["iPhone", "iPad", "Mac"], links: { appStore: "https://apps.apple.com/app/id6821129228" }, tweet: `${X}yazinsai/status/2125575455075905914` },
+  { slug: "islameco", name: "Islam Eco", by: "@RichKlear", ar: "أخفِ الآيات وسمّع من حفظك مع تنبيه على الكلمات الخاطئة، أو عُدّ أذكارك بصوتك.", blurb: "Hide the verses and recite from memory with hints on wrong words, or count adhkar by voice.", platforms: ["Web"], links: { web: "https://islameco.com" }, tweet: `${X}RichKlear/status/2126031804264309097` },
+  { slug: "quranreel", name: "Quran Reel", by: "@Yiidiir", ar: "يضيف ترجمة وتعليقًا كلمةً بكلمة على مقاطع التلاوة مع كل آية، كله داخل المتصفح.", blurb: "Captions recitation clips word by word, with translation, as each ayah is recited. All in the browser.", platforms: ["Web"], links: { web: "https://quran-reel.com" }, tweet: `${X}yazinsai/status/2126914717017145589` },
+  { slug: "laqta", name: "Laqta", by: "@yaseentolba", ar: "يستبدل التمرير اللانهائي بلحظات قصيرة مع القرآن، ويتابعك وأنت تسمّع من حفظك.", blurb: "Swaps endless scrolling for short Quran moments, and follows along as you recite from memory.", platforms: ["iPhone", "iPad"], links: { appStore: "https://apps.apple.com/app/id6829483602", web: "https://getlaqta.app" }, tweet: `${X}yaseentolba/status/2127579274433438160` },
+  { slug: "quran-tajweed", name: "Quran Tajweed", by: "@_ksa402", ar: "مصحف مفتوح المصدر يعمل دون إنترنت، بتلوين أحكام التجويد، ويتقدم معك وأنت تتلو.", blurb: "Open-source offline mushaf with colour-coded tajweed that scrolls along as you recite.", platforms: ["Android"], links: { github: "https://github.com/ksa402/Quran-Tajweed-Android" }, tweet: `${X}_ksa402/status/2128174464818884911` },
+  { slug: "waqt", name: "Waqt", by: "@lonum1rus", ar: "مواقيت الصلاة والقرآن والأذكار والقبلة بالديفهي والإنجليزية، صُنع في جزر المالديف.", blurb: "Prayer times, Quran, adhkar and qibla in Dhivehi and English, made in the Maldives.", platforms: ["iPhone", "Android", "Wear OS", "Windows", "Mac", "Linux", "Google TV"], links: { appStore: "https://apps.apple.com/app/id6762373284", googlePlay: "https://play.google.com/store/apps/details?id=mv.waqt.app", web: "https://waqt.mv" }, tweet: `${X}lonum1rus/status/2114029744241217547` },
+  { slug: "sabaq", name: "Sabaq", by: "@LAS69_", ar: "تعلّم قراءة القرآن وحفظه بالفرنسية، من الحرف الأول حتى سورة كاملة. يستمع إليك وأنت تتلو.", blurb: "Learn to read and memorize the Quran, from the first letter to a whole surah, in French. It listens as you recite.", platforms: ["Web"], links: { web: "https://sabaq.fr" }, tweet: `${X}LAS69_/status/2129176459407417436` },
+  { slug: "myislamhub", name: "MyIslamHub", by: "@AbuZayd93", ar: "موقع قرآني بالفرنسية فيه وضع تسميع يخفي الصفحة ويُظهر كل كلمة عند نطقها. حفص وورش وقالون.", blurb: "A French Quran site whose recitation mode hides the page and reveals each word as you say it. Hafs, Warsh and Qalun.", platforms: ["Web"], links: { web: "https://myislamhub.com" }, tweet: `${X}AbuZayd93/status/2129592124152652126` },
 ].map((a) => ({ ...a, shot: `/apps/${a.slug}.jpg`, icon: a.slug === "islameco" ? undefined : `/apps/${a.slug}-icon.png` }));
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
-const card = (a: App) => {
-  const links = LINK_ORDER.filter((k) => a.links[k]).map((k, i) => `<a class="${i === 0 ? "go" : ""}" href="${esc(a.links[k]!)}" target="_blank" rel="noopener">${LINK_LABEL[k]}</a>`);
-  const by = a.by.startsWith("@") ? `<a href="https://x.com/${esc(a.by.slice(1))}" target="_blank" rel="noopener">${esc(a.by)}</a>` : esc(a.by);
+const card = (t: (typeof T)[Lang]) => (a: App) => {
+  const links = LINK_ORDER.filter((k) => a.links[k]).map((k, i) => `<a class="${i === 0 ? "go" : ""}" href="${esc(a.links[k]!)}" target="_blank" rel="noopener">${k === "web" ? t.web : LINK_LABEL[k]}</a>`);
+  const by = `<bdi>${a.by.startsWith("@") ? `<a href="https://x.com/${esc(a.by.slice(1))}" target="_blank" rel="noopener" dir="ltr">${esc(a.by)}</a>` : esc(a.by)}</bdi>`;
   return `<li class="app" id="${esc(a.slug)}">
-<div class="shot"><img src="${esc(a.shot)}" alt="${esc(a.name)} screenshot" loading="lazy" decoding="async" /></div>
+<div class="shot"><img src="${esc(a.shot)}" alt="${esc(a.name)} ${t.shot}" loading="lazy" decoding="async" /></div>
 <div class="app-body">
-<div class="app-head">${a.icon ? `<img class="icon" src="${esc(a.icon)}" alt="" loading="lazy" />` : `<span class="icon" aria-hidden="true">${esc(a.name[0])}</span>`}<div><h2>${esc(a.name)}</h2><p class="by">by ${by}</p></div></div>
-<p class="blurb">${esc(a.blurb)}</p>
-<ul class="platforms">${a.platforms.map((p) => `<li>${esc(p)}</li>`).join("")}</ul>
-<div class="links">${links.join("")}<a class="tweet" href="${esc(a.tweet)}" target="_blank" rel="noopener" aria-label="${esc(a.name)} on X">On X</a></div>
+<div class="app-head">${a.icon ? `<img class="icon" src="${esc(a.icon)}" alt="" loading="lazy" />` : `<span class="icon" aria-hidden="true">${esc(a.name[0])}</span>`}<div><h2><bdi>${esc(a.name)}</bdi></h2><p class="by">${t.by} ${by}</p></div></div>
+<p class="blurb">${esc(t === T.ar ? a.ar : a.blurb)}</p>
+<ul class="platforms">${a.platforms.map((p) => `<li>${esc(t.platform(p))}</li>`).join("")}</ul>
+<div class="links">${links.join("")}<a class="tweet" href="${esc(a.tweet)}" target="_blank" rel="noopener" aria-label="${esc(a.name)} ${t.onX}">${t.onX}</a></div>
 </div>
 </li>`;
 };
@@ -69,17 +91,22 @@ const CSS = `
 
 export function createApps() {
   const app = new Hono();
-  app.get("/apps", (c) =>
-    c.html(
-      page({
-        title: "Apps built with Tilawa · Tilawa",
-        description: "Quran apps that use Tilawa to follow recitation word by word, on the reader's own device.",
-        path: "/apps",
-        hero: `<p class="kicker">Built with Tilawa</p><h1>Apps that listen to you recite.</h1><p class="lede">${APPS.length} apps use Tilawa to follow recitation and catch memorization slips, all on the reader's own device. <a href="/#developers">Add it to yours</a>.</p>`,
-        body: `<ol class="apps">${APPS.map(card).join("")}</ol><p class="add">Built something with Tilawa? <a href="https://x.com/yazinsai/status/2108073614545170558" target="_blank" rel="noopener">Reply to the thread on X</a> and we'll add it here.</p>`,
-        css: CSS,
-      }),
-    ),
-  );
+  for (const lang of ["en", "ar"] as const) {
+    const t = T[lang];
+    app.get(t.path, (c) =>
+      c.html(
+        page({
+          title: t.title,
+          description: t.description,
+          path: t.path,
+          alt: t.alt,
+          lang,
+          hero: t.hero(APPS.length),
+          body: `<ol class="apps">${APPS.map(card(t)).join("")}</ol><p class="add">${t.add}</p>`,
+          css: CSS,
+        }),
+      ),
+    );
+  }
   return app;
 }
