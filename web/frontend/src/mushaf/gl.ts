@@ -37,10 +37,12 @@ export const gutter = (s: number, T: number, pw: number) => {
   return Math.atan((T / lambda) * Math.exp(-s / lambda)) + 0.07 * (1 - (2 * s) / pw) * Math.min(1, s / (pw * 0.15));
 };
 
+// The sheet's profile across and down the page, reused by every sheet() call.
+const px = new Float32Array(VERTS), pz = new Float32Array(VERTS);
+
 /** Positions and normals (interleaved with uv: 8 floats a vertex) of a sheet in this pose. */
 export function sheet(out: Float32Array, pose: Pose, pw: number, ph: number): Float32Array {
   const ds = pw / NX, dir = pose.mirror ? 1 : -1;
-  const px = new Float32Array(VERTS), pz = new Float32Array(VERTS);
   for (let j = 0; j <= NY; j++) {
     const yn = j / NY, w = pose.weight(yn);
     let x = 0, z = 0;
@@ -283,7 +285,8 @@ void main() {
 }`;
 
 // ----------------------------------------------------------------------------------------------- The renderer
-export interface SheetDraw { data: Float32Array; mirror: boolean; front: WebGLTexture; back: WebGLTexture | null }
+/** A sheet to draw: `fresh` when its data changed since it was last drawn (else its buffer is drawn as it is). */
+export interface SheetDraw { data: Float32Array; fresh: boolean; mirror: boolean; front: WebGLTexture; back: WebGLTexture | null }
 export interface Camera { x: number; y: number; zoom: number; tilt: number; yaw: number }
 
 export class BookGL {
@@ -291,7 +294,7 @@ export class BookGL {
   private readonly prog: WebGLProgram;
   private readonly depthProg: WebGLProgram;
   private readonly sheetIndex: WebGLBuffer;
-  private readonly buffers = new Map<Float32Array, { buf: WebGLBuffer; sent: boolean }>();
+  private readonly buffers = new Map<Float32Array, { buf: WebGLBuffer; size: number }>();
   private readonly fixed = new Map<string, { key: string; data: Float32Array }>();
   private warmed = false;
   private readonly shadowTex: WebGLTexture;
@@ -301,6 +304,10 @@ export class BookGL {
   private readonly rawSampler: WebGLSampler;
   private readonly blank: WebGLTexture;
   private readonly aniso: number;
+  // Textures with mipmaps, and those of them whose mipmaps are behind their pixels (patched while something moves).
+  private readonly mipmapped = new WeakSet<WebGLTexture>();
+  private readonly staleMip = new WeakSet<WebGLTexture>();
+  private light = { key: "", vp: new Float32Array(16) };
   private u: Record<string, WebGLUniformLocation | null> = {};
   private du: Record<string, WebGLUniformLocation | null> = {};
   private W = 1; private H = 1; private dpr = 1;
@@ -379,7 +386,7 @@ export class BookGL {
     gl.bindTexture(gl.TEXTURE_2D, tex);
     gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src);
-    if (!fast) gl.generateMipmap(gl.TEXTURE_2D);
+    if (!fast) { gl.generateMipmap(gl.TEXTURE_2D); this.mipmapped.add(tex); }
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, fast ? gl.LINEAR : gl.LINEAR_MIPMAP_LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
@@ -388,15 +395,32 @@ export class BookGL {
     return tex;
   }
 
-  /** Uploads one region of a page (its pixels, at x, y) into the page's texture. */
-  patch(tex: WebGLTexture, pixels: ImageData, x: number, y: number) {
+  /**
+   * Uploads one region of a page (drawn on src, placed at x, y) into the page's texture. Its mipmaps are left behind
+   * (sampled without them) until finalizeMip, so a moving cursor doesn't rebuild them every frame.
+   */
+  patch(tex: WebGLTexture, src: TexImageSource, x: number, y: number) {
     const gl = this.gl;
     gl.bindTexture(gl.TEXTURE_2D, tex);
-    gl.texSubImage2D(gl.TEXTURE_2D, 0, x, y, pixels.width, pixels.height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
-    if (gl.getTexParameter(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER) !== gl.LINEAR) gl.generateMipmap(gl.TEXTURE_2D);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, x, y, gl.RGBA, gl.UNSIGNED_BYTE, src);
+    if (!this.mipmapped.has(tex) || this.staleMip.has(tex)) return;
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    this.staleMip.add(tex);
   }
 
-  drop(tex: WebGLTexture) { this.gl.deleteTexture(tex); }
+  /** Brings a patched texture's mipmaps up to date, once what was moving on it has settled. */
+  finalizeMip(tex: WebGLTexture) {
+    if (!this.staleMip.delete(tex)) return;
+    const gl = this.gl;
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.generateMipmap(gl.TEXTURE_2D);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+  }
+
+  drop(tex: WebGLTexture) {
+    this.mipmapped.delete(tex); this.staleMip.delete(tex);
+    this.gl.deleteTexture(tex);
+  }
 
   resize(w: number, h: number, dpr: number) {
     this.W = w; this.H = h; this.dpr = dpr;
@@ -432,7 +456,8 @@ export class BookGL {
     // The light looks at the book from its own direction, orthographically.
     const L = this.L, D = 3000;
     const ex = pw * 1.25 + 80, ey = ph * 0.62 + 80;
-    const lightVP = mul(ortho(-ex, ex, -ey, ey, D - 900, D + 900), lookAt([L[0] * D, L[1] * D, L[2] * D], [0, 0, 0], [0, 1, 0]));
+    if (this.light.key !== `${pw}x${ph}`) this.light = { key: `${pw}x${ph}`, vp: mul(ortho(-ex, ex, -ey, ey, D - 900, D + 900), lookAt([L[0] * D, L[1] * D, L[2] * D], [0, 0, 0], [0, 1, 0])) };
+    const lightVP = this.light.vp;
 
     // The book's fixed parts, rebuilt only when their size or the blocks' thickness changes.
     const tl = Math.round(TL * 4) / 4, tr = Math.round(TR * 4) / 4;
@@ -446,13 +471,13 @@ export class BookGL {
       return data;
     };
     const size = `${pw}x${ph}`;
-    type Mesh = { data: Float32Array; mode: number; indexed: boolean; mirror?: boolean; front?: WebGLTexture; back?: WebGLTexture | null };
+    type Mesh = { data: Float32Array; mode: number; indexed: boolean; fresh?: boolean; mirror?: boolean; front?: WebGLTexture; back?: WebGLTexture | null };
     const meshes: Mesh[] = [
       { data: fixed(`cover|${size}`, () => box(-pw - margin, pw + margin, -ph / 2 - margin, ph / 2 + margin, -cover, 0)), mode: 2, indexed: false },
       { data: fixed(`left|${size}|${tl}`, () => block(tl, -1, pw, ph)), mode: 1, indexed: false },
       { data: fixed(`right|${size}|${tr}`, () => block(tr, 1, pw, ph)), mode: 1, indexed: false },
       { data: fixed(`ribbon|${size}|${tr}`, () => ribbon(tr, pw, ph, cover)), mode: 3, indexed: false },
-      ...sheets.map((s) => ({ data: s.data, mode: 0, indexed: true, mirror: s.mirror, front: s.front, back: s.back })),
+      ...sheets.map((s) => ({ data: s.data, mode: 0, indexed: true, fresh: s.fresh, mirror: s.mirror, front: s.front, back: s.back })),
     ];
     const ground: Mesh = { data: fixed(`ground|${size}`, () => box(-pw - 160, pw + 160, -ph / 2 - 160, ph / 2 + 160, -cover - 0.6, -cover - 0.5)), mode: 4, indexed: false };
     // Only a turning leaf casts a shadow worth a shadow map; at rest the pass (and its taps) are skipped.
@@ -461,14 +486,16 @@ export class BookGL {
     const casters = this.warmed ? meshes.slice(6) : meshes.slice(4, 6);
     this.warmed = true;
 
-    // One buffer per array: an array already uploaded this frame (or, for the fixed parts, ever) isn't sent again.
+    // One buffer per array: an array already uploaded this frame (or, unless it's fresh, ever) isn't sent again.
     const sent = new Set<Float32Array>();
-    const bind = (m: { data: Float32Array; indexed: boolean }) => {
+    const bind = (m: { data: Float32Array; indexed: boolean; fresh?: boolean }) => {
       let b = this.buffers.get(m.data);
-      if (!b) { b = { buf: gl.createBuffer()!, sent: false }; this.buffers.set(m.data, b); }
+      if (!b) { b = { buf: gl.createBuffer()!, size: 0 }; this.buffers.set(m.data, b); }
       gl.bindBuffer(gl.ARRAY_BUFFER, b.buf);
-      // Sheets change every frame; the fixed parts once.
-      if ((m.indexed || !b.sent) && !sent.has(m.data)) { gl.bufferData(gl.ARRAY_BUFFER, m.data, gl.DYNAMIC_DRAW); b.sent = true; }
+      if ((m.fresh || !b.size) && !sent.has(m.data)) {
+        if (b.size === m.data.byteLength) gl.bufferSubData(gl.ARRAY_BUFFER, 0, m.data);
+        else { gl.bufferData(gl.ARRAY_BUFFER, m.data, gl.DYNAMIC_DRAW); b.size = m.data.byteLength; }
+      }
       sent.add(m.data);
       gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 32, 0);
       gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 32, 12);

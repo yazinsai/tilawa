@@ -30,6 +30,7 @@
   </head>
   <!-- The Arabic page. Same structure and ids as ../index.html: change both together. -->
   <body data-view="idle">
+    <script>if (new URLSearchParams(location.search).get("hero") !== "field") document.body.classList.add("hero-mushaf");</script>
     <a class="release" href="/blog/tilawa-v2">
       <span>صدر تلاوة V2: الأدق في مجاله، ويعمل على جهازك.</span>
       <span class="release-more">اقرأ الإعلان</span>
@@ -51,6 +52,7 @@
 
           <section id="stage" class="stage" aria-labelledby="demo-title">
             <h2 id="demo-title" class="sr">جرّب تلاوة</h2>
+            <div class="book-placeholder" aria-hidden="true"><div></div></div>
             <canvas id="field" aria-hidden="true"></canvas>
             <p id="field-tip" class="tip" hidden></p>
 

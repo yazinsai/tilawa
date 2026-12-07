@@ -130,6 +130,7 @@ export function createMushafExample(m: Mushaf, el: { status: HTMLElement; note: 
     const live = () => id === run;
     for (let n = 0; live(); n = (n + 1) % PASSAGES.length) {
       const p = PASSAGES[n], name = `${m.names[p.surah - 1]} ${p.surah}`;
+      m.preload(m.index(p.surah, p.from)); // the page it turns to, set while it surveys
       m.survey();
       el.note.hidden = true;
       el.status.textContent = t("604 pages. Start anywhere.", "٦٠٤ صفحات. ابدأ من أي موضع.");

@@ -29,6 +29,7 @@
     <meta name="twitter:image" content="https://tilawa.dev/meta-image.png" />
   </head>
   <body data-view="idle">
+    <script>if (new URLSearchParams(location.search).get("hero") !== "field") document.body.classList.add("hero-mushaf");</script>
     <a class="release" href="/blog/tilawa-v2">
       <span>Tilawa V2 is out. State of the art, on your device.</span>
       <span class="release-more">Read the release</span>
@@ -50,6 +51,7 @@
 
           <section id="stage" class="stage" aria-labelledby="demo-title">
             <h2 id="demo-title" class="sr">Try Tilawa</h2>
+            <div class="book-placeholder" aria-hidden="true"><div></div></div>
             <canvas id="field" aria-hidden="true"></canvas>
             <p id="field-tip" class="tip" hidden></p>
 
