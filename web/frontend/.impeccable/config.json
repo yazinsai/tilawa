@@ -20,6 +20,18 @@
         ],
         "createdAt": "2026-12-01T04:03:42.538Z",
         "reason": "Claude decided: on phones the mushaf hero deliberately shrinks the headline so the page fills the screen (mushaf.css comment). Wide screens have a clear scale (63/68/22/16px)."
+      },
+      {
+        "rule": "design-system-font",
+        "value": "bricolage grotesque variable",
+        "createdAt": "2026-12-07T05:23:37.228Z",
+        "reason": "agent: site-wide brand font already in src/site.css before this change"
+      },
+      {
+        "rule": "design-system-font",
+        "value": "ibm plex sans arabic",
+        "createdAt": "2026-12-07T05:23:37.240Z",
+        "reason": "agent: site-wide Arabic wordmark font already in src/site.css before this change"
       }
     ]
   }
