@@ -181,7 +181,7 @@ nav a:hover,.release:hover .release-more,.kicker a:hover{text-decoration:underli
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
 `;
 
-export function page(o: { title: string; description: string; path: string; image?: string | null; hero: string; body: string; cover?: boolean; jsonLd?: object; cta?: boolean }): string {
+export function page(o: { title: string; description: string; path: string; image?: string | null; hero: string; body: string; cover?: boolean; jsonLd?: object; cta?: boolean; css?: string }): string {
   const url = SITE + o.path;
   return `<!doctype html>
 <html lang="en">
@@ -198,14 +198,14 @@ export function page(o: { title: string; description: string; path: string; imag
 <meta property="og:url" content="${url}" /><meta property="og:image" content="${esc(o.image ?? `${SITE}/meta-image.png`)}" />
 <meta name="twitter:card" content="summary_large_image" />
 ${o.jsonLd ? `<script type="application/ld+json">${JSON.stringify(o.jsonLd).replace(/</g, "\\u003c")}</script>` : ""}
-<style>${CSS}</style>
+<style>${CSS}${o.css ?? ""}</style>
 </head>
 <body${o.cover ? ` class="with-cover"` : ""}>
 ${o.path === RELEASE ? "" : `<a class="release" href="${RELEASE}"><span>Tilawa V2 is out. State of the art, on your device.</span><span class="release-more">Read the release</span></a>`}
 <header class="hero">
 <div class="top">
 <a class="wordmark" href="/" aria-label="Tilawa"><span>tilawa</span><span lang="ar">تلاوة</span></a>
-<nav aria-label="Main navigation"><a class="wide-only" href="/#developers">Developers</a><a href="/blog">Blog</a><a href="${GITHUB}" target="_blank" rel="noopener">GitHub</a><a href="/ar/" lang="ar" hreflang="ar">العربية</a></nav>
+<nav aria-label="Main navigation"><a class="wide-only" href="/#developers">Developers</a><a class="wide-only" href="/apps">Apps</a><a href="/blog">Blog</a><a href="${GITHUB}" target="_blank" rel="noopener">GitHub</a><a href="/ar/" lang="ar" hreflang="ar">العربية</a></nav>
 </div>
 <div class="hero-body">${o.hero}</div>
 </header>
@@ -213,7 +213,7 @@ ${o.path === RELEASE ? "" : `<a class="release" href="${RELEASE}"><span>Tilawa V
 <footer class="colophon">
 <a class="wordmark" href="/" aria-label="Tilawa"><span>tilawa</span><span lang="ar">تلاوة</span></a>
 <p>Free and open source. Runs on your device; your audio is never uploaded.</p>
-<nav aria-label="Footer"><a href="/help/">Help improve Tilawa</a><a href="/blog">Blog</a><a href="https://www.npmjs.com/package/@tilawa/core" target="_blank" rel="noopener">npm</a><a href="${GITHUB}" target="_blank" rel="noopener">GitHub</a><a href="/support">Support</a><a href="/privacy">Privacy</a></nav>
+<nav aria-label="Footer"><a href="/help/">Help improve Tilawa</a><a href="/apps">Apps</a><a href="/blog">Blog</a><a href="https://www.npmjs.com/package/@tilawa/core" target="_blank" rel="noopener">npm</a><a href="${GITHUB}" target="_blank" rel="noopener">GitHub</a><a href="/support">Support</a><a href="/privacy">Privacy</a></nav>
 </footer>
 </body>
 </html>`;
