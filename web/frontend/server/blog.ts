@@ -106,7 +106,7 @@ const GITHUB = "https://github.com/yazinsai/tilawa";
 // Paper turns ink-dark when the reader's system is dark; the hero and the CTA stay cobalt either way.
 const CSS = `
 @font-face{font-family:"Bricolage Grotesque Variable";font-style:normal;font-display:swap;font-weight:200 800;font-stretch:75% 100%;src:url(/fonts/bricolage-grotesque-latin.woff2) format("woff2-variations")}
-@font-face{font-family:"IBM Plex Sans Arabic";font-style:normal;font-display:swap;font-weight:500;src:url(/fonts/ibm-plex-sans-arabic-500.ttf) format("truetype")}
+@font-face{font-family:"IBM Plex Sans Arabic";font-style:normal;font-display:swap;font-weight:500;src:url(/fonts/ibm-plex-sans-arabic-arabic-500.woff2) format("woff2");unicode-range:U+0600-06FF,U+0750-077F,U+0870-08FF,U+FB50-FDFF,U+FE70-FEFF}
 :root{--blue:#1b29e0;--blue-lit:#2536f5;--blue-deep:#0f1899;--white:#fcfbf7;--black:#101114;--paper:var(--white);--ink:#14151a;--ink-2:#55565e;--rule:#cfcfca;--panel:#efefeb;--link:var(--blue);--pad:clamp(20px,5vw,72px);--sans:"Bricolage Grotesque Variable",system-ui,sans-serif;--mono:ui-monospace,SFMono-Regular,Menlo,monospace;color-scheme:light}
 @media (prefers-color-scheme:dark){:root{--paper:var(--black);--ink:#f1f0ec;--ink-2:#a5a6ad;--rule:#2a2b32;--panel:#1d1e24;--link:#9aa1ff;color-scheme:dark}.prose pre{background:var(--panel)!important}}
 *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}

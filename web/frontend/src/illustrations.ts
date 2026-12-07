@@ -41,7 +41,9 @@ async function playSearch(canvas: HTMLCanvasElement) {
 }
 
 export function startIllustrations() {
-  void playSearch(document.getElementById("mini-field") as HTMLCanvasElement).catch(console.error);
+  // The whole-Quran search starts as it nears the screen.
+  const mini = document.getElementById("mini-field") as HTMLCanvasElement;
+  new IntersectionObserver(([e], io) => { if (e.isIntersecting) { io.disconnect(); void playSearch(mini).catch(console.error); } }, { rootMargin: "300px" }).observe(mini);
   if (reduced) return;
   playVerse(document.getElementById("sample-follow")!);
   playVerse(document.getElementById("sample-catch")!, 1);

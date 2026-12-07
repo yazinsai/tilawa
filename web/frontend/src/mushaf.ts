@@ -6,15 +6,18 @@
  * themselves: drag, tap or the arrow keys.
  *
  * Each page holds the ayahs of the printed Madani page (page starts from Tanzil, public/mushaf.json), set in fifteen
- * lines of our own breaking. The full text (public/quran-text.txt) loads when the page is idle; until then pages
- * outside the example's are drawn as lines of text.
+ * lines of our own breaking. The opening spread is drawn from data in the bundle (mushaf/opening.ts) as soon as the
+ * font is in; the rest of the book opens when mushaf.json arrives. The full text (public/quran-text.txt) loads after
+ * the first frame; until then pages outside the example's are drawn as lines of text.
  */
 
 import "./mushaf.css";
+import { fetchFieldData } from "./field";
 import { AR } from "./i18n";
 import { ayahKey, splitDisplayWords, type QuranText } from "./lib/quran-words";
 import { BookGL, gutter, sheet, FLAT, NX, NY, type Pose, type SheetDraw } from "./mushaf/gl";
 import { arabicDigits, blank as paper, FONT, inkPage, layoutPage, measureWords, PageArt, PH, PW, type Ayah, type Lights } from "./mushaf/page";
+import { OPENING } from "./mushaf/opening";
 import type { PageRequest } from "./mushaf/pages.worker";
 
 type Data = { pages: number[]; juz: number[]; lines?: number[][]; verses: Record<string, string> };
@@ -43,6 +46,8 @@ export interface Mushaf {
   mark(surah: number, ayah: number, word: number, on: boolean): void;
   /** The whole text, from the engine's display text. */
   setText(text: QuranText): void;
+  /** Sets the spread an ayah is on ahead of time, so a turn to it lands sharp. */
+  preload(index: number): void;
   /** Called with the page each turn lands on. */
   onTurn: ((page: number) => void) | null;
   /** Called when the reader turns a page themselves. */
@@ -92,20 +97,29 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
   const canvas = document.createElement("canvas");
   root.append(canvas);
   const book = new BookGL(canvas); // throws without WebGL2: the caller shows the field instead
-  const [data, meta] = await Promise.all([
-    fetch("/mushaf.json").then((r) => r.json() as Promise<Data>),
-    fetch("/field.json").then((r) => r.json() as Promise<Meta>),
-    document.fonts.load(`100px ${FONT}`, "بسم").catch(() => {}),
-  ]);
+  const book$: Promise<[Data, Meta]> = Promise.all([fetch("/mushaf.json").then((r) => r.json() as Promise<Data>), fetchFieldData()]);
+  // Pages are set and drawn in workers (two where there are cores to spare), so a riffle doesn't stutter while they're
+  // drawn. Replies from before the last forget (a resize, the full text arriving) are dropped.
+  const pool: { worker: Worker; busy: number }[] = [];
+  for (let n = navigator.hardwareConcurrency >= 4 ? 2 : 1; pool.length < n; ) {
+    try { pool.push({ worker: new Worker(new URL("./mushaf/pages.worker.ts", import.meta.url), { type: "module" }), busy: 0 }); } catch { break; }
+  }
+  await document.fonts.load(`100px ${FONT}`, "بسم").catch(() => {});
   stage.append(root);
   const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
-  const names = AR ? meta.namesAr : meta.names;
 
   // ------------------------------------------------------------------------------------------- The text
-  const surahStart: number[] = [], surahOf: number[] = [];
-  meta.ayahs.forEach((n, s) => { surahStart.push(surahOf.length); for (let a = 0; a < n; a++) surahOf.push(s); });
-  const total = surahOf.length;
-  const pageStart = [...data.pages, total];
+  // The opening spread until the whole book's data arrives; the book has only the pages its data covers.
+  let data: Data, meta: Meta, total = 0;
+  let surahStart: number[] = [], surahOf: number[] = [], pageStart: number[] = [];
+  function read(d: Data, m: Meta) {
+    data = d; meta = m; surahStart = []; surahOf = [];
+    m.ayahs.forEach((n, s) => { surahStart.push(surahOf.length); for (let a = 0; a < n; a++) surahOf.push(s); });
+    total = surahOf.length;
+    pageStart = [...d.pages, total];
+  }
+  read(OPENING.data, OPENING.meta);
+  const last = () => data.pages.length;
   const lastAtOrBefore = (xs: number[], i: number) => { let lo = 0, hi = xs.length - 1; while (lo < hi) { const m = (lo + hi + 1) >> 1; xs[m] <= i ? (lo = m) : (hi = m - 1); } return lo; };
   const pageOf = (i: number) => lastAtOrBefore(data.pages, i) + 1;
   const index = (s: number, a: number) => Math.min(total - 1, (surahStart[s - 1] ?? 0) + a - 1);
@@ -160,7 +174,7 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
     const old = [...arts.entries()].filter(([, v]) => v.used < now).sort((x, y) => x[1].used - y[1].used);
     for (const [k, v] of old.slice(0, arts.size - cap)) { if (v.tex) book.drop(v.tex); v.art.close(); arts.delete(k); }
   }
-  /** Page p's art, drawn here and now if the worker hasn't sent it yet. */
+  /** Page p's art, drawn here and now if a worker hasn't sent it yet. */
   function art(p: number, lo: boolean): Art {
     const key = keyOf(p, lo);
     const a = arts.get(key);
@@ -170,14 +184,16 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
   }
   /** The texture of page p, drawn with this take's lights. */
   function texture(p: number, lo = false): WebGLTexture | null {
-    if (p < 1 || p > PAGES) return null;
+    if (p < 1 || p > last()) return null;
     const a = art(p, lo);
     a.used = Math.max(a.used, now);
     if (a.drawn !== version || a.moving || !a.tex) {
-      const { moving, dirty } = a.art.draw(lights, now);
+      const { moving, dirty, patch } = a.art.draw(lights, now);
+      a.tex ??= book.texture(a.art.inked, lo);
+      if (dirty) book.patch(a.tex, patch, dirty[0], dirty[1]);
+      // Mipmaps wait until the lights settle.
+      if (!moving) book.finalizeMip(a.tex);
       a.moving = moving;
-      if (!a.tex) a.tex = book.texture(a.art.image, lo);
-      else if (dirty) book.patch(a.tex, a.art.pixels(dirty), dirty[0], dirty[1]);
       a.drawn = version;
     }
     return a.tex;
@@ -188,15 +204,21 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
     if (!leaves.length) prepare(p, false);
     return texture(p, true);
   }
-  const ready = (p: number, lo: boolean) => p < 1 || p > PAGES || arts.has(keyOf(p, lo));
-  /** Asks for a page ahead of time: from the worker, or (without one) drawn a few milliseconds a frame. */
+  const ready = (p: number, lo: boolean) => p < 1 || p > last() || arts.has(keyOf(p, lo));
+  /**
+   * Asks for a page ahead of time (one already set is kept a while longer): from the least busy worker, or (without
+   * one) drawn a few milliseconds a frame.
+   */
   function prepare(p: number, lo: boolean) {
-    const key = keyOf(p, lo);
+    const key = keyOf(p, lo), a = arts.get(key);
+    if (a) a.used = Math.max(a.used, performance.now() + 4000);
     if (ready(p, lo) || asked.has(key)) return;
-    if (!worker) return void (queue.some(([q, l]) => q === p && l === lo) || queue.push([p, lo]));
+    if (!pool.length) return void (queue.some(([q, l]) => q === p && l === lo) || queue.push([p, lo]));
     asked.add(key);
     const req: PageRequest = { id: generation, page: p, ayahs: ayahsOf(p), head: headOf(p), printed: data.lines?.[p - 1] ?? null, next: nextOf(p), scale: scaleOf(lo), bare: !lo };
-    worker.postMessage(req);
+    const w = pool.reduce((x, y) => (y.busy < x.busy ? y : x));
+    w.busy++;
+    w.worker.postMessage(req);
   }
   function forget(ghostsOnly: boolean) {
     generation++;
@@ -205,18 +227,14 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
   }
   /** Pages a riffle will show, when there's no worker: set ahead of time a few milliseconds a frame. */
   const queue: [number, boolean][] = [];
-  let warming = false;
 
-  // Pages are set and drawn in a worker, so a riffle doesn't stutter while they're drawn. Replies from before the
-  // last forget (a resize, the full text arriving) are dropped.
-  let worker: Worker | null = null;
   let generation = 0;
   const asked = new Set<string>();
-  const arrived: [number, boolean][] = []; // pages from the worker whose textures aren't uploaded yet
-  try { worker = new Worker(new URL("./mushaf/pages.worker.ts", import.meta.url), { type: "module" }); } catch { worker = null; }
-  if (worker) worker.onmessage = (e: MessageEvent) => {
+  const arrived: [number, boolean][] = []; // pages from the workers whose textures aren't uploaded yet
+  for (const w of pool) w.worker.onmessage = (e: MessageEvent) => {
     const r = e.data as { id: number; unsupported?: boolean; lay: PageArt["lay"]; inked: ImageBitmap; base: ImageBitmap | null };
-    if (r.unsupported) { worker?.terminate(); worker = null; asked.clear(); return; }
+    if (r.unsupported) { for (const { worker } of pool) worker.terminate(); pool.length = 0; asked.clear(); return; }
+    w.busy--;
     const lo = !r.base, key = keyOf(r.lay.page, lo);
     if (r.id !== generation || arts.has(key)) { r.inked.close(); r.base?.close(); return; }
     asked.delete(key);
@@ -225,22 +243,22 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
     wake();
   };
 
-  // The full text, when the page has a moment.
+  // The full text, as soon as the book is on screen.
   const idle = (cb: () => void) => ("requestIdleCallback" in window ? requestIdleCallback(cb, { timeout: 2500 }) : setTimeout(cb, 1200));
-  idle(() => void fetch("/quran-text.txt").then((r) => (r.ok ? r.text() : Promise.reject(r.status))).then((t) => {
+  const loadText = () => void fetch("/quran-text.txt").then((r) => (r.ok ? r.text() : Promise.reject(r.status))).then((t) => {
     if (full) return;
     lines = t.split("\n");
     forget(true);
     wake();
     // Without a worker, measure every word ahead of time in idle moments, so setting a page mid-riffle is quick.
-    if (worker) return;
+    if (pool.length) return;
     let i = 0;
     const warm = (d?: IdleDeadline) => {
       for (const end = performance.now() + (d ? Math.min(8, d.timeRemaining()) : 6); i < total && performance.now() < end; i++) measureWords(wordsOf(i) ?? []);
       if (i < total) idle(warm as () => void);
     };
     idle(warm as () => void);
-  }, () => {}));
+  }, () => {});
 
   // ------------------------------------------------------------------------------------------- The book's state
   let wide = true; // the spread fits: show both pages
@@ -268,7 +286,7 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
   let pan: { base: number; dx: number } | null = null;
   let pointer: { x: number; y: number } | null = null;
 
-  const norm = (p: number) => { p = clamp(p, 1, PAGES); return p - ((p + 1) % 2); };
+  const norm = (p: number) => { p = clamp(p, 1, last()); return p - ((p + 1) % 2); };
   const thickness = (pagesOnSide: number) => Math.max(1.5, (pagesOnSide / PAGES) * pw * 0.065);
 
   function edges() {
@@ -339,9 +357,10 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
       for (let k = 0, f = origin; k < Math.min(n, 3); f = stops[k++]) for (const p of pages(k, f)) prepare(p, k < n - 2);
       // Then where it lands, sharp, well before it gets there.
       for (let k = Math.max(0, n - 2); k < n; k++) for (const p of pages(k, k ? stops[k - 1] : origin)) prepare(p, false);
-      for (let n0 = 0; n0 < 30 && pages(0, origin).some((p) => !ready(p, n > 2)); n0++) await frameDone();
+      // A frame or two for the first leaf's pages (usually set already, at rest), a few more for a riffle's.
+      for (let n0 = 0; n0 < (n === 1 ? 2 : 6) && pages(0, origin).some((p) => !ready(p, n > 2)); n0++) await frameDone();
       const mine: Leaf[] = [];
-      let from = origin, t = performance.now() + 30;
+      let from = origin, t = performance.now() + (n === 1 ? 0 : 30);
       for (let k = 0; k < n; k++) {
         const q = n === 1 ? 1 : k / (n - 1);
         const dur = n === 1 ? 1000 : lerp(520, 950, q ** 1.3);
@@ -384,7 +403,7 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
       if (dir > 0 && focus === "r") return void ((focus = "l"), wake());
       if (dir < 0 && focus === "l") return void ((focus = "r"), wake());
       const to = at + dir * 2;
-      if (to < 1 || to > PAGES) return;
+      if (to < 1 || to > last()) return;
       focus = dir > 0 ? "r" : "l";
       return void seek(to);
     }
@@ -430,7 +449,7 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
       api.onUser?.();
       if (!wide && ((dir > 0 && focus === "r") || (dir < 0 && focus === "l"))) { pan = { base: cam.x, dx: 0 }; return; }
       const to = at + dir * 2;
-      if (to < 1 || to > PAGES) return;
+      if (to < 1 || to > last()) return;
       heldDir = dir;
       const [wx, wy] = press.world;
       grab = { s: clamp((dir > 0 ? -wx : wx) / pw, 0.35, 1), yn: clamp((ph / 2 - wy) / ph, 0.05, 0.95) };
@@ -524,7 +543,8 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
     const next = clamp((pw * dpr * 1.12 * (wide ? 1.45 : closeZoom())) / PW, 0.45, 1.3);
     if (next > scale * 1.1 || next < scale * 0.75) { scale = next; forget(false); }
     // The bare paper at both sizes, before a riffle needs it.
-    idle(() => { paper(scale, false); paper(scale * 0.42, false); });
+    if (pool.length) for (const { worker } of pool) worker.postMessage({ warm: [scale, scale * 0.42] });
+    else idle(() => { paper(scale, false); paper(scale * 0.42, false); });
     TL = thickness(PAGES - at); TR = thickness(at);
     wake();
   }
@@ -534,14 +554,14 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
   new IntersectionObserver(([e]) => { visible = e.isIntersecting; wake(); }).observe(root);
 
   // ------------------------------------------------------------------------------------------- Frames
-  let raf = 0, last = performance.now();
-  const buffers: Float32Array[] = [];
+  let raf = 0, prevT = performance.now(), painted = false;
+  const buffers: Float32Array[] = [], restKeys: string[] = [];
   function wake() { if (!raf && visible) raf = requestAnimationFrame(frame); }
 
   function frame(t: number) {
     raf = 0;
     now = t;
-    const dt = Math.min(64, t - last); last = t;
+    const dt = Math.min(64, t - prevT); prevT = t;
     let busy = false;
 
     // Leaves: launch the due ones, pose them, land the finished ones.
@@ -572,6 +592,7 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
     const kT = 1 - Math.exp(-dt / 140);
     TL += (tl - TL) * kT; TR += (tr - TR) * kT;
     if (Math.abs(tl - TL) + Math.abs(tr - TR) > 0.02) busy = true;
+    else { TL = tl; TR = tr; }
 
     // Pages from the worker: into textures, two a frame.
     for (let n = 0; n < 2 && arrived.length; n++) { const [p, lo] = arrived.shift()!; texture(p, lo); }
@@ -627,22 +648,26 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
     let b = 0;
     const geom = (pose: Pose) => sheet((buffers[b] = buffers[b] ?? new Float32Array((NX + 1) * (NY + 1) * 8), buffers[b++]), pose, pw, ph);
     const blank = (tex: WebGLTexture | null) => tex as WebGLTexture;
-    const rest = (mirror: boolean, page: number, T: number, bend = 0) => sheets.push({
-      data: geom({ u: 0, bend, weight: bend ? (yn) => yn ** 6 : FLAT, p: 5, t0: T, t1: T, lift: 0, mirror }),
-      mirror, front: blank(best(page)), back: null,
-    });
+    // A resting page lying flat keeps its geometry (and its buffer on the GPU) until the block under it changes.
+    const rest = (mirror: boolean, page: number, T: number, bend = 0) => {
+      const key = bend ? "" : `${T}|${pw}x${ph}`, slot = b, fresh = !key || restKeys[slot] !== key;
+      const data = fresh ? geom({ u: 0, bend, weight: bend ? (yn) => yn ** 6 : FLAT, p: 5, t0: T, t1: T, lift: 0, mirror }) : buffers[b++];
+      restKeys[slot] = key;
+      sheets.push({ data, fresh, mirror, front: blank(best(page)), back: null });
+    };
     rest(false, baseL, TL, peel);
     rest(true, baseR, TR);
     if (!leaves.length) {
       prepare(baseL, false); prepare(baseR, false);
-      // Pages at rest are the ones a take lights: get them ready for it while nothing is moving.
-      for (const p of [baseL, baseR]) { const a = arts.get(keyOf(p, false)); if (a && !a.art.canvas && !warming) { warming = true; idle(() => { a.art.warm(); warming = false; }); } }
+      // At rest, the spreads either side, so a turn by hand starts at once.
+      if (!running) for (const p of [at + 2, at + 3, at - 2, at - 1]) prepare(p, false);
     }
-    for (const { leaf: l, pose } of poses) sheets.push({ data: geom(pose), mirror: l.mirror, front: blank(texture(l.front, l.lo)), back: texture(l.back, l.lo) });
+    for (const { leaf: l, pose } of poses) sheets.push({ data: geom(pose), fresh: true, mirror: l.mirror, front: blank(texture(l.front, l.lo)), back: texture(l.back, l.lo) });
     for (const a of arts.values()) if (a.moving && a.used === t) busy = true;
 
     // The book stays centred in the box, below the headroom.
     book.render({ ...cam, y: cam.y + lift / 2 / cam.zoom }, sheets, TL, TR);
+    if (!painted) { painted = true; stage.classList.add("mushaf-ready"); loadText(); }
     trim();
     if (busy || pan) wake();
   }
@@ -666,8 +691,8 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
   }
 
   const api: Mushaf = {
-    total,
-    names,
+    get total() { return total; },
+    get names() { return AR ? meta.namesAr : meta.names; },
     index,
     survey() { mode = "rest"; overview = false; clear(); },
     search(candidates) {
@@ -706,7 +731,7 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
         lights.from = lights.current; lights.current = k; lights.since = performance.now();
         // The page's last word: once it's under way, turn to the next page so the reciter can read on.
         clearTimeout(endTimer); turnedFor = null;
-        if (p < PAGES && i === pageStart[p] - 1 && w === (wordsOf(i)?.length ?? 0) - 1)
+        if (p < last() && i === pageStart[p] - 1 && w === (wordsOf(i)?.length ?? 0) - 1)
           endTimer = setTimeout(() => { if (lights.current === k) { turnedFor = k; void show(i + 1); } }, END_TURN);
       }
       bump();
@@ -722,6 +747,10 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
       forget(true);
       wake();
     },
+    preload(i) {
+      const p = norm(pageOf(i));
+      prepare(p, false); prepare(p + 1, false);
+    },
     onTurn: null,
     onUser: null,
     reading(on) { readingOn = on; wake(); },
@@ -729,5 +758,7 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
 
   edges();
   layout();
+  read(...(await book$));
+  wake();
   return api;
 }

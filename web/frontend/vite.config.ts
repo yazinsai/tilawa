@@ -36,8 +36,29 @@ function sdkAssets(set: "v1" | "v2"): Plugin {
   };
 }
 
+/**
+ * Build only: the home pages preload the Quran font the mushaf canvas paints with, so it downloads beside the
+ * JavaScript instead of waiting for CSS. The hashed filename comes from the emitted bundle.
+ */
+function preloadFonts(): Plugin {
+  const pages = ["/index.html", "/ar/index.html"];
+  const quranFont = /\/amiri-quran-arabic-400-normal-[\w-]+\.woff2$/;
+  return {
+    name: "tilawa-preload-fonts",
+    apply: "build",
+    transformIndexHtml: {
+      order: "post",
+      handler(_, { path: page, bundle }) {
+        if (!pages.includes(page)) return [];
+        const asset = Object.keys(bundle ?? {}).find((f) => quranFont.test(`/${f}`));
+        return asset ? [{ tag: "link", attrs: { rel: "preload", href: `/${asset}`, as: "font", type: "font/woff2", crossorigin: "" }, injectTo: "head" as const }] : [];
+      },
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [sdkAssets("v2"), sdkAssets("v1")],
+  plugins: [sdkAssets("v2"), sdkAssets("v1"), preloadFonts()],
   resolve: {
     // No alias: @tilawa/core and its subpaths resolve to the built package (file:../../packages/tilawa-core → dist).
     // packages/tilawa-core has its own dev copy of onnxruntime-web: use this app's.
