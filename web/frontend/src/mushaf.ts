@@ -618,8 +618,9 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
     let ty = 0;
     // Reading: in on the page being read, its current line kept in view. A wide stage leans in for a take; a phone
     // comes in whenever words are being followed (the example too), so the lines are large enough to read.
-    const w = currentWord();
-    const leaning = !searching && !leaves.length && (wide ? readingOn : !!w);
+    // Turned on at a page's last word: the new page is read from its top, not where that word sat.
+    const w = turnedFor ? null : currentWord();
+    const leaning = !searching && !leaves.length && (wide ? readingOn : !!w || !!turnedFor);
     if (leaning) {
       // Wide: as large as the stage allows. Phone: line by line across the screen, the current one a little above
       // the middle, so more of what comes next shows than of what went before.
@@ -677,6 +678,7 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
   function clear() {
     lights.said.clear(); lights.marks.clear(); lights.lits.clear(); lights.glows.clear();
     lights.current = lights.from = null;
+    turnedFor = null;
     bump();
   }
   // Turning on at a page's last word. Until the reciter moves on, that word doesn't pull the book back.
