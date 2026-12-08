@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import type { PhonemeEvidence } from "@tilawa/core";
-import { createListener } from "../src/listener.js";
+import { createListener, isMultiHead } from "../src/listener.js";
 import { loadNodeModel } from "../src/node.js";
 import { Fbank } from "../src/fbank.js";
 import { SnrEstimator } from "../src/snr.js";
@@ -61,6 +61,41 @@ describe("multi-head listener (Tilawa-v2 graph)", () => {
       return { inter1, conf, snr, phonemes: cs.flatMap((c) => c.phonemes) };
     };
     expect(flat(await run("tiny-v2", 4000))).toEqual(flat(await run("tiny-v2", 16000 * 3)));
+  });
+
+  it("reads a speech_state head as 20 ms [silence, speech, non_speech] probabilities", async () => {
+    const model = await loadNodeModel(fixture("tiny-v2"));
+    const run = model.backend.run.bind(model.backend);
+    // Every row the same logits: softmax([1, 3, 0]).
+    model.backend = { ...model.backend, name: model.backend.name, release: () => model.backend.release(), run: async (feeds) => {
+      const out = await run(feeds);
+      const n = out.timing_log_probs.dims[1];
+      return { ...out, speech_state: { type: "float32", data: Float32Array.from({ length: 3 * n }, (_, i) => [1, 3, 0][i % 3]), dims: [1, n, 3] } };
+    } };
+    const listener = createListener(model, { posteriors: true });
+    const chunks: PhonemeEvidence[] = [];
+    for (let a = 0; a < wav.samples.length; a += 8000) {
+      const e = await listener.push(wav.samples.subarray(a, a + 8000), wav.sampleRate);
+      if (e) chunks.push(e);
+    }
+    const last = await listener.end();
+    if (last) chunks.push(last);
+    const z = Math.E + Math.E ** 3 + 1;
+    for (const c of chunks) {
+      const ss = Array.from(c.heads!.aux!.speechState!);
+      expect(ss.length).toBe(2 * c.heads!.nFrames * 3);
+      for (let i = 0; i < ss.length; i += 3) {
+        expect(ss[i]).toBeCloseTo(Math.E / z, 6);
+        expect(ss[i + 1]).toBeCloseTo(Math.E ** 3 / z, 6);
+        expect(ss[i + 2]).toBeCloseTo(1 / z, 6);
+      }
+    }
+    expect(chunks.length).toBeGreaterThan(1);
+    expect(isMultiHead({ speech_state: 0 })).toBe(true);
+  });
+
+  it("carries no speech_state when the graph has no such head", async () => {
+    for (const c of await run("tiny-v2", 4000)) expect(c.heads!.aux!.speechState).toBeUndefined();
   });
 
   it("leaves single-head v1 evidence exactly as before: no heads", async () => {

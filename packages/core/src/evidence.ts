@@ -58,6 +58,8 @@ export interface MultiHeadPosteriors {
     boundary?: ArrayLike<number>;
     /** P(reliable frame) per frame, from the `conf` logit. */
     conf?: ArrayLike<number>;
+    /** `speech_state`: row-major nFrames x 3 probabilities, `[pSilence, pSpeech, pNonSpeech]`. */
+    speechState?: ArrayLike<number>;
     /** Optional articulatory heads: row-major nFrames x 3 class probabilities. */
     tafkheem?: ArrayLike<number>;
     ghunna?: ArrayLike<number>;

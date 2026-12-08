@@ -32,6 +32,13 @@ export interface GatingConfig {
   agreeShare?: number;
   /** At or above this uncertainty nothing confirms: the event ends `uncertain`. Default 0.95. */
   suppressAbove?: number;
+  /**
+   * `speech_state`: a short word's omission over a gap at least this `P(speech)` gets uncertainty 0.5 or more, so a
+   * weak post-pause onset (إِذْ, قُلْ) needs a larger fused margin and early-head agreement. Default 0.55.
+   */
+  shortOmissionSpeechAbove?: number;
+  /** `speech_state`: at or above this mean `P(non_speech)` (cough, breath, mic bump) nothing confirms. Default 0.65. */
+  nonSpeechSuppressAbove?: number;
 }
 
 export const DEFAULT_ALPHA: Record<MemorizationErrorClass, number> = {
@@ -49,6 +56,8 @@ export interface GateInput {
   /** The margin the static checker requires. */
   need: number;
   stats: FrameStats;
+  /** The omitted words span at most 3 reference phonemes. */
+  shortWord?: boolean;
 }
 
 export interface GateResult {
@@ -88,10 +97,13 @@ export function gate(input: GateInput, cfg: GatingConfig = {}): GateResult {
   const alpha = cfg.alpha?.[input.cls] ?? DEFAULT_ALPHA[input.cls];
   const inter1 = input.llrInter1 !== null && Number.isFinite(input.llrInter1) ? input.llrInter1 : null;
   const fused = inter1 === null || !Number.isFinite(input.llrFinal) ? input.llrFinal : alpha * input.llrFinal + (1 - alpha) * inter1;
-  const u = uncertainty(input.stats, cfg, input.cls);
+  const { speechMean, nonSpeechMean } = input.stats;
+  const spokenGap = input.cls === "omitted_word" && input.shortWord && speechMean !== undefined && speechMean >= (cfg.shortOmissionSpeechAbove ?? 0.55);
+  const u = spokenGap ? Math.max(uncertainty(input.stats, cfg, input.cls), 0.5) : uncertainty(input.stats, cfg, input.cls);
+  const nonSpeech = nonSpeechMean !== undefined && nonSpeechMean >= (cfg.nonSpeechSuppressAbove ?? 0.65);
   const required = input.need * (1 + (cfg.marginGain ?? 1) * u);
   // Cross-head agreement is asked for only once the audio is doubtful, and only of a model that has the head.
   const agree = u <= (cfg.agreeAbove ?? 0.35) || inter1 === null || inter1 >= (cfg.agreeShare ?? 0.5) * input.need;
-  const pass = u < (cfg.suppressAbove ?? 0.95) && fused >= required && agree;
+  const pass = !nonSpeech && u < (cfg.suppressAbove ?? 0.95) && fused >= required && agree;
   return { pass, fused, required, uncertainty: u, agree };
 }

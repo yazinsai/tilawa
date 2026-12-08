@@ -658,8 +658,13 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
     };
     const w = best(written), d = best(decoded);
     const llrInter1 = w !== null && d !== null ? w - d : null;
-    const stats = { ...heads.stats(f0, f1), entropy: meanEntropy(f0, f1) };
-    return gate({ cls: issue.cls, llrFinal: llr, llrInter1, need, stats }, gating).pass;
+    // `speech_state` is read where the error is: an absence's gap between heard phonemes, or the heard phonemes.
+    const absent = issue.cls === "omitted_word" || issue.cls === "skipped_passage";
+    const a = obs[absent ? issue.obsFrom - 1 : issue.obsFrom], b = obs[absent ? issue.obsFrom : issue.obsTo - 1];
+    const { silenceMean, speechMean, nonSpeechMean } = a && b ? heads.stats(absent ? a.end + 1 : a.start, absent ? b.start : b.end + 1) : {};
+    const stats = { ...heads.stats(f0, f1), entropy: meanEntropy(f0, f1), silenceMean, speechMean, nonSpeechMean };
+    const shortWord = issue.cls === "omitted_word" && words[issue.last].end - words[issue.word].start <= 3;
+    return gate({ cls: issue.cls, llrFinal: llr, llrInter1, need, stats, shortWord }, gating).pass;
   };
 
   /**
