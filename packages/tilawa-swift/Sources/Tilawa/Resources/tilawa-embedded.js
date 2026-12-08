@@ -22,6 +22,8 @@ var Tilawa = (() => {
   var embedded_exports = {};
   __export(embedded_exports, {
     create: () => create,
+    createRecorder: () => createRecorder,
+    encodeReport: () => encodeReport,
     version: () => version
   });
 
@@ -11456,6 +11458,837 @@ var Tilawa = (() => {
     };
   }
   var tierKey = (t) => `${t.id}@${t.version}/${t.manifest.file}`;
+
+  // src/report/crypto.ts
+  async function sha256Hex(bytes) {
+    const subtle = globalThis.crypto?.subtle;
+    const digest = subtle ? new Uint8Array(await subtle.digest("SHA-256", bytes)) : sha256(bytes);
+    return Array.from(digest, (b) => b.toString(16).padStart(2, "0")).join("");
+  }
+  var K = new Uint32Array([
+    1116352408,
+    1899447441,
+    3049323471,
+    3921009573,
+    961987163,
+    1508970993,
+    2453635748,
+    2870763221,
+    3624381080,
+    310598401,
+    607225278,
+    1426881987,
+    1925078388,
+    2162078206,
+    2614888103,
+    3248222580,
+    3835390401,
+    4022224774,
+    264347078,
+    604807628,
+    770255983,
+    1249150122,
+    1555081692,
+    1996064986,
+    2554220882,
+    2821834349,
+    2952996808,
+    3210313671,
+    3336571891,
+    3584528711,
+    113926993,
+    338241895,
+    666307205,
+    773529912,
+    1294757372,
+    1396182291,
+    1695183700,
+    1986661051,
+    2177026350,
+    2456956037,
+    2730485921,
+    2820302411,
+    3259730800,
+    3345764771,
+    3516065817,
+    3600352804,
+    4094571909,
+    275423344,
+    430227734,
+    506948616,
+    659060556,
+    883997877,
+    958139571,
+    1322822218,
+    1537002063,
+    1747873779,
+    1955562222,
+    2024104815,
+    2227730452,
+    2361852424,
+    2428436474,
+    2756734187,
+    3204031479,
+    3329325298
+  ]);
+  function sha256(bytes) {
+    const n = bytes.length;
+    const blocks = Math.ceil((n + 9) / 64);
+    const m = new Uint8Array(blocks * 64);
+    m.set(bytes);
+    m[n] = 128;
+    const tail = new DataView(m.buffer, m.length - 8);
+    tail.setUint32(0, Math.floor(n / 536870912));
+    tail.setUint32(4, n << 3 >>> 0);
+    const h = new Uint32Array([1779033703, 3144134277, 1013904242, 2773480762, 1359893119, 2600822924, 528734635, 1541459225]);
+    const w = new Uint32Array(64);
+    const view = new DataView(m.buffer);
+    const rotr = (x, r) => x >>> r | x << 32 - r;
+    for (let off = 0; off < m.length; off += 64) {
+      for (let i = 0; i < 16; i++) w[i] = view.getUint32(off + i * 4);
+      for (let i = 16; i < 64; i++) {
+        const a2 = w[i - 15], b2 = w[i - 2];
+        w[i] = w[i - 16] + (rotr(a2, 7) ^ rotr(a2, 18) ^ a2 >>> 3) + w[i - 7] + (rotr(b2, 17) ^ rotr(b2, 19) ^ b2 >>> 10);
+      }
+      let [a, b, c, d, e, f, g, hh] = h;
+      for (let i = 0; i < 64; i++) {
+        const t1 = hh + (rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25)) + (e & f ^ ~e & g) + K[i] + w[i] | 0;
+        const t2 = (rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22)) + (a & b ^ a & c ^ b & c) | 0;
+        hh = g, g = f, f = e, e = d + t1 | 0, d = c, c = b, b = a, a = t1 + t2 | 0;
+      }
+      h[0] += a, h[1] += b, h[2] += c, h[3] += d, h[4] += e, h[5] += f, h[6] += g, h[7] += hh;
+    }
+    const out = new Uint8Array(32);
+    const ov = new DataView(out.buffer);
+    for (let i = 0; i < 8; i++) ov.setUint32(i * 4, h[i]);
+    return out;
+  }
+
+  // src/report/types.ts
+  var REPORT_SCHEMA = "tilawa.report/1";
+  var REPORT_LIMITS = {
+    maxIncidents: 100,
+    maxNoteChars: 2e3,
+    maxJsonBytes: 4 * 1024 * 1024,
+    maxAudioMs: 3e5,
+    maxContributorChars: 64,
+    sampleRate: 16e3
+  };
+
+  // src/report/wav.ts
+  var WAV_HEADER_BYTES = 44;
+  var WAV_FMT = [16, 1, 1, 16e3, 32e3, 2, 16];
+  function encodeWav(pcm) {
+    const dataBytes = pcm.length * 2;
+    const out = new Uint8Array(WAV_HEADER_BYTES + dataBytes);
+    const view = new DataView(out.buffer);
+    const ascii = (at, s) => {
+      for (let i = 0; i < s.length; i++) out[at + i] = s.charCodeAt(i);
+    };
+    ascii(0, "RIFF");
+    view.setUint32(4, 36 + dataBytes, true);
+    ascii(8, "WAVE");
+    ascii(12, "fmt ");
+    view.setUint32(16, WAV_FMT[0], true);
+    view.setUint16(20, WAV_FMT[1], true);
+    view.setUint16(22, WAV_FMT[2], true);
+    view.setUint32(24, WAV_FMT[3], true);
+    view.setUint32(28, WAV_FMT[4], true);
+    view.setUint16(32, WAV_FMT[5], true);
+    view.setUint16(34, WAV_FMT[6], true);
+    ascii(36, "data");
+    view.setUint32(40, dataBytes, true);
+    for (let i = 0; i < pcm.length; i++) view.setInt16(WAV_HEADER_BYTES + 2 * i, pcm[i], true);
+    return out;
+  }
+
+  // src/report/validate.ts
+  var UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+  var ISO_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/;
+  var SCHEMA_RE = /^tilawa\.report\/(\d+)(\.\d+)?$/;
+  var SHA_RE = /^[0-9a-f]{64}$/;
+  var CONTRIBUTOR_RE = /^[A-Za-z0-9_-]{1,64}$/;
+  var MAX_SOURCE_CHARS = 128;
+  var INCIDENT_KINDS = /* @__PURE__ */ new Set(["warning", "false_warning", "missed_mistake", "wrong_position", "stumble", "unflagged_sample", "other"]);
+  var ANSWERS = /* @__PURE__ */ new Set(["yes", "no", "unsure", "skipped"]);
+  var isObj = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+  var isNum = (v) => typeof v === "number" && Number.isFinite(v);
+  var isStr = (v, max = Infinity) => typeof v === "string" && v.length > 0 && v.length <= max;
+  var isInt = (v, min) => isNum(v) && Number.isInteger(v) && v >= min;
+  function reportProblems(r) {
+    const e = [];
+    if (!isObj(r)) return ["report.json is not an object"];
+    const schema = typeof r.schema === "string" ? SCHEMA_RE.exec(r.schema) : null;
+    if (!schema) e.push("schema is not tilawa.report/<major>");
+    else if (schema[1] !== "1") e.push(`unsupported report schema major ${schema[1]}`);
+    if (typeof r.reportId !== "string" || !UUID_RE.test(r.reportId)) e.push("reportId is not a uuid");
+    if (typeof r.sessionId !== "string" || !UUID_RE.test(r.sessionId)) e.push("sessionId is not a uuid");
+    if (typeof r.createdAt !== "string" || !ISO_RE.test(r.createdAt)) e.push("createdAt is not an ISO timestamp");
+    if (!isStr(r.source, MAX_SOURCE_CHARS)) e.push(`source must be 1-${MAX_SOURCE_CHARS} chars`);
+    if (r.contributor !== void 0 && (typeof r.contributor !== "string" || !CONTRIBUTOR_RE.test(r.contributor)))
+      e.push("contributor must be 1-64 chars of [A-Za-z0-9_-]");
+    const engine = r.engine;
+    if (!isObj(engine)) e.push("engine is missing");
+    else {
+      for (const k of ["sdkVersion", "modelId", "modelVersion", "referenceVersion"])
+        if (!isStr(engine[k])) e.push(`engine.${k} is missing`);
+      if (engine.modelSha256 !== null && (typeof engine.modelSha256 !== "string" || !SHA_RE.test(engine.modelSha256)))
+        e.push("engine.modelSha256 must be null or a sha256 hex digest");
+      if (engine.eventSchema !== 1) e.push("engine.eventSchema must be 1");
+      for (const k of ["tier", "backend"])
+        if (engine[k] !== void 0 && typeof engine[k] !== "string") e.push(`engine.${k} must be a string`);
+    }
+    const session = r.session;
+    if (!isObj(session)) e.push("session is missing");
+    else {
+      if (session.mode !== "free" && session.mode !== "memorization") e.push("session.mode must be free or memorization");
+      const p = session.passage;
+      if (p !== null) {
+        if (!isObj(p) || !isInt(p.surah, 1) || p.surah > 114 || !isInt(p.fromAyah, 1) || !isInt(p.toAyah, 1) || p.toAyah < p.fromAyah)
+          e.push("session.passage must be null or {surah, fromAyah, toAyah}");
+      }
+      if (!isObj(session.policy)) e.push("session.policy must be an object");
+      if (typeof session.startedAt !== "string" || !ISO_RE.test(session.startedAt)) e.push("session.startedAt is not an ISO timestamp");
+      if (typeof session.vad !== "boolean") e.push("session.vad must be a boolean");
+    }
+    const audio = r.audio;
+    let span = null;
+    if (!isObj(audio)) e.push("audio is missing");
+    else {
+      if (audio.format !== "pcm_s16le" || audio.sampleRate !== 16e3 || audio.channels !== 1)
+        e.push("audio must be pcm_s16le, 16000 Hz, mono");
+      const okStart = isNum(audio.startMs) && audio.startMs >= 0;
+      const okDur = isNum(audio.durationMs) && audio.durationMs > 0 && audio.durationMs <= REPORT_LIMITS.maxAudioMs;
+      if (!okStart) e.push("audio.startMs must be a non-negative number");
+      if (!okDur) e.push(`audio.durationMs must be in (0, ${REPORT_LIMITS.maxAudioMs}]`);
+      if (typeof audio.sha256 !== "string" || !SHA_RE.test(audio.sha256)) e.push("audio.sha256 is not a sha256 hex digest");
+      const q = audio.requested;
+      if (!isObj(q) || !isNum(q.startMs) || !isNum(q.endMs) || q.endMs < q.startMs) e.push("audio.requested must be {startMs <= endMs}");
+      const okFlags = typeof audio.truncatedStart === "boolean" && typeof audio.truncatedEnd === "boolean";
+      if (!okFlags) e.push("audio.truncatedStart and audio.truncatedEnd must be booleans");
+      if (okStart && okDur && okFlags)
+        span = {
+          start: audio.startMs,
+          end: audio.startMs + audio.durationMs,
+          truncatedStart: audio.truncatedStart,
+          truncatedEnd: audio.truncatedEnd
+        };
+    }
+    const incidents = r.incidents;
+    if (!Array.isArray(incidents)) e.push("incidents must be an array");
+    else {
+      if (incidents.length > REPORT_LIMITS.maxIncidents) e.push(`at most ${REPORT_LIMITS.maxIncidents} incidents`);
+      incidents.forEach((inc, i) => {
+        const at = `incidents[${i}]`;
+        if (!isObj(inc)) return void e.push(`${at} is not an object`);
+        if (typeof inc.id !== "string" || !UUID_RE.test(inc.id)) e.push(`${at}.id is not a uuid`);
+        if (typeof inc.kind !== "string" || !INCIDENT_KINDS.has(inc.kind)) e.push(`${at}.kind is unknown`);
+        if (!isNum(inc.startMs) || !isNum(inc.endMs) || inc.endMs < inc.startMs) e.push(`${at} needs startMs <= endMs`);
+        else if (span) {
+          if (!span.truncatedStart && inc.startMs < span.start) e.push(`${at} starts before the audio`);
+          if (!span.truncatedEnd && inc.endMs > span.end) e.push(`${at} ends after the audio`);
+        }
+        if (!Array.isArray(inc.eventIds) || inc.eventIds.some((x) => typeof x !== "string")) e.push(`${at}.eventIds must be strings`);
+        const m = inc.markedAt;
+        if (!isObj(m) || !isNum(m.sessionMs) || !isNum(m.wallMs)) e.push(`${at}.markedAt must be {sessionMs, wallMs}`);
+        const c = inc.claim;
+        if (!isObj(c)) return void e.push(`${at}.claim is missing`);
+        if (!(c.answer === null || typeof c.answer === "string" && ANSWERS.has(c.answer))) e.push(`${at}.claim.answer is unknown`);
+        for (const k of ["question", "text"])
+          if (c[k] !== void 0 && typeof c[k] !== "string") e.push(`${at}.claim.${k} must be a string`);
+        if (c.note !== void 0 && (typeof c.note !== "string" || c.note.length > REPORT_LIMITS.maxNoteChars))
+          e.push(`${at}.claim.note must be at most ${REPORT_LIMITS.maxNoteChars} chars`);
+        if (c.text !== void 0 && (typeof c.text !== "string" || c.text.length > REPORT_LIMITS.maxNoteChars))
+          e.push(`${at}.claim.text must be at most ${REPORT_LIMITS.maxNoteChars} chars`);
+      });
+    }
+    const obs = r.observations;
+    if (!isObj(obs) || !Array.isArray(obs.events)) e.push("observations.events must be an array");
+    else {
+      if (obs.events.some((ev) => !isObj(ev) || typeof ev.type !== "string")) e.push("observations.events entries need a type");
+      if (obs.evidence !== void 0 && !Array.isArray(obs.evidence)) e.push("observations.evidence must be an array");
+    }
+    const consent = r.consent;
+    if (!isObj(consent)) e.push("consent is missing");
+    else {
+      if (!isStr(consent.policy) || !isStr(consent.version)) e.push("consent.policy and consent.version are required");
+      if (consent.send !== true) e.push("consent.send must be true");
+      if (typeof consent.training !== "boolean" || typeof consent.publicDataset !== "boolean")
+        e.push("consent.training and consent.publicDataset must be booleans");
+    }
+    return e;
+  }
+  function utf8Length(s) {
+    let n = 0;
+    for (let i = 0; i < s.length; i++) {
+      const c = s.charCodeAt(i);
+      if (c < 128) n += 1;
+      else if (c < 2048) n += 2;
+      else if (c >= 55296 && c < 56320 && (s.charCodeAt(i + 1) & 64512) === 56320) n += 4, i++;
+      else n += 3;
+    }
+    return n;
+  }
+
+  // src/report/artifact.ts
+  var audioOf = /* @__PURE__ */ new WeakMap();
+  function attachAudio(report, wav) {
+    audioOf.set(report, wav);
+    return report;
+  }
+  function encodeReport(report) {
+    const wav = audioOf.get(report);
+    if (!wav) throw new TypeError("This report has no audio attached; use the object createRecorder or decodeReport returned");
+    return { json: JSON.stringify(report), wav };
+  }
+  var ReportValidationError = class extends Error {
+    constructor(errors) {
+      super(`Invalid Tilawa report: ${errors.join("; ")}`);
+      this.errors = errors;
+      this.name = "ReportValidationError";
+    }
+    errors;
+  };
+
+  // src/report/pcm-store.ts
+  var PcmStore = class {
+    constructor(mode, capacity) {
+      this.mode = mode;
+      this.capacity = capacity;
+      this.buf = new Int16Array(mode === "ring" ? capacity : Math.min(capacity, 16e3 * 30));
+    }
+    mode;
+    capacity;
+    buf;
+    /** Session sample index of the first sample ever written; null before any. */
+    first = null;
+    /** One past the last written session sample index. */
+    end = 0;
+    overflowed = false;
+    get empty() {
+      return this.first === null;
+    }
+    /** Expected session sample index of the next chunk, or null before the first one. */
+    get next() {
+      return this.first === null ? null : this.end;
+    }
+    /** Retained `[start, end)` in session samples. */
+    get range() {
+      if (this.first === null) return { start: 0, end: 0 };
+      if (this.mode === "take") return { start: this.first, end: Math.min(this.end, this.first + this.capacity) };
+      return { start: Math.max(this.first, this.end - this.capacity), end: this.end };
+    }
+    /** True once take mode has filled its cap: no later audio will be kept. */
+    get full() {
+      return this.mode === "take" && this.first !== null && this.end >= this.first + this.capacity;
+    }
+    /** Allocated bytes (the memory bound tests read this). */
+    get bytes() {
+      return this.buf.byteLength;
+    }
+    /** Appends contiguous samples starting at session sample `at` (the caller checks contiguity). */
+    write(samples, at) {
+      if (this.first === null) {
+        this.first = at;
+        this.end = at;
+      }
+      const n = samples.length;
+      if (this.mode === "take") {
+        const room = this.first + this.capacity - this.end;
+        const keep = Math.max(0, Math.min(n, room));
+        if (keep < n) this.overflowed = true;
+        const offset = this.end - this.first;
+        if (offset + keep > this.buf.length) {
+          let size = this.buf.length;
+          while (size < offset + keep) size *= 2;
+          const grown = new Int16Array(Math.min(size, this.capacity));
+          grown.set(this.buf.subarray(0, offset));
+          this.buf = grown;
+        }
+        for (let i = 0; i < keep; i++) this.buf[offset + i] = toInt16(samples[i]);
+        this.end += n;
+        return;
+      }
+      const skip = Math.max(0, n - this.capacity);
+      for (let i = skip; i < n; i++) this.buf[(this.end + i) % this.capacity] = toInt16(samples[i]);
+      this.end += n;
+    }
+    /** Copies session samples `[from, to)`, which must lie inside `range`. */
+    read(from, to) {
+      const out = new Int16Array(Math.max(0, to - from));
+      if (this.first === null) return out;
+      for (let s = from, i = 0; s < to; s++, i++)
+        out[i] = this.mode === "take" ? this.buf[s - this.first] : this.buf[s % this.capacity];
+      return out;
+    }
+    release() {
+      this.buf = new Int16Array(0);
+      this.first = null;
+      this.end = 0;
+    }
+  };
+  function toInt16(x) {
+    if (!(x === x)) return 0;
+    const c = x < -1 ? -1 : x > 1 ? 1 : x;
+    return c < 0 ? Math.round(c * 32768) : Math.round(c * 32767);
+  }
+
+  // src/report/recorder.ts
+  var RATE = REPORT_LIMITS.sampleRate;
+  var PER_MS = RATE / 1e3;
+  var SLACK_MS = 3e4;
+  var DEFAULT_BEFORE_MS = 1e4;
+  var DEFAULT_AFTER_MS = 5e3;
+  var DEFAULT_TAKE_MS = 3e5;
+  var DEFAULT_RETAIN_AFTER_END_MS = 10 * 6e4;
+  var END_POLL_MS = 250;
+  var CONTIGUITY_SAMPLES = PER_MS;
+  var MAX_CHECKER_EVENTS = 4e3;
+  var MAX_TIMED_EVENTS = 5e4;
+  var RecorderError = class extends Error {
+    constructor(message, reason, options) {
+      super(message);
+      this.reason = reason;
+      this.name = "RecorderError";
+      if (options?.cause !== void 0) this.cause = options.cause;
+    }
+    reason;
+  };
+  var ConsentError = class extends Error {
+    constructor(message = "Reporting needs consent with send: true") {
+      super(message);
+      this.name = "ConsentError";
+    }
+  };
+  var CONTRIBUTOR_RE2 = /^[A-Za-z0-9_-]{1,64}$/;
+  function finiteNonNeg(v, name) {
+    if (typeof v !== "number" || !Number.isFinite(v) || v < 0) throw new RangeError(`${name} must be a finite number >= 0`);
+    return v;
+  }
+  function createRecorder(session, options) {
+    if (!options || typeof options.source !== "string" || !options.source) throw new TypeError("createRecorder needs options.source (app tag)");
+    if (options.source.length > 128) throw new RangeError("options.source must be at most 128 chars");
+    if (options.contributor !== void 0 && !CONTRIBUTOR_RE2.test(options.contributor))
+      throw new RangeError("options.contributor must be 1-64 chars of [A-Za-z0-9_-]");
+    const retain = options.retain ?? {};
+    const take = "take" in retain && retain.take === true;
+    const beforeMs = finiteNonNeg(retain.beforeMs ?? DEFAULT_BEFORE_MS, "retain.beforeMs");
+    const afterMs = finiteNonNeg(retain.afterMs ?? DEFAULT_AFTER_MS, "retain.afterMs");
+    if (beforeMs + afterMs > REPORT_LIMITS.maxAudioMs) throw new RangeError("retain.beforeMs + retain.afterMs must be at most 300 s");
+    const maxMs = take ? finiteNonNeg(retain.maxMs ?? DEFAULT_TAKE_MS, "retain.maxMs") : 0;
+    if (take && (maxMs <= 0 || maxMs > REPORT_LIMITS.maxAudioMs)) throw new RangeError("retain.maxMs must be in (0, 300000]");
+    const retainAfterEndMs = finiteNonNeg(options.retainAfterEndMs ?? DEFAULT_RETAIN_AFTER_END_MS, "retainAfterEndMs");
+    const clock = options.clock ?? Date.now;
+    const capacityMs = take ? maxMs : beforeMs + afterMs + SLACK_MS;
+    const capacity = Math.ceil(capacityMs * PER_MS);
+    let store = new PcmStore(take ? "take" : "ring", capacity);
+    let state = "recording";
+    let error = null;
+    let seq = 0;
+    let capabilities2 = session.capabilities;
+    let checkerEvents = [];
+    let timedEvents = [];
+    const marked = [];
+    let waiters = [];
+    let expiry = null;
+    let poll = null;
+    const offAudio = session.onAudio(onAudio);
+    const offEvents = session.subscribe(onEvent);
+    let offEnded = null;
+    if (session.onEnded) offEnded = session.onEnded(sessionEnded);
+    else if (session.state !== void 0) {
+      poll = setInterval(() => {
+        if (session.state === "ended" || session.state === "disposed") sessionEnded();
+      }, END_POLL_MS);
+      unref(poll);
+    }
+    if (session.state === "ended" || session.state === "disposed") sessionEnded();
+    function onAudio(pcm, startMs, sampleRate) {
+      if (state !== "recording" || !store) return;
+      try {
+        if (sampleRate !== void 0 && sampleRate !== RATE)
+          throw new RecorderError(`The audio tap delivered ${sampleRate} Hz; it must deliver 16 kHz`, "misuse");
+        if (!(pcm instanceof Float32Array)) throw new RecorderError("The audio tap must deliver a Float32Array", "misuse");
+        if (typeof startMs !== "number" || !Number.isFinite(startMs) || startMs < 0)
+          throw new RecorderError("The audio tap must deliver a session-clock startMs", "misuse");
+        const at = Math.round(startMs * PER_MS);
+        const next = store.next;
+        if (next !== null && Math.abs(at - next) > CONTIGUITY_SAMPLES)
+          throw new RecorderError(
+            `Audio tap clock jumped: expected ${next / PER_MS} ms, got ${startMs} ms. The tap must deliver contiguous 16 kHz audio`,
+            "misuse"
+          );
+        store.write(pcm, next ?? at);
+        flushWaiters(false);
+      } catch (e) {
+        fail(e instanceof Error ? e : new Error(String(e)));
+      }
+    }
+    function onEvent(event) {
+      if (state === "disposed" || state === "expired" || state === "failed") return;
+      if (event.type === "capabilities") {
+        capabilities2 = event;
+        return;
+      }
+      const s = { seq: seq++, event };
+      if (event.type === "checker") {
+        checkerEvents.push(s);
+        if (checkerEvents.length > MAX_CHECKER_EVENTS) checkerEvents = checkerEvents.slice(-MAX_CHECKER_EVENTS);
+        return;
+      }
+      if (take && store && store.full && event.timeMs > store.range.end / PER_MS) return;
+      timedEvents.push(s);
+      if (!take && store && !store.empty) {
+        const from = store.range.start / PER_MS;
+        let old = 0;
+        while (old < timedEvents.length && timedEvents[old].event.timeMs < from) old++;
+        if (old > 64 || old > 0 && old === timedEvents.length) timedEvents.splice(0, old);
+      }
+      if (timedEvents.length > MAX_TIMED_EVENTS) timedEvents = timedEvents.slice(-MAX_TIMED_EVENTS);
+    }
+    function flushWaiters(ended) {
+      if (!waiters.length) return;
+      const end = store ? store.range.end : 0;
+      const full = store?.full ?? false;
+      const keep = [];
+      for (const w of waiters) {
+        if (ended || full || end >= w.untilSample) w.resolve();
+        else keep.push(w);
+      }
+      waiters = keep;
+    }
+    function rejectWaiters(e) {
+      const ws = waiters;
+      waiters = [];
+      for (const w of ws) w.reject(e);
+    }
+    function sessionEnded() {
+      if (state !== "recording") return;
+      state = "ended";
+      stopWatching();
+      offAudio();
+      flushWaiters(true);
+      expiry = setTimeout(expire, retainAfterEndMs);
+      unref(expiry);
+    }
+    function stopWatching() {
+      if (poll) clearInterval(poll);
+      poll = null;
+      offEnded?.();
+      offEnded = null;
+    }
+    function release() {
+      store?.release();
+      store = null;
+      checkerEvents = [];
+      timedEvents = [];
+    }
+    function expire() {
+      if (state !== "ended") return;
+      state = "expired";
+      offEvents();
+      release();
+      rejectWaiters(new RecorderError("The recorder's retention after session end expired", "expired"));
+    }
+    function fail(e) {
+      if (state !== "recording") return;
+      state = "failed";
+      error = e;
+      stopWatching();
+      offAudio();
+      offEvents();
+      release();
+      rejectWaiters(new RecorderError(`The recorder stopped: ${e.message}`, "failed", { cause: e }));
+    }
+    function unusable() {
+      if (state === "disposed") return new RecorderError("The recorder is disposed", "disposed");
+      if (state === "expired") return new RecorderError("The recorder's retention after session end expired", "expired");
+      if (state === "failed") return new RecorderError(`The recorder stopped: ${error?.message}`, "failed", { cause: error });
+      return null;
+    }
+    function wallMs() {
+      return clock();
+    }
+    function claimOf(c) {
+      const claim = { answer: c?.answer ?? null };
+      if (c?.question !== void 0) claim.question = c.question;
+      if (c?.note !== void 0) claim.note = c.note;
+      if (c?.text !== void 0) claim.text = c.text;
+      if (claim.note !== void 0 && claim.note.length > REPORT_LIMITS.maxNoteChars)
+        throw new RangeError(`claim.note must be at most ${REPORT_LIMITS.maxNoteChars} chars`);
+      return claim;
+    }
+    function addIncident(inc) {
+      if (marked.length >= REPORT_LIMITS.maxIncidents)
+        throw new RecorderError(`A recorder holds at most ${REPORT_LIMITS.maxIncidents} incidents`, "limit");
+      marked.push(inc);
+    }
+    function linkedSpan(ids) {
+      let start = Infinity;
+      let end = -Infinity;
+      for (const s of checkerEvents) {
+        const e = s.event;
+        if (ids.includes(e.id)) {
+          start = Math.min(start, e.timeMs);
+          end = Math.max(end, e.timeMs);
+        }
+      }
+      return Number.isFinite(start) ? { start, end } : null;
+    }
+    function newIncident(input, ids) {
+      const nowMs = session.now();
+      let span;
+      if (input.startMs !== void 0 || input.endMs !== void 0) {
+        const start = input.startMs ?? input.endMs;
+        span = { start, end: input.endMs ?? start };
+      } else if ("atMs" in input && input.atMs !== void 0) span = { start: input.atMs, end: input.atMs };
+      else span = ("eventId" in input || ids.length ? linkedSpan(ids) : null) ?? { start: nowMs, end: nowMs };
+      if (!Number.isFinite(span.start) || !Number.isFinite(span.end) || span.start < 0 || span.end < span.start)
+        throw new RangeError("An incident needs 0 <= startMs <= endMs");
+      return {
+        id: uuid(),
+        kind: input.kind,
+        startMs: span.start,
+        endMs: span.end,
+        eventIds: ids,
+        markedAt: { sessionMs: nowMs, wallMs: wallMs() },
+        claim: claimOf(input.claim)
+      };
+    }
+    function consentOf(c) {
+      const consent = c ?? options.consent;
+      if (!consent || consent.send !== true) throw new ConsentError();
+      if (typeof consent.policy !== "string" || !consent.policy || typeof consent.version !== "string" || !consent.version)
+        throw new ConsentError("Consent needs a policy and a version");
+      return {
+        policy: consent.policy,
+        version: consent.version,
+        send: true,
+        training: consent.training === true,
+        publicDataset: consent.publicDataset === true
+      };
+    }
+    function waitForSample(untilSample) {
+      const bad = unusable();
+      if (bad) return Promise.reject(bad);
+      const end = store ? store.range.end : 0;
+      if (state !== "recording" || end >= untilSample || store?.full) return Promise.resolve();
+      return new Promise((resolve, reject) => waiters.push({ untilSample, resolve, reject }));
+    }
+    async function settle() {
+      if (session.idle && state === "recording") await session.idle();
+    }
+    async function build2(requested, incidents, consent) {
+      const bad = unusable();
+      if (bad || !store) throw bad ?? new RecorderError("The recorder holds no audio", "empty");
+      const range = store.range;
+      let startMs = Math.max(requested.startMs, Math.ceil(range.start / PER_MS));
+      const endMs = Math.min(requested.endMs, Math.floor(range.end / PER_MS));
+      if (store.empty || endMs <= startMs) throw new RecorderError("No retained audio in the requested span", "empty");
+      if (endMs - startMs > REPORT_LIMITS.maxAudioMs) startMs = endMs - REPORT_LIMITS.maxAudioMs;
+      const pcm = store.read(startMs * PER_MS, endMs * PER_MS);
+      const wav = encodeWav(pcm);
+      const linked = new Set(incidents.flatMap((i) => i.eventIds));
+      const events = collectEvents(startMs, endMs, linked);
+      const evidence = options.evidence ? clipEvidence(session.evidence?.() ?? [], startMs, endMs) : void 0;
+      const report = {
+        schema: REPORT_SCHEMA,
+        reportId: uuid(),
+        sessionId: session.id,
+        createdAt: new Date(wallMs()).toISOString(),
+        source: options.source,
+        ...options.contributor !== void 0 ? { contributor: options.contributor } : {},
+        engine: engineOf(capabilities2, options.engine),
+        session: {
+          mode: session.mode,
+          passage: passageOf(session.passage),
+          policy: { ...session.policy ?? {} },
+          startedAt: session.startedAt ?? new Date(wallMs() - session.now()).toISOString(),
+          vad: options.vad ?? session.vad ?? false
+        },
+        audio: {
+          format: "pcm_s16le",
+          sampleRate: 16e3,
+          channels: 1,
+          startMs,
+          durationMs: endMs - startMs,
+          sha256: await sha256Hex(wav),
+          requested: { ...requested },
+          truncatedStart: startMs > requested.startMs,
+          truncatedEnd: endMs < requested.endMs
+        },
+        incidents: incidents.map((i) => structuredCloneIncident(i)),
+        observations: evidence ? { events, evidence } : { events },
+        consent
+      };
+      fitJson(report);
+      const problems = reportProblems(report);
+      if (problems.length) throw new ReportValidationError(problems);
+      return attachAudio(report, wav);
+    }
+    function collectEvents(startMs, endMs, linked) {
+      const picked = [];
+      for (const s of checkerEvents) {
+        const e = s.event;
+        if (e.timeMs >= startMs && e.timeMs <= endMs || linked.has(e.id)) picked.push(s);
+      }
+      for (const s of timedEvents) {
+        const t = s.event.timeMs;
+        if (t >= startMs && t <= endMs) picked.push(s);
+      }
+      picked.sort((a, b) => a.seq - b.seq);
+      return [capabilities2, ...picked.map((s) => s.event)];
+    }
+    const recorder = {
+      get state() {
+        return state;
+      },
+      get error() {
+        return error;
+      },
+      mark(input) {
+        const bad = unusable();
+        if (bad) throw bad;
+        const inc = newIncident(input, [...input.eventIds ?? []]);
+        addIncident(inc);
+        return inc;
+      },
+      async report(input) {
+        const consent = consentOf(input.consent);
+        const bad = unusable();
+        if (bad) throw bad;
+        const ids = [.../* @__PURE__ */ new Set([...input.eventId !== void 0 ? [input.eventId] : [], ...input.eventIds ?? []])];
+        const inc = newIncident(input, ids);
+        addIncident(inc);
+        const requested = {
+          startMs: Math.max(0, Math.floor(inc.startMs - beforeMs)),
+          endMs: Math.ceil(inc.endMs + afterMs)
+        };
+        try {
+          await waitForSample(requested.endMs * PER_MS);
+          await settle();
+          return await build2(requested, [inc], consent);
+        } catch (e) {
+          const at = marked.indexOf(inc);
+          if (at >= 0) marked.splice(at, 1);
+          throw e;
+        }
+      },
+      async contribution(input = {}) {
+        const consent = consentOf(input.consent);
+        const bad = unusable();
+        if (bad) throw bad;
+        const incidents = input.incidents ?? [];
+        if (incidents.length > REPORT_LIMITS.maxIncidents)
+          throw new ReportValidationError([`at most ${REPORT_LIMITS.maxIncidents} incidents`]);
+        await settle();
+        const end = store && !store.empty ? Math.max(session.now(), store.range.end / PER_MS) : session.now();
+        const endMs = incidents.some((i) => i.endMs > Math.floor(end) && i.endMs <= end) ? Math.ceil(end) : Math.floor(end);
+        return build2({ startMs: 0, endMs }, incidents, consent);
+      },
+      incidents() {
+        return marked.map(structuredCloneIncident);
+      },
+      stats() {
+        const range = store?.range ?? { start: 0, end: 0 };
+        return {
+          state,
+          capacityBytes: store?.bytes ?? 0,
+          boundBytes: capacity * 2,
+          retainedFromMs: range.start / PER_MS,
+          retainedToMs: range.end / PER_MS,
+          events: checkerEvents.length + timedEvents.length
+        };
+      },
+      dispose() {
+        if (state === "disposed") return;
+        const wasRecording = state === "recording";
+        state = "disposed";
+        stopWatching();
+        if (wasRecording) offAudio();
+        offEvents();
+        if (expiry) clearTimeout(expiry);
+        expiry = null;
+        release();
+        rejectWaiters(new RecorderError("The recorder is disposed", "disposed"));
+      }
+    };
+    return recorder;
+  }
+  function structuredCloneIncident(i) {
+    return { ...i, eventIds: [...i.eventIds], markedAt: { ...i.markedAt }, claim: { ...i.claim } };
+  }
+  function unref(t) {
+    t?.unref?.();
+  }
+  function passageOf(p) {
+    if (!p) return null;
+    if ("surah" in p) return { surah: p.surah, fromAyah: p.fromAyah, toAyah: p.toAyah };
+    return { surah: p.from.surah, fromAyah: p.from.ayah, toAyah: p.to.ayah };
+  }
+  function engineOf(caps, override = {}) {
+    const at = caps.modelVersion.lastIndexOf("@");
+    const modelId = at > 0 ? caps.modelVersion.slice(0, at) : caps.modelVersion;
+    const modelVersion = caps.modelRelease ?? (at > 0 ? caps.modelVersion.slice(at + 1) : "unknown");
+    const engine = {
+      sdkVersion: override.sdkVersion ?? caps.sdkVersion ?? "unknown",
+      modelId: override.modelId ?? modelId,
+      modelVersion: override.modelVersion ?? modelVersion,
+      modelSha256: override.modelSha256 !== void 0 ? override.modelSha256 : caps.modelSha256 ?? null,
+      referenceVersion: override.referenceVersion ?? caps.referenceVersion,
+      eventSchema: 1
+    };
+    const tier = override.tier ?? caps.tier;
+    const backend = override.backend ?? caps.backend;
+    if (tier !== void 0) engine.tier = tier;
+    if (backend !== void 0) engine.backend = backend;
+    return engine;
+  }
+  function clipEvidence(chunks, startMs, endMs) {
+    const out = [];
+    for (const c of chunks) {
+      const ms = c.frameMs;
+      const phonemes = c.phonemes.filter((p) => p.start * ms < endMs && (p.end + 1) * ms > startMs).map((p) => ({ ...p }));
+      let posteriors;
+      if (c.posteriors) {
+        const q = c.posteriors;
+        const from = Math.max(q.startFrame, Math.ceil(startMs / ms));
+        const to = Math.min(q.startFrame + q.nFrames, Math.ceil(endMs / ms));
+        if (to > from) {
+          const a = (from - q.startFrame) * q.k;
+          const b = (to - q.startFrame) * q.k;
+          posteriors = {
+            k: q.k,
+            startFrame: from,
+            nFrames: to - from,
+            ids: Array.from({ length: b - a }, (_, i) => q.ids[a + i]),
+            probs: Array.from({ length: b - a }, (_, i) => q.probs[a + i])
+          };
+        }
+      }
+      if (!phonemes.length && !posteriors) continue;
+      const clipped = { inventory: c.inventory, frameMs: ms, phonemes };
+      if (posteriors) clipped.posteriors = posteriors;
+      if (c.decodedTo !== void 0) clipped.decodedTo = c.decodedTo;
+      out.push(clipped);
+    }
+    return out;
+  }
+  function fitJson(report) {
+    const size = () => utf8Length(JSON.stringify(report));
+    if (size() <= REPORT_LIMITS.maxJsonBytes) return;
+    const ev = report.observations.evidence;
+    if (ev) report.observations.evidence = ev.map(({ posteriors: _p, ...rest }) => rest);
+    if (size() <= REPORT_LIMITS.maxJsonBytes) return;
+    report.observations.events = report.observations.events.map((e) => {
+      if (e.type !== "position" || !e.trace) return e;
+      const { trace: _t, ...rest } = e;
+      return rest;
+    });
+    if (size() <= REPORT_LIMITS.maxJsonBytes) return;
+    delete report.observations.evidence;
+    if (size() > REPORT_LIMITS.maxJsonBytes) throw new ReportValidationError(["report.json is larger than 4 MiB"]);
+  }
 
   // src/embedded.ts
   var version = SDK_VERSION;

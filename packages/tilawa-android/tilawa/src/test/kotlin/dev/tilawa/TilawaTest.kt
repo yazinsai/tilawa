@@ -1,7 +1,9 @@
 package dev.tilawa
 
 import java.io.File
+import java.net.InetAddress
 import java.net.ServerSocket
+import java.security.MessageDigest
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
@@ -130,6 +132,76 @@ class TilawaTest {
         }
     }
 
+    private val consent = ReportConsent("test-report", "1", send = true)
+
+    /** A free session over the quiet clip, recorded, with one false-warning report at 1 s. */
+    private suspend fun recordedReport(consent: ReportConsent?): TilawaReport {
+        val tilawa = create("tiny")
+        val session = tilawa.startFreeRecitation()
+        val recorder = session.startRecording("dev.tilawa.test", consent)
+        val clip = Clip.wav(File(core, "test/fixtures/tlog-clean-00010-630.wav").readBytes())
+        val chunk = clip.sampleRate / 10
+        for (a in clip.samples.indices step chunk) session.pushAudio(clip.samples.copyOfRange(a, minOf(a + chunk, clip.samples.size)), clip.sampleRate)
+        session.end()
+        try {
+            return recorder.report(IncidentKind.FalseWarning, atMs = 1000.0, claim = ReportClaim(ReportClaim.Answer.No, note = "تجربة"))
+        } finally {
+            recorder.dispose()
+            tilawa.dispose()
+        }
+    }
+
+    @Test fun `a report uploads as multipart and retries the same bytes`() = runBlocking {
+        val report = recordedReport(consent)
+        val r = JSONObject(report.json)
+        assertEquals("tilawa.report/1" to "dev.tilawa.test", r.getString("schema") to r.getString("source"))
+        assertEquals("false_warning", r.getJSONArray("incidents").getJSONObject(0).getString("kind"))
+        assertEquals("onnxruntime-android", r.getJSONObject("engine").getString("backend"))
+        val audio = r.getJSONObject("audio")
+        assertEquals("RIFF", String(report.wav, 0, 4))
+        assertEquals(44 + audio.getInt("durationMs") * 32, report.wav.size)
+        assertTrue(report.wav.size > 44 + 5000 * 32)
+        assertEquals(audio.getString("sha256"), MessageDigest.getInstance("SHA-256").digest(report.wav).joinToString("") { "%02x".format(it) })
+
+        TestServer(503 to "{}", 201 to """{"receivedAt":"2026-12-08T00:00:00Z","deleteToken":"t1"}""", 200 to "{}").use { server ->
+            assertEquals(ReportReceipt(report.reportId, "2026-12-08T00:00:00Z", "t1", false, 201), Tilawa.sendReport(report, server.url, retries = 2, backoffMs = 10))
+            assertEquals(true to 200, Tilawa.sendReport(report, server.url, backoffMs = 10).let { it.duplicate to it.status })
+            val requests = server.requests
+            assertEquals(3, requests.size)
+            // The retry after the 503 carried exactly the same bytes.
+            assertArrayEquals(requests[0].second, requests[1].second)
+            val boundary = requests[0].first.substringAfter("multipart/form-data; boundary=")
+            fun part(name: String, file: String, type: String, bytes: ByteArray) =
+                "--$boundary\r\nContent-Disposition: form-data; name=\"$name\"; filename=\"$file\"\r\nContent-Type: $type\r\n\r\n".toByteArray() + bytes + "\r\n".toByteArray()
+            val expected = part("report", "report.json", "application/json", report.json.toByteArray()) + part("audio", "audio.wav", "audio/wav", report.wav) + "--$boundary--\r\n".toByteArray()
+            assertArrayEquals(expected, requests[0].second)
+        }
+    }
+
+    @Test fun `nothing is built or sent without consent`() = runBlocking {
+        TestServer(409 to """{"error":"conflict"}""").use { server ->
+            assertEquals("ConsentError", assertThrows(TilawaException::class.java) { runBlocking { recordedReport(null) } }.name)
+            val report = recordedReport(consent)
+            val refused = TilawaReport(report.json.replace("\"send\":true", "\"send\":false"), report.wav)
+            assertEquals("ConsentError", assertThrows(TilawaException::class.java) { runBlocking { Tilawa.sendReport(refused, server.url) } }.name)
+            assertEquals(0, server.requests.size)
+            // A 4xx other than 429 is final: no retry.
+            val e = assertThrows(TilawaException::class.java) { runBlocking { Tilawa.sendReport(report, server.url, backoffMs = 10) } }
+            assertEquals("ReportSendError" to "409", e.name to e.detail)
+            assertEquals(1, server.requests.size)
+        }
+    }
+
+    /** Sends one report to a Tilawa server you run, never tilawa.dev: `-Ptilawa.e2eReports=http://127.0.0.1:5000/help/api/v2/reports`. */
+    @Test fun `sends to a local Tilawa server`() = runBlocking {
+        val endpoint = System.getProperty("tilawa.e2eReports")
+        assumeTrue("set -Ptilawa.e2eReports to a local server's report endpoint", !endpoint.isNullOrEmpty())
+        assertTrue(!java.net.URL(endpoint).host.endsWith("tilawa.dev"))
+        val receipt = Tilawa.sendReport(recordedReport(ReportConsent("tilawa-help-report", "2026-11-report-1", send = true)), endpoint!!)
+        assertEquals(201, receipt.status)
+        println("e2e: stored report ${receipt.reportId} at ${receipt.receivedAt}")
+    }
+
     @Test fun `events decode leniently`() {
         val e = TilawaEvent.parse("""{"type":"checker","v":1,"id":"a","timeMs":40,"state":"suspected","errorClass":"wrong_word","location":{"surah":1,"ayah":2,"word":3},"confidence":0.5,"due":true,"heads":{"x":1}}""")
         assertEquals(TilawaEvent.Checker("a", 40, "suspected", "wrong_word", WordRef(1, 2, 3), null, null, 0.5, null, true, e.json), e)
@@ -141,4 +213,34 @@ class TilawaTest {
             assertEquals(TilawaEvent.Other(type, json), TilawaEvent.parse(json))
         }
     }
+}
+
+/** An HTTP server on 127.0.0.1 answering each request with the next of [replies] (the last one repeats). */
+private class TestServer(vararg replies: Pair<Int, String>) : AutoCloseable {
+    /** Each request's content type and body. */
+    val requests: List<Pair<String, ByteArray>> get() = synchronized(received) { received.toList() }
+    private val received = mutableListOf<Pair<String, ByteArray>>()
+    private val queue = ArrayDeque(replies.toList())
+    private val socket = ServerSocket(0, 50, InetAddress.getLoopbackAddress())
+    val url = "http://127.0.0.1:${socket.localPort}/"
+
+    init {
+        thread(isDaemon = true) { while (true) socket.runCatching { accept() }.getOrNull()?.use { c -> runCatching { serve(c) } } ?: break }
+    }
+
+    private fun serve(c: java.net.Socket) {
+        val input = c.getInputStream().buffered()
+        val head = StringBuilder()
+        while (!head.endsWith("\r\n\r\n")) head.append(input.read().takeIf { it >= 0 }?.toChar() ?: return)
+        val header = { name: String -> head.lines().first { it.startsWith("$name:", ignoreCase = true) }.substringAfter(':').trim() }
+        val body = input.readNBytes(header("content-length").toInt())
+        val (status, reply) = synchronized(received) {
+            received += header("content-type") to body
+            if (queue.size > 1) queue.removeFirst() else queue.first()
+        }
+        val bytes = reply.toByteArray()
+        c.getOutputStream().write("HTTP/1.1 $status Reply\r\nContent-Type: application/json\r\nContent-Length: ${bytes.size}\r\nConnection: close\r\n\r\n".toByteArray() + bytes)
+    }
+
+    override fun close() = socket.close()
 }

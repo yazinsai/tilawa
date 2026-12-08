@@ -125,6 +125,42 @@ void main() {
     );
   });
 
+  test('a recorder reports a moment and sendReport uploads its files; headers need an endpoint', () async {
+    final (_, session) = await start();
+    final json = jsonEncode({'reportId': 'r-1', 'consent': {'policy': 'p', 'version': '1', 'send': true}});
+    final wav = Uint8List.fromList(utf8.encode('RIFF'));
+    override = (c) async => switch (c.method) {
+          'record' => 'recorder-1',
+          'report' => {'json': json, 'wav': wav},
+          'sendReport' => {'reportId': 'r-1', 'receivedAt': '2026-12-08T00:00:00Z', 'deleteToken': 'd', 'duplicate': false, 'status': 201},
+          _ => await answer(c),
+        };
+    const consent = ReportConsent(policy: 'p', version: '1', send: true);
+    final recorder = await session.startRecording(source: 'dev.tilawa.test', consent: consent);
+    final report = await recorder.report(IncidentKind.falseWarning, eventId: '36:3:1#1', claim: const ReportClaim(answer: ClaimAnswer.no));
+    final receipt = await Tilawa.sendReport(report, endpoint: 'http://127.0.0.1:8787/reports', headers: {'Authorization': 'Bearer k'});
+    await Tilawa.sendReport(report);
+    await recorder.dispose();
+
+    Map args(String method, [int i = 0]) => calls.where((c) => c.method == method).elementAt(i).arguments as Map;
+    expect(args('record'), {
+      'session': session.id,
+      'source': 'dev.tilawa.test',
+      'consent': {'policy': 'p', 'version': '1', 'send': true, 'training': false, 'publicDataset': false},
+    });
+    expect(args('report'), {'recorder': 'recorder-1', 'kind': 'false_warning', 'eventId': '36:3:1#1', 'claim': {'answer': 'no'}});
+    expect([report.reportId, report.json, report.wav], ['r-1', json, wav]);
+    expect(args('sendReport'), {'json': json, 'wav': wav, 'endpoint': 'http://127.0.0.1:8787/reports', 'headers': {'Authorization': 'Bearer k'}});
+    // Without an endpoint the host sends to the Tilawa team's.
+    expect(args('sendReport', 1).containsKey('endpoint'), isFalse);
+    expect([receipt.reportId, receipt.deleteToken, receipt.duplicate, receipt.status], ['r-1', 'd', false, 201]);
+    expect(args('disposeRecorder'), {'recorder': 'recorder-1'});
+    // Keys never go to tilawa.dev by mistake, nor anywhere through an empty endpoint.
+    expect(() => Tilawa.sendReport(report, headers: {'Authorization': 'Bearer k'}), throwsArgumentError);
+    expect(() => Tilawa.sendReport(report, endpoint: ''), throwsArgumentError);
+    expect(calls.where((c) => c.method == 'sendReport').length, 2);
+  });
+
   test('events decode leniently and never get dropped', () {
     final later = TilawaEvent.parse('{"type":"pronunciation","v":1,"x":2}');
     expect([later.type, later is OtherEvent], ['pronunciation', true]);

@@ -7,6 +7,7 @@ import { create, type EmbeddedOptions, type Host, type HostFile, type HostTensor
 import { MODEL_REGISTRY, REFERENCE, SDK_VERSION } from "../src/index.js";
 import type { EngineEvent, Tilawa } from "../src/index.js";
 import { createTilawa } from "../src/node.js";
+import { createRecorder, encodeReport } from "../src/report/index.js";
 import { createTilawaWith } from "../src/tilawa.js";
 import { tinyDir, tinyV2Dir, wav } from "./helpers.js";
 
@@ -21,12 +22,17 @@ const source = await bundle();
 const clip = await wav();
 const asset = (key: string) => readFileSync(new URL(`../assets/${key.split("/").pop()}`, import.meta.url), "utf8");
 
-/** The bundle in a fresh realm holding only ECMAScript's own globals, as a native app's JavaScriptCore or QuickJS does. */
-function load() {
-  const realm = vm.createContext({});
+type Reporting = Pick<typeof import("../src/embedded.js"), "createRecorder" | "encodeReport">;
+
+/**
+ * The bundle in a fresh realm holding only ECMAScript's own globals, as a native app's JavaScriptCore or QuickJS does,
+ * plus `globals` (the timers the native SDKs install for a recorder).
+ */
+function load(globals: object = {}) {
+  const realm = vm.createContext({ ...globals });
   vm.runInContext(source, realm);
   const F32 = vm.runInContext("Float32Array", realm) as Float32ArrayConstructor;
-  return { realm, Tilawa: realm.Tilawa as { version: string; create(o: EmbeddedOptions, h: Host): Promise<Tilawa> }, f32: (a: Float32Array) => new F32(a) };
+  return { realm, Tilawa: realm.Tilawa as Reporting & { version: string; create(o: EmbeddedOptions, h: Host): Promise<Tilawa> }, f32: (a: Float32Array) => new F32(a) };
 }
 
 /** A host over onnxruntime-node standing in for the native ONNX Runtime: the model file from `dir`. */
@@ -130,6 +136,36 @@ describe("@tilawa/core/embedded", () => {
     expect(sent).toEqual([{ url: "https://t.example/e", method: "POST", headers: { "content-type": "application/json" }, body: "[]" }]);
     expect([res.ok, res.status, await res.json()]).toEqual([true, 202, { ok: true }]);
     expect(await passed(false)).toBe(false);
+  });
+
+  it("records the same report.json and audio.wav as @tilawa/core/report", async () => {
+    const manifest = JSON.parse(readFileSync(join(tinyDir, "manifest.json"), "utf8"));
+    const consent = { policy: "test-report", version: "1", send: true, training: false, publicDataset: false } as const;
+    /** A recorded session's report, with the ids and the session's start time (fresh on every run) blanked. */
+    async function report(t: Tilawa, { createRecorder, encodeReport }: Reporting, f32 = (a: Float32Array) => a) {
+      const s = t.startFreeRecitation();
+      const recorder = createRecorder(s, { source: "dev.tilawa.test", consent, clock: () => 0 });
+      for (let a = 0; a < clip.samples.length; a += 3000) s.pushAudio(f32(clip.samples.subarray(a, a + 3000)), clip.sampleRate);
+      await s.end();
+      const { json, wav } = encodeReport(await recorder.report({ kind: "false_warning", atMs: 1000, claim: { answer: "no" } }));
+      recorder.dispose();
+      const r = JSON.parse(json);
+      Object.assign(r, { reportId: "-", sessionId: "-" });
+      r.session.startedAt = "-";
+      for (const i of r.incidents) i.id = "-";
+      return { report: r, wav: Buffer.from(wav) };
+    }
+    const { Tilawa, f32 } = load({ setTimeout, clearTimeout });
+    const t = await Tilawa.create({ manifest }, ortHost(tinyDir).host);
+    const node = await createTilawa({ modelDir: tinyDir });
+    const embedded = await report(t, Tilawa, f32);
+    const js = await report(node, { createRecorder, encodeReport });
+    expect(embedded.report).toEqual(js.report);
+    expect(embedded.wav.equals(js.wav)).toBe(true);
+    expect(embedded.report.audio).toMatchObject({ startMs: 0, durationMs: 5888, truncatedStart: false, truncatedEnd: true });
+    expect(embedded.report.observations.events.length).toBeGreaterThan(1);
+    await t.dispose();
+    await node.dispose();
   });
 
   it("reports a session through the host's fetch as the host's platform and app", async () => {

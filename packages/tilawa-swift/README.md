@@ -94,6 +94,26 @@ Every error is a `TilawaError` with a `name` and a `message`, named as in the [A
 | `RangeError` | `startMemorization` got an empty or reversed passage. |
 | `OrtError` | ONNX Runtime failed. |
 
+## Reports
+
+Let readers tell the Tilawa team (or your own server) when the engine got it wrong: a warning that wasn't a mistake, or a mistake it missed. A report is a short clip and what the engine showed, the same `report.json` and `audio.wav` as [`@tilawa/core/report`](../../docs/reporting.md#native-apps). Recording is off until you start it, and nothing is built or sent without the reader's consent.
+
+```swift
+// What the reader agreed to in your consent screen. For the Tilawa team's endpoint, show the wording of
+// tilawa-help-report 2026-11-report-1 (docs/privacy.md) and pass that version.
+let consent = ReportConsent(policy: "tilawa-help-report", version: "2026-11-report-1", send: true)
+let session = try await tilawa.startFreeRecitation()
+let recorder = try await session.startRecording(source: "com.example.hifz") // keeps the last 45 s in memory
+
+// The reader taps "That's not a mistake" under a warning and agrees to send it:
+let report = try await recorder.report(.falseWarning, eventId: warning.id, claim: ReportClaim(answer: .no), consent: consent)
+let receipt = try await Tilawa.sendReport(report) // or sendReport(report, to: yourEndpoint, headers: [...])
+print(receipt.deleteToken ?? "")                  // show it to the reader once: it deletes the report
+recorder.dispose()                                // drops the audio; otherwise it goes 10 minutes after the session ends
+```
+
+`report(_:eventId:atMs:claim:consent:)` waits for 5 s of audio after the moment, or for the session to end. `sendReport` retries the same bytes on network errors, 429 and 5xx, and throws `TilawaError` named `ConsentError` without consent, or `ReportSendError` (`reason`: the HTTP status) for other 4xx replies. To send later, save `report.json` and `report.wav` and rebuild with `TilawaReport(json:wav:)`.
+
 ## Telemetry
 
 The SDK sends a few anonymous usage counts to the Tilawa team: sessions started and ended with their length, and errors. It never sends audio, text, Quran positions or anything about the user. It sends your bundle id as the app and keeps a random install id in `UserDefaults`. Details are in [docs/telemetry.md](../../docs/telemetry.md).

@@ -19,6 +19,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -76,7 +77,7 @@ internal class Engine(
 
     // Engine-thread state.
     private val models = HashMap<String, OrtSession>()
-    private val calls = HashMap<Int, CompletableDeferred<List<String>>>()
+    private val calls = HashMap<Int, CompletableDeferred<Reply>>()
     private var nextId = 0
     private var nextModel = 0
     @Volatile private var closed = false
@@ -90,9 +91,15 @@ internal class Engine(
         js.eval(GLUE.toByteArray(), "tilawa-android.js")
     }
 
+    /** An op's result: lines of JSON, and the bytes of the ArrayBuffer it returned, if it returned one. */
+    class Reply(val lines: List<String>, val bytes: ByteArray?)
+
     /** Runs `op` in the engine; resolves with its result lines or throws its error as a [TilawaException]. */
-    suspend fun call(op: String, arg: JSONObject = JSONObject(), pcm: FloatArray? = null): List<String> {
-        val done = CompletableDeferred<List<String>>()
+    suspend fun call(op: String, arg: JSONObject = JSONObject(), pcm: FloatArray? = null): List<String> = request(op, arg, pcm).lines
+
+    /** [call], with the bytes an op can return beside its lines (a report's audio.wav). */
+    suspend fun request(op: String, arg: JSONObject = JSONObject(), pcm: FloatArray? = null): Reply {
+        val done = CompletableDeferred<Reply>()
         withContext(thread) {
             check(!closed) { "Tilawa is disposed" }
             val id = ++nextId
@@ -137,7 +144,7 @@ internal class Engine(
 
     /** `__host(op, arg, buffers)` from the glue. */
     private fun host(op: String, arg: String?, buffers: Array<ByteBuffer>?): Any? = when (op) {
-        "done" -> done(JSONObject(arg!!))
+        "done" -> done(JSONObject(arg!!), buffers)
         "event" -> JSONObject(arg!!).let { sessions[it.getString("session")]?.deliver(it.getString("event")) }
         "ended" -> sessions[arg!!]?.deliver(null)
         "loadModel" -> loadModel(JSONObject(arg!!))
@@ -147,15 +154,24 @@ internal class Engine(
         "storeGet" -> store?.get(arg!!)
         "storeSet" -> JSONArray(arg!!).let { store?.set(it.getString(0), it.getString(1)) }
         "fetch" -> fetch(JSONObject(arg!!))
+        "setTimeout" -> JSONObject(arg!!).let { t ->
+            io.launch {
+                delay(t.getDouble("ms").toLong())
+                onThread { js.call("__timeout", t.getInt("id").toString()) }
+            }
+            null
+        }
         else -> error("Unknown host op $op")
     }.let { if (it is Unit) null else it }
 
-    private fun done(msg: JSONObject) {
+    private fun done(msg: JSONObject, buffers: Array<ByteBuffer>?) {
         val id = msg.getInt("id")
         val call = calls.remove(id)
         if (msg.getBoolean("ok")) {
             val lines = msg.getJSONArray("lines")
-            call?.complete(List(lines.length()) { lines.getString(it) })
+            // The buffer is a view of JS memory, valid only during this call: copy it.
+            val bytes = buffers?.firstOrNull()?.let { b -> ByteArray(b.remaining()).also { b.get(it) } }
+            call?.complete(Reply(List(lines.length()) { lines.getString(it) }, bytes))
         } else {
             val e = msg.getJSONObject("error")
             val error = TilawaException(e.getString("name"), e.getString("message"), e.optString("detail").ifEmpty { null })
@@ -287,8 +303,21 @@ internal class Engine(
         private val GLUE = """
             (() => {
               const host = globalThis.__host;
-              const sessions = new Map(), waiting = new Map();
-              let tilawa = null, seq = 0;
+              const sessions = new Map(), waiting = new Map(), recorders = new Map(), timers = new Map();
+              let tilawa = null, seq = 0, timerSeq = 0, recorderSeq = 0;
+              // A report recorder's expiry: QuickJS has no timers of its own.
+              globalThis.setTimeout = (fn, ms) => {
+                const id = ++timerSeq;
+                timers.set(id, fn);
+                host("setTimeout", JSON.stringify({ id, ms: Math.max(0, +ms || 0) }));
+                return id;
+              };
+              globalThis.clearTimeout = (id) => void timers.delete(id);
+              globalThis.__timeout = (id) => {
+                const fn = timers.get(+id);
+                timers.delete(+id);
+                fn?.();
+              };
               const later = (op, arg) => new Promise((resolve, reject) => {
                 const id = ++seq;
                 waiting.set(id, [resolve, reject]);
@@ -336,6 +365,22 @@ internal class Engine(
                 push: ({ session: id, sampleRate }, pcm) => session(id).pushAudio(new Float32Array(pcm), sampleRate).then(lines),
                 end: ({ session: id }) => session(id).end().then(lines),
                 mistakes: ({ session: id }) => lines(session(id).mistakes()),
+                record({ session: id, options }) {
+                  const key = String(++recorderSeq);
+                  recorders.set(key, Tilawa.createRecorder(session(id), options));
+                  return [key];
+                },
+                async report({ recorder, input }) {
+                  const r = recorders.get(recorder);
+                  if (!r) throw Object.assign(new Error("The recorder is disposed"), { name: "RecorderError", reason: "disposed" });
+                  const { json, wav } = Tilawa.encodeReport(await r.report(input));
+                  return { lines: [json], bytes: wav.buffer.slice(wav.byteOffset, wav.byteOffset + wav.byteLength) };
+                },
+                disposeRecorder({ recorder }) {
+                  recorders.get(recorder)?.dispose();
+                  recorders.delete(recorder);
+                  return [];
+                },
                 disposeSession({ session: id }) {
                   sessions.get(id)?.dispose();
                   sessions.delete(id);
@@ -352,7 +397,7 @@ internal class Engine(
                 Promise.resolve()
                   .then(() => ops[op](arg, pcm))
                   .then(
-                    (lines) => host("done", JSON.stringify({ id, ok: true, lines })),
+                    (r) => host("done", JSON.stringify({ id, ok: true, lines: r.lines ?? r }), r.bytes && [r.bytes]),
                     (e) => host("done", JSON.stringify({ id, ok: false, error: { name: e?.name ?? "Error", message: String(e?.message ?? e), detail: e?.stage ?? e?.reason } })),
                   );
               };
