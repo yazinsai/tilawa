@@ -5,6 +5,7 @@ import 'dart:js_interop_unsafe';
 import 'dart:typed_data';
 import 'dart:ui_web' as ui_web;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_web_plugins/flutter_web_plugins.dart';
 import 'package:web/web.dart' as web;
@@ -12,16 +13,25 @@ import 'package:web/web.dart' as web;
 /// The web host: answers the plugin's channels (see lib/tilawa_sdk.dart) with `@tilawa/core/web`, which the plugin ships
 /// as one ES module (`assets/tilawa-web.js`, built by `npm run sync-flutter` in packages/tilawa-core).
 class TilawaWeb {
-  TilawaWeb._();
+  TilawaWeb._(this._load);
+
+  /// A host over [core], an object with `@tilawa/core/web`'s exports, instead of the plugin's module: for tests.
+  @visibleForTesting
+  TilawaWeb.withCore(JSObject core) : this._(() async => _Core(core));
 
   static void registerWith(Registrar registrar) {
-    final host = TilawaWeb._();
-    MethodChannel('dev.tilawa/methods', const StandardMethodCodec(), registrar).setMethodCallHandler(host._handle);
+    final host = TilawaWeb._(_loadModule);
+    MethodChannel('dev.tilawa/methods', const StandardMethodCodec(), registrar).setMethodCallHandler(host.handle);
     PluginEventChannel<Object?>('dev.tilawa/events', const StandardMethodCodec(), registrar).setController(host._events);
   }
 
-  final _events = StreamController<Object?>.broadcast();
+  final Future<_Core> Function() _load;
   late final Future<_Core> _core = _load();
+  final _events = StreamController<Object?>.broadcast();
+
+  /// What the host sends on `dev.tilawa/events`.
+  @visibleForTesting
+  Stream<Object?> get events => _events.stream;
   final _tilawas = <int, _Tilawa>{};
   final _sessions = <String, _Session>{};
   final _microphones = <String, _Microphone>{};
@@ -32,12 +42,14 @@ class TilawaWeb {
   final _owners = <String, int>{};
   var _recorderSeq = 0;
 
-  static Future<_Core> _load() async {
+  static Future<_Core> _loadModule() async {
     final url = Uri.parse(web.document.baseURI).resolve(ui_web.assetManager.getAssetUrl('packages/tilawa_sdk/assets/tilawa-web.js'));
     return (await importModule(url.toString().toJS).toDart) as _Core;
   }
 
-  Future<Object?> _handle(MethodCall call) async {
+  /// Answers a call on `dev.tilawa/methods`.
+  @visibleForTesting
+  Future<Object?> handle(MethodCall call) async {
     final a = (call.arguments as Map).cast<String, Object?>();
     try {
       switch (call.method) {
