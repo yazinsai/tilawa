@@ -11,6 +11,7 @@ import type { InferenceBackend, ModelManifest, Tensor } from "./runtime/model.js
 import { createTilawaWith, infoFor, tierKey } from "./tilawa.js";
 import type { Platform, Tilawa, TilawaOptions } from "./tilawa.js";
 import { SDK_VERSION } from "./version.js";
+import type { TelemetryStore } from "./telemetry.js";
 
 export type { Tilawa };
 export const version = SDK_VERSION;
@@ -55,10 +56,14 @@ export interface Host {
   release(model: ModelHandle): Maybe<void>;
   /** Ensures the file is cached and verified, and returns its text (the reference, UTF-8 JSON). */
   loadText(file: HostFile): Maybe<string>;
+  /** Telemetry's platform, e.g. "ios", "android", "macos", "flutter-ios". Default "embedded". */
+  platform?: string;
+  /** Telemetry's app id: the bundle id or package name. */
+  app?: string;
   /** Shown as the model's `backend`. Default "onnxruntime-native". */
   backend?: string;
   /** Telemetry's persistent key-value store (UserDefaults, SharedPreferences). Passed through unchanged. */
-  store?: unknown;
+  store?: TelemetryStore;
   /** Telemetry's HTTP request: resolves with the response status and body. */
   fetch?: (request: { url: string; method: string; headers: Record<string, string>; body: string | null }) => Maybe<{ status: number; body?: string }>;
 }
@@ -70,7 +75,6 @@ export interface EmbeddedOptions extends TilawaOptions {
    * reads it. The host is asked for `<id>/<file>`.
    */
   manifest?: ModelManifest & { supported?: ErrorClass[] };
-  telemetry?: unknown;
 }
 
 /** `createTilawa` on the host: the same `Tilawa`, sessions and events as `@tilawa/core`. */
@@ -86,6 +90,7 @@ function platform(host: Host): Platform<EmbeddedOptions> {
   return {
     // Contract §2: mobile without WebGPU runs the lite tier. A desktop host passes `tier: "full"`.
     autoTier: () => "lite",
+    telemetry: () => ({ platform: host.platform ?? "embedded", app: host.app ?? "unknown" }),
     async loadModel(o, ctx) {
       const tier = o.manifest ? undefined : ctx.registry.tiers.find((t) => t.tier === ctx.tier);
       const manifest = o.manifest ?? tier?.manifest;
@@ -131,7 +136,7 @@ function hostBackend(host: Host, model: ModelHandle): InferenceBackend {
 
 /** Puts the host's telemetry functions into `options.telemetry`, unless telemetry is turned off with a non-object. */
 function withHostTelemetry(o: EmbeddedOptions, host: Host): EmbeddedOptions {
-  const extra = { ...(host.store !== undefined && { store: host.store }), ...(host.fetch && { fetch: fetchVia(host.fetch) }) };
+  const extra = { ...(host.store !== undefined && { store: host.store }), ...(host.fetch && { fetch: fetchVia(host.fetch) as unknown as typeof globalThis.fetch }) };
   const t = o.telemetry;
   if (!Object.keys(extra).length || (t !== undefined && (typeof t !== "object" || t === null))) return o;
   return { ...o, telemetry: { ...(t as object), ...extra } };
