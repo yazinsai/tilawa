@@ -11225,10 +11225,11 @@ var Tilawa = (() => {
       const quiet = !!env.CI || !!env.VITEST || env.NODE_ENV === "test";
       const doFetch = option?.fetch ?? (quiet ? void 0 : globalThis.fetch?.bind(globalThis));
       if (typeof doFetch !== "function") return OFF;
+      const d = defaults();
       return live(doFetch, option?.endpoint ?? TELEMETRY_ENDPOINT, {
-        platform: defaults.platform,
-        app: clip(option?.app || defaults.app, 128) || "unknown",
-        store: option?.store ?? defaults.store
+        platform: d.platform,
+        app: clip(option?.app || d.app, 128) || "unknown",
+        store: option?.store ?? d.store
       });
     } catch {
       return OFF;
@@ -11303,7 +11304,21 @@ var Tilawa = (() => {
     }
   }
   var clip = (s, n) => s.length > n ? s.slice(0, n) : s;
-  var scrubPaths = (s) => s.replace(/(?:[a-z][a-z0-9+.-]*:\/\/[^\s/]*|[A-Za-z]:)?(?:[\\/][^\s\\/()'"`]+)+[\\/]/g, "\u2026/");
+  var SCRUB = /([A-Za-z][A-Za-z0-9+.-]*):\/\/([^\s/?#'"`()<>]*)([^\s?#'"`()<>]*)(?:\?[^\s#'"`()<>]*)?(?:#[^\s'"`()<>]*)?|(['"`])((?:file:\/\/)?(?:[A-Za-z]:)?[\\/][^'"`\r\n]*)\4|(^|[\s(=,[@])((?:[A-Za-z]:)?(?:[\\/][^\s\\/()'"`<>]+(?: +[^\s\\/()'"`<>]+)*(?=[\\/]))*[\\/][^\s\\/()'"`<>]*)/g;
+  function scrubPath(path) {
+    const body = path.replace(/^file:\/\/[^/]*/, "").replace(/^[\\/]?[A-Za-z]:/, "");
+    const dirs = body.split(/[\\/]+/).filter(Boolean);
+    const last = /[\\/]$/.test(body) ? "" : dirs.pop();
+    return dirs.length >= 2 || last === "" ? `\u2026/${last}` : "\u2026";
+  }
+  var scrubPaths = (s) => s.replace(SCRUB, (m, scheme, host, urlPath, quote, quoted, lead, path) => {
+    if (quote) return quote + scrubPath(quoted) + quote;
+    if (path !== void 0) return /[^\\/:]/.test(path.replace(/^[A-Za-z]:/, "")) ? lead + scrubPath(path) : m;
+    if (scheme.toLowerCase() === "file") return scrubPath(m);
+    const segs = urlPath.split("/").filter(Boolean);
+    const last = segs.pop();
+    return `${scheme}://${host.replace(/^.*@/, "")}${last === void 0 ? "" : segs.length ? `/\u2026/${last}` : `/${last}`}`;
+  });
   function describeError(e) {
     const err = e instanceof Error ? e : null;
     const detail = e?.stage ?? e?.reason;
@@ -11332,7 +11347,7 @@ var Tilawa = (() => {
     };
   }
   async function createTilawaWith(platform2, o) {
-    const telemetry = createTelemetry(o.telemetry, platform2.telemetry?.(o) ?? { platform: "unknown", app: "unknown" });
+    const telemetry = createTelemetry(o.telemetry, () => platform2.telemetry?.(o) ?? { platform: "unknown", app: "unknown" });
     try {
       return await load(platform2, o, telemetry);
     } catch (e) {

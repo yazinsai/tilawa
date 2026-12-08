@@ -28,9 +28,9 @@ One small JSON body per batch, `POST https://tilawa.dev/api/v1/telemetry`:
 | `platform`, `sdkVersion`, `model` | `web` / `node` / `react-native`, this package's version, and the model id and registry version. |
 | `session_start` | A session was started (`startFreeRecitation` or `startMemorization`), with its mode. |
 | `session_end` | A session ended or was disposed. `durationMs` is the session clock: milliseconds of audio the engine heard. |
-| `error` | A model or reference that failed to load, an inference failure during a session, or a failed `listen()`. `code` is the error's name plus its stage or reason, `message` is trimmed to 500 characters and `stack` to 10 frames. Directories in paths and URLs are replaced with `…/`, so a path like `/Users/<name>/` never leaves. |
+| `error` | A model or reference that failed to load, an inference failure during a session, or a failed `listen()`. `code` is the error's name plus its stage or reason, `message` is trimmed to 500 characters and `stack` to 10 frames. A local path keeps only its file name (`/Users/<name>/app/x.js` becomes `…/x.js`, a path two folders deep or less becomes `…`, and quoted paths with spaces are handled), and a URL keeps its scheme, host and last segment, without query string, fragment or credentials. |
 
-Never sent: audio, transcripts, recognised words or Quran positions, mistakes, the passage, the user's identity, or anything your app adds. The server doesn't store IP addresses; it counts requests per address for an hour, in memory, to limit abuse.
+Never sent: audio, transcripts, recognised words or Quran positions, mistakes, the passage, the user's identity, or anything your app adds. The server doesn't store IP addresses; it counts requests per address for an hour, in memory, to limit abuse, and deletes events after 90 days.
 
 ## When it is sent
 
