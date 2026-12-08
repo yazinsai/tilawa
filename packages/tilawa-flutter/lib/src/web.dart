@@ -55,10 +55,12 @@ class TilawaWeb {
           final o = (a['options']! as Map).cast<String, Object?>();
           final options = {...o, 'telemetry': o['telemetry'] == true ? {'platform': 'flutter-web'} : false}.jsify()! as JSObject;
           options['onProgress'] = ((JSObject p) => _events.add({'tilawa': id, 'progress': p.dartify()})).toJS;
+          // A hot restart reuses ids: the old Tilawa goes first, so its microphone stops and two models never load.
+          if (_tilawas.remove(id) case final previous?) await _dispose(previous);
           final t = _HostedTilawa(await (await _core).createTilawa(options).toDart);
           final previous = _tilawas[id];
           _tilawas[id] = t;
-          if (previous != null) await _dispose(previous); // a hot restart reuses ids
+          if (previous != null) await _dispose(previous); // another create with this id finished meanwhile
           return {'model': _json(t.tilawa.model), 'capabilities': _json(t.tilawa.capabilities)};
         case 'start':
           final t = _tilawas[a['tilawa']] ?? (throw _error('Error', 'This Tilawa is disposed'));
@@ -83,10 +85,19 @@ class TilawaWeb {
           return _jsons(_session(a).session.mistakes());
         case 'listen':
           final h = _session(a);
+          if (h.ended) throw _error('SessionEndedError', 'listen() on a session that has ended');
+          if (h.listening) throw PlatformException(code: 'MicrophoneError', message: 'This session is already listening', details: 'busy');
+          h.listening = true;
           // A failed push from the microphone rides along with `ended`, as a channel push's does.
           final options = {}.jsify()! as JSObject;
           options['onError'] = ((JSAny e) => _fail(h, e)).toJS;
-          final mic = await h.owner.tilawa.listen(h.session, options).toDart;
+          final _Microphone mic;
+          try {
+            mic = await h.owner.tilawa.listen(h.session, options).toDart;
+          } catch (_) {
+            h.listening = false;
+            rethrow;
+          }
           // It ended or went while the browser asked for the microphone: nothing else would stop this one.
           if (h.ended || h.disposed) {
             await _stop(mic);
@@ -199,6 +210,9 @@ class _HostedSession {
   final _HostedTilawa owner;
   final _Session session;
   _Microphone? microphone;
+
+  /// Set from the moment `listen` is called, so a second `listen` fails instead of starting another microphone.
+  var listening = false;
   final recorders = <String, _Recorder>{};
   Future<void>? lastPush;
   PlatformException? failure;

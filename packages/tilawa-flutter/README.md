@@ -99,7 +99,7 @@ session.events.listen((event) {
   }
 });
 
-final microphone = await session.listen(); // asks for the microphone the first time
+final microphone = await session.listen(); // asks for the microphone the first time; once per session
 // …
 await microphone.stop();                   // stops the microphone, then ends the session
 print(await session.mistakes());
@@ -132,7 +132,7 @@ Show a mistake once it is `confirmed`, or `suspected` with `due` (an omission st
 
 ## Errors
 
-Every error is a `TilawaException` with a `name`, a `message` and, for some, a `detail`, named as in the [API reference](../../docs/api.md#errors): `TilawaLoadError` (detail: `model` or `reference`), `SessionEndedError`, `MicrophoneError` (detail: `denied` or `unavailable`), `RangeError` for an empty or reversed passage, and the hosts' `ModelIntegrityError`, `DownloadError` and `OrtError`.
+Every error is a `TilawaException` with a `name`, a `message` and, for some, a `detail`, named as in the [API reference](../../docs/api.md#errors): `TilawaLoadError` (detail: `model` or `reference`), `SessionEndedError`, `MicrophoneError` (detail: `denied`, `unavailable`, or `busy` when the session is already listening), `RangeError` for an empty or reversed passage, and the hosts' `ModelIntegrityError`, `DownloadError` and `OrtError`.
 
 ## Options
 
