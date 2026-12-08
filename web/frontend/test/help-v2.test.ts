@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { makeReport, makeWav, reportForm, sha256 } from "./help-v2-fixture";
 
 process.env.HELP_ADMIN_TOKEN = "admin-test-token";
-const { createHelpV2 } = await import("../server/help/v2");
+const { configFromEnv, createHelpV2 } = await import("../server/help/v2");
 type Config = Parameters<typeof createHelpV2>[0];
 
 const roots: string[] = [];
@@ -149,6 +149,28 @@ describe("POST /reports", () => {
     expect(res.status).toBe(201);
     const row = JSON.parse((await readFile(join(config.dir, "index.jsonl"), "utf8")).trim());
     expect(row).toMatchObject({ source: "quran-app", claimedSource: "claims-to-be-tilawa", ingest: { via: "key", app: "quran-app" } });
+  });
+
+  test('HELP_ALLOWED_ORIGINS="*" (the default) takes reports from any app, keeping its source', async () => {
+    const { app, config } = await setup({ allowedOrigins: ["*"] });
+    const wav = makeWav(500);
+    const web = await post(app, reportForm(makeReport(wav, (r) => (r.source = "hifz.example")), wav), { origin: "https://hifz.example" });
+    expect(web.status).toBe(201);
+    expect(web.headers.get("access-control-allow-origin")).toBe("https://hifz.example");
+    const pre = await app.request("/reports", { method: "OPTIONS", headers: { origin: "https://hifz.example", "access-control-request-method": "POST" } });
+    expect(pre.status).toBe(204);
+    expect(pre.headers.get("access-control-allow-origin")).toBe("https://hifz.example");
+    const native = await post(app, reportForm(makeReport(wav, (r) => (r.source = "com.example.hifz")), wav), {});
+    expect(native.status).toBe(201);
+    const rows = (await readFile(join(config.dir, "index.jsonl"), "utf8")).trim().split("\n").map((l) => JSON.parse(l));
+    expect(rows.map((r) => [r.source, r.ingest])).toEqual([
+      ["hifz.example", { via: "origin", origin: "https://hifz.example" }],
+      ["com.example.hifz", { via: "public" }],
+    ]);
+    // Consent stays mandatory: a report without send consent is refused for everyone.
+    const refused = await post(app, reportForm(makeReport(wav, (r) => (r.consent.send = false)), wav), { origin: "https://hifz.example" });
+    expect(refused.status).toBe(400);
+    expect(configFromEnv({}).allowedOrigins).toEqual(["*"]);
   });
 
   test("rate limit: a token bucket per IP hash", async () => {

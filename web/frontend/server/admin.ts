@@ -113,6 +113,7 @@ tr:hover td{background:#faf8f3}
 .trigger-surah_jump{background:#fde8e8;color:#9b2c2c}
 .trigger-rapid_switching{background:#fef3cd;color:#856404}
 </style></head><body>
+<p><a href="/admin/stats" style="color:#8b6d3f">SDK usage stats →</a></p>
 <h1>Error Reports</h1>
 <p class="count">${reports.length} report${reports.length !== 1 ? "s" : ""}</p>
 ${reports.length ? `<table>
