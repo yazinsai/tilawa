@@ -10,6 +10,7 @@ Start with the [quickstart](quickstart.md). This page lists every public export,
 | [`@tilawa/core/web`](#tilawacoreweb) | `createTilawa` for browsers, microphone capture | `onnxruntime-web` ≥ 1.19 |
 | [`@tilawa/core/node`](#tilawacorenode) | `createTilawa` for Node, WAV input | `onnxruntime-node` ≥ 1.20, Node ≥ 20.12 |
 | [`@tilawa/core/react-native`](#tilawacorereact-native) | `createTilawa` for React Native. **Experimental, not yet validated on devices** | `onnxruntime-react-native` ≥ 1.20 |
+| [`@tilawa/core/embedded`](#tilawacoreembedded) | The engine as one script for a native app's JS engine (JavaScriptCore, QuickJS). **Experimental** | a host that runs ONNX Runtime |
 | [`@tilawa/core/report`](#tilawacorereport) | Opt-in problem reports | nothing |
 | [`@tilawa/core/assets/*`](#tilawacoreassets) | `ref-v3.json`, `ref-v2.json`, `phrases-v1.json` | nothing |
 
@@ -333,6 +334,12 @@ Runtime-neutral: no Node built-ins, no ONNX Runtime import. Use it for types, or
 - `loadNativeModel(options: NativeModelOptions)`: `{ storage, tier?, registry?, pathOf?, providers?, threads?, allowOverBudget?, onProgress? }`. `registry` defaults to `MODEL_REGISTRY` (v2). `providers` defaults to `["cpu"]`; for example `["coreml", "cpu"]` on iOS or `["nnapi", "cpu"]` on Android.
 - Types: `NativeTilawaOptions`, `NativeModelOptions`, `NativeModelStorage`, and the shared `Tilawa`, `TilawaOptions`, `TilawaModelInfo`, `LoadProgress`.
 
+## `@tilawa/core/embedded`
+
+**Experimental: not yet validated on devices.**
+
+`dist/embedded/tilawa-embedded.js`, the whole engine as one classic script with no imports, for the JS engine inside a Swift or Kotlin SDK. Evaluating it defines one global, `Tilawa`, with `version` and `create(options, host)`. `create` resolves to the same `Tilawa` as `createTilawa`; the host loads files and runs the model. It is a script, not a module: ship the file and evaluate it, don't `import` it. The host contract, threading rules and measured cost are in [ADR 0002](adr/0002-native-sdks-embed-the-js-engine.md).
+
 ## `@tilawa/core/report`
 
 Opt-in report capture. Nothing is kept without a recorder, and nothing is sent without `sendReport`. The full guide is [reporting.md](reporting.md).
@@ -374,4 +381,4 @@ Each part is versioned on its own:
 
 What counts as additive: new exports, new optional options, new optional event or report fields, new values in `unsupported`. Handle unknown fields and unknown future error classes gracefully.
 
-Exceptions: `@tilawa/core/react-native` is experimental until it is validated on devices.
+Exceptions: `@tilawa/core/react-native` and `@tilawa/core/embedded` are experimental until they are validated on devices.
