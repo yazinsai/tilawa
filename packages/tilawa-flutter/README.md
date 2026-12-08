@@ -160,7 +160,7 @@ final recorder = await session.startRecording(source: 'com.example.hifz'); // ke
 final report = await recorder.report(IncidentKind.falseWarning, eventId: warning.id, claim: const ReportClaim(answer: ClaimAnswer.no), consent: consent);
 final receipt = await Tilawa.sendReport(report); // or endpoint: yourEndpoint, headers: {...}
 print(receipt.deleteToken);                       // show it to the reader once: it deletes the report
-await recorder.dispose();                         // drops the audio; otherwise it goes 10 minutes after the session ends
+await recorder.dispose();                         // drops the audio; otherwise it goes with session.dispose(), or 10 minutes after the session ends
 ```
 
 `report` waits for 5 s of audio after the moment, or for the session to end. `sendReport` retries the same bytes on network errors, 429 and 5xx, and throws `TilawaException` named `ConsentError` without consent, or `ReportSendError` (detail: the HTTP status) for other 4xx replies. `headers` need an `endpoint`. To send later, save `report.json` and `report.wav` and rebuild with `TilawaReport(json, wav)`.
