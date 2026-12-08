@@ -107,7 +107,11 @@ Tilawa.version: string                                            // the @tilawa
 Tilawa.create(options: EmbeddedOptions, host: Host): Promise<Tilawa>
 ```
 
-It also installs `queueMicrotask` when the context has none (Bellard's QuickJS and the `jsc` shell have none). It needs nothing else from the context: no `console`, `fetch`, `crypto`, timers or `TextDecoder`, except for report recorders (below).
+It also installs `queueMicrotask` when the context has none (Bellard's QuickJS and the `jsc` shell have none). It needs one thing from the host, `crypto.randomUUID` (below), and nothing else from the context: no `console`, `fetch`, timers or `TextDecoder`, except for report recorders (below).
+
+### Random ids
+
+Session ids, telemetry's install id and report ids are uuid v4 strings. Without `crypto` (JavaScriptCore and QuickJS have none) the engine falls back to `Math.random`, which is predictable: QuickJS seeds it from the clock, so ids collide. Before the first call into the engine, the host installs `globalThis.crypto = { randomUUID }`, a function returning a lowercase uuid v4 from the platform's CSPRNG: `UUID().uuidString.lowercased()` in Swift, `java.util.UUID.randomUUID().toString()` (SecureRandom) in Kotlin. The engine reads nothing else from `crypto` (`getRandomValues` and `subtle` are optional: report hashing falls back to plain JS without `subtle`).
 
 ### Threading and the job queue
 

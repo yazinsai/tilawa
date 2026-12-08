@@ -55,7 +55,7 @@ session.dispose()
 tilawa.dispose()                    // when the app no longer needs it
 ```
 
-Start collecting `events` before audio flows. Like `@tilawa/core`'s `subscribe`, it starts with the `capabilities` event and then delivers every event from that moment. It completes when the session ends.
+Start collecting `events` before audio flows. Like `@tilawa/core`'s `subscribe`, it starts with the `capabilities` event and then delivers every event from that moment. It completes when the session ends or is disposed. If an inference failure ended the session, the microphone's included, the flow throws that `TilawaException`. `session.dispose()` also stops the session's microphone.
 
 ### Your own audio
 

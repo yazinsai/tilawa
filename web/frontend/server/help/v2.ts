@@ -27,6 +27,11 @@ export interface HelpV2Config {
   firstPartyOrigins: string[];
   /** Global token bucket over all unkeyed uploads from outside `firstPartyOrigins`, on top of the per-IP one. */
   publicReportsPerHour: number;
+  /**
+   * Global token bucket over unkeyed uploads whose `Origin` is in `firstPartyOrigins`. Any client can send that header,
+   * so these uploads are capped too, apart from the public bucket so a flood of either can't starve the other.
+   */
+  firstPartyReportsPerHour: number;
   /** sha256(hex) of an ingestion key -> app id recorded as the report's source. */
   ingestKeys: Map<string, string>;
   reportsPerHour: number;
@@ -57,6 +62,7 @@ export function configFromEnv(env = process.env): HelpV2Config {
     allowedOrigins: list(env.HELP_ALLOWED_ORIGINS ?? "*"),
     firstPartyOrigins: list(env.HELP_FIRST_PARTY_ORIGINS ?? "https://tilawa.dev"),
     publicReportsPerHour: Number(env.HELP_PUBLIC_REPORTS_PER_HOUR ?? 200),
+    firstPartyReportsPerHour: Number(env.HELP_FIRST_PARTY_REPORTS_PER_HOUR ?? 1000),
     ingestKeys: parseIngestKeys(env.HELP_INGEST_KEY_HASHES),
     reportsPerHour: Number(env.HELP_REPORTS_PER_HOUR ?? 20),
     deleteRetentionMs: Number(env.HELP_DELETE_RETENTION_DAYS ?? 30) * 86_400_000,
@@ -155,6 +161,7 @@ export function createHelpV2(config: HelpV2Config = configFromEnv()) {
   const locked = mutex();
   const take = tokenBucket(config.reportsPerHour, config.now);
   const takePublic = tokenBucket(config.publicReportsPerHour, config.now);
+  const takeFirstParty = tokenBucket(config.firstPartyReportsPerHour, config.now);
   const iso = () => new Date(config.now()).toISOString();
 
   const appendIndex = async (row: Record<string, unknown>) => {
@@ -318,9 +325,10 @@ export function createHelpV2(config: HelpV2Config = configFromEnv()) {
         }
         if (existsSync(join(dirs.deleted, id))) return c.json({ error: "deleted", reportId: id }, 409);
         if ((await freeBytes(config.dir)) < config.minFreeBytes) return c.json({ error: "storage_full" }, 507);
-        // Anyone may send, so many IPs together could still flood the disk: cap public uploads as a whole.
-        const firstParty = ingest.via === "key" || (ingest.via === "origin" && config.firstPartyOrigins.includes(ingest.origin));
-        const wait = firstParty ? 0 : takePublic("public");
+        // Anyone may send, and any client can claim a first-party Origin, so many IPs together could still flood the
+        // disk: cap unkeyed uploads as a whole, first-party-origin and other ones in separate buckets. Only a key is exempt.
+        const firstParty = ingest.via === "origin" && config.firstPartyOrigins.includes(ingest.origin);
+        const wait = ingest.via === "key" ? 0 : firstParty ? takeFirstParty("first-party") : takePublic("public");
         if (wait) return c.json({ error: "rate_limited" }, 429, { "Retry-After": String(wait) });
 
         const { token, hash } = newToken();
@@ -330,7 +338,8 @@ export function createHelpV2(config: HelpV2Config = configFromEnv()) {
           jsonSha256,
           audioSha256,
           deleteTokenSha256: [hash],
-          // Only a key or a first-party origin vouches for the sender; otherwise the claim can't pass as /help's.
+          // Only a key authenticates the sender. A first-party Origin keeps its source (tilawa.dev/help) unauthenticated;
+          // any other claim is marked so it can't pass as /help's.
           source: ingest.via === "key" ? ingest.app : firstParty ? report.source : `unverified:${report.source}`,
           ingest,
         };

@@ -33,8 +33,9 @@ v1 changes: `/help/api/submit`, `/subscribe`, `/export`, `/subscribers` and
 | `HELP_REPORT_CONSENT_VERSIONS` | *(empty)* | Comma-separated list of accepted `consent.version` values. **Empty rejects every report**, so collection stays off until the consent wording is decided (decision 4 proposes `2026-11-report-1`). |
 | `HELP_ALLOWED_ORIGINS` | `*` | Comma-separated browser origins allowed to POST without a key, and allowed CORS. `*` allows any origin, and requests with no `Origin` header (native apps, servers; recorded as `ingest: { via: "public" }`), so `sendReport`'s default endpoint works from any app. A list (for example `https://tilawa.dev`) limits uploads to those origins again. |
 | `HELP_INGEST_KEY_HASHES` | *(empty)* | Comma-separated `appId=<sha256 hex of key>` entries. A bare hash gets the app id `key-<hash[:8]>`. |
-| `HELP_FIRST_PARTY_ORIGINS` | `https://tilawa.dev` | Origins whose reports keep their own `source`. Every other unkeyed report is recorded as `unverified:<source>`, so nobody can pass as `/help`. |
+| `HELP_FIRST_PARTY_ORIGINS` | `https://tilawa.dev` | Origins whose reports keep their own `source`. Every other unkeyed report is recorded as `unverified:<source>`. The `Origin` header is not authentication: any non-browser client can send `Origin: https://tilawa.dev`, so a report that keeps its `source` this way is only claimed to come from `/help`. Only an ingest key proves who sent a report. |
 | `HELP_PUBLIC_REPORTS_PER_HOUR` | `200` | One token bucket shared by all unkeyed uploads from outside `HELP_FIRST_PARTY_ORIGINS`, on top of the per-IP one. |
+| `HELP_FIRST_PARTY_REPORTS_PER_HOUR` | `1000` | A separate token bucket shared by all unkeyed uploads whose `Origin` is in `HELP_FIRST_PARTY_ORIGINS`, on top of the per-IP one. That header can be forged, so these uploads are capped too, apart from the public bucket so a flood of one can't block the other. Only keyed uploads skip the global caps. |
 | `HELP_REPORTS_PER_HOUR` | `20` | Token bucket per IP hash: burst size, refilled evenly over an hour. In memory, so it resets on restart. |
 | `HELP_DELETE_RETENTION_DAYS` | `30` | How long a soft-deleted report keeps its audio before `purge` may drop it. |
 | `HELP_MIN_FREE_BYTES` | `1073741824` | New reports get `507` when the storage filesystem has less free space than this. |
@@ -72,6 +73,14 @@ Only their sha256 is stored. The v2 store holds no IP, user agent or email.
 report's own `source` tag for uploads from `HELP_FIRST_PARTY_ORIGINS`, and
 `unverified:<source tag>` for everything else. The tag itself is kept as
 `claimedSource`, and `ingest` records the channel.
+
+A first-party `source` is not authenticated. Browsers can't fake the `Origin`
+header, but any script or server can, so a report recorded as
+`tilawa.dev/help` with `ingest: { via: "origin" }` may come from anyone who
+sent `Origin: https://tilawa.dev`. Treat it as the report's claim, not proof.
+Such uploads draw on `HELP_FIRST_PARTY_REPORTS_PER_HOUR`, so forging the
+header can't flood the store. Only `ingest: { via: "key" }` identifies the
+sender.
 
 ## Backup
 
