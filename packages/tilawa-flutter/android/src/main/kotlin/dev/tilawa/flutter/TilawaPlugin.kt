@@ -122,6 +122,8 @@ class TilawaPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventChanne
             "create" -> {
                 val id = call.argument<Int>("id")!!
                 val o = call.argument<Map<String, Any?>>("options")!!
+                // A hot restart reuses ids: the old Tilawa goes first, so its microphone stops and two models never load.
+                tilawas.remove(id)?.let(::drop)?.dispose()
                 val t = Tilawa.create(context, TilawaOptions(
                     tier = o["tier"] as String,
                     models = o["models"] as String? ?: "v2",
@@ -134,7 +136,7 @@ class TilawaPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventChanne
                         scope.launch { sink?.success(mapOf("tilawa" to id, "progress" to mapOf("stage" to stage, "loaded" to p.loaded, "total" to p.total))) }
                     },
                 ))
-                tilawas.put(id, HostedTilawa(t))?.let(::drop)?.dispose() // a hot restart reuses ids
+                tilawas.put(id, HostedTilawa(t))?.let(::drop)?.dispose() // another create with this id finished meanwhile
                 val m = t.model
                 val model = JSONObject().put("id", m.id).putOpt("version", m.version).putOpt("sha256", m.sha256).putOpt("tier", m.tier).put("backend", m.backend)
                 mapOf("model" to model.toString(), "capabilities" to t.capabilities.json)
@@ -169,19 +171,29 @@ class TilawaPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventChanne
                 }
                 null
             }
-            "end" -> session().session.end().map { it.json }
+            // Ended now, not once the engine's `ended` arrives: a listen after this fails at once.
+            "end" -> session().let { h -> h.session.end().also { h.ended = true }.map { it.json } }
             "mistakes" -> session().session.mistakes().map { it.json }
             "listen" -> {
                 val h = session()
-                askForMicrophone()
-                // It ended or went while the user answered the permission prompt: nothing else would stop a microphone now.
-                if (h.ended || h.disposed) throw TilawaException("SessionEndedError", "listen() on a session that has ended")
-                h.microphone = h.session.listen()
+                fun ended() = TilawaException("SessionEndedError", "listen() on a session that has ended")
+                if (h.ended || h.session.isEnded) throw ended()
+                if (h.listening) throw TilawaException("MicrophoneError", "This session is already listening", "busy")
+                h.listening = true
+                try {
+                    askForMicrophone()
+                    // It ended or went while the user answered the permission prompt: nothing else would stop a microphone now.
+                    if (h.ended || h.disposed || h.session.isEnded) throw ended()
+                    h.microphone = h.session.listen()
+                } catch (e: Throwable) {
+                    h.listening = false
+                    throw e
+                }
                 null
             }
             "stop" -> {
                 val h = session()
-                (h.microphone?.stop() ?: h.session.end()).map { it.json }
+                (h.microphone?.stop() ?: h.session.end()).also { h.ended = true }.map { it.json }
             }
             "disposeSession" -> {
                 sessions[call.argument<String>("session")]?.let(::forget)
@@ -309,6 +321,8 @@ private class HostedTilawa(val tilawa: Tilawa) {
 /** A session and what it owns. [ended] and [disposed] are set the moment they happen; a call that waits re-checks them. */
 private class HostedSession(val owner: HostedTilawa, val session: TilawaSession) {
     var microphone: Microphone? = null
+    /** Set from the moment `listen` is called, so a second `listen` fails instead of starting another microphone. */
+    var listening = false
     val recorders = HashMap<String, TilawaRecorder>()
     var ended = false
     var disposed = false

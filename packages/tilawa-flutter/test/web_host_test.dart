@@ -19,10 +19,14 @@ JSObject object(Map<String, JSAny?> members) {
 JSPromise<JSArray<JSObject>> noEvents() => Future.value(<JSObject>[].toJS).toJS;
 
 /// `@tilawa/core/web` as far as the host uses it. [log] records what reaches the engine; [open] counts microphones and
-/// recorders made and not yet stopped or disposed.
+/// recorders made and not yet stopped or disposed; [listens] counts microphones asked for.
 class FakeCore {
   final log = <String>[];
   var open = 0;
+  var listens = 0;
+
+  /// Makes the next `createTilawa` reject.
+  var failCreate = false;
 
   /// The browser's permission prompt: `listen` resolves once it completes.
   var prompt = Completer<void>()..complete();
@@ -35,7 +39,11 @@ class FakeCore {
   JSFunction? onError;
 
   late final JSObject js = object({
-    'createTilawa': ((JSObject _) => Future.value(_tilawa()).toJS).toJS,
+    'createTilawa': ((JSObject _) {
+      log.add('createTilawa');
+      if (failCreate) return Future<JSObject>.error(object({'name': 'TilawaLoadError'.toJS})).toJS;
+      return Future.value(_tilawa()).toJS;
+    }).toJS,
     'createRecorder': ((JSObject _, JSObject _) {
       open++;
       var disposed = false;
@@ -103,6 +111,7 @@ class FakeCore {
   /// As `@tilawa/core/web`'s microphone: `stop` stops the tracks at once, waits for the last push, then ends the session
   /// (draining it) unless it was disposed. Every `stop` returns the same promise.
   Future<JSObject> _listen(JSObject session, JSObject options) async {
+    listens++;
     await prompt.future;
     open++;
     onError = options['onError'] as JSFunction?;
@@ -190,5 +199,43 @@ void main() {
     await stopping;
     await pumpEventQueue();
     expect(sent.where((e) => e['ended'] == true).single['error'], {'name': 'OrtError', 'message': 'run failed', 'detail': null});
+  });
+
+  test('a second listen fails at once while the first waits for the prompt, and only one microphone starts', () async {
+    final id = await start();
+    core.prompt = Completer();
+    final first = call('listen', {'tilawa': 1, 'session': id});
+    await expectLater(
+      call('listen', {'tilawa': 1, 'session': id}),
+      throwsA(isA<PlatformException>().having((e) => e.code, 'code', 'MicrophoneError').having((e) => e.details, 'details', 'busy')),
+    );
+    core.prompt.complete();
+    await first;
+    expect((core.listens, core.open), (1, 1));
+  });
+
+  test('listen on an ended session fails without asking for the microphone', () async {
+    final id = await start();
+    await call('end', {'session': id});
+    await expectLater(call('listen', {'tilawa': 1, 'session': id}), throwsNamed('SessionEndedError'));
+    expect(core.listens, 0);
+  });
+
+  test('create with an id in use disposes the old Tilawa, and stops its microphone, before loading the new one', () async {
+    final id = await start();
+    await call('listen', {'tilawa': 1, 'session': id});
+    await call('create', {'id': 1, 'options': {'tier': 'auto', 'telemetry': false}});
+    expect(core.log.where((e) => e != 'session.dispose'), ['createTilawa', 'tilawa.dispose', 'createTilawa']);
+    expect(core.open, 0);
+  });
+
+  test('a create that fails with an id in use leaves nothing running', () async {
+    final id = await start();
+    await call('listen', {'tilawa': 1, 'session': id});
+    core.failCreate = true;
+    await expectLater(call('create', {'id': 1, 'options': {'tier': 'auto', 'telemetry': false}}), throwsNamed('TilawaLoadError'));
+    expect(core.open, 0);
+    expect(core.log, contains('tilawa.dispose'));
+    await expectLater(call('start', {'tilawa': 1}), throwsNamed('Error'));
   });
 }

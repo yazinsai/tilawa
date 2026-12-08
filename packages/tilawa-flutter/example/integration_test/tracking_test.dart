@@ -82,4 +82,27 @@ void main() {
     // ignore: avoid_print
     print('TILAWA races: record/disposeSession $recorderRace, start/dispose $startRace, record/dispose $ownerRace');
   }, timeout: const Timeout(Duration(minutes: 10)));
+
+  // The first listen records where the app holds the microphone (Android: `adb shell pm grant dev.tilawa.tilawa_example
+  // android.permission.RECORD_AUDIO`), and fails with MicrophoneError where it doesn't.
+  testWidgets('a session listens once, and never after it ends', (_) async {
+    Matcher named(String name, [String? detail]) =>
+        throwsA(isA<TilawaException>().having((e) => e.name, 'name', name).having((e) => e.detail, 'detail', detail ?? anything));
+    final tilawa = await Tilawa.create(const TilawaOptions(tier: TilawaTier.lite, telemetry: false));
+    final session = await tilawa.startFreeRecitation();
+    final first = session.listen().then<Object>((m) => m, onError: (Object e) => e);
+    await expectLater(session.listen(), named('MicrophoneError', 'busy'));
+    final mic = await first;
+    // ignore: avoid_print
+    print('TILAWA first listen: ${mic is Microphone ? 'recording' : mic}');
+    if (mic is Microphone) {
+      await mic.stop();
+    } else {
+      expect(mic, isA<TilawaException>().having((e) => e.name, 'name', 'MicrophoneError'));
+      await session.end();
+    }
+    await expectLater(session.listen(), named('SessionEndedError'));
+    await session.dispose();
+    await tilawa.dispose();
+  }, timeout: const Timeout(Duration(minutes: 10)));
 }
