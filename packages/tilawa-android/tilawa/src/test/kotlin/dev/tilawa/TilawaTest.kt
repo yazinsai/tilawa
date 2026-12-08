@@ -110,18 +110,18 @@ class TilawaTest {
             } ?: break
         }
         try {
-            for (on in listOf(true, false)) {
-                val endpoint = mapOf("telemetry" to mapOf("endpoint" to "http://127.0.0.1:${server.localPort}/$on"))
-                val tilawa = create("tiny", options = TilawaOptions(telemetry = on, extra = endpoint))
+            for ((on, platform) in listOf(true to null, false to null, true to "flutter-android")) {
+                val endpoint = mapOf("telemetry" to mapOf("endpoint" to "http://127.0.0.1:${server.localPort}/$on-$platform"))
+                val tilawa = create("tiny", options = TilawaOptions(telemetry = on, extra = endpoint, telemetryPlatform = platform))
                 tilawa.startFreeRecitation().apply { pushAudio(FloatArray(16_000)); end(); dispose() }
                 tilawa.dispose()
                 // The start goes as it happens and the end after it: separate posts.
                 val bodies = generateSequence { posts.poll(if (on) 10 else 2, TimeUnit.SECONDS) }
-                    .filter { it.first == "/$on" }.map { JSONObject(it.second) }
+                    .filter { it.first == "/$on-$platform" }.map { JSONObject(it.second) }
                 if (!on) assertEquals(null, bodies.firstOrNull())
                 else {
                     val got = bodies.take(2).toList()
-                    for (b in got) assertEquals("android" to "dev.tilawa.test", b.getString("platform") to b.getString("app"))
+                    for (b in got) assertEquals((platform ?: "android") to "dev.tilawa.test", b.getString("platform") to b.getString("app"))
                     assertEquals(listOf("session_start", "session_end"), got.flatMap { b -> b.getJSONArray("events").let { e -> (0 until e.length()).map { e.getJSONObject(it).getString("type") } } })
                 }
             }

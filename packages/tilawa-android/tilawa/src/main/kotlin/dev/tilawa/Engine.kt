@@ -320,8 +320,8 @@ internal class Engine(
                 return s;
               };
               const ops = {
-                async create({ options, app }) {
-                  tilawa = await Tilawa.create(options, { ...native, app });
+                async create({ options, app, platform = native.platform }) {
+                  tilawa = await Tilawa.create(options, { ...native, app, platform });
                   return [JSON.stringify(tilawa.model), JSON.stringify(tilawa.capabilities)];
                 },
                 start({ passage, policy }) {

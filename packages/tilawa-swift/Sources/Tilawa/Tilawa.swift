@@ -74,6 +74,8 @@ public struct TilawaOptions: Sendable {
     public var recordEvidence = false
     /// Anonymous usage counts (docs/telemetry.md): session starts and ends, and errors. Never audio, text or positions.
     public var telemetry = true
+    /// Telemetry's platform name. Default `ios` or `macos`; a wrapper names itself (the Flutter plugin sends `flutter-ios`).
+    public var telemetryPlatform: String?
     /// Where the model and the reference are kept. Default `Caches/tilawa`.
     public var cacheDirectory: URL = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("tilawa")
     /// A model outside the registry (a lab model, a test fixture): a directory with `manifest.json` and its `.onnx` file.
