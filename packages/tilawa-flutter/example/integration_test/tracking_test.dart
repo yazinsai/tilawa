@@ -82,4 +82,19 @@ void main() {
     // ignore: avoid_print
     print('TILAWA races: record/disposeSession $recorderRace, start/dispose $startRace, record/dispose $ownerRace');
   }, timeout: const Timeout(Duration(minutes: 10)));
+
+  // Needs the microphone granted beforehand (Android: `adb shell pm grant dev.tilawa.tilawa_example android.permission.RECORD_AUDIO`).
+  testWidgets('a session listens once, and never after it ends', (_) async {
+    Matcher named(String name, [String? detail]) =>
+        throwsA(isA<TilawaException>().having((e) => e.name, 'name', name).having((e) => e.detail, 'detail', detail ?? anything));
+    final tilawa = await Tilawa.create(const TilawaOptions(tier: TilawaTier.lite, telemetry: false));
+    final session = await tilawa.startFreeRecitation();
+    final first = session.listen();
+    await expectLater(session.listen(), named('MicrophoneError', 'busy'));
+    final mic = await first;
+    await mic.stop();
+    await expectLater(session.listen(), named('SessionEndedError'));
+    await session.dispose();
+    await tilawa.dispose();
+  }, timeout: const Timeout(Duration(minutes: 10)));
 }
