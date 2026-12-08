@@ -185,14 +185,16 @@ The recorder validates every report it builds, and `sendReport` validates again 
 
 ```ts
 const receipt = await sendReport(report, {
-  endpoint: "https://reports.example.com/tilawa", // optional; default TILAWA_REPORTS_ENDPOINT (the Tilawa team's)
-  headers: {},                                    // optional, e.g. an ingestion key from your server
+  endpoint: "https://reports.example.com/tilawa", // leave the key out for TILAWA_REPORTS_ENDPOINT (the Tilawa team's)
+  headers: {},                                    // optional, e.g. an ingestion key from your server; needs endpoint
   retries: 3,                                     // default 3: on network errors, 429 and 5xx
   backoffMs: 500,                                 // default 500, doubled per retry
   signal,                                         // optional AbortSignal
 });
 // receipt: { reportId, receivedAt, deleteToken, duplicate, status }
 ```
+
+Only a missing `endpoint` key means the Tilawa team's endpoint. `endpoint: undefined` or `""` (say, an unset environment variable) throws, and so do `headers` without an `endpoint`, so your audio and keys never go to tilawa.dev by mistake.
 
 - It POSTs `multipart/form-data` with two parts: `report` (`report.json`, `application/json`) and `audio` (`audio.wav`, `audio/wav`).
 - Every retry sends the exact same bytes. Servers deduplicate on `reportId`.
@@ -276,14 +278,14 @@ const { deleteToken } = await sendReport(report); // show the delete token to th
 ```
 
 - **Consent is required.** Nothing is sent without `consent.send: true`, and the server only accepts the consent versions it knows. Show your readers the wording of policy `tilawa-help-report`, version `2026-11-report-1` (see [privacy](privacy.md#what-you-agree-to)), before they send, and put that version in `consent`. Other versions get `400` with `consent.version`.
-- **`source`** names your app in our review queue. Use your bundle id, package name or domain, never anything about the reader.
-- **Limits.** 20 reports per hour per network address, and the size limits above. A `429` is retried by `sendReport`.
+- **`source`** names your app in our review queue. Use your bundle id, package name or domain, never anything about the reader. Without a key we can't check it, so it is recorded as `unverified:<source>`.
+- **Limits.** 20 reports per hour per network address, a shared hourly limit across all apps sending without a key, and the size limits above. A `429` is retried by `sendReport`.
 - Reports sent there are handled under the [Tilawa privacy policy](privacy.md).
 
 Other options:
 
 1. **Share from your own endpoint.** Collect with your own server as above, then share reports with the Tilawa team when your readers' consent allows it.
-2. **A scoped ingestion key**, for uploads from your server (for example to lift the per-address limit). The Tilawa team can issue a per-app key for the same endpoint. It can only upload: it can't list, read or delete, and the report's `source` is recorded as the key's app. Use it **only from your server**, never in browser code or a shipped app binary, where anyone could extract it. Send it as `headers: { Authorization: "Bearer <key>" }`. Ask at help@tilawa.dev.
+2. **A scoped ingestion key**, for uploads from your server (for example to lift the per-address limit). The Tilawa team can issue a per-app key for the same endpoint. It can only upload: it can't list, read or delete, and the report's `source` is recorded as the key's app. Use it **only from your server**, never in browser code or a shipped app binary, where anyone could extract it. Send it as `sendReport(report, { endpoint: TILAWA_REPORTS_ENDPOINT, headers: { Authorization: "Bearer <key>" } })`. Ask at help@tilawa.dev.
 
 ## Consent
 

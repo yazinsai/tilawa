@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { SDK_VERSION } from "../src/index.js";
 import type { TelemetryPayload, TelemetryStore } from "../src/index.js";
 import { createTilawa, loadNodeModel } from "../src/node.js";
-import { describeError, scrubPaths } from "../src/telemetry.js";
+import { createTelemetry, describeError, scrubPaths } from "../src/telemetry.js";
 import { tinyDir, tinyTilawa, wav } from "./helpers.js";
 
 const clip = await wav();
@@ -137,5 +137,58 @@ describe("telemetry", () => {
     expect(d.message).toBe("denied by …/x");
     expect(d.stack?.split("\n").length).toBeLessThanOrEqual(10);
     expect(describeError("boom")).toEqual({ code: "string", message: "boom" });
+  });
+
+  it.each([
+    // Spaces in a directory name, quoted or not.
+    ["open '/Users/Jane Smith/.cache/tilawa/model.onnx'", "open '…/model.onnx'"],
+    ['mkdir "C:\\Users\\John Doe\\AppData\\tilawa"', 'mkdir "…/tilawa"'],
+    ["open '/Users/Jane Smith'", "open '…'"],
+    ['open "C:\\Users\\John Doe"', 'open "…"'],
+    ["failed at /Users/Jane Smith/app/x.js:1:2", "failed at …/x.js:1:2"],
+    ["at f (C:\\Users\\John Doe\\app\\x.js:1:2)", "at f (…/x.js:1:2)"],
+    ["open 'file:///Users/Jane Smith/app/model.onnx'", "open '…/model.onnx'"],
+    // A home directory at the end, with no slash after it.
+    ["no such directory /Users/jane", "no such directory …"],
+    ["no such directory C:\\Users\\jane", "no such directory …"],
+    ["cache /home/jane/", "cache …/"],
+    // URLs: scheme, host and the last segment; no query, fragment or credentials.
+    ["fetch https://cdn.example.com/models/v2/model.onnx?X-Amz-Signature=abc&X-Amz-Credential=jane#frag failed", "fetch https://cdn.example.com/…/model.onnx failed"],
+    ["GET https://user:pw@api.example.com/u/jane?token=t", "GET https://api.example.com/…/jane"],
+    ["https://example.com/a?b=1", "https://example.com/a"],
+    ["at f (https://cdn.example.com/app/main.js:10:5)", "at f (https://cdn.example.com/…/main.js:10:5)"],
+    ["f@file:///Users/jane/app/x.js:1:2", "f@…/x.js:1:2"],
+    // Left alone: no absolute path in it.
+    ["model/v2 failed: 3 / 4 frames", "model/v2 failed: 3 / 4 frames"],
+    ["copied /a/b/c to /d/e/f", "copied …/c to …/f"],
+  ])("scrubPaths(%j)", (input, out) => {
+    expect(scrubPaths(input)).toBe(out);
+  });
+
+  it("evaluates the platform's defaults only when telemetry is on, and never throws from them", async () => {
+    const defaults = vi.fn((): never => {
+      throw new Error("ENOENT: uv_cwd");
+    });
+    createTelemetry(false, defaults).send({ type: "session_start", mode: "free" });
+    expect(defaults).not.toHaveBeenCalled();
+    const { fetch } = capture();
+    const t = createTelemetry({ fetch: fetch as never }, defaults);
+    expect(defaults).toHaveBeenCalled();
+    t.send({ type: "session_start", mode: "free" });
+    t.close();
+    await settle();
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("createTilawa({ telemetry: false }) works where the platform defaults would throw (cwd deleted)", async () => {
+    vi.spyOn(process, "cwd").mockImplementation(() => {
+      throw new Error("ENOENT: uv_cwd");
+    });
+    try {
+      const t = await tinyTilawa({ telemetry: false });
+      await t.dispose();
+    } finally {
+      vi.restoreAllMocks();
+    }
   });
 });

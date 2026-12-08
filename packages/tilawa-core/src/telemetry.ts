@@ -65,7 +65,8 @@ let memoryId: string | null = null;
 type Env = Record<string, string | undefined>;
 const envOf = (): Env => (globalThis as { process?: { env?: Env } }).process?.env ?? {};
 
-export function createTelemetry(option: false | TelemetryOptions | undefined, defaults: TelemetryDefaults): Telemetry {
+/** `defaults` runs only when telemetry is on, inside the guard: a platform's lookups (cwd, home) may throw. */
+export function createTelemetry(option: false | TelemetryOptions | undefined, defaults: () => TelemetryDefaults): Telemetry {
   try {
     if (option === false) return OFF;
     const env = envOf();
@@ -74,10 +75,11 @@ export function createTelemetry(option: false | TelemetryOptions | undefined, de
     const quiet = !!env.CI || !!env.VITEST || env.NODE_ENV === "test";
     const doFetch = option?.fetch ?? (quiet ? undefined : globalThis.fetch?.bind(globalThis));
     if (typeof doFetch !== "function") return OFF;
+    const d = defaults();
     return live(doFetch, option?.endpoint ?? TELEMETRY_ENDPOINT, {
-      platform: defaults.platform,
-      app: clip(option?.app || defaults.app, 128) || "unknown",
-      store: option?.store ?? defaults.store,
+      platform: d.platform,
+      app: clip(option?.app || d.app, 128) || "unknown",
+      store: option?.store ?? d.store,
     });
   } catch {
     return OFF;
@@ -166,8 +168,33 @@ async function readId(store: TelemetryStore | undefined): Promise<string> {
 
 const clip = (s: string, n: number) => (s.length > n ? s.slice(0, n) : s);
 
-/** Directories in paths and URLs can name the user (`/Users/<name>/…`, `C:\Users\<name>\…`): keep the file name only. */
-export const scrubPaths = (s: string) => s.replace(/(?:[a-z][a-z0-9+.-]*:\/\/[^\s/]*|[A-Za-z]:)?(?:[\\/][^\s\\/()'"`]+)+[\\/]/g, "…/");
+// One pass, so nothing scrubbed is matched again. Alternatives, in order: a URL (scheme, host, path, query, fragment);
+// a quoted absolute path, spaces allowed; an unquoted absolute path, whose directories may hold spaces when a separator
+// follows them.
+const SCRUB =
+  /([A-Za-z][A-Za-z0-9+.-]*):\/\/([^\s/?#'"`()<>]*)([^\s?#'"`()<>]*)(?:\?[^\s#'"`()<>]*)?(?:#[^\s'"`()<>]*)?|(['"`])((?:file:\/\/)?(?:[A-Za-z]:)?[\\/][^'"`\r\n]*)\4|(^|[\s(=,[@])((?:[A-Za-z]:)?(?:[\\/][^\s\\/()'"`<>]+(?: +[^\s\\/()'"`<>]+)*(?=[\\/]))*[\\/][^\s\\/()'"`<>]*)/g;
+
+/** A local path keeps its last segment only below two directories: a shallower one may end in the home folder. */
+function scrubPath(path: string): string {
+  const body = path.replace(/^file:\/\/[^/]*/, "").replace(/^[\\/]?[A-Za-z]:/, "");
+  const dirs = body.split(/[\\/]+/).filter(Boolean);
+  const last = /[\\/]$/.test(body) ? "" : dirs.pop();
+  return dirs.length >= 2 || last === "" ? `…/${last}` : "…";
+}
+
+/**
+ * Paths and URLs can name the user (`/Users/<name>/…`, `C:\Users\<name>\…`) or carry secrets (`?X-Amz-Signature=…`).
+ * A URL keeps its scheme, host and last segment; a local path (POSIX, Windows, `file://`) its last segment.
+ */
+export const scrubPaths = (s: string) =>
+  s.replace(SCRUB, (m, scheme?: string, host?: string, urlPath?: string, quote?: string, quoted?: string, lead?: string, path?: string) => {
+    if (quote) return quote + scrubPath(quoted!) + quote;
+    if (path !== undefined) return /[^\\/:]/.test(path.replace(/^[A-Za-z]:/, "")) ? lead + scrubPath(path) : m; // "3 / 4" is no path
+    if (scheme!.toLowerCase() === "file") return scrubPath(m);
+    const segs = urlPath!.split("/").filter(Boolean);
+    const last = segs.pop();
+    return `${scheme}://${host!.replace(/^.*@/, "")}${last === undefined ? "" : segs.length ? `/…/${last}` : `/${last}`}`;
+  });
 
 /** `code` is the error's name plus its stage or reason (`TilawaLoadError:model`); message and stack are trimmed. */
 export function describeError(e: unknown): { code: string; message: string; stack?: string } {
