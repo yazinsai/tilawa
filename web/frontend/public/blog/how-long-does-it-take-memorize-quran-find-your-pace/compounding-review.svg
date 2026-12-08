@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 420" role="img" aria-label="Daily minutes at half a page a day, six days a week. At juz 1 a day takes about 32 minutes: 23 on new lines and 9 on revision. At juz 5 it is 40 minutes, at juz 15 it is 60, and at juz 30 it is 70. New lines stay at 23 minutes while revision grows from 9 to 48.">
+<title>Daily minutes at half a page a day, six days a week. At juz 1 a day takes about 32 minutes: 23 on new lines and 9 on revision. At juz 5 it is 40 minutes, at juz 15 it is 60, and at juz 30 it is 70. New lines stay at 23 minutes while revision grows from 9 to 48.</title>
+<defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2536F5"/><stop offset=".5" stop-color="#1B29E0"/><stop offset="1" stop-color="#0F1899"/></linearGradient></defs>
+<style>
+text{font-family:"Bricolage Grotesque",ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;fill:#FCFBF7;font-weight:600}.k{font-size:16px;letter-spacing:.08em;fill-opacity:.7}.m{fill-opacity:.7;font-weight:500}.blue{fill:#1B29E0}.c{text-anchor:middle}.e{text-anchor:end}.ink{fill:#14151A}
+.r0{transform-box:fill-box;transform-origin:left;animation:r0 9s cubic-bezier(.2,.7,.2,1) infinite}@keyframes r0{0%,4%{transform:scaleX(0)}16%,94%{transform:scaleX(1)}100%{transform:scaleX(0)}}
+.t0{animation:t0 9s infinite}@keyframes t0{0%,14%{opacity:0}18%,94%{opacity:1}100%{opacity:0}}
+.r1{transform-box:fill-box;transform-origin:left;animation:r1 9s cubic-bezier(.2,.7,.2,1) infinite}@keyframes r1{0%,16%{transform:scaleX(0)}28%,94%{transform:scaleX(1)}100%{transform:scaleX(0)}}
+.t1{animation:t1 9s infinite}@keyframes t1{0%,26%{opacity:0}30%,94%{opacity:1}100%{opacity:0}}
+.r2{transform-box:fill-box;transform-origin:left;animation:r2 9s cubic-bezier(.2,.7,.2,1) infinite}@keyframes r2{0%,28%{transform:scaleX(0)}40%,94%{transform:scaleX(1)}100%{transform:scaleX(0)}}
+.t2{animation:t2 9s infinite}@keyframes t2{0%,38%{opacity:0}42%,94%{opacity:1}100%{opacity:0}}
+.r3{transform-box:fill-box;transform-origin:left;animation:r3 9s cubic-bezier(.2,.7,.2,1) infinite}@keyframes r3{0%,40%{transform:scaleX(0)}52%,94%{transform:scaleX(1)}100%{transform:scaleX(0)}}
+.t3{animation:t3 9s infinite}@keyframes t3{0%,50%{opacity:0}54%,94%{opacity:1}100%{opacity:0}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}}
+</style>
+<rect width="720" height="420" fill="url(#bg)"/>
+<text class="k" x="32" y="46">DAILY MINUTES AT HALF A PAGE A DAY</text>
+<g><rect x="32" y="70" width="16" height="16" rx="4" fill="#FCFBF7" fill-opacity="1"/></g><text class="m" x="56" y="84" font-size="16">New lines (sabaq)</text>
+<g><rect x="242" y="70" width="16" height="16" rx="4" fill="#FCFBF7"/><rect x="242" y="70" width="16" height="16" rx="4" fill="#FFA34D" fill-opacity="0.55"/></g><text class="m" x="266" y="84" font-size="16">This week (sabaqi)</text>
+<g><rect x="452" y="70" width="16" height="16" rx="4" fill="#FFA34D" fill-opacity="1"/></g><text class="m" x="476" y="84" font-size="16">Older juz (manzil)</text>
+<text x="32" y="140" font-size="18">Juz 1</text>
+<rect x="120" y="116" width="462" height="34" rx="8" fill="#FCFBF7" fill-opacity=".08"/>
+<g class="r0"><g><rect x="120.0" y="116" width="146.5" height="34" rx="4" fill="#FCFBF7" fill-opacity="1"/></g><g><rect x="268.5" y="116" width="47.5" height="34" rx="4" fill="#FCFBF7"/><rect x="268.5" y="116" width="47.5" height="34" rx="4" fill="#FFA34D" fill-opacity="0.55"/></g><g><rect x="318.0" y="116" width="9.2" height="34" rx="4" fill="#FFA34D" fill-opacity="1"/></g></g>
+<text class="t0" x="341" y="140" font-size="18">32 min</text>
+<text x="32" y="202" font-size="18">Juz 5</text>
+<rect x="120" y="178" width="462" height="34" rx="8" fill="#FCFBF7" fill-opacity=".08"/>
+<g class="r1"><g><rect x="120.0" y="178" width="146.5" height="34" rx="4" fill="#FCFBF7" fill-opacity="1"/></g><g><rect x="268.5" y="178" width="47.5" height="34" rx="4" fill="#FCFBF7"/><rect x="268.5" y="178" width="47.5" height="34" rx="4" fill="#FFA34D" fill-opacity="0.55"/></g><g><rect x="318.0" y="178" width="62.0" height="34" rx="4" fill="#FFA34D" fill-opacity="1"/></g></g>
+<text class="t1" x="394" y="202" font-size="18">40 min</text>
+<text x="32" y="264" font-size="18">Juz 15</text>
+<rect x="120" y="240" width="462" height="34" rx="8" fill="#FCFBF7" fill-opacity=".08"/>
+<g class="r2"><g><rect x="120.0" y="240" width="146.5" height="34" rx="4" fill="#FCFBF7" fill-opacity="1"/></g><g><rect x="268.5" y="240" width="47.5" height="34" rx="4" fill="#FCFBF7"/><rect x="268.5" y="240" width="47.5" height="34" rx="4" fill="#FFA34D" fill-opacity="0.55"/></g><g><rect x="318.0" y="240" width="194.0" height="34" rx="4" fill="#FFA34D" fill-opacity="1"/></g></g>
+<text class="t2" x="526" y="264" font-size="18">60 min</text>
+<text x="32" y="326" font-size="18">Juz 30</text>
+<rect x="120" y="302" width="462" height="34" rx="8" fill="#FCFBF7" fill-opacity=".08"/>
+<g class="r3"><g><rect x="120.0" y="302" width="146.5" height="34" rx="4" fill="#FCFBF7" fill-opacity="1"/></g><g><rect x="268.5" y="302" width="47.5" height="34" rx="4" fill="#FCFBF7"/><rect x="268.5" y="302" width="47.5" height="34" rx="4" fill="#FFA34D" fill-opacity="0.55"/></g><g><rect x="318.0" y="302" width="262.0" height="34" rx="4" fill="#FFA34D" fill-opacity="1"/></g></g>
+<text class="t3" x="594" y="326" font-size="18">70 min</text>
+<line x1="32" x2="688" y1="364" y2="364" stroke="#FCFBF7" stroke-opacity=".25"/>
+<text x="32" y="394" font-size="18">New lines stay at 23 minutes. Revision grows from 9 to 48.</text>
+</svg>
