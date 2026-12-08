@@ -1,0 +1,218 @@
+package dev.tilawa
+
+import android.content.Context
+import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+
+/** `createTilawa`'s options (docs/api.md). */
+data class TilawaOptions(
+    /** `"auto"` (lite, on phones), `"lite"` or `"full"`. */
+    val tier: String = "auto",
+    /** `"v2"` or `"v1"`. */
+    val models: String = "v2",
+    /** Where models and the reference are fetched from. Default `https://tilawa.dev/v2/`. */
+    val assetBase: String? = null,
+    /** ONNX Runtime intra-op threads. Default 1. */
+    val threads: Int? = null,
+    /** ONNX Runtime execution providers: `"cpu"` (default), `"xnnpack"`, `"nnapi"`. */
+    val providers: List<String>? = null,
+    val recordEvidence: Boolean = false,
+    /** Anonymous usage counts (docs/telemetry.md). `false` turns them off. */
+    val telemetry: Boolean = true,
+    /** Download progress of the model and the reference. Called on a background thread. */
+    val onProgress: ((DownloadProgress) -> Unit)? = null,
+    /** Any other `createTilawa` option, passed through as JSON (Map, List, String, Number, Boolean or JSONObject values). */
+    val extra: Map<String, Any?> = emptyMap(),
+)
+
+data class DownloadProgress(val key: String, val loaded: Long, val total: Long)
+
+/** A memorization passage: ayahs `fromAyah..toAyah` of `surah`. */
+data class Passage(val surah: Int, val fromAyah: Int, val toAyah: Int)
+
+/** docs/api.md, SessionPolicy. Null fields take the engine's defaults. */
+data class SessionPolicy(
+    val confirm: Confirm? = null,
+    val minConfidence: Double? = null,
+    val countSelfCorrections: Boolean? = null,
+    val evidenceMs: Int? = null,
+    /** Fields a later engine adds, passed through as JSON. */
+    val extra: Map<String, Any?> = emptyMap(),
+) {
+    /** When a suspected mistake is confirmed: a fixed delay after it (default 2500 ms), or once the next word has begun. */
+    sealed interface Confirm {
+        data class AfterDelay(val ms: Long) : Confirm
+        data object AfterNextWord : Confirm
+    }
+
+    internal fun toJson() = JSONObject(extra).apply {
+        when (confirm) {
+            is Confirm.AfterDelay -> put("confirm", JSONObject().put("after", "delay").put("ms", confirm.ms))
+            Confirm.AfterNextWord -> put("confirm", JSONObject().put("after", "next-word"))
+            null -> {}
+        }
+        putOpt("minConfidence", minConfidence)
+        putOpt("countSelfCorrections", countSelfCorrections)
+        putOpt("evidenceMs", evidenceMs)
+    }
+}
+
+/** The loaded model: `version`, `sha256` and `tier` are null for a model outside the registry. */
+data class ModelInfo(val id: String, val version: String?, val sha256: String?, val tier: String?, val backend: String)
+
+/**
+ * An engine error, named as in docs/api.md (Errors): `TilawaLoadError` (detail: the stage, `model` or `reference`),
+ * `SessionEndedError`, `MicrophoneError` (detail: the reason), `RangeError` for a bad passage, or the host's own error.
+ */
+class TilawaException(val name: String, message: String, val detail: String? = null) : Exception("$name: $message")
+
+/**
+ * The engine, loaded: create one per app session with [create], early, and start sessions on it. Runs `@tilawa/core`'s own
+ * engine (docs/adr/0002) in QuickJS on a thread of its own, with ONNX Runtime for the model.
+ */
+class Tilawa private constructor(
+    private val engine: Engine,
+    private val context: Context?,
+    val model: ModelInfo,
+    /** The `capabilities` event every session sends first. */
+    val capabilities: TilawaEvent.Capabilities,
+) {
+    private var disposed = false
+
+    /** A session for recitation from anywhere in the Quran: the tracker finds the place. */
+    suspend fun startFreeRecitation(policy: SessionPolicy? = null) = start(null, policy)
+
+    /** A session for a declared passage. Throws [TilawaException] (`RangeError`) for an empty or reversed passage. */
+    suspend fun startMemorization(passage: Passage, policy: SessionPolicy? = null) = start(passage, policy)
+
+    private suspend fun start(passage: Passage?, policy: SessionPolicy?): TilawaSession {
+        val arg = JSONObject().putOpt("policy", policy?.toJson())
+        passage?.let { arg.put("passage", JSONObject().put("surah", it.surah).put("fromAyah", it.fromAyah).put("toAyah", it.toAyah)) }
+        val started = JSONObject(engine.call("start", arg)[0])
+        return TilawaSession(engine, context, started.getString("id"), started.getString("mode"), passage, capabilities)
+            .also { engine.sessions[it.id] = it }
+    }
+
+    /** Ends every session and releases the model. Idempotent. */
+    suspend fun dispose() {
+        if (disposed) return
+        disposed = true
+        engine.call("dispose")
+        engine.close()
+    }
+
+    companion object {
+        /**
+         * Loads the model and the Quran reference (downloading them on first use into the app's no-backup files) and builds
+         * the engine's tables. Takes seconds on a phone: call it early and show loading. Throws [TilawaException]
+         * (`TilawaLoadError`) when a file can't be fetched or fails verification.
+         */
+        suspend fun create(context: Context, options: TilawaOptions = TilawaOptions()): Tilawa {
+            val app = context.applicationContext
+            val bundle = withContext(Dispatchers.IO) { app.assets.open("tilawa/tilawa-embedded.js").use { it.readBytes() } }
+            val prefs = app.getSharedPreferences("dev.tilawa", Context.MODE_PRIVATE)
+            val store = object : KeyValueStore {
+                override fun get(key: String) = prefs.getString(key, null)
+                override fun set(key: String, value: String) = prefs.edit().putString(key, value).apply()
+            }
+            return create(bundle, File(app.noBackupFilesDir, "tilawa"), app.packageName, store, options, app)
+        }
+
+        internal suspend fun create(bundle: ByteArray, cacheDir: File, app: String, store: KeyValueStore?, options: TilawaOptions, context: Context? = null): Tilawa {
+            val engine = Engine(cacheDir, store, options.onProgress)
+            try {
+                engine.boot(bundle)
+                val o = JSONObject(options.extra).put("tier", options.tier).put("models", options.models).put("recordEvidence", options.recordEvidence)
+                    .putOpt("assetBase", options.assetBase).putOpt("threads", options.threads).putOpt("providers", options.providers?.let(::JSONArray))
+                if (!options.telemetry) o.put("telemetry", false)
+                val (model, capabilities) = engine.call("create", JSONObject().put("options", o).put("app", app))
+                val m = JSONObject(model)
+                val info = ModelInfo(m.getString("id"), m.str("version"), m.str("sha256"), m.str("tier"), m.getString("backend"))
+                return Tilawa(engine, context, info, TilawaEvent.parse(capabilities) as TilawaEvent.Capabilities)
+            } catch (e: Throwable) {
+                engine.close()
+                throw e
+            }
+        }
+
+        private fun JSONObject.str(k: String) = if (isNull(k)) null else getString(k)
+    }
+}
+
+/** One take: push audio (or [listen]) and collect [events]. */
+class TilawaSession internal constructor(
+    private val engine: Engine,
+    private val context: Context?,
+    val id: String,
+    /** `"free"` or `"memorization"`. */
+    val mode: String,
+    val passage: Passage?,
+    val capabilities: TilawaEvent.Capabilities,
+) {
+    private val listeners = mutableListOf<(TilawaEvent?) -> Unit>()
+    private var ended = false
+
+    /** True once the session has ended (after [end], an inference failure or [dispose]). */
+    val isEnded get() = synchronized(listeners) { ended }
+
+    /**
+     * [capabilities], then every event from the moment collection starts, as `@tilawa/core`'s `subscribe`: start collecting
+     * before pushing audio. Completes when the session ends or is disposed. Events are produced on the engine thread.
+     */
+    val events: Flow<TilawaEvent> = flow {
+        val channel = Channel<TilawaEvent>(Channel.UNLIMITED)
+        val listener: (TilawaEvent?) -> Unit = { if (it == null) channel.close() else channel.trySend(it) }
+        val live = synchronized(listeners) { if (!ended) listeners += listener; !ended }
+        try {
+            emit(capabilities)
+            if (live) for (e in channel) emit(e)
+        } finally {
+            synchronized(listeners) { listeners -= listener }
+        }
+    }
+
+    /**
+     * Mono float samples at any rate (16 kHz skips a resample). Pushes run one at a time in call order. Returns the events
+     * this audio produced. Throws [TilawaException] (`SessionEndedError`) once the session has ended.
+     */
+    suspend fun pushAudio(samples: FloatArray, sampleRate: Int = 16_000): List<TilawaEvent> =
+        engine.call("push", JSONObject().put("session", id).put("sampleRate", sampleRate), samples).map(TilawaEvent::parse)
+
+    /** Drains the audio still in the model and decides every open mistake. Idempotent. Returns the events it produced. */
+    suspend fun end(): List<TilawaEvent> = engine.call("end", JSONObject().put("session", id)).map(TilawaEvent::parse)
+
+    /** The confirmed mistakes so far (plus resolved ones with `countSelfCorrections`). */
+    suspend fun mistakes(): List<TilawaEvent.Checker> =
+        engine.call("mistakes", JSONObject().put("session", id)).map { TilawaEvent.parse(it) as TilawaEvent.Checker }
+
+    /** Drops the session's state and rejects queued pushes. Doesn't release the model. */
+    fun dispose() {
+        engine.post("disposeSession", JSONObject().put("session", id))
+        engine.sessions.remove(id)
+    }
+
+    /**
+     * Records the microphone (16 kHz mono, `VOICE_RECOGNITION`) into this session until [Microphone.stop]. The app must hold
+     * `RECORD_AUDIO`; without it this throws [TilawaException] (`MicrophoneError`, detail `denied`).
+     */
+    fun listen(): Microphone = Microphone(this, context)
+
+    /** Queues audio without waiting for its events (the microphone's path). */
+    internal fun send(samples: FloatArray, sampleRate: Int) = engine.post("push", JSONObject().put("session", id).put("sampleRate", sampleRate), samples)
+
+    /** An event from the engine thread, or null when the session has ended. */
+    internal fun deliver(json: String?) {
+        val event = json?.let(TilawaEvent::parse)
+        val targets = synchronized(listeners) {
+            if (event == null) ended = true
+            listeners.toList()
+        }
+        targets.forEach { it(event) }
+    }
+}
