@@ -29,6 +29,8 @@ data class TilawaOptions(
     val onProgress: ((DownloadProgress) -> Unit)? = null,
     /** Any other `createTilawa` option, passed through as JSON (Map, List, String, Number, Boolean or JSONObject values). */
     val extra: Map<String, Any?> = emptyMap(),
+    /** Telemetry's platform name. Default `android`; a wrapper names itself (the Flutter plugin sends `flutter-android`). */
+    val telemetryPlatform: String? = null,
 )
 
 data class DownloadProgress(val key: String, val loaded: Long, val total: Long)
@@ -131,7 +133,7 @@ class Tilawa private constructor(
                 val o = JSONObject(options.extra).put("tier", options.tier).put("models", options.models).put("recordEvidence", options.recordEvidence)
                     .putOpt("assetBase", options.assetBase).putOpt("threads", options.threads).putOpt("providers", options.providers?.let(::JSONArray))
                 if (!options.telemetry) o.put("telemetry", false)
-                val (model, capabilities) = engine.call("create", JSONObject().put("options", o).put("app", app))
+                val (model, capabilities) = engine.call("create", JSONObject().put("options", o).put("app", app).putOpt("platform", options.telemetryPlatform))
                 val m = JSONObject(model)
                 val info = ModelInfo(m.getString("id"), m.str("version"), m.str("sha256"), m.str("tier"), m.getString("backend"))
                 val caps = TilawaEvent.parse(capabilities) as? TilawaEvent.Capabilities

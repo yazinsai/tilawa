@@ -117,6 +117,18 @@ final class TilawaTests: XCTestCase {
         XCTAssertEqual(UserDefaults.standard.string(forKey: "tilawa.telemetry.installId"), payload["installId"] as? String)
     }
 
+    func testTelemetryPlatformForWrappers() async throws {
+        Capture.start()
+        defer { Capture.stop() }
+        var options = try tinyOptions(telemetry: true)
+        options.telemetryPlatform = "flutter-ios"
+        let tilawa = try await Tilawa.create(options)
+        _ = try await recite(tilawa, (Array(repeating: 0, count: 16000), 16000))
+        await tilawa.dispose()
+        let payload = try JSONSerialization.jsonObject(with: try await Capture.bodies(atLeast: 1)[0]) as? [String: Any]
+        XCTAssertEqual(payload?["platform"] as? String, "flutter-ios")
+    }
+
     func testTelemetryOff() async throws {
         Capture.start()
         defer { Capture.stop() }

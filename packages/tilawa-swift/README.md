@@ -116,6 +116,7 @@ A session's start is sent as it starts, so a session cut off mid-way still count
 | `threads` | `1` | ONNX Runtime intra-op threads. |
 | `recordEvidence` | `false` | Keep each session's phoneme evidence for `session.evidenceJSON()`. |
 | `telemetry` | `true` | See [Telemetry](#telemetry). |
+| `telemetryPlatform` | `ios` / `macos` | The platform telemetry reports. A wrapper names itself: the Flutter plugin sends `flutter-ios` and `flutter-macos`. |
 | `cacheDirectory` | `Caches/tilawa` | Where the model and the reference are kept. iOS can clear it under storage pressure, and the SDK then downloads them again. |
 | `modelDirectory` | none | A model outside the registry: a directory with `manifest.json` and its `.onnx` file, read in place. |
 | `onProgress` | none | Download progress for the model and the reference, called on a background thread. |

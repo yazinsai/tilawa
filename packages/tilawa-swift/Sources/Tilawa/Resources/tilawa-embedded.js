@@ -11227,7 +11227,7 @@ var Tilawa = (() => {
       if (typeof doFetch !== "function") return OFF;
       const d = defaults();
       return live(doFetch, option?.endpoint ?? TELEMETRY_ENDPOINT, {
-        platform: d.platform,
+        platform: clip(option?.platform || d.platform, 32),
         app: clip(option?.app || d.app, 128) || "unknown",
         store: option?.store ?? d.store
       });

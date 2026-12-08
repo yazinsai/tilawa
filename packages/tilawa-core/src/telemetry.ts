@@ -18,6 +18,8 @@ export interface TelemetryOptions {
   endpoint?: string;
   /** Your app: web hostname, bundle id or package name. Defaults per platform. */
   app?: string;
+  /** The platform's name (`web`, `node`, ...). Wrappers that run on this one set their own, such as Flutter's `flutter-web`. */
+  platform?: string;
   /** Where the anonymous install id is kept. Defaults per platform; without one it lasts until the app restarts. */
   store?: TelemetryStore;
   fetch?: typeof globalThis.fetch;
@@ -77,7 +79,7 @@ export function createTelemetry(option: false | TelemetryOptions | undefined, de
     if (typeof doFetch !== "function") return OFF;
     const d = defaults();
     return live(doFetch, option?.endpoint ?? TELEMETRY_ENDPOINT, {
-      platform: d.platform,
+      platform: clip(option?.platform || d.platform, 32),
       app: clip(option?.app || d.app, 128) || "unknown",
       store: option?.store ?? d.store,
     });
