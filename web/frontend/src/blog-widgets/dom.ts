@@ -7,12 +7,14 @@ type Child = Node | string | number | null | undefined | false;
 
 /**
  * `el("button", { class: "tw-pill", "aria-pressed": false, onclick: pick }, "Daily")`. Strings become text nodes, never
- * markup. `on*` functions become listeners; `true` sets an empty attribute; `false`, null and undefined skip it.
+ * markup. `on*` functions become listeners; `aria-*` booleans serialize to `"true"`/`"false"`; other `true` values set
+ * an empty attribute; `false`, null and undefined skip it.
  */
 export function el<K extends keyof HTMLElementTagNameMap>(tag: K, attrs: Attrs = {}, ...children: Child[]): HTMLElementTagNameMap[K] {
   const node = document.createElement(tag);
   for (const [name, value] of Object.entries(attrs)) {
     if (typeof value === "function") node.addEventListener(name.slice(2).toLowerCase(), value);
+    else if (typeof value === "boolean" && name.startsWith("aria-")) node.setAttribute(name, String(value));
     else if (value === true) node.setAttribute(name, "");
     else if (value !== false && value != null) node.setAttribute(name, String(value));
   }
