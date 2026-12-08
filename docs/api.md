@@ -93,12 +93,18 @@ interface Tilawa {
 
 | Field | Default | Meaning |
 |---|---|---|
-| `confirm` | `{ after: "delay", ms: 2500 }` | When a suspected mistake is confirmed: a fixed delay after it, or `{ after: "next-word" }`, once the next word has begun. |
+| `confirm` | `{ after: "delay", ms: 2500 }` | When a suspected `wrong_word` or `added_word` is confirmed: a fixed delay after it, or `{ after: "next-word" }`, once the next word has begun. It does not apply to `omitted_word` and `skipped_passage`: see below. |
+| `confirmOmission` | off | `{ afterWords: n }` confirms an `omitted_word` or `skipped_passage` in a declared passage once the reader is `n` words past it, instead of two ayahs past it: see below. |
 | `minConfidence` | `0.6` | Below this mean decoder confidence over a mistake's phonemes, it ends `uncertain` instead of `confirmed`. |
 | `countSelfCorrections` | `false` | Whether `resolved` mistakes (self-corrections, recovered skips) count in `session.mistakes()`. |
 | `evidenceMs` | one model frame (40 ms) | The tracker and checker read evidence in cells of this much audio on a fixed grid, so events don't depend on how you chunk audio. Leave it alone unless you know why. |
 
 `session.policy` is the resolved policy, with every default filled in (`ResolvedSessionPolicy`).
+
+**Missed words and skipped passages are confirmed later than other mistakes.** An `omitted_word` or `skipped_passage` is `suspected` about as fast as any mistake, but it is `confirmed` only once the reader is two ayahs past it, or when the session ends. Until then a reader who goes back and says what they left out ends it `resolved`. In a long ayah that wait can be tens of seconds. There are two ways to show it sooner:
+
+- **`due`** (since 2.1.0, on by default): in a declared passage, the `suspected` event is sent again with `due: true` once the `confirm` delay has passed and two words after the gap were heard right. Show it as a word still owed, and take it down if the same `id` later ends `resolved` or `uncertain`.
+- **`confirmOmission: { afterWords: n }`**: in a declared passage, confirms it at that point, with `n` words heard right after the gap instead of two. `confirmed` is final, so a reader who goes back for the word after that keeps the mistake. Free recitation keeps the two-ayah rule, because there the place can still move to another copy of a repeated passage.
 
 ### `MicrophoneOptions` and `Microphone` (web)
 
@@ -248,6 +254,7 @@ A possible mistake.
 | `observed?` | `string` | The phonemes heard. |
 | `confidence` | `number` | Mean decoder confidence over the mistake's phonemes. |
 | `occurrence?` | `number` | For a word recited more than once, which recitation this decision belongs to, from 1. Added in 2.0. |
+| `due?` | `true` | On a repeated `suspected` event for an `omitted_word` or `skipped_passage` the reader has read on past. Provisional: see [`SessionPolicy`](#sessionpolicy). Added in 2.1. |
 
 Error classes (`ErrorClass` = `MemorizationErrorClass | PronunciationErrorClass`):
 

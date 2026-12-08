@@ -69,8 +69,9 @@ describe("session lifecycle (contract §3)", () => {
     expect(tilawa.startFreeRecitation().policy).toEqual({
       countSelfCorrections: false, confirm: { after: "delay", ms: 2500 }, minConfidence: 0.6, evidenceMs: 40,
     });
-    const s = tilawa.startMemorization({ surah: 18, fromAyah: 60, toAyah: 70 }, { confirm: { after: "next-word" } });
+    const s = tilawa.startMemorization({ surah: 18, fromAyah: 60, toAyah: 70 }, { confirm: { after: "next-word" }, confirmOmission: { afterWords: 3 } });
     expect(s.policy.confirm).toEqual({ after: "next-word" });
+    expect(s.policy.confirmOmission).toEqual({ afterWords: 3 });
     expect(s.mode).toBe("memorization");
     expect(s.passage).toMatchObject({ surah: 18, fromAyah: 60, toAyah: 70, from: { surah: 18, ayah: 60, word: 1 } });
     expect(tilawa.startFreeRecitation().passage).toBeNull();

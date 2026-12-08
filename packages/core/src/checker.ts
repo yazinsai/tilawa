@@ -46,6 +46,15 @@ export interface CheckerPolicy {
    */
   finaliseFree?: boolean;
   /**
+   * `confirm` does not apply to an omitted word or a skipped passage: one is confirmed once the reciter is two ayahs
+   * past it, or at the end, so that going back to say what was left out still ends `resolved`. `{ afterWords: n }`
+   * also confirms one in a declared passage once the reciter has read on past it: it is sure, the `confirm` delay has
+   * passed since it was suspected, the alignment ends after it, and `n` words after it were heard right, all begun
+   * after the suspicion. Going back for it after that no longer takes it back. Free recitation keeps the two-ayah
+   * rule: there the place can still move to the other copy of a repeated passage. Default: off.
+   */
+  confirmOmission?: { afterWords: number };
+  /**
    * The checker's refinements of rc.1's rules ({@link CheckerRefinements}): `omissionDue` is on unless set `false`.
    */
   refinements?: CheckerRefinements;
@@ -307,6 +316,7 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
   const confirm = policy.confirm ?? { after: "delay", ms: 2500 };
   const refine = policy.refinements ?? {};
   const omissionDue = refine.omissionDue !== false;
+  const confirmOmission = policy.confirmOmission?.afterWords;
   const minConfidence = policy.minConfidence ?? 0.6;
   const tokenId = new Map([...index.tokens].map((t, i) => [t, i + 1]));
   /** `ref-v3`: `|` is split out of the phonemes and merged into blank wherever identity is scored. */
@@ -2368,8 +2378,9 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
    * refinements.omissionDue: the reciter has read on past a suspected omission. The confirmation delay has passed since it
    * was suspected, the alignment ends after the gap, two words after it were heard right and both began after the
    * suspicion (a pause at the gap can still end in going back to say what was left out), and the omission is sure.
+   * policy.confirmOmission asks the same with its own count of `words`.
    */
-  const readOnPast = (o: Open, visits: Visit[]): boolean => {
+  const readOnPast = (o: Open, visits: Visit[], words = 2): boolean => {
     if (confirm.after === "delay" && nowMs - o.sinceMs < confirm.ms) return false;
     const tail = visits.at(-1);
     if (!tail || tail.word <= o.issue.last) return false;
@@ -2378,7 +2389,7 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
       if (v.word <= o.issue.last || v.obsFrom < 0 || obs[v.obsFrom].start * frameMs < o.sinceMs || wrong(v)) continue;
       after.add(v.word);
     }
-    return after.size >= 2 && sureOf(o);
+    return after.size >= words && sureOf(o);
   };
 
   /**
@@ -2601,7 +2612,7 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
       const followed = issue.pairOnset || onset(steps, issue);
       const past = head !== issue.word || (issue.pairOnset === true && final);
       const due = omission
-        ? final || ayahOf[reached] >= ayahOf[issue.last] + 2
+        ? final || ayahOf[reached] >= ayahOf[issue.last] + 2 || (confirmOmission !== undefined && declared && !latched && !!judged && readOnPast(o, judged.visits, confirmOmission))
         : past &&
           followed &&
           (confirm.after === "next-word" || nowMs - o.sinceMs >= confirm.ms || (final && declared && (!latched || (policy.finaliseFree ?? true)) && [...right].some((wi) => wi > issue.last)));
