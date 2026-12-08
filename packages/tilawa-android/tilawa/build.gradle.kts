@@ -107,6 +107,7 @@ val deviceFixtures = tasks.register<Sync>("deviceFixtures") {
     into(layout.buildDirectory.dir("generated/deviceFixtures"))
     from(files(core.resolve("test/fixtures/tlog-clean-00010-630.wav"), rootDir.resolve("../../web/frontend/e2e/fixtures/multi_036_001_005.wav"))) { into("clips") }
     from(core.resolve("assets/ref-v3.json")) { into("registry/reference") }
+    from(core.resolve("test/fixtures/tiny-v2")) { into("tiny-v2") }
     from(modelsDir.resolve("tilawa-v2-lite-c16-l128-int8@1/model.onnx")) { into("registry/models/tilawa-v2-lite-c16-l128-int8/1") }
 }
 tasks.configureEach { if (name.matches(Regex("merge\\w*AndroidTestAssets"))) dependsOn(deviceFixtures) }

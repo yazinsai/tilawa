@@ -177,25 +177,28 @@ class TilawaSession internal constructor(
     val passage: Passage?,
     val capabilities: TilawaEvent.Capabilities,
 ) {
-    private val listeners = mutableListOf<(TilawaEvent?) -> Unit>()
+    private val channels = mutableListOf<Channel<TilawaEvent>>()
     private var ended = false
+    /** The inference error that ended the session, if one did. */
+    private var failure: TilawaException? = null
+    @Volatile private var microphone: Microphone? = null
 
     /** True once the session has ended (after [end], an inference failure or [dispose]). */
-    val isEnded get() = synchronized(listeners) { ended }
+    val isEnded get() = synchronized(channels) { ended }
 
     /**
      * [capabilities], then every event from the moment collection starts, as `@tilawa/core`'s `subscribe`: start collecting
-     * before pushing audio. Completes when the session ends or is disposed. Events are produced on the engine thread.
+     * before pushing audio. Completes when the session ends or is disposed, and throws the [TilawaException] that ended it
+     * if an inference failure did (a push from [listen] included). Events are produced on the engine thread.
      */
     val events: Flow<TilawaEvent> = flow {
         val channel = Channel<TilawaEvent>(Channel.UNLIMITED)
-        val listener: (TilawaEvent?) -> Unit = { if (it == null) channel.close() else channel.trySend(it) }
-        val live = synchronized(listeners) { if (!ended) listeners += listener; !ended }
+        val (live, error) = synchronized(channels) { if (!ended) channels += channel; !ended to failure }
         try {
             emit(capabilities)
-            if (live) for (e in channel) emit(e)
+            if (live) for (e in channel) emit(e) else error?.let { throw it }
         } finally {
-            synchronized(listeners) { listeners -= listener }
+            synchronized(channels) { channels -= channel }
         }
     }
 
@@ -224,28 +227,37 @@ class TilawaSession internal constructor(
         return TilawaRecorder(engine, engine.call("record", JSONObject().put("session", id).put("options", options))[0])
     }
 
-    /** Drops the session's state and rejects queued pushes. Doesn't release the model. */
+    /** Stops [listen]'s microphone, drops the session's state and rejects queued pushes; [events] completes. Doesn't release the model. */
     fun dispose() {
+        microphone?.halt()
+        // The engine answers with `ended`, which completes events and drops the session from the engine.
         engine.post("disposeSession", JSONObject().put("session", id))
-        engine.sessions.remove(id)
     }
 
     /**
-     * Records the microphone (16 kHz mono, `VOICE_RECOGNITION`) into this session until [Microphone.stop]. The app must hold
-     * `RECORD_AUDIO`; without it this throws [TilawaException] (`MicrophoneError`, detail `denied`).
+     * Records the microphone (16 kHz mono, `VOICE_RECOGNITION`) into this session until [Microphone.stop], [dispose] or the
+     * session's end. The app must hold `RECORD_AUDIO`; without it this throws [TilawaException] (`MicrophoneError`, detail
+     * `denied`).
      */
-    fun listen(): Microphone = Microphone(this, context)
+    fun listen(): Microphone = Microphone(this, context).also { microphone = it }
 
     /** Queues audio without waiting for its events (the microphone's path). */
     internal fun send(samples: FloatArray, sampleRate: Int) = engine.post("push", JSONObject().put("session", id).put("sampleRate", sampleRate), samples)
 
-    /** An event from the engine thread, or null when the session has ended. */
-    internal fun deliver(json: String?) {
-        val event = json?.let(TilawaEvent::parse)
-        val targets = synchronized(listeners) {
-            if (event == null) ended = true
-            listeners.toList()
+    /** An event, from the engine thread. */
+    internal fun deliver(json: String) {
+        val event = TilawaEvent.parse(json)
+        synchronized(channels) { channels.toList() }.forEach { it.trySend(event) }
+    }
+
+    /** The session has ended, with the inference error that ended it, if one did. On the engine thread. */
+    internal fun finish(error: TilawaException?) {
+        val targets = synchronized(channels) {
+            ended = true
+            failure = error
+            channels.toList()
         }
-        targets.forEach { it(event) }
+        microphone?.halt()
+        targets.forEach { it.close(error) }
     }
 }

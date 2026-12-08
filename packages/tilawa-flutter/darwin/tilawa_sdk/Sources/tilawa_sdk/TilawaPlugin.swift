@@ -14,6 +14,8 @@ public final class TilawaPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
     private var sessions: [String: TilawaSession] = [:]
     private var microphones: [String: Microphone] = [:]
     private var recorders: [String: TilawaRecorder] = [:]
+    /// The Tilawa each session and recorder belongs to, by its id (uuids: the two never collide).
+    private var owners: [String: Int] = [:]
 
     public static func register(with registrar: FlutterPluginRegistrar) {
         #if os(iOS)
@@ -77,6 +79,7 @@ public final class TilawaPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
             #else
             options.telemetryPlatform = "flutter-macos"
             #endif
+            await drop(id)?.dispose() // a hot restart reuses ids
             let t = try await Tilawa.create(options)
             tilawas[id] = t
             return ["model": String(decoding: try JSONEncoder().encode(t.model), as: UTF8.self), "capabilities": t.capabilities.json]
@@ -91,6 +94,7 @@ public final class TilawaPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
                 try await t.startFreeRecitation(policy: policy)
             }
             sessions[s.id] = s
+            owners[s.id] = a["tilawa"] as? Int ?? 0
             forward(s)
             return ["id": s.id, "mode": s.mode.rawValue]
         case "push":
@@ -112,17 +116,20 @@ public final class TilawaPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
             return events.map(\.json)
         case "disposeSession":
             guard let s = sessions.removeValue(forKey: a["session"] as? String ?? "") else { return nil }
+            owners[s.id] = nil
             _ = try? await microphones.removeValue(forKey: s.id)?.stop()
             s.dispose()
             return nil
         case "dispose":
-            await tilawas.removeValue(forKey: a["tilawa"] as? Int ?? 0)?.dispose()
+            await drop(a["tilawa"] as? Int ?? 0)?.dispose()
             return nil
         case "record":
-            let r = try await session().startRecording(source: a["source"] as? String ?? "", consent: consent(a["consent"]),
-                                                       contributor: a["contributor"] as? String)
+            let s = try session()
+            let r = try await s.startRecording(source: a["source"] as? String ?? "", consent: consent(a["consent"]),
+                                               contributor: a["contributor"] as? String)
             let id = UUID().uuidString
             recorders[id] = r
+            owners[id] = owners[s.id]
             return id
         case "report":
             guard let r = recorders[a["recorder"] as? String ?? ""] else { throw TilawaError(name: "RecorderError", message: "The recorder is disposed", reason: "disposed") }
@@ -133,6 +140,7 @@ public final class TilawaPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
             let report = try await r.report(kind, eventId: a["eventId"] as? String, atMs: a["atMs"] as? Double, claim: claim, consent: consent(a["consent"]))
             return ["json": report.json, "wav": FlutterStandardTypedData(bytes: report.wav)]
         case "disposeRecorder":
+            owners[a["recorder"] as? String ?? ""] = nil
             recorders.removeValue(forKey: a["recorder"] as? String ?? "")?.dispose()
             return nil
         case "sendReport":
@@ -157,7 +165,20 @@ public final class TilawaPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
                              training: c["training"] as? Bool ?? false, publicDataset: c["publicDataset"] as? Bool ?? false)
     }
 
-    /// Sends the session's events, then `ended` (with the inference error that ended it, if one did).
+    /// Removes the Tilawa and stops and drops every microphone, session and recorder it owns. The caller disposes it.
+    @MainActor
+    private func drop(_ id: Int) async -> Tilawa? {
+        for (key, owner) in owners where owner == id {
+            owners[key] = nil
+            _ = try? await microphones.removeValue(forKey: key)?.stop()
+            sessions.removeValue(forKey: key)?.dispose()
+            recorders.removeValue(forKey: key)?.dispose()
+        }
+        return tilawas.removeValue(forKey: id)
+    }
+
+    /// Sends the session's events, then `ended` (with the inference error that ended it, if one did), and stops its
+    /// microphone. The session stays until it or its Tilawa is disposed: `mistakes` still answers.
     @MainActor
     private func forward(_ s: TilawaSession) {
         let events = s.events // subscribes now, before any audio
@@ -171,6 +192,7 @@ public final class TilawaPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
                 failure["detail"] = e.stage ?? e.reason
                 ended["error"] = failure
             }
+            _ = try? await self?.microphones.removeValue(forKey: s.id)?.stop()
             self?.sink?(ended)
         }
     }

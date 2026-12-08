@@ -42,6 +42,18 @@ final class TilawaTests: XCTestCase {
         }
     }
 
+    /// JavaScriptCore has no crypto, so without the host's randomUUID the engine falls back to Math.random: pinned to 0 here.
+    func testIdsComeFromTheHostsCSPRNG() async throws {
+        let tilawa = try await Tilawa.create(try tinyOptions())
+        _ = try await tilawa.engine.perform({ ctx in ctx.evaluateScript("Math.random = () => 0")! }, { _ in () })
+        var ids: [String] = []
+        for _ in 0..<3 { ids.append(try await tilawa.startFreeRecitation().id) }
+        let v4 = try NSRegularExpression(pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
+        XCTAssertTrue(ids.allSatisfy { v4.firstMatch(in: $0, range: NSRange($0.startIndex..., in: $0)) != nil }, "\(ids)")
+        XCTAssertEqual(Set(ids).count, 3, "\(ids)")
+        await tilawa.dispose()
+    }
+
     func testEngineEndsWithItsObjects() async throws {
         weak var engine: Engine?
         do {
