@@ -11210,7 +11210,6 @@ var Tilawa = (() => {
   var TELEMETRY_ENDPOINT = "https://tilawa.dev/api/v1/telemetry";
   var ID_KEY = "tilawa.telemetry.installId";
   var UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-  var FLUSH_MS = 1e4;
   var MAX_EVENTS = 100;
   var OFF = { model: null, send() {
   }, error() {
@@ -11238,11 +11237,8 @@ var Tilawa = (() => {
   function live(doFetch, endpoint, d) {
     let installId = null;
     let queue = [];
-    let timer = null;
     let soon = false;
     const flush = () => {
-      if (timer !== null) clearTimeout(timer);
-      timer = null;
       if (!queue.length) return;
       const events = queue;
       queue = [];
@@ -11268,17 +11264,12 @@ var Tilawa = (() => {
         try {
           if (queue.length >= MAX_EVENTS) queue.shift();
           queue.push(event);
-          if (event.type !== "session_start") {
-            if (!soon) {
-              soon = true;
-              queueMicrotask(() => {
-                soon = false;
-                flush();
-              });
-            }
-          } else if (timer === null) {
-            timer = setTimeout(flush, FLUSH_MS);
-            timer.unref?.();
+          if (!soon) {
+            soon = true;
+            void Promise.resolve().then(() => {
+              soon = false;
+              flush();
+            });
           }
         } catch {
         }

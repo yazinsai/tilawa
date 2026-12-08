@@ -40,7 +40,8 @@ describe("telemetry", () => {
     await s.end();
     await settle();
 
-    expect(fetch).toHaveBeenCalledTimes(1);
+    // The start goes as it happens (no timers), so a session cut off mid-way still counts.
+    expect(fetch).toHaveBeenCalledTimes(2);
     const [url, init] = fetch.mock.calls[0];
     expect(url).toBe("https://t.test/api/v1/telemetry");
     expect(init).toMatchObject({ method: "POST", keepalive: true, headers: { "content-type": "text/plain" } });
@@ -60,9 +61,9 @@ describe("telemetry", () => {
     await again.dispose();
     await t.dispose();
     await settle();
-    expect(bodies[1].installId).toBe(body.installId);
-    expect(bodies[1].app).toBe("@tilawa/core"); // the nearest package.json
-    expect(bodies[1].events).toEqual([
+    expect(bodies.at(-1)!.installId).toBe(body.installId);
+    expect(bodies.at(-1)!.app).toBe("@tilawa/core"); // the nearest package.json
+    expect(bodies.slice(2).flatMap((b) => b.events)).toEqual([
       { type: "session_start", mode: "free" },
       { type: "session_end", mode: "free", durationMs: 0 },
     ]);

@@ -115,11 +115,14 @@ class TilawaTest {
                 val tilawa = create("tiny", options = TilawaOptions(telemetry = on, extra = endpoint))
                 tilawa.startFreeRecitation().apply { pushAudio(FloatArray(16_000)); end(); dispose() }
                 tilawa.dispose()
-                val post = generateSequence { posts.poll(if (on) 10 else 2, TimeUnit.SECONDS) }.firstOrNull { it.first == "/$on" }?.second
-                if (!on) assertEquals(null, post)
-                else with(JSONObject(post!!)) {
-                    assertEquals("android" to "dev.tilawa.test", getString("platform") to getString("app"))
-                    assertEquals(listOf("session_start", "session_end"), getJSONArray("events").let { e -> (0 until e.length()).map { e.getJSONObject(it).getString("type") } })
+                // The start goes as it happens and the end after it: separate posts.
+                val bodies = generateSequence { posts.poll(if (on) 10 else 2, TimeUnit.SECONDS) }
+                    .filter { it.first == "/$on" }.map { JSONObject(it.second) }
+                if (!on) assertEquals(null, bodies.firstOrNull())
+                else {
+                    val got = bodies.take(2).toList()
+                    for (b in got) assertEquals("android" to "dev.tilawa.test", b.getString("platform") to b.getString("app"))
+                    assertEquals(listOf("session_start", "session_end"), got.flatMap { b -> b.getJSONArray("events").let { e -> (0 until e.length()).map { e.getJSONObject(it).getString("type") } } })
                 }
             }
         } finally {
