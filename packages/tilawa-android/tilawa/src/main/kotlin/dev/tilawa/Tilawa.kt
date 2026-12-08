@@ -134,7 +134,9 @@ class Tilawa private constructor(
                 val (model, capabilities) = engine.call("create", JSONObject().put("options", o).put("app", app))
                 val m = JSONObject(model)
                 val info = ModelInfo(m.getString("id"), m.str("version"), m.str("sha256"), m.str("tier"), m.getString("backend"))
-                return Tilawa(engine, context, info, TilawaEvent.parse(capabilities) as TilawaEvent.Capabilities)
+                val caps = TilawaEvent.parse(capabilities) as? TilawaEvent.Capabilities
+                    ?: throw TilawaException("TilawaError", "create resolved without capabilities")
+                return Tilawa(engine, context, info, caps)
             } catch (e: Throwable) {
                 engine.close()
                 throw e
@@ -189,7 +191,7 @@ class TilawaSession internal constructor(
 
     /** The confirmed mistakes so far (plus resolved ones with `countSelfCorrections`). */
     suspend fun mistakes(): List<TilawaEvent.Checker> =
-        engine.call("mistakes", JSONObject().put("session", id)).map { TilawaEvent.parse(it) as TilawaEvent.Checker }
+        engine.call("mistakes", JSONObject().put("session", id)).map(TilawaEvent::parse).filterIsInstance<TilawaEvent.Checker>()
 
     /** Drops the session's state and rejects queued pushes. Doesn't release the model. */
     fun dispose() {

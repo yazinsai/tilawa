@@ -97,7 +97,12 @@ internal class Engine(
             check(!closed) { "Tilawa is disposed" }
             val id = ++nextId
             calls[id] = done
-            js.call("__tilawa", JSONObject().put("id", id).put("op", op).put("arg", arg).toString(), pcm)
+            try {
+                js.call("__tilawa", JSONObject().put("id", id).put("op", op).put("arg", arg).toString(), pcm)
+            } catch (e: Throwable) {
+                calls.remove(id)
+                done.completeExceptionally(e) // no-op when the call settled before the throw
+            }
         }
         return done.await()
     }
@@ -107,10 +112,13 @@ internal class Engine(
         js.call("__tilawa", JSONObject().put("id", 0).put("op", op).put("arg", arg).toString(), pcm)
     }
 
-    /** Frees the runtime once queued work has run. The engine's own dispose must have run first. */
+    /** Frees the runtime once queued work has run, failing calls still waiting. The engine's own dispose should run first. */
     suspend fun close() {
         withContext(thread) {
             closed = true
+            val disposed = TilawaException("SessionEndedError", "Tilawa is disposed")
+            calls.values.forEach { it.completeExceptionally(disposed) }
+            calls.clear()
             if (::js.isInitialized) js.close()
             models.values.forEach { it.close() }
             models.clear()
