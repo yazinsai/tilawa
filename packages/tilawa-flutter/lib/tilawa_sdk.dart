@@ -137,7 +137,8 @@ class TilawaException implements Exception {
   final String name;
   final String message;
 
-  /// `TilawaLoadError`: the stage (`model` or `reference`). `MicrophoneError`: the reason (`denied` or `unavailable`).
+  /// `TilawaLoadError`: the stage (`model` or `reference`). `MicrophoneError`: the reason (`denied`, `unavailable` or
+  /// `busy`).
   final String? detail;
 
   @override
@@ -266,7 +267,8 @@ class TilawaSession {
   Future<List<CheckerEvent>> mistakes() async => _parse(await _call('mistakes', {'session': id})).cast<CheckerEvent>();
 
   /// Records the microphone into this session (16 kHz mono) until [Microphone.stop]. Asks for permission the first
-  /// time. Throws [TilawaException] named `MicrophoneError` with detail `denied` or `unavailable`.
+  /// time. Throws [TilawaException] named `MicrophoneError` with detail `denied` or `unavailable`, or `busy` at once when
+  /// this session is already listening (or still asking), and `SessionEndedError` at once when the session has ended.
   Future<Microphone> listen() async {
     await _call('listen', {'tilawa': _tilawa._id, 'session': id});
     return Microphone._(this);

@@ -79,8 +79,10 @@ public final class TilawaPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
             #else
             options.telemetryPlatform = "flutter-macos"
             #endif
+            // A hot restart reuses ids: the old Tilawa goes first, so its microphone stops and two models never load.
+            if let previous = tilawas.removeValue(forKey: id) { await dispose(previous) }
             let t = HostedTilawa(try await Tilawa.create(options))
-            if let previous = tilawas.updateValue(t, forKey: id) { await dispose(previous) } // a hot restart reuses ids
+            if let previous = tilawas.updateValue(t, forKey: id) { await dispose(previous) } // another create with this id finished meanwhile
             return ["model": String(decoding: try JSONEncoder().encode(t.tilawa.model), as: UTF8.self), "capabilities": t.tilawa.capabilities.json]
         case "start":
             let t = try tilawa()
@@ -107,12 +109,24 @@ public final class TilawaPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
                                             sampleRate: Double(a["sampleRate"] as? Int ?? 16000))
             return nil
         case "end":
-            return try await session().session.end().map(\.json)
+            let h = try session()
+            let events = try await h.session.end()
+            h.ended = true // now, not once `forward` hears of it: a listen after this fails at once
+            return events.map(\.json)
         case "mistakes":
             return try await session().session.mistakes().map(\.json)
         case "listen":
             let h = try session()
-            let mic = try await h.owner.tilawa.listen(h.session)
+            guard !h.ended else { throw TilawaError(name: "SessionEndedError", message: "listen() on a session that has ended") }
+            guard !h.listening else { throw TilawaError(name: "MicrophoneError", message: "This session is already listening", reason: "busy") }
+            h.listening = true
+            let mic: Microphone
+            do {
+                mic = try await h.owner.tilawa.listen(h.session)
+            } catch {
+                h.listening = false
+                throw error
+            }
             // It ended or went while the system asked for the microphone: nothing else would stop this one.
             guard !h.ended, !h.disposed else {
                 _ = try? await mic.stop()
@@ -123,6 +137,7 @@ public final class TilawaPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
         case "stop":
             let h = try session()
             let events = if let mic = h.microphone { try await mic.stop() } else { try await h.session.end() }
+            h.ended = true
             return events.map(\.json)
         case "disposeSession":
             if let h = sessions[a["session"] as? String ?? ""] { _ = try? await forget(h)?.stop() }
@@ -238,6 +253,8 @@ private final class HostedSession {
     let owner: HostedTilawa
     let session: TilawaSession
     var microphone: Microphone?
+    /// Set from the moment `listen` is called, so a second `listen` fails instead of starting another microphone.
+    var listening = false
     var recorders: [String: TilawaRecorder] = [:]
     var ended = false
     var disposed = false
