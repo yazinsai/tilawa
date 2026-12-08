@@ -5,6 +5,10 @@
 // which calls QuickJs.host(op, arg, ByteBuffer[]). The buffers are direct views of the ArrayBuffers' memory, valid only
 // during that call. host() returns null (undefined), a String, a byte[] (UTF-8 text, decoded to a string) or an Object[]
 // whose Strings become strings and byte[]s ArrayBuffers.
+//
+// Strings cross as UTF-8 bytes (String.getBytes(UTF_8), new String(bytes, UTF_8)), never through JNI's *UTF* functions,
+// which speak modified UTF-8. No JNI call runs with a Java exception pending: js_host moves any into JS before returning,
+// and eval/call drain the job queue (where jobs can call js_host) before throwing into Java.
 #include <jni.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -18,8 +22,9 @@ typedef struct {
     JSContext *ctx;
 } Bridge;
 
-static jclass string_class, bytes_class, objects_class, buffer_class;
-static jmethodID host_method, to_string_method;
+static jclass string_class, bytes_class, objects_class, buffer_class, runtime_class;
+static jobject utf8; // StandardCharsets.UTF_8
+static jmethodID host_method, to_string_method, get_bytes_method, new_string_method, new_runtime_method;
 
 JNIEXPORT jint JNI_OnLoad(JavaVM *vm, void *reserved) {
     JNIEnv *env;
@@ -28,71 +33,133 @@ JNIEXPORT jint JNI_OnLoad(JavaVM *vm, void *reserved) {
     bytes_class = (*env)->NewGlobalRef(env, (*env)->FindClass(env, "[B"));
     objects_class = (*env)->NewGlobalRef(env, (*env)->FindClass(env, "[Ljava/lang/Object;"));
     buffer_class = (*env)->NewGlobalRef(env, (*env)->FindClass(env, "java/nio/ByteBuffer"));
+    runtime_class = (*env)->NewGlobalRef(env, (*env)->FindClass(env, "java/lang/RuntimeException"));
+    jclass charsets = (*env)->FindClass(env, "java/nio/charset/StandardCharsets");
+    utf8 = (*env)->NewGlobalRef(env, (*env)->GetStaticObjectField(env, charsets, (*env)->GetStaticFieldID(env, charsets, "UTF_8", "Ljava/nio/charset/Charset;")));
+    get_bytes_method = (*env)->GetMethodID(env, string_class, "getBytes", "(Ljava/nio/charset/Charset;)[B");
+    new_string_method = (*env)->GetMethodID(env, string_class, "<init>", "([BLjava/nio/charset/Charset;)V");
+    new_runtime_method = (*env)->GetMethodID(env, runtime_class, "<init>", "(Ljava/lang/String;)V");
     jclass quickjs = (*env)->FindClass(env, "dev/tilawa/QuickJs");
     host_method = (*env)->GetMethodID(env, quickjs, "host", "(Ljava/lang/String;Ljava/lang/String;[Ljava/nio/ByteBuffer;)Ljava/lang/Object;");
     to_string_method = (*env)->GetMethodID(env, (*env)->FindClass(env, "java/lang/Object"), "toString", "()Ljava/lang/String;");
-    return host_method ? JNI_VERSION_1_6 : JNI_ERR;
+    return host_method && new_runtime_method && utf8 ? JNI_VERSION_1_6 : JNI_ERR;
 }
 
-/** A JS value as a Java string. CESU-8 is JNI's modified UTF-8 for characters outside the BMP. */
+static void free_buffer(JSRuntime *rt, void *opaque, void *ptr) { free(ptr); }
+
+/** A byte[] as a JS string of its UTF-8 text or, with `buffer`, an ArrayBuffer of a copy of it. */
+static JSValue js_bytes(JSContext *ctx, JNIEnv *env, jbyteArray a, int buffer) {
+    jsize n = (*env)->GetArrayLength(env, a);
+    uint8_t *p = malloc(n ? (size_t) n : 1);
+    if (!p) return JS_ThrowOutOfMemory(ctx);
+    (*env)->GetByteArrayRegion(env, a, 0, n, (jbyte *) p);
+    JSValue v = buffer ? JS_NewArrayBuffer(ctx, p, (size_t) n, free_buffer, NULL, 0) : JS_NewStringLen(ctx, (const char *) p, (size_t) n);
+    if (!buffer || JS_IsException(v)) free(p);
+    return v;
+}
+
+/** A float[] as an ArrayBuffer of a copy of its floats. */
+static JSValue js_floats(JSContext *ctx, JNIEnv *env, jfloatArray a) {
+    jsize n = (*env)->GetArrayLength(env, a);
+    jfloat *p = malloc(n ? (size_t) n * sizeof(jfloat) : 1);
+    if (!p) return JS_ThrowOutOfMemory(ctx);
+    (*env)->GetFloatArrayRegion(env, a, 0, n, p);
+    JSValue v = JS_NewArrayBuffer(ctx, (uint8_t *) p, (size_t) n * sizeof(jfloat), free_buffer, NULL, 0);
+    if (JS_IsException(v)) free(p);
+    return v;
+}
+
+/** Moves the pending Java exception into JS as an Error whose message is the exception's toString(). */
+static JSValue rethrow(JSContext *ctx, JNIEnv *env) {
+    jthrowable t = (*env)->ExceptionOccurred(env);
+    (*env)->ExceptionClear(env);
+    jstring s = (*env)->CallObjectMethod(env, t, to_string_method);
+    jbyteArray bytes = s ? (*env)->CallObjectMethod(env, s, get_bytes_method, utf8) : NULL;
+    (*env)->ExceptionClear(env); // toString() or getBytes() threw: the message falls back
+    JSValue m = bytes ? js_bytes(ctx, env, bytes, 0) : JS_NewString(ctx, "host error");
+    (*env)->DeleteLocalRef(env, t);
+    if (s) (*env)->DeleteLocalRef(env, s);
+    if (bytes) (*env)->DeleteLocalRef(env, bytes);
+    if (JS_IsException(m)) return m;
+    JSValue e = JS_NewError(ctx);
+    if (JS_IsException(e)) {
+        JS_FreeValue(ctx, m);
+        return e;
+    }
+    JS_DefinePropertyValueStr(ctx, e, "message", m, JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE);
+    return JS_Throw(ctx, e);
+}
+
+/** JS_EXCEPTION after a failed conversion: a pending Java exception moves into JS; otherwise a JS one is pending. */
+static JSValue failed(JSContext *ctx, JNIEnv *env) {
+    return (*env)->ExceptionCheck(env) ? rethrow(ctx, env) : JS_EXCEPTION;
+}
+
+/** A Java string as a JS string. JS_EXCEPTION on failure, with no Java exception pending. */
+static JSValue js_string(JSContext *ctx, JNIEnv *env, jstring s) {
+    jbyteArray bytes = (*env)->CallObjectMethod(env, s, get_bytes_method, utf8);
+    if (!bytes) return failed(ctx, env);
+    JSValue v = js_bytes(ctx, env, bytes, 0);
+    (*env)->DeleteLocalRef(env, bytes);
+    return v;
+}
+
+/** UTF-8 text as a Java string. NULL, with a Java exception pending, on failure. */
+static jstring java_text(JNIEnv *env, const char *s, size_t n) {
+    jbyteArray bytes = (*env)->NewByteArray(env, (jsize) n);
+    if (!bytes) return NULL;
+    (*env)->SetByteArrayRegion(env, bytes, 0, (jsize) n, (const jbyte *) s);
+    jstring out = (*env)->NewObject(env, string_class, new_string_method, bytes, utf8);
+    (*env)->DeleteLocalRef(env, bytes);
+    return out;
+}
+
+/** A JS value as a Java string. NULL on failure, with a Java exception or (when the value won't convert) a JS one pending. */
 static jstring java_string(JSContext *ctx, JNIEnv *env, JSValueConst v) {
-    const char *s = JS_ToCStringLen2(ctx, NULL, v, 1);
+    size_t n;
+    const char *s = JS_ToCStringLen(ctx, &n, v);
     if (!s) return NULL;
-    jstring out = (*env)->NewStringUTF(env, s);
+    jstring out = java_text(env, s, n);
     JS_FreeCString(ctx, s);
     return out;
 }
 
+/** A host result as a JS value. JS_EXCEPTION on failure, with no Java exception pending. */
 static JSValue js_value(JSContext *ctx, JNIEnv *env, jobject o, int nested) {
     if (!o) return JS_UNDEFINED;
-    if ((*env)->IsInstanceOf(env, o, string_class)) {
-        const char *s = (*env)->GetStringUTFChars(env, o, NULL);
-        JSValue v = JS_NewStringLen(ctx, s, (*env)->GetStringUTFLength(env, o));
-        (*env)->ReleaseStringUTFChars(env, o, s);
-        return v;
-    }
-    if ((*env)->IsInstanceOf(env, o, bytes_class)) {
-        jsize n = (*env)->GetArrayLength(env, o);
-        void *p = (*env)->GetPrimitiveArrayCritical(env, o, NULL);
-        JSValue v = nested ? JS_NewArrayBufferCopy(ctx, p, n) : JS_NewStringLen(ctx, p, n);
-        (*env)->ReleasePrimitiveArrayCritical(env, o, p, JNI_ABORT);
-        return v;
-    }
+    if ((*env)->IsInstanceOf(env, o, string_class)) return js_string(ctx, env, o);
+    if ((*env)->IsInstanceOf(env, o, bytes_class)) return js_bytes(ctx, env, o, nested);
     if ((*env)->IsInstanceOf(env, o, objects_class)) {
         JSValue a = JS_NewArray(ctx);
         jsize n = (*env)->GetArrayLength(env, o);
-        for (jsize i = 0; i < n; i++) {
+        for (jsize i = 0; i < n && !JS_IsException(a); i++) {
             jobject e = (*env)->GetObjectArrayElement(env, o, i);
-            JS_SetPropertyUint32(ctx, a, i, js_value(ctx, env, e, 1));
+            JSValue v = js_value(ctx, env, e, 1);
             (*env)->DeleteLocalRef(env, e);
+            if (JS_IsException(v) || JS_SetPropertyUint32(ctx, a, i, v) < 0) {
+                JS_FreeValue(ctx, a);
+                a = JS_EXCEPTION;
+            }
         }
         return a;
     }
     return JS_UNDEFINED;
 }
 
-/** Throws the pending Java exception into JS as an Error whose message is the exception's toString(). */
-static JSValue rethrow(JSContext *ctx, JNIEnv *env) {
-    jthrowable t = (*env)->ExceptionOccurred(env);
-    (*env)->ExceptionClear(env);
-    jstring s = (*env)->CallObjectMethod(env, t, to_string_method);
-    const char *m = s ? (*env)->GetStringUTFChars(env, s, NULL) : "host error";
-    JSValue e = JS_NewError(ctx);
-    JS_DefinePropertyValueStr(ctx, e, "message", JS_NewString(ctx, m), JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE);
-    if (s) (*env)->ReleaseStringUTFChars(env, s, m);
-    return JS_Throw(ctx, e);
-}
-
-static JSValue js_host(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
-    Bridge *b = JS_GetContextOpaque(ctx);
-    JNIEnv *env = b->env;
+/** js_host's work, inside the local frame js_host pops: its early returns leak no local reference. */
+static JSValue host_call(JSContext *ctx, JNIEnv *env, jobject self, int argc, JSValueConst *argv) {
     jstring op = java_string(ctx, env, argv[0]);
-    jstring arg = argc > 1 && !JS_IsUndefined(argv[1]) ? java_string(ctx, env, argv[1]) : NULL;
+    if (!op) return failed(ctx, env);
+    jstring arg = NULL;
+    if (argc > 1 && !JS_IsUndefined(argv[1]) && !(arg = java_string(ctx, env, argv[1]))) return failed(ctx, env);
     jobjectArray buffers = NULL;
     if (argc > 2 && JS_IsArray(ctx, argv[2])) {
         uint32_t n = 0;
-        JS_ToUint32(ctx, &n, JS_GetPropertyStr(ctx, argv[2], "length"));
-        buffers = (*env)->NewObjectArray(env, (jsize) n, buffer_class, NULL);
+        JSValue length = JS_GetPropertyStr(ctx, argv[2], "length");
+        int bad = JS_ToUint32(ctx, &n, length);
+        JS_FreeValue(ctx, length);
+        if (bad) return JS_EXCEPTION;
+        if (!(buffers = (*env)->NewObjectArray(env, (jsize) n, buffer_class, NULL))) return failed(ctx, env);
         for (uint32_t i = 0; i < n; i++) {
             JSValue ab = JS_GetPropertyUint32(ctx, argv[2], i);
             size_t size;
@@ -100,32 +167,54 @@ static JSValue js_host(JSContext *ctx, JSValueConst this_val, int argc, JSValueC
             JS_FreeValue(ctx, ab);
             if (!p) return JS_EXCEPTION;
             jobject bb = (*env)->NewDirectByteBuffer(env, p, (jlong) size);
+            if (!bb) return failed(ctx, env);
             (*env)->SetObjectArrayElement(env, buffers, (jsize) i, bb);
             (*env)->DeleteLocalRef(env, bb);
         }
     }
-    jobject r = (*env)->CallObjectMethod(env, b->self, host_method, op, arg, buffers);
-    (*env)->DeleteLocalRef(env, op);
-    if (arg) (*env)->DeleteLocalRef(env, arg);
-    if (buffers) (*env)->DeleteLocalRef(env, buffers);
+    jobject r = (*env)->CallObjectMethod(env, self, host_method, op, arg, buffers);
     if ((*env)->ExceptionCheck(env)) return rethrow(ctx, env);
-    JSValue v = js_value(ctx, env, r, 0);
-    if (r) (*env)->DeleteLocalRef(env, r);
+    return js_value(ctx, env, r, 0);
+}
+
+static JSValue js_host(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    Bridge *b = JS_GetContextOpaque(ctx);
+    JNIEnv *env = b->env;
+    if ((*env)->PushLocalFrame(env, 16) < 0) {
+        (*env)->ExceptionClear(env);
+        return JS_ThrowOutOfMemory(ctx);
+    }
+    JSValue v = host_call(ctx, env, b->self, argc, argv);
+    (*env)->PopLocalFrame(env, NULL);
     return v;
 }
 
-/** The pending JS exception as a Java RuntimeException carrying its name, message and stack. */
-static void throw_java(JNIEnv *env, JSContext *ctx) {
-    JSValue e = JS_GetException(ctx);
+/** Throws `e` (consumed) into Java as a RuntimeException carrying its name, message and stack. */
+static void throw_java(JNIEnv *env, JSContext *ctx, JSValue e) {
     JSValue stack = JS_GetPropertyStr(ctx, e, "stack");
-    const char *m = JS_ToCString(ctx, e);
-    const char *s = JS_IsUndefined(stack) ? NULL : JS_ToCString(ctx, stack);
-    size_t n = strlen(m ? m : "") + strlen(s ? s : "") + 2;
-    char *text = malloc(n);
-    snprintf(text, n, "%s\n%s", m ? m : "", s ? s : "");
-    (*env)->ThrowNew(env, (*env)->FindClass(env, "java/lang/RuntimeException"), text);
-    free(text);
-    JS_FreeCString(ctx, m);
+    size_t mn = 0, sn = 0;
+    const char *m = JS_ToCStringLen(ctx, &mn, e);
+    const char *s = JS_IsUndefined(stack) || JS_IsException(stack) ? NULL : JS_ToCStringLen(ctx, &sn, stack);
+    JS_FreeValue(ctx, JS_GetException(ctx)); // from a value that wouldn't convert
+    char *text = malloc(mn + sn + 2);
+    jstring message = NULL;
+    if (text) {
+        size_t n = 0;
+        if (m) memcpy(text, m, mn), n = mn;
+        text[n++] = '\n';
+        if (s) memcpy(text + n, s, sn), n += sn;
+        message = java_text(env, text, n);
+        free(text);
+    }
+    if (message) {
+        jthrowable t = (*env)->NewObject(env, runtime_class, new_runtime_method, message);
+        if (t) (*env)->Throw(env, t);
+        (*env)->DeleteLocalRef(env, t);
+        (*env)->DeleteLocalRef(env, message);
+    } else if (!(*env)->ExceptionCheck(env)) {
+        (*env)->ThrowNew(env, runtime_class, "JavaScript error (out of memory)");
+    }
+    if (m) JS_FreeCString(ctx, m);
     if (s) JS_FreeCString(ctx, s);
     JS_FreeValue(ctx, stack);
     JS_FreeValue(ctx, e);
@@ -137,6 +226,26 @@ static void drain(Bridge *b) {
     int r;
     while ((r = JS_ExecutePendingJob(b->rt, &c)) != 0)
         if (r < 0) JS_FreeValue(c, JS_GetException(c));
+}
+
+/**
+ * Ends a call into JS whose result is `r` (consumed): drains the job queue, then throws r's exception into Java or
+ * returns r as a Java string when it is one (else NULL). The drain comes first: its jobs can call the host, and no JNI
+ * call may run with a Java exception pending.
+ */
+static jstring finish(JNIEnv *env, Bridge *b, JSValue r) {
+    JSContext *ctx = b->ctx;
+    int threw = JS_IsException(r);
+    JSValue e = threw ? JS_GetException(ctx) : JS_UNDEFINED;
+    drain(b);
+    jstring out = NULL;
+    if (!threw && JS_IsString(r) && !(out = java_string(ctx, env, r)) && !(*env)->ExceptionCheck(env)) {
+        threw = 1;
+        e = JS_GetException(ctx);
+    }
+    JS_FreeValue(ctx, r);
+    if (threw) throw_java(env, ctx, e);
+    return out;
 }
 
 static Bridge *enter(JNIEnv *env, jlong ptr) {
@@ -160,44 +269,44 @@ JNIEXPORT jlong JNICALL Java_dev_tilawa_QuickJs_create(JNIEnv *env, jobject self
 
 JNIEXPORT void JNICALL Java_dev_tilawa_QuickJs_eval(JNIEnv *env, jobject self, jlong ptr, jbyteArray code, jstring name) {
     Bridge *b = enter(env, ptr);
+    JSContext *ctx = b->ctx;
     jsize n = (*env)->GetArrayLength(env, code);
     char *src = malloc((size_t) n + 1); // JS_Eval wants a terminating NUL
-    (*env)->GetByteArrayRegion(env, code, 0, n, (jbyte *) src);
-    src[n] = 0;
-    const char *file = (*env)->GetStringUTFChars(env, name, NULL);
-    JSValue r = JS_Eval(b->ctx, src, (size_t) n, file, JS_EVAL_TYPE_GLOBAL);
-    (*env)->ReleaseStringUTFChars(env, name, file);
+    JSValue file = js_string(ctx, env, name);
+    const char *f = JS_IsException(file) ? NULL : JS_ToCString(ctx, file);
+    JSValue r = JS_EXCEPTION;
+    if (!src) JS_ThrowOutOfMemory(ctx);
+    else if (f) {
+        (*env)->GetByteArrayRegion(env, code, 0, n, (jbyte *) src);
+        src[n] = 0;
+        r = JS_Eval(ctx, src, (size_t) n, f, JS_EVAL_TYPE_GLOBAL);
+        if (!JS_IsException(r)) JS_FreeValue(ctx, r), r = JS_UNDEFINED; // eval returns nothing to Kotlin
+    }
     free(src);
-    if (JS_IsException(r)) throw_java(env, b->ctx);
-    JS_FreeValue(b->ctx, r);
-    drain(b);
+    if (f) JS_FreeCString(ctx, f);
+    JS_FreeValue(ctx, file);
+    finish(env, b, r);
 }
 
 JNIEXPORT jstring JNICALL Java_dev_tilawa_QuickJs_call(JNIEnv *env, jobject self, jlong ptr, jstring fn, jstring arg, jfloatArray pcm) {
     Bridge *b = enter(env, ptr);
     JSContext *ctx = b->ctx;
-    JSValue global = JS_GetGlobalObject(ctx);
-    const char *name = (*env)->GetStringUTFChars(env, fn, NULL);
-    JSValue f = JS_GetPropertyStr(ctx, global, name);
-    (*env)->ReleaseStringUTFChars(env, fn, name);
-    JSValue argv[2] = {js_value(ctx, env, arg, 0), JS_UNDEFINED};
-    if (pcm) {
-        jsize n = (*env)->GetArrayLength(env, pcm);
-        void *p = (*env)->GetPrimitiveArrayCritical(env, pcm, NULL);
-        argv[1] = JS_NewArrayBufferCopy(ctx, p, (size_t) n * sizeof(jfloat));
-        (*env)->ReleasePrimitiveArrayCritical(env, pcm, p, JNI_ABORT);
+    JSValue name = js_string(ctx, env, fn);
+    const char *f = JS_IsException(name) ? NULL : JS_ToCString(ctx, name);
+    JSValue argv[2] = {js_string(ctx, env, arg), pcm ? js_floats(ctx, env, pcm) : JS_UNDEFINED};
+    JSValue r = JS_EXCEPTION;
+    if (f && !JS_IsException(argv[0]) && !JS_IsException(argv[1])) {
+        JSValue global = JS_GetGlobalObject(ctx);
+        JSValue fun = JS_GetPropertyStr(ctx, global, f);
+        r = JS_Call(ctx, fun, global, 2, argv);
+        JS_FreeValue(ctx, fun);
+        JS_FreeValue(ctx, global);
     }
-    JSValue r = JS_Call(ctx, f, global, 2, argv);
+    if (f) JS_FreeCString(ctx, f);
+    JS_FreeValue(ctx, name);
     JS_FreeValue(ctx, argv[0]);
     JS_FreeValue(ctx, argv[1]);
-    JS_FreeValue(ctx, f);
-    JS_FreeValue(ctx, global);
-    jstring out = NULL;
-    if (JS_IsException(r)) throw_java(env, ctx);
-    else if (JS_IsString(r)) out = java_string(ctx, env, r);
-    JS_FreeValue(ctx, r);
-    drain(b);
-    return out;
+    return finish(env, b, r);
 }
 
 JNIEXPORT void JNICALL Java_dev_tilawa_QuickJs_free(JNIEnv *env, jobject self, jlong ptr) {

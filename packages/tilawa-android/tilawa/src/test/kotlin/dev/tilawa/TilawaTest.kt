@@ -134,5 +134,11 @@ class TilawaTest {
         val e = TilawaEvent.parse("""{"type":"checker","v":1,"id":"a","timeMs":40,"state":"suspected","errorClass":"wrong_word","location":{"surah":1,"ayah":2,"word":3},"confidence":0.5,"due":true,"heads":{"x":1}}""")
         assertEquals(TilawaEvent.Checker("a", 40, "suspected", "wrong_word", WordRef(1, 2, 3), null, null, 0.5, null, true, e.json), e)
         assertEquals("pronunciation", TilawaEvent.parse("""{"type":"pronunciation","v":1}""").type)
+        val noOccurrence = TilawaEvent.parse("""{"type":"checker","id":"a","timeMs":40,"state":"confirmed","errorClass":"x","location":{"surah":1,"ayah":2,"word":3},"confidence":0.5,"occurrence":null}""")
+        assertEquals(null, (noOccurrence as TilawaEvent.Checker).occurrence)
+        // A known type whose shape changed, and JSON without a type, arrive as Other instead of throwing.
+        for ((json, type) in listOf("""{"type":"position","v":2}""" to "position", """{"type":"checker","location":"36:1:1"}""" to "checker", """{"v":1}""" to "", "[]" to "")) {
+            assertEquals(TilawaEvent.Other(type, json), TilawaEvent.parse(json))
+        }
     }
 }

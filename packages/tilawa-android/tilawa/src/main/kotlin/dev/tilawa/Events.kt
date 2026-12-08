@@ -1,6 +1,7 @@
 package dev.tilawa
 
 import org.json.JSONArray
+import org.json.JSONException
 import org.json.JSONObject
 
 /** `{ surah, ayah, word }`, all 1-based. `word` indexes the ayah's words as the reference lists them (Uthmani text). */
@@ -77,10 +78,18 @@ sealed interface TilawaEvent {
     data class Candidate(val word: WordRef, val spanStart: WordRef, val spanEnd: WordRef, val confidence: Double, val cost: Double, val per: Double, val prefix: String?)
 
     companion object {
-        /** Decodes one event; fields it doesn't know are ignored (they stay in [json]). */
+        /**
+         * Decodes one event; fields it doesn't know are ignored (they stay in [json]). An event that doesn't decode (a later
+         * engine changed a known type's shape) arrives as [Other], as does one without a type (type `""`).
+         */
         fun parse(json: String): TilawaEvent {
-            val o = JSONObject(json)
-            return when (val type = o.getString("type")) {
+            val o = try { JSONObject(json) } catch (_: JSONException) { return Other("", json) }
+            val type = o.optString("type")
+            return try { decode(type, o, json) } catch (_: JSONException) { Other(type, json) }
+        }
+
+        private fun decode(type: String, o: JSONObject, json: String): TilawaEvent =
+            when (type) {
                 "capabilities" -> Capabilities(
                     o.getString("modelVersion"), o.str("modelRelease"), o.getString("referenceVersion"),
                     o.getJSONArray("supported").strings(), o.getJSONArray("unsupported").strings(),
@@ -95,12 +104,11 @@ sealed interface TilawaEvent {
                 )
                 "checker" -> Checker(
                     o.getString("id"), o.getLong("timeMs"), o.getString("state"), o.getString("errorClass"), o.getJSONObject("location").word(),
-                    o.str("expected"), o.str("observed"), o.getDouble("confidence"), if (o.has("occurrence")) o.getInt("occurrence") else null,
+                    o.str("expected"), o.str("observed"), o.getDouble("confidence"), if (o.isNull("occurrence")) null else o.getInt("occurrence"),
                     o.optBoolean("due"), json,
                 )
                 else -> Other(type, json)
             }
-        }
 
         private fun JSONObject.str(k: String) = if (isNull(k)) null else getString(k)
         private fun JSONObject.word() = WordRef(getInt("surah"), getInt("ayah"), getInt("word"))
