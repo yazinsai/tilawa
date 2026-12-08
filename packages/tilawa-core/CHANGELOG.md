@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **`@tilawa/core/embedded`** (experimental): the engine as one script for the JS engine inside a native SDK (JavaScriptCore on iOS and macOS, QuickJS on Android). The native host loads files and runs ONNX Runtime; events are the same as every other platform's. See `docs/adr/0002-native-sdks-embed-the-js-engine.md`.
+
 ## 2.1.0
 
 Engine re-vendored at `9ac9e4a0`: the PR #47 refinements that measured better on the v2 models, on by default.
