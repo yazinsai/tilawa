@@ -7,7 +7,7 @@
 >
 > **Help us get to 1.0:** recite 2–5 minutes the way you normally do at [tilawa.dev/help](https://tilawa.dev/help/), or try it live at [tilawa.dev](https://tilawa.dev).
 
-Offline, streaming Quran recitation engine. It follows a reciter word by word and flags memorization mistakes (wrong, omitted and added words, and skipped passages) as they happen, entirely on-device: in the browser, Node, and (soon) React Native. Audio never leaves the device.
+Offline, streaming Quran recitation engine. It follows a reciter word by word and flags memorization mistakes (wrong, omitted and added words, and skipped passages) as they happen, entirely on-device: in the browser, Node, and (soon) React Native. Audio never leaves the device unless your app sends a report.
 
 `@tilawa/core` is TypeScript with no runtime dependencies. You install the ONNX Runtime for your platform as a peer dependency.
 
@@ -112,6 +112,16 @@ By default the browser entry loads from `https://tilawa.dev/v2/`: models from `m
 
 Load failures reject `createTilawa` with `TilawaLoadError` (`stage`: `model` or `reference`), `ModelIntegrityError` or `ModelBudgetError`. Pass `signal` to cancel a download.
 
+## Telemetry
+
+`createTilawa` sends the Tilawa team anonymous usage counts: sessions started, their length in recited time, the app's id (its hostname, package name or bundle id), the SDK and model versions, and load and inference errors, with a random install id. Never audio, words or Quran positions. It is how we see which apps use Tilawa and what breaks. To turn it off:
+
+```ts
+createTilawa({ telemetry: false }); // or TILAWA_TELEMETRY=0 on Node
+```
+
+Test runners and CI never send. See [telemetry](https://github.com/yazinsai/tilawa/blob/main/docs/telemetry.md) for every field and option.
+
 ## Packages
 
 | Import | What |
@@ -120,7 +130,7 @@ Load failures reject `createTilawa` with `TilawaLoadError` (`stage`: `model` or 
 | `@tilawa/core/web` | `createTilawa`, `prepareMicrophone`, `loadWebModel`, `startMicrophone`, `cacheStorage`, `decodeWav` |
 | `@tilawa/core/node` | `createTilawa`, `loadNodeModel`, `loadNodeTier`, `fsStorage`, `readWav` |
 | `@tilawa/core/react-native` | `createTilawa`, `loadNativeModel`. Experimental: not yet validated on devices. `onnxruntime-react-native` 1.24.3 needs [four build fixes](https://github.com/yazinsai/tilawa/blob/main/docs/support.md#building-onnxruntime-react-native-1243) |
-| `@tilawa/core/report` | Opt-in problem reports (no audio is kept or sent unless the app asks) |
+| `@tilawa/core/report` | Opt-in problem reports, sent to your endpoint or to the Tilawa team (no audio is kept or sent unless the app asks) |
 | `@tilawa/core/assets/*.json` | `ref-v3.json`, `ref-v2.json`, `phrases-v1.json` |
 
 ## Documentation
@@ -130,6 +140,7 @@ Load failures reject `createTilawa` with `TilawaLoadError` (`stage`: `model` or 
 - [Support matrix](https://github.com/yazinsai/tilawa/blob/main/docs/support.md): browsers, Node, React Native, model sizes
 - [Self-hosting and offline use](https://github.com/yazinsai/tilawa/blob/main/docs/self-hosting.md)
 - [Reporting](https://github.com/yazinsai/tilawa/blob/main/docs/reporting.md): opt-in problem reports
+- [Telemetry](https://github.com/yazinsai/tilawa/blob/main/docs/telemetry.md): the anonymous usage counts, and how to turn them off
 - [Upgrading from 1.0 to 2.0](https://github.com/yazinsai/tilawa/blob/main/docs/migration-1.0-to-2.0.md)
 - [Migrating from 0.x](https://github.com/yazinsai/tilawa/blob/main/docs/migration-0.x-to-1.0.md)
 - [Model card](https://github.com/yazinsai/tilawa/blob/main/docs/model-card.md)

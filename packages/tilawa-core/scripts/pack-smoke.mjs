@@ -17,6 +17,8 @@ import { fileURLToPath } from "node:url";
 const pkgDir = join(dirname(fileURLToPath(import.meta.url)), "..");
 const pkg = JSON.parse(readFileSync(join(pkgDir, "package.json"), "utf8"));
 const keep = process.argv.includes("--keep");
+// The smoke session runs outside any test runner: keep its telemetry off (children inherit this).
+process.env.TILAWA_TELEMETRY = "0";
 const tmp = mkdtempSync(join(tmpdir(), "tilawa-pack-"));
 const run = (cmd, args, cwd) => execFileSync(cmd, args, { cwd, stdio: ["ignore", "pipe", "inherit"], maxBuffer: 64 << 20 }).toString();
 const npm = (args, cwd) => (process.env.npm_execpath

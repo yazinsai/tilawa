@@ -54,7 +54,7 @@ stopButton.onclick = async () => {
 1. `createRecorder(session, options)` starts keeping recent audio, in memory, from the moment it is created. Create it right after starting the session.
 2. `recorder.report(...)` cuts a clip around the moment and resolves with a `TilawaReport`.
 3. `encodeReport(report)` gives you the artifact: `report.json` (text) and `audio.wav` (bytes).
-4. `sendReport(report, { endpoint })` uploads it. Use your own endpoint, or see [sending to Tilawa](#sending-reports-to-tilawa).
+4. `sendReport(report, { endpoint })` uploads it to your endpoint. Without `endpoint` it goes to the Tilawa team: see [sending to Tilawa](#sending-reports-to-tilawa).
 5. `recorder.dispose()` drops every retained sample.
 
 `source` is required: a short tag for your app (1 to 128 characters). `consent` is required to build a report; see [consent](#consent).
@@ -185,7 +185,7 @@ The recorder validates every report it builds, and `sendReport` validates again 
 
 ```ts
 const receipt = await sendReport(report, {
-  endpoint: "https://reports.example.com/tilawa", // required; nothing is built in
+  endpoint: "https://reports.example.com/tilawa", // optional; default TILAWA_REPORTS_ENDPOINT (the Tilawa team's)
   headers: {},                                    // optional, e.g. an ingestion key from your server
   retries: 3,                                     // default 3: on network errors, 429 and 5xx
   backoffMs: 500,                                 // default 500, doubled per retry
@@ -261,12 +261,29 @@ Python services can use `tools/report_validate.py`, which mirrors the TypeScript
 
 ## Sending reports to Tilawa
 
-If you would like your readers' reports to help improve the Tilawa model, there are two options:
+The quickest way to tell us the model got something wrong: call `sendReport` without an `endpoint`. It posts to `TILAWA_REPORTS_ENDPOINT` (`https://tilawa.dev/help/api/v2/reports`), which takes reports from any website or app, browser or native, with no key.
+
+```ts
+import { createRecorder, sendReport } from "@tilawa/core/report";
+
+const recorder = createRecorder(session, {
+  source: "com.example.hifz", // your app id: we see which app each report came from
+  consent: { policy: "tilawa-help-report", version: "2026-11-report-1", send: true, training: false, publicDataset: false },
+});
+// The reader taps "That's not a mistake" under a warning, after agreeing to send it:
+const report = await recorder.report({ kind: "false_warning", eventId: warning.id, claim: { answer: "no" } });
+const { deleteToken } = await sendReport(report); // show the delete token to the reader once
+```
+
+- **Consent is required.** Nothing is sent without `consent.send: true`, and the server only accepts the consent versions it knows. Show your readers the wording of policy `tilawa-help-report`, version `2026-11-report-1` (see [privacy](privacy.md#what-you-agree-to)), before they send, and put that version in `consent`. Other versions get `400` with `consent.version`.
+- **`source`** names your app in our review queue. Use your bundle id, package name or domain, never anything about the reader.
+- **Limits.** 20 reports per hour per network address, and the size limits above. A `429` is retried by `sendReport`.
+- Reports sent there are handled under the [Tilawa privacy policy](privacy.md).
+
+Other options:
 
 1. **Share from your own endpoint.** Collect with your own server as above, then share reports with the Tilawa team when your readers' consent allows it.
-2. **A scoped ingestion key.** The Tilawa team can issue a per-app key for `https://tilawa.dev/help/api/v2/reports`. It can only upload: it can't list, read or delete. Use it **only from your server**, never in browser code or a shipped app binary, where anyone could extract it. Send it as `headers: { Authorization: "Bearer <key>" }`. Ask at help@tilawa.dev.
-
-The tilawa.dev endpoint only accepts consent versions on its allowlist. Apps sending there must show their readers the wording of policy `tilawa-help-report`, version `2026-11-report-1` (see [privacy](privacy.md#what-you-agree-to)), and send that version in `consent`. Reports sent there are handled under the [Tilawa privacy policy](privacy.md).
+2. **A scoped ingestion key**, for uploads from your server (for example to lift the per-address limit). The Tilawa team can issue a per-app key for the same endpoint. It can only upload: it can't list, read or delete, and the report's `source` is recorded as the key's app. Use it **only from your server**, never in browser code or a shipped app binary, where anyone could extract it. Send it as `headers: { Authorization: "Bearer <key>" }`. Ask at help@tilawa.dev.
 
 ## Consent
 
