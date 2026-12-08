@@ -1,0 +1,33 @@
+# The example app's Xcode project: `xcodegen` in this directory regenerates TilawaExample.xcodeproj from this file.
+name: TilawaExample
+options:
+  bundleIdPrefix: dev.tilawa
+  deploymentTarget:
+    iOS: "15.4"
+packages:
+  Tilawa:
+    path: ../../..
+targets:
+  TilawaExample:
+    type: application
+    platform: iOS
+    sources:
+      - path: TilawaExample
+      # Yā-Sīn 36:1–5, for "Play sample" (the simulator's microphone is unreliable).
+      - path: ../../../web/frontend/e2e/fixtures/multi_036_001_005.wav
+        buildPhase: resources
+    dependencies:
+      - package: Tilawa
+    info:
+      path: TilawaExample/Info.plist
+      properties:
+        CFBundleDisplayName: Tilawa
+        NSMicrophoneUsageDescription: Tilawa listens to your recitation to follow along and flag mistakes. Audio stays on this device.
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.tilawa.example
+        MARKETING_VERSION: "1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        SWIFT_VERSION: "5.0"

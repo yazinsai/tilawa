@@ -1,0 +1,152 @@
+# Tilawa for iOS and macOS
+
+Live, word-by-word Quran recitation tracking and memorization-mistake detection in Swift, fully on-device. It runs the same engine as `@tilawa/core` and sends the same sessions and events. **Experimental**: tested on the iOS Simulator and macOS, not yet on an iPhone.
+
+iOS 15.4+ and macOS 14+. One dependency: ONNX Runtime 1.24.3, which SwiftPM fetches as a prebuilt binary (52 MB, once).
+
+## Install
+
+In Xcode, choose **File > Add Package Dependencies** and enter `https://github.com/yazinsai/tilawa`. Or, in `Package.swift`:
+
+```swift
+.package(url: "https://github.com/yazinsai/tilawa", from: "3.0.0"),
+// and in your target:
+.product(name: "Tilawa", package: "tilawa"),
+```
+
+## Permissions
+
+To use `listen`, add `NSMicrophoneUsageDescription` to your app's `Info.plist`:
+
+```xml
+<key>NSMicrophoneUsageDescription</key>
+<string>Tilawa listens to your recitation to follow along and flag mistakes. Audio stays on this device.</string>
+```
+
+A sandboxed macOS app also needs the `com.apple.security.device.audio-input` entitlement, and `com.apple.security.network.client` for the first download.
+
+## Quickstart
+
+```swift
+import Tilawa
+
+// Once per app session, early: it downloads the model (25 MB lite) and the reference (8.5 MB) the first time,
+// then builds the engine's tables, which takes a few seconds on a phone. Show loading until it returns.
+let tilawa = try await Tilawa.create(TilawaOptions(onProgress: { p in print(p.stage, p.fraction) }))
+
+let session = try await tilawa.startFreeRecitation()
+Task {
+	for try await event in session.events {
+		switch event {
+		case .position(let p):
+			if let word = p.observed.first?.word { highlight(word) } // WordRef: surah, ayah, word (1-based)
+		case .checker(let m) where m.state == .confirmed:
+			mark(m.location, m.errorClass)
+		default:
+			break
+		}
+	}
+}
+
+let mic = try await tilawa.listen(session) // asks for microphone access the first time
+// …
+_ = try await mic.stop()                  // stops the microphone, then ends the session
+print(try await session.mistakes())
+await tilawa.dispose()
+```
+
+`startMemorization(Passage(surah: 18, fromAyah: 60, toAyah: 70), policy: SessionPolicy(confirm: .nextWord))` starts a session for a declared passage. The engine returns positions, not text. Show words from your own Quran text. The reference the SDK downloads, `<cacheDirectory>/reference/ref-v3.json`, lists each ayah's Uthmani words under `ayahs[].w`, as the example app does.
+
+`tier: .auto` (the default) loads the `lite` model on iPhone and iPad and `full` (68 MB) on a Mac.
+
+## Your own audio
+
+`listen` covers the microphone. If your app records audio itself, push it to the session:
+
+- `session.pushAudio(buffer)` takes an `AVAudioPCMBuffer` in any format. It mixes the buffer to mono and resamples it to 16 kHz natively. Call it from one thread, such as your tap's callback.
+- `session.pushAudio(samples, sampleRate:)` takes mono `[Float]`. Push 16 kHz. The engine resamples any other rate in JavaScript, which costs about ten times the rest of the session (measured on an M4, in a JSContext without a JIT: 439 ms of JavaScript per audio second at 44.1 kHz, against 42 ms at 16 kHz).
+
+Both return at once and can be called from any thread. Pushes run in call order, and their events arrive on `session.events`. `try await session.end()` drains the model and decides every open mistake.
+
+## Events
+
+`session.events` is an `AsyncThrowingStream<TilawaEvent, Error>`. It sends the `capabilities` event first and then every event, and it finishes when the session ends or is disposed. Each access makes a new stream. If an inference failure ends the session, the stream throws that error.
+
+The events are schema v1, the same as on every Tilawa platform. See the [event reference](../../docs/api.md#events-schema-v1). Decoding never drops an event:
+
+- Unknown fields are ignored by the typed structs.
+- Unknown states and error classes keep their raw value (`TrackerState`, `CheckerState` and `ErrorClass` are open sets).
+- An event type this SDK doesn't know arrives as `.other(type:json:)`.
+- Every event's `json` is the event exactly as the engine sent it, unknown fields included. A Flutter plugin can forward it as is.
+
+Show a `checker` mistake once it is `confirmed`, or `suspected` with `due == true` (an omission still owed). Take it down if the same `id` later ends `resolved` or `uncertain`.
+
+## Errors
+
+Every error is a `TilawaError` with a `name` and a `message`, named as in the [API reference](../../docs/api.md#errors):
+
+| `name` | When |
+|---|---|
+| `TilawaLoadError` | `create` couldn't load the model or the reference. `stage` is `model` or `reference`. |
+| `ModelIntegrityError` | A downloaded file's size or sha256 didn't match the registry. Nothing is cached. |
+| `DownloadError` | A download failed (offline, HTTP error). It reaches you inside `TilawaLoadError`. |
+| `MicrophoneError` | `listen` couldn't open the microphone. `reason` is `denied` or `unavailable`. |
+| `RangeError` | `startMemorization` got an empty or reversed passage. |
+| `OrtError` | ONNX Runtime failed. |
+
+## Telemetry
+
+The SDK sends a few anonymous usage counts to the Tilawa team: sessions started and ended with their length, and errors. It never sends audio, text, Quran positions or anything about the user. It sends your bundle id as the app and keeps a random install id in `UserDefaults`. Details are in [docs/telemetry.md](../../docs/telemetry.md).
+
+To turn it off:
+
+```swift
+let tilawa = try await Tilawa.create(TilawaOptions(telemetry: false))
+```
+
+Unlike the web, a session's start is sent with its end, because the engine's JavaScript context has no timers.
+
+## Options
+
+| `TilawaOptions` | Default | Meaning |
+|---|---|---|
+| `tier` | `.auto` | `.lite`, `.full`, or `.auto` (lite on iPhone and iPad, full on a Mac). |
+| `models` | `"v2"` | `"v1"` loads the 1.0 models. |
+| `assetBase` | `https://tilawa.dev/v2/` | A mirror for the models and the reference. |
+| `threads` | `1` | ONNX Runtime intra-op threads. |
+| `recordEvidence` | `false` | Keep each session's phoneme evidence for `session.evidenceJSON()`. |
+| `telemetry` | `true` | See [Telemetry](#telemetry). |
+| `cacheDirectory` | `Caches/tilawa` | Where the model and the reference are kept. iOS can clear it under storage pressure, and the SDK then downloads them again. |
+| `modelDirectory` | none | A model outside the registry: a directory with `manifest.json` and its `.onnx` file, read in place. |
+| `onProgress` | none | Download progress for the model and the reference, called on a background thread. |
+
+## How it works
+
+The package embeds `@tilawa/core/embedded`, the whole engine as one JavaScript file, and runs it in a `JSContext` on one dedicated thread, shared by every `Tilawa` in the app. The Swift side downloads, caches and verifies files, runs the model with ONNX Runtime's C API, and records audio. [ADR 0002](../../docs/adr/0002-native-sdks-embed-the-js-engine.md) has the design and the host contract. A session costs about a tenth to a fifth of one phone core, off the main thread.
+
+On a real iPhone, `JSContext` runs without a JIT. Expect about 45 ms of JavaScript per audio second on an M4-class core, and two to three times that on a phone. The iOS Simulator runs JavaScriptCore with a JIT, so its numbers are lower than a phone's.
+
+## Develop
+
+This package's `Package.swift` is at the repository root, because SwiftPM resolves a package from a git URL only when its manifest is at the root. The sources are here, in `packages/tilawa-swift`.
+
+The engine is `Sources/Tilawa/Resources/tilawa-embedded.js`, a copy of `packages/tilawa-core/dist/embedded/tilawa-embedded.js`. After changing the engine or bumping its pin, run this in `packages/tilawa-core`:
+
+```bash
+npm run sync-swift
+```
+
+`packages/tilawa-core`'s vitest suite fails while the copy differs from a fresh build (`test/swift-bundle.test.ts`).
+
+ONNX Runtime comes from Microsoft's unmodified `pod-archive-onnxruntime-c-1.24.3.zip`, pinned in `Package.swift` by its sha256. Microsoft's own host for it, `download.onnxruntime.ai`, and its Swift package went offline in November 2026. The URL is a re-host, and SwiftPM refuses a file whose checksum differs.
+
+Run the tests from the repository root. None of them download anything.
+
+```bash
+swift test                                                                     # macOS
+xcodebuild test -scheme Tilawa -destination 'platform=iOS Simulator,name=iPhone 17'
+```
+
+`LiteModelTests` runs the real v2 lite model on Yā-Sīn 36:1–5 and checks that the events equal `@tilawa/core/node`'s. It reads the model from `~/.cache/tilawa`, where any `@tilawa/core/node` lite session puts it, and is skipped without it. To regenerate the expected events, build `packages/tilawa-core` and run `node packages/tilawa-swift/scripts/expected-events.mjs`.
+
+The example app is in `Example/`. Open `TilawaExample.xcodeproj`, or regenerate it with `xcodegen` from `project.yml`. Its **Play sample** button recites the Yā-Sīn clip into a session in real time, for the simulator, whose microphone is unreliable.
