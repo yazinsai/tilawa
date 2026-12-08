@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 390" role="img" aria-label="The vowel marks shown on the letter ba. Fatha reads ba, kasra reads bi, damma reads bu, sukoon stops on b, shaddah doubles it, and the three tanween marks read ban, bin and bun.">
+<title>Arabic vowel marks on the letter ba, with how each one sounds</title>
+<defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2536F5"/><stop offset=".5" stop-color="#1B29E0"/><stop offset="1" stop-color="#0F1899"/></linearGradient></defs>
+<style>
+text{font-family:"Bricolage Grotesque",ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;fill:#FCFBF7;font-weight:600}
+.ar{font-family:"IBM Plex Sans Arabic","Geeza Pro","Noto Naskh Arabic","Segoe UI",Tahoma,sans-serif;font-weight:500}
+.k{font-size:16px;font-weight:600;letter-spacing:.08em;fill-opacity:.7}
+.m{fill-opacity:.7;font-weight:500}
+.c{text-anchor:middle}
+.e{text-anchor:end}
+.ink{fill:#14151A}
+.s{fill:#FFA34D}
+.h{animation:h 8s infinite}
+@keyframes h{0%,12.5%{stroke-opacity:1}14%,100%{stroke-opacity:0}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}.h{stroke-opacity:0}}
+</style>
+<rect width="720" height="390" fill="url(#bg)"/>
+<text class="k" x="30" y="46">VOWELS AND MARKS, SHOWN ON BA</text>
+<g fill="#FCFBF7" fill-opacity=".12" stroke="#FFA34D" stroke-width="2.5" stroke-opacity="0">
+<rect class="h" x="30" y="66" width="156" height="150" rx="16"/>
+<rect class="h" x="198" y="66" width="156" height="150" rx="16" style="animation-delay:1s"/>
+<rect class="h" x="366" y="66" width="156" height="150" rx="16" style="animation-delay:2s"/>
+<rect class="h" x="534" y="66" width="156" height="150" rx="16" style="animation-delay:3s"/>
+<rect class="h" x="30" y="230" width="156" height="150" rx="16" style="animation-delay:4s"/>
+<rect class="h" x="198" y="230" width="156" height="150" rx="16" style="animation-delay:5s"/>
+<rect class="h" x="366" y="230" width="156" height="150" rx="16" style="animation-delay:6s"/>
+<rect class="h" x="534" y="230" width="156" height="150" rx="16" style="animation-delay:7s"/>
+</g>
+<text class="k c" x="108" y="94" font-size="13">FATHA</text>
+<text class="k c" x="276" y="94" font-size="13">KASRA</text>
+<text class="k c" x="444" y="94" font-size="13">DAMMA</text>
+<text class="k c" x="612" y="94" font-size="13">SUKOON</text>
+<text class="k c" x="108" y="258" font-size="13">SHADDAH</text>
+<text class="k c" x="276" y="258" font-size="13">TANWEEN</text>
+<text class="k c" x="444" y="258" font-size="13">TANWEEN</text>
+<text class="k c" x="612" y="258" font-size="13">TANWEEN</text>
+<text class="ar c" x="108" y="142" font-size="50">بَ</text>
+<text class="ar c" x="276" y="142" font-size="50">بِ</text>
+<text class="ar c" x="444" y="142" font-size="50">بُ</text>
+<text class="ar c" x="612" y="142" font-size="50">بْ</text>
+<text class="ar c" x="108" y="306" font-size="50">بّ</text>
+<text class="ar c" x="276" y="306" font-size="50">بً</text>
+<text class="ar c" x="444" y="306" font-size="50">بٍ</text>
+<text class="ar c" x="612" y="306" font-size="50">بٌ</text>
+<text class="s c" x="108" y="204" font-size="20">ba</text>
+<text class="s c" x="276" y="204" font-size="20">bi</text>
+<text class="s c" x="444" y="204" font-size="20">bu</text>
+<text class="s c" x="612" y="204" font-size="20">b, then stop</text>
+<text class="s c" x="108" y="368" font-size="20">bb, held</text>
+<text class="s c" x="276" y="368" font-size="20">ban</text>
+<text class="s c" x="444" y="368" font-size="20">bin</text>
+<text class="s c" x="612" y="368" font-size="20">bun</text>
+</svg>
