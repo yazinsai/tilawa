@@ -25,6 +25,8 @@ import { gate } from "./gating.js";
 import type { GatingConfig } from "./gating.js";
 import { DelayedDurations } from "./duration.js";
 import type { DurationConfig, DurationRatio } from "./duration.js";
+import { scoreArticulatorySite, scoreDurationSlip, scorePhonemeSlip } from "./pronunciation.js";
+import type { ArticulatoryHead, PronunciationConfig, PronunciationJudgment } from "./pronunciation.js";
 
 export interface CheckerPolicy {
   /** When a suspected wrong or added word is confirmed: after `ms` (2–3 s), or once the next word has begun. Default 2500 ms. */
@@ -99,6 +101,12 @@ export interface CheckerOptions {
    * build uses {@link LISTENER_CHANNEL}. An empty phone list leaves the channel decisions off.
    */
   channel?: ChannelCounts;
+  /**
+   * `"memorization"` (default) reports word-level mistakes only. `"pronunciation"` also judges each aligned word the
+   * memorization checks left alone for makharij, harakat, shadda, madd and tajweed (`ref-v3` with the v3 heads).
+   */
+  mode?: "memorization" | "pronunciation";
+  pronunciation?: PronunciationConfig;
 }
 
 export interface Checker {
@@ -2615,8 +2623,8 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
   };
 
   /** Queue the aligned phones' duration sites; measure those whose right context has landed. */
-  const measureDurations = () => {
-    if (!durations || !heads.hasTiming || !index.aux) return;
+  const measureDurations = (): DurationRatio[] => {
+    if (!durations || !heads.hasTiming || !index.aux) return [];
     const aux = index.aux;
     for (const s of steps) {
       if (s.op !== "diag" || ref[s.ref] !== obs[s.obs]?.p || s.obs + 1 >= obs.length) continue;
@@ -2627,7 +2635,76 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
       const kind = "aiu".includes(p) && aux.madd[s.ref] === "0" ? "short" : "AIU".includes(p) && aux.madd[s.ref] !== "0" ? "madd" : aux.gem[s.ref] === "1" ? "gem" : null;
       if (kind) durations.add({ kind, ref: s.ref, token, from, to, ...(kind === "madd" ? { maddClass: Number(aux.madd[s.ref]) } : {}) });
     }
-    durations.flush();
+    return durations.flush();
+  };
+
+  const pronunciationCfg = options.mode === "pronunciation" ? (options.pronunciation ?? {}) : null;
+  /** Sites already judged, per occurrence: a word, a duration site, or a tajweed site. */
+  const judgedSites = new Set<string>();
+  /**
+   * Pronunciation Mode: judge the aligned words without a memorization issue, once each, after their right context
+   * landed. Duration sites come from `measured`; slips and tajweed sites from the window's latest alignment.
+   */
+  const judgePronunciation = (out: CheckerEvent[], measured: readonly DurationRatio[], final: boolean) => {
+    const cfg = pronunciationCfg!;
+    const report = (wi: number, key: string, judge: () => PronunciationJudgment | null) => {
+      key = `${occurrence}:${key}`;
+      if (judgedSites.has(key) || open.has(wi) || decided.has(wi)) return;
+      judgedSites.add(key);
+      const j = judge();
+      if (!j) return;
+      const e: CheckerEvent = {
+        type: "checker", v: EVENT_SCHEMA_VERSION, id: `${words[wi].surah}:${words[wi].ayah}:${words[wi].word}#${++seq}`,
+        timeMs: nowMs, state: j.state, errorClass: j.errorClass, location: toRef(wi),
+        expected: j.expected ?? ref.slice(words[wi].start, words[wi].end),
+        ...(j.observed !== undefined ? { observed: j.observed } : {}),
+        confidence: j.confidence, ...(occurrencesOn ? { occurrence } : {}),
+      };
+      emitted.push(e);
+      out.push(e);
+    };
+    for (const r of measured) report(index.wordAt(r.ref), `d${r.ref}@${r.from}`, () => scoreDurationSlip(r, heads.stats(r.from >> 1, (r.to + 1) >> 1).confMean, cfg));
+    // A word is read once every phone of it was heard, with no insertion or deletion inside it.
+    const heardAt = new Map<number, number[]>();
+    const broken = new Set<number>();
+    let reached = -1;
+    for (const s of steps) {
+      if (s.op === "diag") {
+        const wi = index.wordAt(s.ref);
+        (heardAt.get(wi) ?? heardAt.set(wi, []).get(wi)!).push(s.obs);
+        reached = Math.max(reached, s.ref);
+      } else if (s.op === "del") broken.add(index.wordAt(s.ref));
+      else if (s.op === "ins" && s.at < ref.length && words[index.wordAt(s.at)].start < s.at) broken.add(index.wordAt(s.at));
+    }
+    const ids = (t: string) => [...t].map((p) => tokenId.get(p) ?? 0);
+    for (const [wi, at] of heardAt) {
+      const expected = ref.slice(words[wi].start, words[wi].end);
+      const heard = at.map((k) => obs[k].p).join("");
+      if (!frames || heard === expected || broken.has(wi) || at.length !== expected.length || !(final || reached >= words[wi].end)) continue;
+      const f0 = obs[at[0]].start, f1 = obs[at.at(-1)! + 1]?.start ?? obs[at.at(-1)!].end + 1;
+      if (f0 < frames.startFrame || f1 > frames.endFrame) continue;
+      report(wi, `w${wi}`, () => {
+        const e = heads.inter1Nll(ids(expected), f0, f1), h = heads.inter1Nll(ids(heard), f0, f1);
+        const conf = heads.stats(f0, f1).confMean ?? at.reduce((a, k) => a + obs[k].conf, 0) / at.length;
+        return scorePhonemeSlip({
+          expected, heard, conf,
+          llrFinal: frames.nll(ids(expected), f0, f1) - frames.nll(ids(heard), f0, f1),
+          llrInter1: e !== null && h !== null ? e - h : null,
+        }, cfg);
+      });
+    }
+    if (!heads.hasArticulatory || !index.aux) return;
+    // Same right context as the delayed durations: a site is scored once 200 ms past its end has landed.
+    const edge = final ? Infinity : heads.auxEnd - 10;
+    for (const s of steps) {
+      if (s.op !== "diag" || ref[s.ref] !== obs[s.obs]?.p || s.obs + 1 >= obs.length) continue;
+      const from = 2 * obs[s.obs].start, to = 2 * obs[s.obs + 1].start;
+      if (to > edge) continue;
+      for (const head of ["tafkheem", "ghunna", "qalqalah"] as ArticulatoryHead[]) {
+        const label = Number(index.aux[head][s.ref]);
+        if (label) report(index.wordAt(s.ref), `${head}${s.ref}`, () => scoreArticulatorySite(heads, head, label, from, to, cfg));
+      }
+    }
   };
 
   /** Start aligning: from the declared passage, or where the tracker locked. */
@@ -2678,8 +2755,11 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
       if (anchor === null) {
         if (obs.length > HISTORY) obs = obs.slice(-HISTORY);
       } else {
+        const window = obs;
         evaluate(out, false);
-        measureDurations();
+        const measured = measureDurations();
+        // A commit re-cuts `obs` under the alignment's indices; the next push realigns.
+        if (pronunciationCfg && obs === window) judgePronunciation(out, measured, false);
       }
       if (frames && obs.length) {
         const floor = ledgerFloor();
@@ -2691,7 +2771,9 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
     end(events = []) {
       const out: CheckerEvent[] = [];
       anchorOn(track(events, out), events);
+      const window = obs;
       evaluate(out, true);
+      if (pronunciationCfg && anchor !== null && obs.length && obs === window) judgePronunciation(out, [], true);
       return out;
     },
     mistakes() {
