@@ -154,7 +154,7 @@ export function infoFor(model: LoadedModel, registry: ModelRegistry, fallbacks: 
 }
 
 export async function createTilawaWith<O extends TilawaOptions>(platform: Platform<O>, o: O): Promise<Tilawa> {
-  const telemetry = createTelemetry(o.telemetry, platform.telemetry?.(o) ?? { platform: "unknown", app: "unknown" });
+  const telemetry = createTelemetry(o.telemetry, () => platform.telemetry?.(o) ?? { platform: "unknown", app: "unknown" });
   try {
     return await load(platform, o, telemetry);
   } catch (e) {
