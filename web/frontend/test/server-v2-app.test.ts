@@ -184,3 +184,19 @@ test("/v1 assets: immutable, CORS *, CORP cross-origin, MIME, Range", async () =
   }
   expect((await app.request("/v1/models/m.onnx", { method: "PUT" })).status).toBe(405);
 });
+
+test("SDK telemetry: POST /api/v1/telemetry lands in /admin/stats, stored beside the reports", async () => {
+  const body = JSON.stringify({
+    installId: crypto.randomUUID(), app: "hifz.example", platform: "web", sdkVersion: "2.1.0", model: null,
+    events: [{ type: "session_start", mode: "free" }],
+  });
+  const res = await app.request("/api/v1/telemetry", { method: "POST", body, headers: { "content-type": "text/plain", origin: "https://hifz.example" } });
+  expect(res.status).toBe(204);
+  expect(res.headers.get("access-control-allow-origin")).toBe("*");
+  expect(await readdir(root)).toContain("telemetry.db");
+  expect((await app.request("/admin/stats")).status).toBe(302);
+  const page = await app.request("/admin/stats", { headers: admin });
+  expect(page.headers.get("cache-control")).toBe("no-store");
+  expect(await page.text()).toContain("hifz.example");
+  expect(await (await app.request("/admin", { headers: admin })).text()).toContain('href="/admin/stats"');
+});
