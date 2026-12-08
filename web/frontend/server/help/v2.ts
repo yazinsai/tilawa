@@ -49,7 +49,8 @@ export function configFromEnv(env = process.env): HelpV2Config {
     dir: resolve(env.HELP_V2_DIR ?? join(legacyDir, "v2")),
     legacyDir,
     consentVersions: list(env.HELP_REPORT_CONSENT_VERSIONS),
-    allowedOrigins: list(env.HELP_ALLOWED_ORIGINS ?? "https://tilawa.dev"),
+    // "*": any app may send (consent, the validator, the rate limit and the disk guard still apply).
+    allowedOrigins: list(env.HELP_ALLOWED_ORIGINS ?? "*"),
     ingestKeys: parseIngestKeys(env.HELP_INGEST_KEY_HASHES),
     reportsPerHour: Number(env.HELP_REPORTS_PER_HOUR ?? 20),
     deleteRetentionMs: Number(env.HELP_DELETE_RETENTION_DAYS ?? 30) * 86_400_000,
@@ -121,7 +122,8 @@ interface StoredReceipt {
   audioSha256: string;
   deleteTokenSha256: string[];
   source: string;
-  ingest: { via: "origin"; origin: string } | { via: "key"; app: string };
+  /** `public`: no Origin header (a native app or server) under `HELP_ALLOWED_ORIGINS=*`. */
+  ingest: { via: "origin"; origin: string } | { via: "key"; app: string } | { via: "public" };
 }
 
 const MAX_TOKENS_PER_REPORT = 8;
@@ -211,10 +213,11 @@ export function createHelpV2(config: HelpV2Config = configFromEnv()) {
     c.header("Cross-Origin-Resource-Policy", "same-origin");
   });
 
-  // CORS for POST/DELETE from allowlisted origins only; no credentials.
+  // CORS for POST/DELETE from allowlisted origins (or any, with "*"); no credentials.
+  const anyOrigin = config.allowedOrigins.includes("*");
   const originAllowed = (c: Context) => {
     const origin = c.req.header("origin");
-    return origin && config.allowedOrigins.includes(origin) ? origin : null;
+    return origin && (anyOrigin || config.allowedOrigins.includes(origin)) ? origin : null;
   };
   const preflight = (methods: string) => (c: Context) => {
     const origin = originAllowed(c);
@@ -257,8 +260,9 @@ export function createHelpV2(config: HelpV2Config = configFromEnv()) {
         ingest = { via: "key", app };
       } else {
         const origin = originAllowed(c);
-        if (!origin) return c.json({ error: "origin_not_allowed" }, 403);
-        ingest = { via: "origin", origin };
+        if (origin) ingest = { via: "origin", origin };
+        else if (anyOrigin && c.req.header("origin") === undefined) ingest = { via: "public" };
+        else return c.json({ error: "origin_not_allowed" }, 403);
       }
 
       let form: FormData;

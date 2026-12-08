@@ -10,6 +10,7 @@ import { helpApi } from "./help/index.js";
 import { createLegal } from "./legal.js";
 import { configFromEnv, createHelpV2 } from "./help/v2.js";
 import { reportsApp } from "./reports.js";
+import { createTelemetry, telemetryConfigFromEnv } from "./telemetry.js";
 
 // Stored user data and admin pages: never cached, never embeddable cross-origin.
 const DATA_PATH = /^\/(?:api\/(?:reports|diagnostics)|admin|help\/api)(?:\/|$)/;
@@ -20,6 +21,7 @@ const HERO_DATA = /^\/(?:mushaf\.json|field\.json|quran-text\.txt|quran\.json|fo
 export function createApp(env = process.env) {
   const app = new Hono();
   const helpV2 = createHelpV2(configFromEnv(env));
+  const telemetry = createTelemetry(telemetryConfigFromEnv(env));
 
   // Text responses go out compressed. The SDK assets (byte ranges, set headers) go as they are.
   const gzip = compress();
@@ -73,6 +75,8 @@ export function createApp(env = process.env) {
 
   app.route("/api/reports", reportsApp);
   app.route("/api/diagnostics", diagnosticsApp);
+  app.route("/api/v1/telemetry", telemetry.api);
+  app.route("/admin/stats", telemetry.page);
   app.route("/admin", adminApp);
 
   // Immutable SDK assets (models / reference / runtime): the 1.0 set and the v2 set the demo uses.
@@ -99,5 +103,5 @@ export function createApp(env = process.env) {
   // SPA fallback
   app.get("/*", serveStatic({ root: "./dist", path: "index.html" }));
 
-  return { app, helpV2 };
+  return { app, helpV2, telemetry };
 }
