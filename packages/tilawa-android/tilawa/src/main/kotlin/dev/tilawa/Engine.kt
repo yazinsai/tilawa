@@ -406,6 +406,8 @@ internal class Engine(
                   sessions.clear();
                   return [];
                 },
+                // What the glue still holds, for the JVM tests: an ended or disposed session leaves nothing behind.
+                retained: () => [JSON.stringify({ sessions: sessions.size, lastPush: lastPush.size, failures: failures.size, recorders: recorders.size })],
               };
               globalThis.__tilawa = (json, pcm) => {
                 const { id, op, arg } = JSON.parse(json);
