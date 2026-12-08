@@ -10,6 +10,9 @@ final class Engine: @unchecked Sendable {
     private var context: JSContext!
     private var models: [Int: OrtModel] = [:]
     private var nextModel = 1
+    /// Promises waiting on work off the engine thread, by id, so that work never holds a JSValue.
+    private var waiting: [Int: (resolve: JSValue, reject: JSValue)] = [:]
+    private var nextWaiting = 0
     /// Seconds spent inside ONNX Runtime, for measurements.
     private(set) var inferenceSeconds = 0.0
 
@@ -104,7 +107,7 @@ final class Engine: @unchecked Sendable {
 
     // MARK: - Host (ADR 0002, The host object)
 
-    private func makeHost(_ ctx: JSContext) -> JSValue {
+    func makeHost(_ ctx: JSContext) -> JSValue {
         let host = JSValue(newObjectIn: ctx)!
         #if os(iOS)
         host.setValue("ios", forProperty: "platform")
@@ -113,9 +116,11 @@ final class Engine: @unchecked Sendable {
         #endif
         if let app = Bundle.main.bundleIdentifier { host.setValue(app, forProperty: "app") }
 
+        // Each function reads its arguments here, on the engine thread; only Swift values go to the work off it.
         let loadModel: @convention(block) (JSValue) -> JSValue = { [weak self] file in
-            self?.promise { engine in
-                let file = try HostFile(js: file)
+            let file = Result { try HostFile(js: file) }
+            return self?.promise { engine in
+                let file = try file.get()
                 let path = try await engine.local(file, stage: "model")
                 let model = try OrtModel(path: path.path, threads: file.threads ?? 1)
                 return { _ in
@@ -127,8 +132,9 @@ final class Engine: @unchecked Sendable {
             } ?? JSValue(undefinedIn: JSContext.current())
         }
         let loadText: @convention(block) (JSValue) -> JSValue = { [weak self] file in
-            self?.promise { engine in
-                let text = try String(contentsOf: try await engine.local(try HostFile(js: file), stage: "reference"), encoding: .utf8)
+            let file = Result { try HostFile(js: file) }
+            return self?.promise { engine in
+                let text = try String(contentsOf: try await engine.local(try file.get(), stage: "reference"), encoding: .utf8)
                 return { _ in text }
             } ?? JSValue(undefinedIn: JSContext.current())
         }
@@ -146,13 +152,9 @@ final class Engine: @unchecked Sendable {
             self?.models[Int(handle.toInt32())] = nil
         }
         let fetch: @convention(block) (JSValue) -> JSValue = { [weak self] request in
-            self?.promise { _ in
-                var r = URLRequest(url: URL(string: request.forProperty("url").toString())!)
-                r.httpMethod = request.forProperty("method").toString()
-                for (k, v) in request.forProperty("headers").toDictionary() ?? [:] { r.setValue("\(v)", forHTTPHeaderField: "\(k)") }
-                if let body = request.forProperty("body"), body.isString { r.httpBody = Data(body.toString().utf8) }
-                r.timeoutInterval = 10
-                let (data, response) = try await URLSession.shared.data(for: r)
+            let request = Result { try URLRequest(js: request) }
+            return self?.promise { _ in
+                let (data, response) = try await URLSession.shared.data(for: try request.get())
                 let status = (response as? HTTPURLResponse)?.statusCode ?? 0
                 return { ctx in JSValue(object: ["status": status, "body": String(decoding: data, as: UTF8.self)], in: ctx)! }
             } ?? JSValue(undefinedIn: JSContext.current())
@@ -173,19 +175,23 @@ final class Engine: @unchecked Sendable {
     }
 
     /// A JS promise for async work off the engine thread. `work` returns a function that makes the result on the
-    /// engine thread, so it can touch engine state and the context.
+    /// engine thread, so it can touch engine state and the context. The promise's functions stay on the engine thread.
     private func promise(_ work: @escaping @Sendable (Engine) async throws -> (JSContext) -> Any) -> JSValue {
-        let ctx = JSContext.current()!
-        return JSValue(newPromiseIn: ctx) { resolve, reject in
-            Task.detached { [self] in
-                do {
-                    let make = try await work(self)
-                    thread.async { resolve!.call(withArguments: [make(ctx)]) }
-                } catch {
-                    thread.async { reject!.call(withArguments: [JSValue(error: error, in: ctx)!]) }
+        let id = nextWaiting
+        nextWaiting += 1
+        let promise = JSValue(newPromiseIn: JSContext.current()) { [self] resolve, reject in waiting[id] = (resolve!, reject!) }!
+        Task.detached { [self] in
+            let result: Result<(JSContext) -> Any, Error>
+            do { result = .success(try await work(self)) } catch { result = .failure(error) }
+            thread.async { [self] in
+                guard let (resolve, reject) = waiting.removeValue(forKey: id), let ctx = resolve.context else { return }
+                switch result {
+                case .success(let make): resolve.call(withArguments: [make(ctx)])
+                case .failure(let error): reject.call(withArguments: [JSValue(error: error, in: ctx)!])
                 }
             }
         }
+        return promise
     }
 
     private func local(_ file: HostFile, stage: String) async throws -> URL {
@@ -278,6 +284,19 @@ extension HostFile {
         let threads = js.forProperty("threads")!
         self.init(url: url, key: key, bytes: js.forProperty("bytes").toNumber().int64Value, sha256: sha,
                   threads: threads.isNumber ? Int(threads.toInt32()) : nil)
+    }
+}
+
+extension URLRequest {
+    /// Parses the engine's `{ url, method, headers, body }` for `fetch`.
+    init(js: JSValue) throws {
+        let text = js.forProperty("url").toString() ?? ""
+        guard let url = URL(string: text) else { throw TilawaError(name: "TypeError", message: "Bad URL for fetch: \(text)") }
+        self.init(url: url)
+        httpMethod = js.forProperty("method").toString()
+        for (k, v) in js.forProperty("headers").toDictionary() ?? [:] { setValue("\(v)", forHTTPHeaderField: "\(k)") }
+        if let body = js.forProperty("body"), body.isString { httpBody = Data(body.toString().utf8) }
+        timeoutInterval = 10
     }
 }
 
