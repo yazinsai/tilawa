@@ -98,6 +98,8 @@ tasks.withType<Test>().configureEach {
     systemProperty("java.library.path", layout.buildDirectory.dir("host-jni").get().asFile.path)
     systemProperty("tilawa.core", core.path)
     systemProperty("tilawa.yasin", rootDir.resolve("../../web/frontend/e2e/fixtures/multi_036_001_005.wav").path)
+    // A local Tilawa server's report endpoint for the end-to-end report test, which skips without it.
+    systemProperty("tilawa.e2eReports", providers.gradleProperty("tilawa.e2eReports").getOrElse(""))
 }
 
 // Device test fixtures: the clips, and a registry (the lite model and the reference) the test serves as file:// URLs.

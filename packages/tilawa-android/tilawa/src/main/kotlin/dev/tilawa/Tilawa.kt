@@ -70,7 +70,8 @@ data class ModelInfo(val id: String, val version: String?, val sha256: String?, 
 
 /**
  * An engine error, named as in docs/api.md (Errors): `TilawaLoadError` (detail: the stage, `model` or `reference`),
- * `SessionEndedError`, `MicrophoneError` (detail: the reason), `RangeError` for a bad passage, or the host's own error.
+ * `SessionEndedError`, `MicrophoneError` (detail: the reason), `RangeError` for a bad passage, `ConsentError`,
+ * `ReportSendError` (detail: the HTTP status, null for a network error), or the host's own error.
  */
 class TilawaException(val name: String, message: String, val detail: String? = null) : Exception("$name: $message")
 
@@ -110,6 +111,23 @@ class Tilawa private constructor(
     }
 
     companion object {
+        /** The Tilawa team's report collection (docs/reporting.md, Sending reports to Tilawa). */
+        const val REPORTS_ENDPOINT = "https://tilawa.dev/help/api/v2/reports"
+
+        /** Sends a report to the Tilawa team ([REPORTS_ENDPOINT]). See the overload with an endpoint. */
+        suspend fun sendReport(report: TilawaReport, retries: Int = 3, backoffMs: Long = 500) =
+            upload(report, REPORTS_ENDPOINT, emptyMap(), retries, backoffMs)
+
+        /**
+         * POSTs the report as `multipart/form-data` (`report`: report.json, `audio`: audio.wav), as `@tilawa/core/report`'s
+         * `sendReport` does. Retries the same bytes on network errors, 429 and 5xx, waiting [backoffMs], doubled each time:
+         * servers deduplicate on `reportId`, so a retry never stores a report twice. Throws [TilawaException] named
+         * `ConsentError` unless the report's consent has `send = true`, and `ReportSendError` (detail: the HTTP status) for any
+         * other 4xx or when the retries run out.
+         */
+        suspend fun sendReport(report: TilawaReport, endpoint: String, headers: Map<String, String> = emptyMap(), retries: Int = 3, backoffMs: Long = 500) =
+            upload(report, endpoint, headers, retries, backoffMs)
+
         /**
          * Loads the model and the Quran reference (downloading them on first use into the app's no-backup files) and builds
          * the engine's tables. Takes seconds on a phone: call it early and show loading. Throws [TilawaException]
@@ -194,6 +212,17 @@ class TilawaSession internal constructor(
     /** The confirmed mistakes so far (plus resolved ones with `countSelfCorrections`). */
     suspend fun mistakes(): List<TilawaEvent.Checker> =
         engine.call("mistakes", JSONObject().put("session", id)).map(TilawaEvent::parse).filterIsInstance<TilawaEvent.Checker>()
+
+    /**
+     * Starts keeping this session's recent audio in memory, for reports (docs/reporting.md): the last 45 s, until
+     * [TilawaRecorder.dispose] or 10 minutes after the session ends. Call it right after starting the session. Nothing
+     * leaves the device unless you pass a report to [Tilawa.sendReport]. A report needs [consent] with `send = true`, here
+     * or in [TilawaRecorder.report]. [source] names your app (1 to 128 characters, such as its package name).
+     */
+    suspend fun startRecording(source: String, consent: ReportConsent? = null, contributor: String? = null): TilawaRecorder {
+        val options = JSONObject().put("source", source).putOpt("consent", consent?.toJson()).putOpt("contributor", contributor)
+        return TilawaRecorder(engine, engine.call("record", JSONObject().put("session", id).put("options", options))[0])
+    }
 
     /** Drops the session's state and rejects queued pushes. Doesn't release the model. */
     fun dispose() {

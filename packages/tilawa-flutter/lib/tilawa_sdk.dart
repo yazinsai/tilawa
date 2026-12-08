@@ -193,6 +193,21 @@ class Tilawa {
 
   /// Ends every session and releases the model. Idempotent.
   Future<void> dispose() => _call('dispose', {'tilawa': _id});
+
+  /// The Tilawa team's report collection (docs/reporting.md#sending-reports-to-tilawa).
+  static const reportsEndpoint = 'https://tilawa.dev/help/api/v2/reports';
+
+  /// POSTs the report's two files as `multipart/form-data` to [endpoint], or to [reportsEndpoint] when you leave it out,
+  /// as `@tilawa/core/report`'s `sendReport` does. Retries the same bytes on network errors, 429 and 5xx; servers
+  /// deduplicate on `reportId`. Throws [TilawaException] named `ConsentError` unless the report's consent has `send:
+  /// true`, and `ReportSendError` (detail: the HTTP status) for any other 4xx or when the retries run out. [headers] go
+  /// only to an [endpoint] you name.
+  static Future<ReportReceipt> sendReport(TilawaReport report, {String? endpoint, Map<String, String> headers = const {}}) async {
+    if (endpoint != null && endpoint.isEmpty) throw ArgumentError.value(endpoint, 'endpoint', 'must be a URL');
+    if (endpoint == null && headers.isNotEmpty) throw ArgumentError('headers go only to an endpoint you name');
+    final r = (await _call('sendReport', {'json': report.json, 'wav': report.wav, 'endpoint': ?endpoint, 'headers': headers}))! as Map;
+    return ReportReceipt._(r.cast<String, Object?>());
+  }
 }
 
 /// One take: push audio (or [listen]) and listen to [events].
@@ -257,6 +272,13 @@ class TilawaSession {
     return Microphone._(this);
   }
 
+  /// Starts keeping this session's recent audio in memory, for reports (docs/reporting.md): the last 45 s, until
+  /// [TilawaRecorder.dispose] or 10 minutes after the session ends. Call it right after starting the session. Nothing
+  /// leaves the device unless you pass a report to [Tilawa.sendReport]. A report needs [consent] with `send: true`, here
+  /// or in [TilawaRecorder.report]. [source] names your app (1 to 128 characters, such as its bundle id).
+  Future<TilawaRecorder> startRecording({required String source, ReportConsent? consent, String? contributor}) async =>
+      TilawaRecorder._((await _call('record', {'session': id, 'source': source, 'consent': ?consent?._toMap(), 'contributor': ?contributor}))! as String);
+
   /// Drops the session's audio and listeners. Doesn't release the model.
   Future<void> dispose() => _call('disposeSession', {'session': id});
 
@@ -282,6 +304,111 @@ class Microphone {
 
   /// Stops the microphone, then ends the session and returns the events its drain produced.
   Future<List<TilawaEvent>> stop() async => _parse(await _call('stop', {'session': _session.id}));
+}
+
+/// What the reader agreed to, in your app's own consent screen (docs/reporting.md#consent). Reports need `send: true`.
+class ReportConsent {
+  const ReportConsent({required this.policy, required this.version, required this.send, this.training = false, this.publicDataset = false});
+
+  /// Which policy text the reader saw, and its version.
+  final String policy;
+  final String version;
+
+  /// The reader agreed to send this report. Required.
+  final bool send;
+
+  /// The reader agreed to model training and testing.
+  final bool training;
+
+  /// The reader agreed to publication in a public dataset.
+  final bool publicDataset;
+
+  Map<String, Object?> _toMap() => {'policy': policy, 'version': version, 'send': send, 'training': training, 'publicDataset': publicDataset};
+}
+
+/// What the reader is reporting (docs/reporting.md#the-artifact).
+enum IncidentKind {
+  warning('warning'),
+  falseWarning('false_warning'),
+  missedMistake('missed_mistake'),
+  wrongPosition('wrong_position'),
+  stumble('stumble'),
+  unflaggedSample('unflagged_sample'),
+  other('other');
+
+  const IncidentKind(this.json);
+
+  /// The name in `report.json`.
+  final String json;
+}
+
+enum ClaimAnswer { yes, no, unsure, skipped }
+
+/// What the reader said about the moment. [note] and [text] are at most 2000 characters.
+class ReportClaim {
+  const ReportClaim({this.answer, this.question, this.note, this.text});
+
+  final ClaimAnswer? answer;
+  final String? question;
+  final String? note;
+
+  /// What the reader says they actually recited.
+  final String? text;
+
+  Map<String, Object?> _toMap() => {'answer': answer?.name, 'question': ?question, 'note': ?note, 'text': ?text};
+}
+
+/// One report's files: [json] (`report.json`) and [wav] (`audio.wav`, PCM16 mono 16 kHz).
+class TilawaReport {
+  /// A report from its files, such as one you saved to send later.
+  TilawaReport(this.json, this.wav) : reportId = (jsonDecode(json) as Map)['reportId'] as String;
+
+  final String reportId;
+  final String json;
+  final Uint8List wav;
+}
+
+/// The server's answer to [Tilawa.sendReport]. Show [deleteToken] to the reader once: it deletes the report.
+class ReportReceipt {
+  ReportReceipt._(Map<String, Object?> m)
+      : reportId = m['reportId'] as String,
+        receivedAt = m['receivedAt'] as String?,
+        deleteToken = m['deleteToken'] as String?,
+        duplicate = m['duplicate'] as bool,
+        status = (m['status']! as num).toInt();
+
+  final String reportId;
+  final String? receivedAt;
+  final String? deleteToken;
+
+  /// The server already had this report (HTTP 200 for a repeated upload).
+  final bool duplicate;
+  final int status;
+}
+
+/// Keeps a session's recent audio in memory and builds reports from it. From [TilawaSession.startRecording].
+class TilawaRecorder {
+  TilawaRecorder._(this._id);
+
+  final String _id;
+
+  /// Cuts a clip around the moment, 10 s before to 5 s after, and returns it with what the engine showed. The moment is
+  /// [atMs] on the session clock, else the checker event [eventId]'s time, else now. Waits for the 5 s after it, or for
+  /// the session to end. Throws [TilawaException] named `ConsentError` without consent, here or in `startRecording`.
+  Future<TilawaReport> report(IncidentKind kind, {String? eventId, double? atMs, ReportClaim claim = const ReportClaim(), ReportConsent? consent}) async {
+    final r = (await _call('report', {
+      'recorder': _id,
+      'kind': kind.json,
+      'eventId': ?eventId,
+      'atMs': ?atMs,
+      'claim': claim._toMap(),
+      'consent': ?consent?._toMap(),
+    }))! as Map;
+    return TilawaReport(r['json'] as String, r['wav'] as Uint8List);
+  }
+
+  /// Drops every retained sample. Pending reports fail.
+  Future<void> dispose() => _call('disposeRecorder', {'recorder': _id});
 }
 
 /// Routes the one event channel to sessions and load progress.

@@ -15,6 +15,9 @@ final class Engine: @unchecked Sendable {
     private var nextWaiting = 0
     /// Seconds spent inside ONNX Runtime, for measurements.
     private(set) var inferenceSeconds = 0.0
+    /// `setTimeout` callbacks by id: a report recorder's expiry (JavaScriptCore has no timers of its own).
+    private var timers: [Int: JSValue] = [:]
+    private var nextTimer = 1
 
     init(options: TilawaOptions) {
         self.options = options
@@ -81,10 +84,25 @@ final class Engine: @unchecked Sendable {
         }
         let ctx = JSContext(virtualMachine: thread.vm)!
         ctx.name = "Tilawa"
+        let setTimeout: @convention(block) (JSValue, JSValue) -> Int = { [weak self] fn, ms in self?.timer(fn, ms.toDouble()) ?? 0 }
+        let clearTimeout: @convention(block) (JSValue) -> Void = { [weak self] id in self?.timers[Int(id.toInt32())] = nil }
+        ctx.setObject(setTimeout, forKeyedSubscript: "setTimeout" as NSString)
+        ctx.setObject(clearTimeout, forKeyedSubscript: "clearTimeout" as NSString)
         ctx.evaluateScript(try String(contentsOf: url, encoding: .utf8), withSourceURL: url)
         try ctx.rethrow()
         context = ctx
         return ctx
+    }
+
+    /// Calls `fn` on the engine thread after `ms`, unless `clearTimeout` drops it first.
+    private func timer(_ fn: JSValue, _ ms: Double) -> Int {
+        let id = nextTimer
+        nextTimer += 1
+        timers[id] = fn
+        DispatchQueue.global().asyncAfter(deadline: .now() + (ms.isFinite ? max(0, ms) : 0) / 1000) { [weak self] in
+            self?.thread.async { [weak self] in _ = self?.timers.removeValue(forKey: id)?.call(withArguments: []) }
+        }
+        return id
     }
 
     private func createOptions() throws -> String {
@@ -321,6 +339,13 @@ extension JSValue {
         guard let s = JSValueCreateJSONString(context.jsGlobalContextRef, jsValueRef, 0, nil) else { return "null" }
         defer { JSStringRelease(s) }
         return JSStringCopyCFString(nil, s) as String
+    }
+
+    /// A copy of a typed array's elements (JavaScriptCore's pointer is to the start of its buffer).
+    var typedArrayBytes: Data {
+        let g = context.jsGlobalContextRef
+        guard let base = JSObjectGetTypedArrayBytesPtr(g, jsValueRef, nil) else { return Data() }
+        return Data(bytes: base + JSObjectGetTypedArrayByteOffset(g, jsValueRef, nil), count: JSObjectGetTypedArrayByteLength(g, jsValueRef, nil))
     }
 
     /// A JS Error with the Swift error's name and message.
