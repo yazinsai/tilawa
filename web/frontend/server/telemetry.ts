@@ -7,11 +7,18 @@ import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { escapeHtml, isAdmin } from "./auth.js";
 import { ipHash } from "./help/ip.js";
-import { tokenBucket } from "./help/v2.js";
+import { freeBytes, tokenBucket } from "./help/v2.js";
 
 export interface TelemetryConfig {
   dbPath: string;
+  /** Batches per IP per hour. */
   perHour: number;
+  /** Rows per hour from everyone together, so many IPs can't flood the disk. */
+  globalRowsPerHour: number;
+  /** Rows older than this are deleted. */
+  retentionMs: number;
+  /** New rows get 507 below this much free disk. */
+  minFreeBytes: number;
   now: () => number;
 }
 
@@ -21,6 +28,10 @@ export function telemetryConfigFromEnv(env = process.env): TelemetryConfig {
   return {
     dbPath: resolve(env.TELEMETRY_DB ?? join(storage, "telemetry.db")),
     perHour: Number(env.TELEMETRY_PER_HOUR ?? 600),
+    // 10k rows (~5k sessions) an hour caps a week at ~1.7M rows, which /admin/stats scans in ~1s (0.7µs a row).
+    globalRowsPerHour: Number(env.TELEMETRY_GLOBAL_ROWS_PER_HOUR ?? 10_000),
+    retentionMs: Number(env.TELEMETRY_RETENTION_DAYS ?? 90) * 86_400_000,
+    minFreeBytes: Number(env.TELEMETRY_MIN_FREE_BYTES ?? env.HELP_MIN_FREE_BYTES ?? 1024 ** 3),
     now: Date.now,
   };
 }
@@ -98,16 +109,31 @@ export interface AppStats {
   users: number;
   totalMs: number;
   medianMs: number | null;
+  /** The median is of the latest `MEDIAN_SAMPLE` sessions only. */
+  medianApprox: boolean;
   errors: number;
+}
+export interface Stats {
+  /** The `TOP_APPS` apps with the most sessions. */
+  apps: AppStats[];
+  /** Every other app, summed; null when there are none. */
+  others: { apps: number; sessions: number; totalMs: number; errors: number } | null;
+  /** All apps; `users` counts each install once. */
+  total: { sessions: number; users: number; totalMs: number; errors: number };
 }
 export interface ErrorGroup {
   code: string;
   message: string;
   count: number;
-  apps: string;
+  /** One app that hit it (the first by name), and how many did. */
+  app: string;
+  appCount: number;
   lastAt: number;
   stack: string | null;
 }
+
+const TOP_APPS = 50;
+const MEDIAN_SAMPLE = 1000;
 
 const SCHEMA = `
 PRAGMA journal_mode = WAL;
@@ -115,16 +141,24 @@ CREATE TABLE IF NOT EXISTS events (
   ts INTEGER NOT NULL, local INTEGER NOT NULL, install_id TEXT NOT NULL, app TEXT NOT NULL, platform TEXT NOT NULL,
   sdk TEXT NOT NULL, model TEXT, type TEXT NOT NULL, mode TEXT, duration_ms INTEGER, code TEXT, message TEXT, stack TEXT
 );
-CREATE INDEX IF NOT EXISTS events_ts ON events (ts);`;
+CREATE INDEX IF NOT EXISTS events_ts ON events (ts);
+CREATE INDEX IF NOT EXISTS events_type_app_ts ON events (type, app, ts);`;
 
 export function createTelemetry(config: TelemetryConfig = telemetryConfigFromEnv()) {
   let db: DatabaseSync | null = null;
-  // Opened on first use, so routes that never touch telemetry never create the file.
+  let prunedAt = -Infinity;
+  // Opened on first use, so routes that never touch telemetry never create the file. Prunes on open, then hourly.
   const open = () => {
-    if (db) return db;
-    mkdirSync(dirname(config.dbPath), { recursive: true });
-    db = new DatabaseSync(config.dbPath);
-    db.exec(SCHEMA);
+    if (!db) {
+      mkdirSync(dirname(config.dbPath), { recursive: true });
+      db = new DatabaseSync(config.dbPath);
+      db.exec(SCHEMA);
+    }
+    const t = config.now();
+    if (t - prunedAt >= 3_600_000) {
+      prunedAt = t;
+      db.prepare("DELETE FROM events WHERE ts < ?").run(t - config.retentionMs);
+    }
     return db;
   };
 
@@ -145,37 +179,47 @@ export function createTelemetry(config: TelemetryConfig = telemetryConfigFromEnv
     }
   };
 
-  /** Per app over the last `days`: sessions started, distinct installs, recitation time, errors. */
-  const stats = (days: number, includeLocal = false): AppStats[] => {
+  // ponytail: one scan of the window per page view; a daily rollup table once real traffic nears the global cap.
+  /**
+   * Over the last `days`: the top apps by sessions (sessions, distinct installs, recitation time, median, errors), the
+   * rest summed, and totals. All aggregated in SQL, so the reply stays small however many rows or apps there are.
+   */
+  const stats = (days: number, includeLocal = false): Stats => {
     const d = open();
-    const since = config.now() - days * 86_400_000;
-    const rows = d.prepare(
-      `SELECT app, SUM(type = 'session_start') AS sessions, COUNT(DISTINCT install_id) AS users,
-              COALESCE(SUM(duration_ms), 0) AS totalMs, SUM(type = 'error') AS errors
-       FROM events WHERE ts >= ? AND (? OR local = 0) GROUP BY app ORDER BY sessions DESC, users DESC, app`,
-    ).all(since, includeLocal ? 1 : 0) as unknown as Omit<AppStats, "medianMs">[];
-    // ponytail: the median loads every session length in the window; a percentile table if that grows past ~1M.
-    const lengths = new Map<string, number[]>();
-    for (const r of d.prepare(
-      `SELECT app, duration_ms AS ms FROM events WHERE type = 'session_end' AND ts >= ? AND (? OR local = 0) ORDER BY app, duration_ms`,
-    ).all(since, includeLocal ? 1 : 0) as unknown as { app: string; ms: number }[]) {
-      const list = lengths.get(r.app) ?? [];
-      list.push(r.ms);
-      lengths.set(r.app, list);
-    }
-    return rows.map((r) => ({ ...r, sessions: Number(r.sessions), users: Number(r.users), totalMs: Number(r.totalMs), errors: Number(r.errors), medianMs: median(lengths.get(r.app)) }));
+    const args = [config.now() - days * 86_400_000, includeLocal ? 1 : 0] as const;
+    const where = "ts >= ? AND (? OR local = 0)";
+    const counts = "SUM(type = 'session_start') AS sessions, COUNT(DISTINCT install_id) AS users, COALESCE(SUM(duration_ms), 0) AS totalMs, SUM(type = 'error') AS errors";
+    const top = d.prepare(`SELECT app, ${counts} FROM events WHERE ${where} GROUP BY app ORDER BY sessions DESC, users DESC, app LIMIT ?`)
+      .all(...args, TOP_APPS) as Record<string, number | string>[];
+    const all = d.prepare(`SELECT COUNT(DISTINCT app) AS apps, ${counts} FROM events WHERE ${where}`).get(...args) as Record<string, number | null>;
+    const sample = d.prepare(
+      `SELECT duration_ms AS ms FROM events WHERE type = 'session_end' AND app = ? AND ${where} ORDER BY ts DESC LIMIT ?`,
+    );
+    const apps = top.map((r): AppStats => {
+      const lengths = (sample.all(r.app, ...args, MEDIAN_SAMPLE + 1) as { ms: number }[]).map((x) => x.ms);
+      const medianApprox = lengths.length > MEDIAN_SAMPLE;
+      return {
+        app: String(r.app), sessions: Number(r.sessions), users: Number(r.users), totalMs: Number(r.totalMs),
+        medianMs: median(lengths.slice(0, MEDIAN_SAMPLE)), medianApprox, errors: Number(r.errors),
+      };
+    });
+    const total = { sessions: Number(all.sessions ?? 0), users: Number(all.users ?? 0), totalMs: Number(all.totalMs ?? 0), errors: Number(all.errors ?? 0) };
+    const sum = (k: "sessions" | "totalMs" | "errors") => total[k] - apps.reduce((n, a) => n + a[k], 0);
+    const rest = Number(all.apps ?? 0) - apps.length;
+    return { apps, others: rest > 0 ? { apps: rest, sessions: sum("sessions"), totalMs: sum("totalMs"), errors: sum("errors") } : null, total };
   };
 
   const errors = (days: number, includeLocal = false, limit = 50): ErrorGroup[] => {
     const since = config.now() - days * 86_400_000;
     return open().prepare(
-      `SELECT code, message, COUNT(*) AS count, GROUP_CONCAT(DISTINCT app) AS apps, MAX(ts) AS lastAt, MAX(stack) AS stack
+      `SELECT code, message, COUNT(*) AS count, MIN(app) AS app, COUNT(DISTINCT app) AS appCount, MAX(ts) AS lastAt, MAX(stack) AS stack
        FROM events WHERE type = 'error' AND ts >= ? AND (? OR local = 0)
        GROUP BY code, message ORDER BY count DESC, lastAt DESC LIMIT ?`,
     ).all(since, includeLocal ? 1 : 0, limit) as unknown as ErrorGroup[];
   };
 
   const take = tokenBucket(config.perHour, config.now);
+  const takeRows = tokenBucket(config.globalRowsPerHour, config.now);
   const cors = { "Access-Control-Allow-Origin": "*", "Cache-Control": "no-store" };
   const api = new Hono();
   api.options("/", (c) =>
@@ -201,7 +245,11 @@ export function createTelemetry(config: TelemetryConfig = telemetryConfigFromEnv
       }
       const parsed = parseTelemetry(body);
       if (!parsed.ok) return c.json({ error: "invalid", field: parsed.error }, 400, cors);
-      if (parsed.rows.length) record(parsed.rows);
+      if (!parsed.rows.length) return c.body(null, 204, cors);
+      if ((await freeBytes(dirname(config.dbPath))) < config.minFreeBytes) return c.json({ error: "storage_full" }, 507, cors);
+      const wait = takeRows("all", parsed.rows.length);
+      if (wait) return c.json({ error: "rate_limited" }, 429, { ...cors, "Retry-After": String(wait) });
+      record(parsed.rows);
       return c.body(null, 204, cors);
     },
   );
@@ -217,8 +265,9 @@ export function createTelemetry(config: TelemetryConfig = telemetryConfigFromEnv
   return { api, page, stats, errors, record, config };
 }
 
-function median(sorted: number[] | undefined): number | null {
-  if (!sorted?.length) return null;
+function median(values: number[]): number | null {
+  if (!values.length) return null;
+  const sorted = [...values].sort((a, b) => a - b);
   const m = sorted.length >> 1;
   return sorted.length % 2 ? sorted[m] : (sorted[m - 1] + sorted[m]) / 2;
 }
@@ -233,21 +282,21 @@ function ago(ms: number): string {
   return h < 48 ? `${h}h ago` : `${Math.round(h / 24)}d ago`;
 }
 
-function statsPage(days: number, local: boolean, apps: AppStats[], errs: ErrorGroup[], now: number): string {
+function statsPage(days: number, local: boolean, { apps, others, total }: Stats, errs: ErrorGroup[], now: number): string {
   const q = (d: number, l: boolean) => `/admin/stats?days=${d}${l ? "&local=1" : ""}`;
-  const total = apps.reduce(
-    (t, a) => ({ sessions: t.sessions + a.sessions, users: t.users + a.users, ms: t.ms + a.totalMs, errors: t.errors + a.errors }),
-    { sessions: 0, users: 0, ms: 0, errors: 0 },
-  );
+  const approx = `title="Median of the latest ${num(MEDIAN_SAMPLE)} sessions"`;
   const body = apps
     .map(
       (a) => `<tbody><tr class="app"><th colspan="6" scope="rowgroup">${escapeHtml(a.app)}</th></tr>
-<tr><td>${num(a.sessions)}</td><td>${num(a.users)}</td><td>${a.users ? (a.sessions / a.users).toFixed(1) : "–"}</td><td>${minutes(a.totalMs)}</td><td>${minutes(a.medianMs)}</td><td class="${a.errors ? "bad" : ""}">${num(a.errors)}</td></tr></tbody>`,
+<tr><td>${num(a.sessions)}</td><td>${num(a.users)}</td><td>${a.users ? (a.sessions / a.users).toFixed(1) : "–"}</td><td>${minutes(a.totalMs)}</td><td${a.medianApprox ? ` ${approx}>≈` : ">"}${minutes(a.medianMs)}</td><td class="${a.errors ? "bad" : ""}">${num(a.errors)}</td></tr></tbody>`,
     )
-    .join("");
+    .join("") + (others
+      ? `<tbody><tr class="app"><th colspan="6" scope="rowgroup" class="muted">${num(others.apps)} more apps</th></tr>
+<tr><td>${num(others.sessions)}</td><td>–</td><td>–</td><td>${minutes(others.totalMs)}</td><td>–</td><td class="${others.errors ? "bad" : ""}">${num(others.errors)}</td></tr></tbody>`
+      : "");
   const errList = errs
     .map(
-      (e) => `<li><div class="err"><b>${num(e.count)}×</b> <code>${escapeHtml(e.code)}</code> <span class="muted">${escapeHtml(ago(now - e.lastAt))} · ${escapeHtml(e.apps)}</span></div>
+      (e) => `<li><div class="err"><b>${num(e.count)}×</b> <code>${escapeHtml(e.code)}</code> <span class="muted">${escapeHtml(ago(now - e.lastAt))} · ${escapeHtml(e.app)}${e.appCount > 1 ? ` +${num(e.appCount - 1)} more` : ""}</span></div>
 <div class="msg">${escapeHtml(e.message)}</div>${e.stack ? `<details><summary>stack</summary><pre>${escapeHtml(e.stack)}</pre></details>` : ""}</li>`,
     )
     .join("");
@@ -292,13 +341,13 @@ a.back{color:var(--accent);font-size:.85rem}
 <div class="totals">
 <div><b>${num(total.sessions)}</b><span>sessions</span></div>
 <div><b>${num(total.users)}</b><span>users</span></div>
-<div><b>${minutes(total.ms)}</b><span>minutes</span></div>
+<div><b>${minutes(total.totalMs)}</b><span>minutes</span></div>
 <div><b>${num(total.errors)}</b><span>errors</span></div>
 </div>
 ${apps.length ? `<table>
 <thead><tr><th scope="col" title="Sessions started">Sess</th><th scope="col" title="Unique anonymous installs">Users</th><th scope="col" title="Sessions per user">Per user</th><th scope="col" title="Total recitation minutes">Min</th><th scope="col" title="Median session minutes">Median</th><th scope="col" title="Error events">Errors</th></tr></thead>
 ${body}
-</table>` : `<p class="empty">No sessions in the last ${days} days.</p>`}
+</table>${apps.some((a) => a.medianApprox) ? `<p class="muted">≈ median of the latest ${num(MEDIAN_SAMPLE)} sessions.</p>` : ""}` : `<p class="empty">No sessions in the last ${days} days.</p>`}
 <h2>Recent errors</h2>
 ${errs.length ? `<ol>${errList}</ol>` : `<p class="empty">No errors in the last ${days} days.</p>`}
 </body></html>`;

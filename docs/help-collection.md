@@ -33,6 +33,8 @@ v1 changes: `/help/api/submit`, `/subscribe`, `/export`, `/subscribers` and
 | `HELP_REPORT_CONSENT_VERSIONS` | *(empty)* | Comma-separated list of accepted `consent.version` values. **Empty rejects every report**, so collection stays off until the consent wording is decided (decision 4 proposes `2026-11-report-1`). |
 | `HELP_ALLOWED_ORIGINS` | `*` | Comma-separated browser origins allowed to POST without a key, and allowed CORS. `*` allows any origin, and requests with no `Origin` header (native apps, servers; recorded as `ingest: { via: "public" }`), so `sendReport`'s default endpoint works from any app. A list (for example `https://tilawa.dev`) limits uploads to those origins again. |
 | `HELP_INGEST_KEY_HASHES` | *(empty)* | Comma-separated `appId=<sha256 hex of key>` entries. A bare hash gets the app id `key-<hash[:8]>`. |
+| `HELP_FIRST_PARTY_ORIGINS` | `https://tilawa.dev` | Origins whose reports keep their own `source`. Every other unkeyed report is recorded as `unverified:<source>`, so nobody can pass as `/help`. |
+| `HELP_PUBLIC_REPORTS_PER_HOUR` | `200` | One token bucket shared by all unkeyed uploads from outside `HELP_FIRST_PARTY_ORIGINS`, on top of the per-IP one. |
 | `HELP_REPORTS_PER_HOUR` | `20` | Token bucket per IP hash: burst size, refilled evenly over an hour. In memory, so it resets on restart. |
 | `HELP_DELETE_RETENTION_DAYS` | `30` | How long a soft-deleted report keeps its audio before `purge` may drop it. |
 | `HELP_MIN_FREE_BYTES` | `1073741824` | New reports get `507` when the storage filesystem has less free space than this. |
@@ -66,9 +68,10 @@ scale `web` above 1 without replacing that lock.
 
 Delete tokens are 32 random bytes (base64url), shown to the contributor once.
 Only their sha256 is stored. The v2 store holds no IP, user agent or email.
-`source` in the index is the ingest key's app id for keyed uploads, and the
-report's own `source` tag for browser uploads (the latter is kept as
-`claimedSource`).
+`source` in the index is the ingest key's app id for keyed uploads, the
+report's own `source` tag for uploads from `HELP_FIRST_PARTY_ORIGINS`, and
+`unverified:<source tag>` for everything else. The tag itself is kept as
+`claimedSource`, and `ingest` records the channel.
 
 ## Backup
 
@@ -177,6 +180,6 @@ Contract §7 gives two options. Neither puts a secret in browser code.
 
 Uploads from `HELP_ALLOWED_ORIGINS` (by default any origin, and native apps
 with no `Origin`) need no key; the receipt's `source` is the report's own
-`source`, which names the sending app. Non-browser clients can forge that
-header, so the rate limit, the validator, consent and the disk guard are the
-real protections.
+`source` marked `unverified:`, which names the sending app. Non-browser
+clients can forge the `Origin` header, so the rate limits, the validator,
+consent and the disk guard are the real protections.
