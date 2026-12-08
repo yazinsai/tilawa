@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 360" role="img" aria-label="Five steps over about 12 weeks: the 28 letters in weeks 1 to 2, vowel marks in weeks 3 to 4, a primer in weeks 5 to 7, the first 4 tajweed rules in week 8, and Juz Amma in weeks 9 to 12.">
+<title>The five-step roadmap for reading the Quran, with typical weeks</title>
+<defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2536F5"/><stop offset=".5" stop-color="#1B29E0"/><stop offset="1" stop-color="#0F1899"/></linearGradient></defs>
+<style>
+text{font-family:"Bricolage Grotesque",ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;fill:#FCFBF7;font-weight:600}
+.ar{font-family:"IBM Plex Sans Arabic","Geeza Pro","Noto Naskh Arabic","Segoe UI",Tahoma,sans-serif;font-weight:500}
+.k{font-size:16px;font-weight:600;letter-spacing:.08em;fill-opacity:.7}
+.m{fill-opacity:.7;font-weight:500}
+.c{text-anchor:middle}
+.e{text-anchor:end}
+.ink{fill:#14151A}
+.prog{stroke-dasharray:560;stroke-dashoffset:560;animation:prog 8s ease-in-out infinite}
+@keyframes prog{0%{stroke-dashoffset:560}70%,92%{stroke-dashoffset:0}100%{stroke-dashoffset:0;stroke-opacity:0}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}.prog{stroke-dashoffset:0}}
+</style>
+<rect width="720" height="360" fill="url(#bg)"/>
+<text class="k" x="32" y="46">FIVE STEPS, ABOUT 12 WEEKS</text>
+<path d="M80 150H640" stroke="#FCFBF7" stroke-opacity=".25" stroke-width="4" stroke-linecap="round"/>
+<path class="prog" d="M80 150H640" stroke="#FFA34D" stroke-width="4" stroke-linecap="round"/>
+<text class="ar c" x="80" y="104" font-size="28">ب ت ث</text>
+<text class="ar c" x="220" y="104" font-size="28">بَ بِ بُ</text>
+<text class="ar c" x="360" y="104" font-size="28">كَتَبَ</text>
+<text class="ar c" x="500" y="104" font-size="28">إِنَّ</text>
+<text class="ar c" x="640" y="104" font-size="28">قُلْ</text>
+<g fill="#FCFBF7"><circle cx="80" cy="150" r="24"/><circle cx="220" cy="150" r="24"/><circle cx="360" cy="150" r="24"/><circle cx="500" cy="150" r="24"/><circle cx="640" cy="150" r="24"/></g>
+<text class="c ink" x="80" y="157" font-size="20">1</text>
+<text class="c ink" x="220" y="157" font-size="20">2</text>
+<text class="c ink" x="360" y="157" font-size="20">3</text>
+<text class="c ink" x="500" y="157" font-size="20">4</text>
+<text class="c ink" x="640" y="157" font-size="20">5</text>
+<text class="c" x="80" y="210" font-size="17">28 letters</text>
+<text class="c" x="220" y="210" font-size="17">Vowels</text>
+<text class="c" x="360" y="210" font-size="17">Primer</text>
+<text class="c" x="500" y="210" font-size="17">Tajweed</text>
+<text class="c" x="640" y="210" font-size="17">Juz Amma</text>
+<text class="m c" x="80" y="234" font-size="14">4 shapes each</text>
+<text class="m c" x="220" y="234" font-size="14">Marks on letters</text>
+<text class="m c" x="360" y="234" font-size="14">A page a day</text>
+<text class="m c" x="500" y="234" font-size="14">The first 4 rules</text>
+<text class="m c" x="640" y="234" font-size="14">Short surahs</text>
+<g fill="#FFA34D"><rect x="34" y="252" width="92" height="28" rx="14"/><rect x="174" y="252" width="92" height="28" rx="14"/><rect x="314" y="252" width="92" height="28" rx="14"/><rect x="454" y="252" width="92" height="28" rx="14"/><rect x="594" y="252" width="92" height="28" rx="14"/></g>
+<text class="c ink" x="80" y="271" font-size="14">Weeks 1-2</text>
+<text class="c ink" x="220" y="271" font-size="14">Weeks 3-4</text>
+<text class="c ink" x="360" y="271" font-size="14">Weeks 5-7</text>
+<text class="c ink" x="500" y="271" font-size="14">Week 8</text>
+<text class="c ink" x="640" y="271" font-size="14">Weeks 9-12</text>
+<text class="m" x="32" y="326" font-size="15">About 20 minutes a day. Move on only when the check at the end of each step passes.</text>
+</svg>

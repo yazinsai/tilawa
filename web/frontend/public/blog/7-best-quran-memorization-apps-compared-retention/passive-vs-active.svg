@@ -1,0 +1,76 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 380" role="img" aria-label="Passive scrolling against active recall. Scrolling through visible text feels memorized, but on day 7 in prayer the reciter blanks out mid-page. With the text hidden and a voice check on each word, a missed word is caught on day 1, and on day 7 the passage is recited through.">
+<title>Passive scrolling against active recall. Scrolling through visible text feels memorized, but on day 7 in prayer the reciter blanks out mid-page. With the text hidden and a voice check on each word, a missed word is caught on day 1, and on day 7 the passage is recited through.</title>
+<defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2536F5"/><stop offset=".5" stop-color="#1B29E0"/><stop offset="1" stop-color="#0F1899"/></linearGradient><clipPath id="scr"><rect x="44" y="96" width="284" height="96"/></clipPath></defs>
+<style>
+text{font-family:"Bricolage Grotesque",ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;fill:#FCFBF7;font-weight:600}
+.k{font-size:16px;font-weight:600;letter-spacing:.08em;fill-opacity:.7}
+.m{fill-opacity:.7;font-weight:500}
+.c{text-anchor:middle}
+.ink{fill:#14151A}
+.scroll{animation:sc 12s linear infinite}@keyframes sc{to{transform:translateY(-136px)}}
+.hid{fill:#FCFBF7;fill-opacity:.8;animation:hd 10s infinite both}
+@keyframes hd{0%{fill-opacity:.15}4%{fill:#FFA34D;fill-opacity:1}10%,85%{fill:#FCFBF7;fill-opacity:.8}95%,100%{fill-opacity:.15}}
+.miss{animation:ms 10s infinite both}@keyframes ms{0%,7%{stroke-opacity:0;fill-opacity:.15}9%,85%{stroke-opacity:1;fill-opacity:0}95%,100%{stroke-opacity:0;fill-opacity:.15}}
+.mlab{animation:ml 10s infinite both}@keyframes ml{0%,9%{opacity:0}12%,85%{opacity:1}95%,100%{opacity:0}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}}
+</style>
+<rect width="720" height="380" fill="url(#bg)"/>
+<rect x="16" y="12" width="336" height="356" rx="20" fill="#FCFBF7" fill-opacity=".07"/>
+<text class="k" x="36" y="44" font-size="14">PASSIVE SCROLLING</text>
+<text class="m" x="36" y="70" font-size="15">Every word visible as you scroll</text>
+<rect x="36" y="86" width="296" height="146" rx="14" fill="#0F1899" fill-opacity=".55"/>
+<text class="m" x="36" y="262" font-size="15">Day 7, standing in prayer</text>
+<rect x="368" y="12" width="336" height="356" rx="20" fill="#FCFBF7" fill-opacity=".07"/>
+<text class="k" x="388" y="44" font-size="14">ACTIVE RECALL</text>
+<text class="m" x="388" y="70" font-size="15">Hidden text, checked word by word</text>
+<rect x="388" y="86" width="296" height="146" rx="14" fill="#0F1899" fill-opacity=".55"/>
+<text class="m" x="388" y="262" font-size="15">Day 7, standing in prayer</text>
+<g clip-path="url(#scr)"><g class="scroll">
+<rect x="258" y="102" width="58" height="22" rx="11" fill="#FCFBF7" fill-opacity=".8"/>
+<rect x="150" y="102" width="100" height="22" rx="11" fill="#FCFBF7" fill-opacity=".8"/>
+<rect x="56" y="102" width="86" height="22" rx="11" fill="#FCFBF7" fill-opacity=".8"/>
+<rect x="196" y="136" width="120" height="22" rx="11" fill="#FCFBF7" fill-opacity=".8"/>
+<rect x="56" y="136" width="132" height="22" rx="11" fill="#FCFBF7" fill-opacity=".8"/>
+<rect x="266" y="170" width="50" height="22" rx="11" fill="#FCFBF7" fill-opacity=".8"/>
+<rect x="178" y="170" width="80" height="22" rx="11" fill="#FCFBF7" fill-opacity=".8"/>
+<rect x="56" y="170" width="114" height="22" rx="11" fill="#FCFBF7" fill-opacity=".8"/>
+<rect x="230" y="204" width="86" height="22" rx="11" fill="#FCFBF7" fill-opacity=".8"/>
+<rect x="164" y="204" width="58" height="22" rx="11" fill="#FCFBF7" fill-opacity=".8"/>
+<rect x="56" y="204" width="100" height="22" rx="11" fill="#FCFBF7" fill-opacity=".8"/>
+<rect x="258" y="238" width="58" height="22" rx="11" fill="#FCFBF7" fill-opacity=".8"/>
+<rect x="150" y="238" width="100" height="22" rx="11" fill="#FCFBF7" fill-opacity=".8"/>
+<rect x="56" y="238" width="86" height="22" rx="11" fill="#FCFBF7" fill-opacity=".8"/>
+<rect x="196" y="272" width="120" height="22" rx="11" fill="#FCFBF7" fill-opacity=".8"/>
+<rect x="56" y="272" width="132" height="22" rx="11" fill="#FCFBF7" fill-opacity=".8"/>
+<rect x="266" y="306" width="50" height="22" rx="11" fill="#FCFBF7" fill-opacity=".8"/>
+<rect x="178" y="306" width="80" height="22" rx="11" fill="#FCFBF7" fill-opacity=".8"/>
+<rect x="56" y="306" width="114" height="22" rx="11" fill="#FCFBF7" fill-opacity=".8"/>
+<rect x="230" y="340" width="86" height="22" rx="11" fill="#FCFBF7" fill-opacity=".8"/>
+<rect x="164" y="340" width="58" height="22" rx="11" fill="#FCFBF7" fill-opacity=".8"/>
+<rect x="56" y="340" width="100" height="22" rx="11" fill="#FCFBF7" fill-opacity=".8"/>
+</g></g>
+<rect x="186" y="202" width="118" height="22" rx="11" fill="#FCFBF7"/><text class="ink c" x="245" y="218" font-size="13">Feels memorized</text>
+<rect x="36" y="276" width="56" height="24" rx="12" fill="#FCFBF7" fill-opacity=".8"/>
+<rect x="101.5" y="277.5" width="41" height="21" rx="10.5" fill="none" stroke="#FFA34D" stroke-width="3" stroke-dasharray="6 5"/>
+<rect x="152" y="276" width="72" height="24" rx="12" fill="#FCFBF7" fill-opacity=".8"/>
+<rect x="233.5" y="277.5" width="33" height="21" rx="10.5" fill="none" stroke="#FFA34D" stroke-width="3" stroke-dasharray="6 5"/>
+<rect x="276" y="276" width="56" height="24" rx="12" fill="#FCFBF7" fill-opacity=".8"/>
+<text x="36" y="332" font-size="20">Blanks out mid-page</text>
+<text class="m" x="36" y="356" font-size="15">Recognition felt like memory</text>
+<rect class="hid" x="610" y="102" width="58" height="22" rx="11" style="animation-delay:0.00s"/>
+<rect class="hid" x="502" y="102" width="100" height="22" rx="11" style="animation-delay:0.57s"/>
+<rect class="hid" x="408" y="102" width="86" height="22" rx="11" style="animation-delay:1.14s"/>
+<rect class="hid" x="548" y="136" width="120" height="22" rx="11" style="animation-delay:1.71s"/>
+<rect class="hid" x="408" y="136" width="132" height="22" rx="11" style="animation-delay:2.29s"/>
+<rect class="hid" x="618" y="170" width="50" height="22" rx="11" style="animation-delay:2.86s"/>
+<rect class="miss" x="531.5" y="171.5" width="77" height="19" rx="9.5" fill="#FCFBF7" fill-opacity="0" stroke="#FFA34D" stroke-width="3" stroke-dasharray="6 4" style="animation-delay:3.43s"/>
+<rect class="hid" x="412" y="170" width="110" height="22" rx="11" style="animation-delay:4.00s"/>
+<g class="mlab" style="animation-delay:3.43s"><path d="M570.0 194V202" stroke="#FFA34D" stroke-width="2.5"/><rect x="495.0" y="202" width="150" height="22" rx="11" fill="#FFA34D"/><text class="ink c" x="570.0" y="218" font-size="13">Missed word, caught</text></g>
+<rect x="388" y="276" width="56" height="24" rx="12" fill="#FCFBF7" fill-opacity=".8"/>
+<rect x="452" y="276" width="44" height="24" rx="12" fill="#FCFBF7" fill-opacity=".8"/>
+<rect x="504" y="276" width="72" height="24" rx="12" fill="#FCFBF7" fill-opacity=".8"/>
+<rect x="584" y="276" width="36" height="24" rx="12" fill="#FCFBF7" fill-opacity=".8"/>
+<rect x="628" y="276" width="56" height="24" rx="12" fill="#FCFBF7" fill-opacity=".8"/>
+<text x="388" y="332" font-size="20">Recites it through</text>
+<text class="m" x="388" y="356" font-size="15">Each slip was fixed on day 1</text>
+</svg>

@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 400" role="img" aria-label="Start from your goal. Learn to read: a beginner drill app plus an audio-looping Mushaf. Fix tajweed: a live teacher plus an audio-looping Mushaf. Memorize solo: an on-device voice tracker plus a weekly teacher check. Build a daily habit: a hifz planner plus a short daily recitation check.">
+<title>Start from your goal. Learn to read: a beginner drill app plus an audio-looping Mushaf. Fix tajweed: a live teacher plus an audio-looping Mushaf. Memorize solo: an on-device voice tracker plus a weekly teacher check. Build a daily habit: a hifz planner plus a short daily recitation check.</title>
+<defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2536F5"/><stop offset=".5" stop-color="#1B29E0"/><stop offset="1" stop-color="#0F1899"/></linearGradient></defs>
+<style>
+text{font-family:"Bricolage Grotesque",ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;fill:#FCFBF7;font-weight:600}
+.k{font-size:16px;font-weight:600;letter-spacing:.08em;fill-opacity:.7}
+.m{fill-opacity:.7;font-weight:500}
+.ink{fill:#14151A}
+.flow{fill:none;stroke:#FCFBF7;stroke-opacity:.6;stroke-width:2.5;stroke-dasharray:2 6;stroke-linecap:round;animation:flow 1s linear infinite}
+@keyframes flow{to{stroke-dashoffset:-16}}
+.row{animation:row 8s infinite}
+@keyframes row{0%{opacity:.35}6%,22%{opacity:1}30%,100%{opacity:.35}}
+.r1{animation-delay:2s}.r2{animation-delay:4s}.r3{animation-delay:6s}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}}
+</style>
+<rect width="720" height="400" fill="url(#bg)"/>
+<text class="k" x="32" y="46">YOUR GOAL</text><text class="k" x="344" y="46">THE TWO TOOLS TO PAIR</text>
+
+<g class="row r0">
+<rect x="32" y="72" width="216" height="64" rx="16" fill="#FFA34D"/><text class="ink" x="52" y="111" font-size="20">Learn to read</text>
+<path class="flow" d="M256 104h72"/>
+<rect x="336" y="72" width="352" height="64" rx="16" fill="#FCFBF7" fill-opacity=".12" stroke="#FCFBF7" stroke-opacity=".4" stroke-width="1.5"/>
+<text x="356" y="99" font-size="18">Beginner drill app</text><text class="m" x="356" y="123" font-size="15">plus an audio-looping Mushaf</text>
+</g>
+
+<g class="row r1">
+<rect x="32" y="152" width="216" height="64" rx="16" fill="#FFA34D"/><text class="ink" x="52" y="191" font-size="20">Fix tajweed</text>
+<path class="flow" d="M256 184h72"/>
+<rect x="336" y="152" width="352" height="64" rx="16" fill="#FCFBF7" fill-opacity=".12" stroke="#FCFBF7" stroke-opacity=".4" stroke-width="1.5"/>
+<text x="356" y="179" font-size="18">Live teacher</text><text class="m" x="356" y="203" font-size="15">plus an audio-looping Mushaf</text>
+</g>
+
+<g class="row r2">
+<rect x="32" y="232" width="216" height="64" rx="16" fill="#FFA34D"/><text class="ink" x="52" y="271" font-size="20">Memorize solo</text>
+<path class="flow" d="M256 264h72"/>
+<rect x="336" y="232" width="352" height="64" rx="16" fill="#FCFBF7" fill-opacity=".12" stroke="#FCFBF7" stroke-opacity=".4" stroke-width="1.5"/>
+<text x="356" y="259" font-size="18">On-device voice tracker</text><text class="m" x="356" y="283" font-size="15">plus a weekly teacher check</text>
+</g>
+
+<g class="row r3">
+<rect x="32" y="312" width="216" height="64" rx="16" fill="#FFA34D"/><text class="ink" x="52" y="351" font-size="20">Build a daily habit</text>
+<path class="flow" d="M256 344h72"/>
+<rect x="336" y="312" width="352" height="64" rx="16" fill="#FCFBF7" fill-opacity=".12" stroke="#FCFBF7" stroke-opacity=".4" stroke-width="1.5"/>
+<text x="356" y="339" font-size="18">Hifz planner or habit app</text><text class="m" x="356" y="363" font-size="15">plus a short daily recitation check</text>
+</g>
+</svg>

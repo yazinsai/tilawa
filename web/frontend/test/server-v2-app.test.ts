@@ -146,6 +146,13 @@ test("the hero's data goes out gzipped and cached for a day; SDK assets go as th
   expect(home.headers.get("cache-control")).toBe("no-cache, no-store, must-revalidate");
 });
 
+test("the blog widget script is served from dist/, not taken for a post slug", async () => {
+  const r = await app.request("/blog/widgets.js"); // from dist/ (npm run build)
+  expect(r.status).toBe(200);
+  expect(r.headers.get("content-type")).toMatch(/javascript/);
+  expect(await r.text()).toContain("data-widget");
+});
+
 test("/v1 assets: immutable, CORS *, CORP cross-origin, MIME, Range", async () => {
   const r = await app.request("/v1/models/m.onnx");
   expect(r.status).toBe(200);
