@@ -140,7 +140,12 @@ function vowelsPanel(): HTMLElement {
     el("button", { type: "button", class: "tw-word-btn", lang: "ar", onclick: () => ((consonant = i), render()) }, c),
   );
   const markBtns = MARKS.map((m, i) =>
-    el("button", { type: "button", class: "tw-pill", onclick: () => ((mark = i), render()) }, `${m.name} `, el("span", { lang: "ar" }, `◌${m.mark}`)),
+    el(
+      "button",
+      { type: "button", class: "tw-pill", onclick: () => ((mark = i), render()) },
+      `${m.name} `,
+      el("span", { class: "tw-arabic", lang: "ar", style: "font-size:1.15em;line-height:1" }, `${TATWEEL}${m.mark}`),
+    ),
   );
 
   function render() {
