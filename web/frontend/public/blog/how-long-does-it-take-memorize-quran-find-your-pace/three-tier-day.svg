@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 360" role="img" aria-label="One 60-minute session at juz 15, memorizing half a page a day. Sabaq, new lines: about 23 minutes for today's new portion. Sabaqi, this week: about 8 minutes reciting every line from the last 7 days. Manzil, older juz: about 30 minutes on everything older, on a 20-day rotation.">
+<title>One 60-minute session at juz 15, memorizing half a page a day. Sabaq, new lines: about 23 minutes for today's new portion. Sabaqi, this week: about 8 minutes reciting every line from the last 7 days. Manzil, older juz: about 30 minutes on everything older, on a 20-day rotation.</title>
+<defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2536F5"/><stop offset=".5" stop-color="#1B29E0"/><stop offset="1" stop-color="#0F1899"/></linearGradient></defs>
+<style>
+text{font-family:"Bricolage Grotesque",ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;fill:#FCFBF7;font-weight:600}.k{font-size:16px;letter-spacing:.08em;fill-opacity:.7}.m{fill-opacity:.7;font-weight:500}.blue{fill:#1B29E0}.c{text-anchor:middle}.e{text-anchor:end}.ink{fill:#14151A}
+.s0{transform-box:fill-box;transform-origin:left;animation:s0 9s cubic-bezier(.2,.7,.2,1) infinite}@keyframes s0{0%,4%{transform:scaleX(0)}18%,94%{transform:scaleX(1)}100%{transform:scaleX(0)}}
+.l0{animation:l0 9s infinite}@keyframes l0{0%,16%{opacity:0}20%,94%{opacity:1}100%{opacity:0}}
+.s1{transform-box:fill-box;transform-origin:left;animation:s1 9s cubic-bezier(.2,.7,.2,1) infinite}@keyframes s1{0%,20%{transform:scaleX(0)}28%,94%{transform:scaleX(1)}100%{transform:scaleX(0)}}
+.l1{animation:l1 9s infinite}@keyframes l1{0%,26%{opacity:0}30%,94%{opacity:1}100%{opacity:0}}
+.s2{transform-box:fill-box;transform-origin:left;animation:s2 9s cubic-bezier(.2,.7,.2,1) infinite}@keyframes s2{0%,30%{transform:scaleX(0)}46%,94%{transform:scaleX(1)}100%{transform:scaleX(0)}}
+.l2{animation:l2 9s infinite}@keyframes l2{0%,44%{opacity:0}48%,94%{opacity:1}100%{opacity:0}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}}
+</style>
+<rect width="720" height="360" fill="url(#bg)"/>
+<text class="k" x="32" y="46">ONE SESSION AT JUZ 15, HALF A PAGE A DAY</text>
+<text x="32" y="86" font-size="24">About 60 minutes, in three parts</text>
+<rect x="32" y="110" width="656" height="56" rx="12" fill="#FCFBF7" fill-opacity=".08"/>
+<g class="s0"><rect x="32.0" y="110" width="243.0" height="56" rx="10" fill="#FCFBF7" fill-opacity="1"/></g>
+<text class="ink c l0" x="153.5" y="145" font-size="18">23 min</text>
+<g class="s1"><rect x="278.0" y="110" width="79.0" height="56" rx="10" fill="#FCFBF7"/><rect x="278.0" y="110" width="79.0" height="56" rx="10" fill="#FFA34D" fill-opacity="0.55"/></g>
+<text class="ink c l1" x="317.5" y="145" font-size="18">8 min</text>
+<g class="s2"><rect x="360.0" y="110" width="325.0" height="56" rx="10" fill="#FFA34D" fill-opacity="1"/></g>
+<text class="ink c l2" x="522.5" y="145" font-size="18">30 min</text>
+<rect x="32.0" y="196" width="208.0" height="128" rx="14" fill="#FCFBF7" fill-opacity=".08" stroke="#FCFBF7" stroke-opacity=".2"/>
+<g><rect x="50.0" y="216" width="14" height="14" rx="4" fill="#FCFBF7" fill-opacity="1"/></g>
+<text x="74.0" y="229" font-size="20">Sabaq</text>
+<text class="m" x="50.0" y="256" font-size="15">New lines</text>
+<text x="50.0" y="284" font-size="15" font-weight="500">Today's new portion,</text>
+<text x="50.0" y="306" font-size="15" font-weight="500">learned while fresh</text>
+<rect x="256.0" y="196" width="208.0" height="128" rx="14" fill="#FCFBF7" fill-opacity=".08" stroke="#FCFBF7" stroke-opacity=".2"/>
+<g><rect x="274.0" y="216" width="14" height="14" rx="4" fill="#FCFBF7"/><rect x="274.0" y="216" width="14" height="14" rx="4" fill="#FFA34D" fill-opacity="0.55"/></g>
+<text x="298.0" y="229" font-size="20">Sabaqi</text>
+<text class="m" x="274.0" y="256" font-size="15">This week</text>
+<text x="274.0" y="284" font-size="15" font-weight="500">Every line from the</text>
+<text x="274.0" y="306" font-size="15" font-weight="500">last 7 days, daily</text>
+<rect x="480.0" y="196" width="208.0" height="128" rx="14" fill="#FCFBF7" fill-opacity=".08" stroke="#FCFBF7" stroke-opacity=".2"/>
+<g><rect x="498.0" y="216" width="14" height="14" rx="4" fill="#FFA34D" fill-opacity="1"/></g>
+<text x="522.0" y="229" font-size="20">Manzil</text>
+<text class="m" x="498.0" y="256" font-size="15">Older juz</text>
+<text x="498.0" y="284" font-size="15" font-weight="500">Everything older, on</text>
+<text x="498.0" y="306" font-size="15" font-weight="500">a 20-day rotation</text>
+</svg>
