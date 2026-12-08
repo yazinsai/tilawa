@@ -93,7 +93,10 @@ export type PronunciationErrorClass =
   | "consonant_dhal_zay"
   | "consonant_tha_sin"
   | "missing_shadda"
-  | "madd_natural";
+  | "madd_natural"
+  | "tafkheem"
+  | "ghunna"
+  | "qalqalah";
 
 export type ErrorClass = MemorizationErrorClass | PronunciationErrorClass;
 
