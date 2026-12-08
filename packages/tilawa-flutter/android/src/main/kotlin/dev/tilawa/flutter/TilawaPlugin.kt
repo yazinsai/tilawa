@@ -27,7 +27,6 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
@@ -51,8 +50,8 @@ class TilawaPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventChanne
     private val sessions = HashMap<String, TilawaSession>()
     private val microphones = HashMap<String, Microphone>()
     private val recorders = HashMap<String, TilawaRecorder>()
-    private val lastPush = HashMap<String, Job>()
-    private val failures = HashMap<String, TilawaException>()
+    /** The Tilawa each session and recorder belongs to, by its id (uuids: the two never collide). */
+    private val owners = HashMap<String, Int>()
 
     override fun onAttachedToEngine(binding: FlutterPlugin.FlutterPluginBinding) {
         context = binding.applicationContext
@@ -64,8 +63,20 @@ class TilawaPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventChanne
         methods.setMethodCallHandler(null)
         events.setStreamHandler(null)
         scope.cancel()
-        val engines = tilawas.values.toList()
+        permission?.complete(false)
+        val engines = tilawas.keys.toList().mapNotNull(::drop)
         CoroutineScope(Dispatchers.Default).launch { engines.forEach { it.dispose() } }
+    }
+
+    /** Removes the Tilawa and stops and drops every microphone, session and recorder it owns. The caller disposes it. */
+    private fun drop(id: Int): Tilawa? {
+        for (key in owners.filterValues { it == id }.keys) {
+            owners.remove(key)
+            microphones.remove(key)
+            sessions.remove(key)?.dispose() // stops its microphone
+            recorders.remove(key)?.dispose()
+        }
+        return tilawas.remove(id)
     }
 
     override fun onListen(arguments: Any?, events: EventChannel.EventSink) {
@@ -111,7 +122,8 @@ class TilawaPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventChanne
                         scope.launch { sink?.success(mapOf("tilawa" to id, "progress" to mapOf("stage" to stage, "loaded" to p.loaded, "total" to p.total))) }
                     },
                 ))
-                tilawas.put(id, t)?.dispose() // a hot restart reuses ids
+                drop(id)?.dispose() // a hot restart reuses ids
+                tilawas[id] = t
                 val m = t.model
                 val model = JSONObject().put("id", m.id).putOpt("version", m.version).putOpt("sha256", m.sha256).putOpt("tier", m.tier).put("backend", m.backend)
                 mapOf("model" to model.toString(), "capabilities" to t.capabilities.json)
@@ -123,6 +135,7 @@ class TilawaPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventChanne
                 val p = call.argument<Map<String, Int>>("passage")
                 val s = if (p == null) t.startFreeRecitation(policy) else t.startMemorization(Passage(p["surah"]!!, p["fromAyah"]!!, p["toAyah"]!!), policy)
                 sessions[s.id] = s
+                owners[s.id] = call.argument<Int>("tilawa")!!
                 scope.launch(start = CoroutineStart.UNDISPATCHED) { forward(s) }
                 mapOf("id" to s.id, "mode" to s.mode)
             }
@@ -130,12 +143,12 @@ class TilawaPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventChanne
                 val s = session()
                 val samples = call.argument<FloatArray>("samples")!!
                 val rate = call.argument<Int>("sampleRate")!!
-                // Queued in call order (each push enters the engine's queue before this returns); its events go to `events`.
-                lastPush[s.id] = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                // Queued in call order (each push enters the engine's queue before this returns). Its events, and an
+                // inference failure that ends the session, go to `events`.
+                scope.launch(start = CoroutineStart.UNDISPATCHED) {
                     try {
                         s.pushAudio(samples, rate)
-                    } catch (e: TilawaException) {
-                        if (e.name != "SessionEndedError") failures[s.id] = e
+                    } catch (_: TilawaException) {
                     }
                 }
                 null
@@ -154,17 +167,19 @@ class TilawaPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventChanne
             }
             "disposeSession" -> {
                 val id = call.argument<String>("session")
-                microphones.remove(id) // its recording thread stops when the session ends
-                sessions.remove(id)?.dispose()
+                owners.remove(id)
+                microphones.remove(id)
+                sessions.remove(id)?.dispose() // stops its microphone
                 null
             }
             "dispose" -> {
-                tilawas.remove(call.argument<Int>("tilawa"))?.dispose()
+                drop(call.argument<Int>("tilawa")!!)?.dispose()
                 null
             }
             "record" -> {
-                val r = session().startRecording(call.argument<String>("source")!!, consent(call.argument("consent")), call.argument("contributor"))
-                java.util.UUID.randomUUID().toString().also { recorders[it] = r }
+                val s = session()
+                val r = s.startRecording(call.argument<String>("source")!!, consent(call.argument("consent")), call.argument("contributor"))
+                java.util.UUID.randomUUID().toString().also { recorders[it] = r; owners[it] = owners[s.id]!! }
             }
             "report" -> {
                 val r = recorders[call.argument<String>("recorder")] ?: throw TilawaException("RecorderError", "The recorder is disposed", "disposed")
@@ -176,6 +191,7 @@ class TilawaPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventChanne
                 mapOf("json" to report.json, "wav" to report.wav)
             }
             "disposeRecorder" -> {
+                owners.remove(call.argument<String>("recorder"))
                 recorders.remove(call.argument<String>("recorder"))?.dispose()
                 null
             }
@@ -193,21 +209,35 @@ class TilawaPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventChanne
         ReportConsent(it["policy"] as String, it["version"] as String, it["send"] == true, it["training"] == true, it["publicDataset"] == true)
     }
 
-    /** Sends the session's events, then `ended` (with the inference error that ended it, if one did). */
+    /**
+     * Sends the session's events, then `ended` (with the inference error that ended it, if one did), and drops its
+     * microphone, which has stopped. The session stays until it or its Tilawa is disposed: `mistakes` still answers.
+     */
     private suspend fun forward(s: TilawaSession) {
-        s.events.collect { sink?.success(mapOf("session" to s.id, "event" to it.json)) }
-        lastPush.remove(s.id)?.join()
-        val e = failures.remove(s.id)
+        val e = try {
+            s.events.collect { sink?.success(mapOf("session" to s.id, "event" to it.json)) }
+            null
+        } catch (e: TilawaException) {
+            e
+        }
+        microphones.remove(s.id)
         val error = e?.let { mapOf("name" to it.name, "message" to it.message?.removePrefix("${it.name}: "), "detail" to it.detail) }
         sink?.success(mapOf("session" to s.id, "ended" to true, "error" to error))
     }
 
-    /** Asks for RECORD_AUDIO when the app declares it and doesn't hold it yet. [TilawaSession.listen] reports a denial. */
+    /**
+     * Asks for RECORD_AUDIO when the app declares it and doesn't hold it yet; a second `listen` meanwhile waits for the same
+     * answer. Leaving the activity answers no. [TilawaSession.listen] reports a denial.
+     */
     private suspend fun askForMicrophone() {
         if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) return
-        val a = activity?.activity ?: return
-        val answer = CompletableDeferred<Boolean>().also { permission = it }
-        a.requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQUEST)
+        val answer = permission ?: run {
+            val a = activity?.activity ?: return
+            CompletableDeferred<Boolean>().also {
+                permission = it
+                a.requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQUEST)
+            }
+        }
         answer.await()
     }
 
@@ -224,13 +254,19 @@ class TilawaPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventChanne
     }
 
     override fun onDetachedFromActivity() {
-        activity?.removeRequestPermissionsResultListener(this)
-        activity = null
+        onDetachedFromActivityForConfigChanges()
+        // No activity will deliver the answer to a pending request.
+        permission?.complete(false)
+        permission = null
     }
 
     override fun onReattachedToActivityForConfigChanges(binding: ActivityPluginBinding) = onAttachedToActivity(binding)
 
-    override fun onDetachedFromActivityForConfigChanges() = onDetachedFromActivity()
+    // The recreated activity delivers a pending request's answer.
+    override fun onDetachedFromActivityForConfigChanges() {
+        activity?.removeRequestPermissionsResultListener(this)
+        activity = null
+    }
 
     private companion object {
         const val REQUEST = 0x7177
