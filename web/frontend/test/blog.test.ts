@@ -1,8 +1,13 @@
 import { createHmac } from "node:crypto";
+import { existsSync, readFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { createBlog, faqFromMarkdown, renderMarkdown, renderMarkdownWithWidgets, verifySignature } from "../server/blog";
-import { type LocalArticle, wordCount } from "../server/blog-posts/types";
+import { LOCAL_POSTS } from "../server/blog-posts";
+import { type LocalArticle, WIDGET_IDS, wordCount } from "../server/blog-posts/types";
 import { WIDGET_CSS } from "../server/blog-widgets-css";
+import { REGISTRY } from "../src/blog-widgets";
 
 const article = {
   slug: "memorize-faster",
@@ -191,5 +196,72 @@ describe("local posts", () => {
     const { app, calls } = fakeApi(posts);
     await app.request("/blog/widgets.js");
     expect(calls.some((u) => u.includes("widgets"))).toBe(false);
+  });
+});
+
+describe("curated published posts", () => {
+  const publicDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../public");
+  const expectedSlugs = [
+    "5-online-hifz-programs-that-actually-build-retention",
+    "7-best-learn-quran-apps-compared-tajweed-hifz",
+    "7-best-quran-memorization-apps-compared-retention",
+    "how-long-does-it-take-memorize-quran-find-your-pace",
+    "how-read-quran-5-simple-steps",
+    "how-recite-quran-fluently-5-simple-steps",
+    "tilawa-v2",
+    "what-hifz-how-know-if-youre-ready-start",
+  ];
+
+  it("includes all 8 published posts and registers a mounter for every widget", () => {
+    expect([...LOCAL_POSTS.keys()].sort()).toEqual(expectedSlugs);
+    for (const id of WIDGET_IDS) expect(typeof REGISTRY[id]).toBe("function");
+  });
+
+  it("uses existing assets, valid widgets, clean prose and FAQ schema across every post", async () => {
+    const app = createBlog({});
+    const usedWidgets = new Set<string>();
+    const slop = /\b(crucial|delve|enhance|foster|landscape|pivotal|showcase|testament|underscore|vibrant|additionally|leverage|utilize|boasts|serves as)\b/i;
+
+    for (const post of LOCAL_POSTS.values()) {
+      expect(post.coverImage).toBeTruthy();
+      const coverPath = path.join(publicDir, post.coverImage!.replace(/^\//, ""));
+      expect(existsSync(coverPath), `missing cover for ${post.slug}: ${coverPath}`).toBe(true);
+
+      const { html, widgets } = renderMarkdownWithWidgets(post);
+      expect(widgets.length, `${post.slug} should embed at least one widget`).toBeGreaterThanOrEqual(1);
+      for (const w of widgets) usedWidgets.add(w);
+
+      // No unrendered widget lines or em-dashes in prose.
+      expect(html, `${post.slug} has unrendered widget directive`).not.toContain(":::widget");
+      expect(post.content, `${post.slug} contains an em-dash`).not.toContain("—");
+      expect(slop.test(post.content), `${post.slug} contains banned AI buzzword`).toBe(false);
+
+      // Every inline image path exists on disk, never duplicates the cover, and SVGs have accessible metadata.
+      const imgs = [...html.matchAll(/<img[^>]+src="([^"]+)"/g)].map((m) => m[1]);
+      expect(imgs.length, `${post.slug} should include inline illustrations`).toBeGreaterThanOrEqual(2);
+      for (const src of imgs) {
+        expect(src, `${post.slug} repeats its cover inside the body`).not.toBe(post.coverImage);
+        expect(src.startsWith("/blog/"), `${post.slug} uses external image ${src}`).toBe(true);
+        const filePath = path.join(publicDir, src.replace(/^\//, ""));
+        expect(existsSync(filePath), `missing inline asset for ${post.slug}: ${filePath}`).toBe(true);
+        if (filePath.endsWith(".svg")) {
+          const svg = readFileSync(filePath, "utf8");
+          expect(svg).toContain('role="img"');
+          expect(svg).toContain("<title>");
+          expect(svg).toContain("prefers-reduced-motion");
+        }
+      }
+
+      // FAQ schema present and post route returns 200 with widget bundle.
+      const faq = faqFromMarkdown(post.content);
+      expect(faq.length, `${post.slug} should have at least 4 FAQ items`).toBeGreaterThanOrEqual(4);
+      const res = await app.request(`/blog/${post.slug}`);
+      expect(res.status).toBe(200);
+      const pageHtml = await res.text();
+      expect(pageHtml).toContain('"@type":"FAQPage"');
+      expect(pageHtml).toContain('<script type="module" src="/blog/widgets.js"></script>');
+    }
+
+    expect([...usedWidgets].sort()).toEqual([...WIDGET_IDS].sort());
   });
 });
