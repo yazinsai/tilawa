@@ -115,6 +115,18 @@ public final class TilawaSession: @unchecked Sendable {
         try await engine.perform({ [js] _ in js.invokeMethod("evidence", withArguments: [])! }, \.json)
     }
 
+    /// Starts keeping this session's recent audio in memory, for reports (docs/reporting.md): the last 45 s, until
+    /// `dispose()` or 10 minutes after the session ends. Call it right after starting the session. Nothing leaves the
+    /// device unless you pass a report to `Tilawa.sendReport`. A report needs `consent` with `send: true`, here or in
+    /// `report`. `source` names your app (1 to 128 characters, such as its bundle id).
+    public func startRecording(source: String, consent: ReportConsent? = nil, contributor: String? = nil) async throws -> TilawaRecorder {
+        struct Options: Encodable { var source: String, consent: ReportConsent?, contributor: String? }
+        let options = json(Options(source: source, consent: consent, contributor: contributor))
+        return try await engine.perform({ [js] ctx in
+            ctx.objectForKeyedSubscript("Tilawa").invokeMethod("createRecorder", withArguments: [js, ctx.parse(json: options)])
+        }, { [engine] in TilawaRecorder(engine: engine, js: $0) })
+    }
+
     /// Drops the session's audio and listeners. Queued pushes are discarded.
     public func dispose() {
         engine.thread.async { [js] in js.invokeMethod("dispose", withArguments: []) }

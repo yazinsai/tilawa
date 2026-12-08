@@ -287,6 +287,41 @@ Other options:
 1. **Share from your own endpoint.** Collect with your own server as above, then share reports with the Tilawa team when your readers' consent allows it.
 2. **A scoped ingestion key**, for uploads from your server (for example to lift the per-address limit). The Tilawa team can issue a per-app key for the same endpoint. It can only upload: it can't list, read or delete, and the report's `source` is recorded as the key's app. Use it **only from your server**, never in browser code or a shipped app binary, where anyone could extract it. Send it as `sendReport(report, { endpoint: TILAWA_REPORTS_ENDPOINT, headers: { Authorization: "Bearer <key>" } })`. Ask at help@tilawa.dev.
 
+## Native apps
+
+The Swift, Android and Flutter SDKs build the same report with the same recorder (it runs inside their embedded engine) and upload the same two files, so a server or triage tool can't tell them apart. Recording is off until you call `startRecording`. Nothing is sent until you call `sendReport`, and a report is built or sent only with consent whose `send` is true.
+
+```swift
+// Swift (iOS, macOS)
+let recorder = try await session.startRecording(source: "com.example.hifz", consent: consent) // ReportConsent(policy:version:send:)
+let report = try await recorder.report(.falseWarning, eventId: warning.id, claim: ReportClaim(answer: .no))
+let receipt = try await Tilawa.sendReport(report)          // the Tilawa team's endpoint
+// or: try await Tilawa.sendReport(report, to: URL(string: "https://reports.example.com/tilawa")!, headers: [...])
+recorder.dispose()
+```
+
+```kotlin
+// Android
+val recorder = session.startRecording("com.example.hifz", consent) // ReportConsent(policy, version, send = true)
+val report = recorder.report(IncidentKind.FalseWarning, eventId = warning.id, claim = ReportClaim(ReportClaim.Answer.No))
+val receipt = Tilawa.sendReport(report)                    // or Tilawa.sendReport(report, "https://reports.example.com/tilawa", headers)
+recorder.dispose()
+```
+
+```dart
+// Flutter (iOS, macOS, Android, web)
+final recorder = await session.startRecording(source: 'com.example.hifz', consent: consent);
+final report = await recorder.report(IncidentKind.falseWarning, eventId: warning.id, claim: const ReportClaim(answer: ClaimAnswer.no));
+final receipt = await Tilawa.sendReport(report); // or endpoint: '...', headers: {...}
+await recorder.dispose();
+```
+
+- The recorder keeps the last 45 s in memory (ring mode, 10 s before and 5 s after each moment) and drops it on `dispose()`, or 10 minutes after the session ends.
+- A report's `json` holds `report.json` and its `wav` holds `audio.wav`. To send one later, save both and rebuild it with `TilawaReport(json:wav:)` (Swift) or `TilawaReport(json, wav)` (Kotlin, Dart).
+- The upload is a multipart POST from the host (`URLSession`, `HttpURLConnection`, or `@tilawa/core/report` on the web), with the same parts and retries as `sendReport` above: the same bytes again on network errors, 429 and 5xx, so a retry never stores a report twice. Without an endpoint it goes to `TILAWA_REPORTS_ENDPOINT`. Headers go only to an endpoint you name.
+- Errors: `ConsentError` without consent, `ReportSendError` for any other 4xx or once the retries run out (the HTTP status is `reason` in Swift and `detail` in Kotlin and Dart).
+- Not yet native: take mode, `mark()`, `contribution()` and evidence. Use `@tilawa/core/report` for those.
+
 ## Consent
 
 Every report carries the reader's consent, and the recorder refuses to build one without it (`ConsentError`):

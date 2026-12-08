@@ -93,6 +93,26 @@ Pushes run one at a time, in call order. Never call into the session from an aud
 
 **Files.** The model and the reference are cached in `noBackupFilesDir/tilawa` (not in backups), checked for size on each start, and verified by SHA-256 when downloaded. Storing a new model version deletes the old one.
 
+## Reports
+
+Let readers tell the Tilawa team (or your own server) when the engine got it wrong: a warning that wasn't a mistake, or a mistake it missed. A report is a short clip and what the engine showed, the same `report.json` and `audio.wav` as [`@tilawa/core/report`](../../docs/reporting.md#native-apps). Recording is off until you start it, and nothing is built or sent without the reader's consent.
+
+```kotlin
+// What the reader agreed to in your consent screen. For the Tilawa team's endpoint, show the wording of
+// tilawa-help-report 2026-11-report-1 (docs/privacy.md) and pass that version.
+val consent = ReportConsent("tilawa-help-report", "2026-11-report-1", send = true)
+val session = tilawa.startFreeRecitation()
+val recorder = session.startRecording("com.example.hifz") // keeps the last 45 s in memory
+
+// The reader taps "That's not a mistake" under a warning and agrees to send it:
+val report = recorder.report(IncidentKind.FalseWarning, eventId = warning.id, claim = ReportClaim(ReportClaim.Answer.No), consent = consent)
+val receipt = Tilawa.sendReport(report) // or Tilawa.sendReport(report, yourEndpoint, headers)
+println(receipt.deleteToken)            // show it to the reader once: it deletes the report
+recorder.dispose()                      // drops the audio; otherwise it goes 10 minutes after the session ends
+```
+
+`report` waits for 5 s of audio after the moment, or for the session to end. `sendReport` retries the same bytes on network errors, 429 and 5xx, and throws `TilawaException` named `ConsentError` without consent, or `ReportSendError` (`detail`: the HTTP status) for other 4xx replies. To send later, save `report.json` and `report.wav` and rebuild with `TilawaReport(json, wav)`.
+
 ## Telemetry
 
 On by default, as on every `@tilawa/core` platform: anonymous counts of sessions started and ended, their recited length, and load and inference errors, with `platform: "android"` and your package name as `app`. Never audio, text, positions or user identity. The install id lives in the `dev.tilawa` SharedPreferences, and requests go out with `HttpURLConnection` off the engine thread. A session's start is sent as it starts. See [docs/telemetry.md](../../docs/telemetry.md).

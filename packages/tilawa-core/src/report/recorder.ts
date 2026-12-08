@@ -18,7 +18,7 @@ import type {
   TilawaReport,
   WordRef,
 } from "./types.js";
-import { reportProblems } from "./validate.js";
+import { reportProblems, utf8Length } from "./validate.js";
 import { encodeWav } from "./wav.js";
 
 const RATE = REPORT_LIMITS.sampleRate;
@@ -636,11 +636,9 @@ export function clipEvidence(chunks: PhonemeEvidence[], startMs: number, endMs: 
   return out;
 }
 
-const utf8 = new TextEncoder();
-
 /** Keeps `report.json` under 4 MiB: drops posteriors, then tracker traces, then evidence. */
 function fitJson(report: TilawaReport) {
-  const size = () => utf8.encode(JSON.stringify(report)).length;
+  const size = () => utf8Length(JSON.stringify(report));
   if (size() <= REPORT_LIMITS.maxJsonBytes) return;
   const ev = report.observations.evidence;
   if (ev) report.observations.evidence = ev.map(({ posteriors: _p, ...rest }) => rest);

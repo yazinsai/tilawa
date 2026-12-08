@@ -3,12 +3,17 @@ package dev.tilawa.flutter
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
+import dev.tilawa.IncidentKind
 import dev.tilawa.Microphone
 import dev.tilawa.Passage
+import dev.tilawa.ReportClaim
+import dev.tilawa.ReportConsent
 import dev.tilawa.SessionPolicy
 import dev.tilawa.Tilawa
 import dev.tilawa.TilawaException
 import dev.tilawa.TilawaOptions
+import dev.tilawa.TilawaRecorder
+import dev.tilawa.TilawaReport
 import dev.tilawa.TilawaSession
 import io.flutter.embedding.engine.plugins.FlutterPlugin
 import io.flutter.embedding.engine.plugins.activity.ActivityAware
@@ -45,6 +50,7 @@ class TilawaPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventChanne
     private val tilawas = HashMap<Int, Tilawa>()
     private val sessions = HashMap<String, TilawaSession>()
     private val microphones = HashMap<String, Microphone>()
+    private val recorders = HashMap<String, TilawaRecorder>()
     private val lastPush = HashMap<String, Job>()
     private val failures = HashMap<String, TilawaException>()
 
@@ -156,8 +162,35 @@ class TilawaPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventChanne
                 tilawas.remove(call.argument<Int>("tilawa"))?.dispose()
                 null
             }
+            "record" -> {
+                val r = session().startRecording(call.argument<String>("source")!!, consent(call.argument("consent")), call.argument("contributor"))
+                java.util.UUID.randomUUID().toString().also { recorders[it] = r }
+            }
+            "report" -> {
+                val r = recorders[call.argument<String>("recorder")] ?: throw TilawaException("RecorderError", "The recorder is disposed", "disposed")
+                val kind = IncidentKind.entries.firstOrNull { it.json == call.argument<String>("kind") } ?: throw TilawaException("TypeError", "Unknown incident kind")
+                val c = call.argument<Map<String, Any?>>("claim") ?: emptyMap()
+                val answer = (c["answer"] as String?)?.let { a -> ReportClaim.Answer.entries.first { it.name.equals(a, ignoreCase = true) } }
+                val claim = ReportClaim(answer, c["question"] as String?, c["note"] as String?, c["text"] as String?)
+                val report = r.report(kind, call.argument("eventId"), call.argument<Double>("atMs"), claim, consent(call.argument("consent")))
+                mapOf("json" to report.json, "wav" to report.wav)
+            }
+            "disposeRecorder" -> {
+                recorders.remove(call.argument<String>("recorder"))?.dispose()
+                null
+            }
+            "sendReport" -> {
+                val report = TilawaReport(call.argument<String>("json")!!, call.argument<ByteArray>("wav")!!)
+                val endpoint = call.argument<String>("endpoint")
+                val receipt = if (endpoint == null) Tilawa.sendReport(report) else Tilawa.sendReport(report, endpoint, call.argument<Map<String, String>>("headers") ?: emptyMap())
+                mapOf("reportId" to receipt.reportId, "receivedAt" to receipt.receivedAt, "deleteToken" to receipt.deleteToken, "duplicate" to receipt.duplicate, "status" to receipt.status)
+            }
             else -> throw NotImplementedError()
         }
+    }
+
+    private fun consent(c: Map<String, Any?>?) = c?.let {
+        ReportConsent(it["policy"] as String, it["version"] as String, it["send"] == true, it["training"] == true, it["publicDataset"] == true)
     }
 
     /** Sends the session's events, then `ended` (with the inference error that ended it, if one did). */
