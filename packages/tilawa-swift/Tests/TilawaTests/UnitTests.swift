@@ -71,6 +71,39 @@ final class FileCacheTests: XCTestCase {
     }
 }
 
+/// The host functions the engine calls, on an engine with no model: their promises settle back in JS.
+final class HostTests: XCTestCase {
+    func call(_ fn: String, _ json: String) async throws -> String {
+        var options = TilawaOptions(telemetry: false)
+        options.cacheDirectory = FileManager.default.temporaryDirectory.appendingPathComponent("tilawa-host-\(UUID().uuidString)")
+        let engine = Engine(options: options)
+        return try await engine.perform({ ctx in engine.makeHost(ctx).invokeMethod(fn, withArguments: [ctx.parse(json: json)]) }, { $0.toString() })
+    }
+
+    func testFetchWithABadURLRejectsInsteadOfCrashing() async throws {
+        do {
+            _ = try await call("fetch", #"{"url":"","method":"POST","headers":{},"body":null}"#)
+            XCTFail("resolved")
+        } catch let e as TilawaError {
+            XCTAssertEqual(e.name, "TypeError")
+        }
+    }
+
+    func testLoadTextResolvesWithTheFileAndRejectsABadOne() async throws {
+        let file = tinyV2.appendingPathComponent("manifest.json")
+        let bytes = try Data(contentsOf: file)
+        let json = #"{"url":"\#(file.absoluteString)","key":"t/manifest.json","bytes":\#(bytes.count),"sha256":"\#(try sha256(file))"}"#
+        let text = try await call("loadText", json)
+        XCTAssertEqual(text, String(decoding: bytes, as: UTF8.self))
+        do {
+            _ = try await call("loadText", #"{"key":"t/x"}"#)
+            XCTFail("resolved")
+        } catch let e as TilawaError {
+            XCTAssertEqual(e.name, "TilawaError")
+        }
+    }
+}
+
 final class Flag: @unchecked Sendable {
     private let lock = NSLock()
     private var on = false
