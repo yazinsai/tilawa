@@ -1,0 +1,64 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 630" role="img" aria-label="Keep every juz you memorize. A ring shows 60 percent of study time on revision and 40 percent on new lines, above thirty juz blocks filled one by one from Juz 1 to Juz 30, each tested before the next.">
+<title>Keep every juz you memorize. A ring shows 60 percent of study time on revision and 40 percent on new lines, above thirty juz blocks filled one by one from Juz 1 to Juz 30, each tested before the next.</title>
+<defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2536F5"/><stop offset=".5" stop-color="#1B29E0"/><stop offset="1" stop-color="#0F1899"/></linearGradient></defs>
+<style>
+text{font-family:"Bricolage Grotesque",ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;fill:#FCFBF7;font-weight:600}
+.k{font-size:16px;font-weight:600;letter-spacing:.08em;fill-opacity:.7}
+.m{fill-opacity:.7;font-weight:500}
+.c{text-anchor:middle}
+.e{text-anchor:end}
+.ink{fill:#14151A}
+.arc{animation:arc 1.8s cubic-bezier(.2,.7,.2,1) both}
+@keyframes arc{from{stroke-dasharray:0 804.2}}
+.arc2{animation:arc2 1.8s cubic-bezier(.2,.7,.2,1) .4s both}
+@keyframes arc2{from{stroke-dasharray:0 804.2}}
+.j{animation:j .5s ease-out both}
+@keyframes j{from{fill-opacity:.12}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}}
+</style>
+<rect width="1200" height="630" fill="url(#bg)"/>
+<text class="k" x="64" y="110">ONLINE HIFZ PROGRAMS</text>
+<text x="64" y="200" font-size="70">Keep every juz</text>
+<text x="64" y="282" font-size="70">you memorize</text>
+<text class="m" x="64" y="344" font-size="26">5 program models that build retention</text>
+<circle cx="960" cy="230" r="128" fill="none" stroke="#FCFBF7" stroke-opacity=".14" stroke-width="34"/>
+<circle class="arc" cx="960" cy="230" r="128" fill="none" stroke="#FFA34D" stroke-width="34" stroke-dasharray="478.5 804.2" transform="rotate(-90 960 230)"/>
+<circle class="arc2" cx="960" cy="230" r="128" fill="none" stroke="#FCFBF7" stroke-opacity=".6" stroke-width="34" stroke-dasharray="317.7 804.2" transform="rotate(126 960 230)"/>
+<text class="c" x="960" y="244" font-size="50">60/40</text>
+<text class="c m" x="960" y="276" font-size="18">revision to new</text>
+<rect x="810" y="402" width="16" height="16" rx="4" fill="#FFA34D"/><text x="834" y="416" font-size="18">Revision</text>
+<rect x="980" y="402" width="16" height="16" rx="4" fill="#FCFBF7" fill-opacity=".6"/><text x="1004" y="416" font-size="18">New lines</text>
+<rect class="j" x="63" y="470" width="30" height="34" rx="6" fill="#FCFBF7" fill-opacity=".85" style="animation-delay:0.60s"/>
+<rect class="j" x="99" y="470" width="30" height="34" rx="6" fill="#FCFBF7" fill-opacity=".85" style="animation-delay:0.66s"/>
+<rect class="j" x="135" y="470" width="30" height="34" rx="6" fill="#FCFBF7" fill-opacity=".85" style="animation-delay:0.72s"/>
+<rect class="j" x="171" y="470" width="30" height="34" rx="6" fill="#FCFBF7" fill-opacity=".85" style="animation-delay:0.78s"/>
+<rect class="j" x="207" y="470" width="30" height="34" rx="6" fill="#FCFBF7" fill-opacity=".85" style="animation-delay:0.84s"/>
+<rect class="j" x="243" y="470" width="30" height="34" rx="6" fill="#FCFBF7" fill-opacity=".85" style="animation-delay:0.90s"/>
+<rect class="j" x="279" y="470" width="30" height="34" rx="6" fill="#FCFBF7" fill-opacity=".85" style="animation-delay:0.96s"/>
+<rect class="j" x="315" y="470" width="30" height="34" rx="6" fill="#FCFBF7" fill-opacity=".85" style="animation-delay:1.02s"/>
+<rect class="j" x="351" y="470" width="30" height="34" rx="6" fill="#FCFBF7" fill-opacity=".85" style="animation-delay:1.08s"/>
+<rect class="j" x="387" y="470" width="30" height="34" rx="6" fill="#FCFBF7" fill-opacity=".85" style="animation-delay:1.14s"/>
+<rect class="j" x="423" y="470" width="30" height="34" rx="6" fill="#FCFBF7" fill-opacity=".85" style="animation-delay:1.20s"/>
+<rect class="j" x="459" y="470" width="30" height="34" rx="6" fill="#FCFBF7" fill-opacity=".85" style="animation-delay:1.26s"/>
+<rect class="j" x="495" y="470" width="30" height="34" rx="6" fill="#FCFBF7" fill-opacity=".85" style="animation-delay:1.32s"/>
+<rect class="j" x="531" y="470" width="30" height="34" rx="6" fill="#FCFBF7" fill-opacity=".85" style="animation-delay:1.38s"/>
+<rect class="j" x="567" y="470" width="30" height="34" rx="6" fill="#FCFBF7" fill-opacity=".85" style="animation-delay:1.44s"/>
+<rect class="j" x="603" y="470" width="30" height="34" rx="6" fill="#FCFBF7" fill-opacity=".85" style="animation-delay:1.50s"/>
+<rect class="j" x="639" y="470" width="30" height="34" rx="6" fill="#FCFBF7" fill-opacity=".85" style="animation-delay:1.56s"/>
+<rect class="j" x="675" y="470" width="30" height="34" rx="6" fill="#FCFBF7" fill-opacity=".85" style="animation-delay:1.62s"/>
+<rect class="j" x="711" y="470" width="30" height="34" rx="6" fill="#FCFBF7" fill-opacity=".85" style="animation-delay:1.68s"/>
+<rect class="j" x="747" y="470" width="30" height="34" rx="6" fill="#FCFBF7" fill-opacity=".85" style="animation-delay:1.74s"/>
+<rect class="j" x="783" y="470" width="30" height="34" rx="6" fill="#FCFBF7" fill-opacity=".85" style="animation-delay:1.80s"/>
+<rect class="j" x="819" y="470" width="30" height="34" rx="6" fill="#FCFBF7" fill-opacity=".85" style="animation-delay:1.86s"/>
+<rect class="j" x="855" y="470" width="30" height="34" rx="6" fill="#FCFBF7" fill-opacity=".85" style="animation-delay:1.92s"/>
+<rect class="j" x="891" y="470" width="30" height="34" rx="6" fill="#FCFBF7" fill-opacity=".85" style="animation-delay:1.98s"/>
+<rect class="j" x="927" y="470" width="30" height="34" rx="6" fill="#FCFBF7" fill-opacity=".85" style="animation-delay:2.04s"/>
+<rect class="j" x="963" y="470" width="30" height="34" rx="6" fill="#FCFBF7" fill-opacity=".85" style="animation-delay:2.10s"/>
+<rect class="j" x="999" y="470" width="30" height="34" rx="6" fill="#FCFBF7" fill-opacity=".85" style="animation-delay:2.16s"/>
+<rect class="j" x="1035" y="470" width="30" height="34" rx="6" fill="#FCFBF7" fill-opacity=".85" style="animation-delay:2.22s"/>
+<rect class="j" x="1071" y="470" width="30" height="34" rx="6" fill="#FCFBF7" fill-opacity=".85" style="animation-delay:2.28s"/>
+<rect class="j" x="1107" y="470" width="30" height="34" rx="6" fill="#FCFBF7" fill-opacity=".85" style="animation-delay:2.34s"/>
+<text class="m" x="63" y="540" font-size="18">Juz 1</text>
+<text class="c m" x="600" y="540" font-size="18">Each juz tested before the next</text>
+<text class="e m" x="1137" y="540" font-size="18">Juz 30</text>
+</svg>
