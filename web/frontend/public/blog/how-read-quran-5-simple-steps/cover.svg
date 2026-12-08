@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 630" role="img" aria-label="How to read the Quran in 5 simple steps. The letter ba in its start, middle and end shapes, above five stepping stones: letters, vowels, words, tajweed and Juz Amma.">
+<title>How to read the Quran in 5 simple steps</title>
+<defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2536F5"/><stop offset=".5" stop-color="#1B29E0"/><stop offset="1" stop-color="#0F1899"/></linearGradient></defs>
+<style>
+text{font-family:"Bricolage Grotesque",ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;fill:#FCFBF7;font-weight:600}
+.ar{font-family:"IBM Plex Sans Arabic","Geeza Pro","Noto Naskh Arabic","Segoe UI",Tahoma,sans-serif;font-weight:500}
+.k{font-size:22px;letter-spacing:.08em;fill-opacity:.7}
+.m{fill-opacity:.7;font-weight:500}
+.c{text-anchor:middle}
+.ink{fill:#14151A}
+.s0,.s1,.s2,.s3,.s4{animation:st 10s infinite}
+.s1{animation-delay:1s}.s2{animation-delay:2s}.s3{animation-delay:3s}.s4{animation-delay:4s}
+@keyframes st{0%,4%{fill:#FCFBF7}8%,60%{fill:#FFA34D}70%,100%{fill:#FCFBF7}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}}
+</style>
+<rect width="1200" height="630" fill="url(#bg)"/>
+<text class="k" x="80" y="112">A BEGINNER'S GUIDE</text>
+<text x="80" y="196" font-size="76">How to read</text>
+<text x="80" y="280" font-size="76">the Quran</text>
+<text x="80" y="350" font-size="40" style="fill:#FFA34D">in 5 simple steps</text>
+<rect x="680" y="90" width="140" height="150" rx="20" fill="#FCFBF7" fill-opacity=".14"/>
+<rect x="840" y="90" width="140" height="150" rx="20" fill="#FCFBF7" fill-opacity=".14"/>
+<rect x="1000" y="90" width="140" height="150" rx="20" fill="#FCFBF7"/>
+<text class="ar c" x="750" y="190" font-size="76">ـب</text>
+<text class="ar c" x="910" y="190" font-size="76">ـبـ</text>
+<text class="ar c ink" x="1070" y="190" font-size="76">بـ</text>
+<text class="m c" x="750" y="276" font-size="20">end</text>
+<text class="m c" x="910" y="276" font-size="20">middle</text>
+<text class="m c" x="1070" y="276" font-size="20">start</text>
+<rect class="s0" x="80" y="520" width="184" height="58" rx="29" fill="#FCFBF7"/>
+<rect class="s1" x="296" y="490" width="184" height="58" rx="29" fill="#FCFBF7"/>
+<rect class="s2" x="512" y="460" width="184" height="58" rx="29" fill="#FCFBF7"/>
+<rect class="s3" x="728" y="430" width="184" height="58" rx="29" fill="#FCFBF7"/>
+<rect class="s4" x="944" y="400" width="184" height="58" rx="29" fill="#FCFBF7"/>
+<text class="c ink" x="172" y="556" font-size="22">1 Letters</text>
+<text class="c ink" x="388" y="526" font-size="22">2 Vowels</text>
+<text class="c ink" x="604" y="496" font-size="22">3 Words</text>
+<text class="c ink" x="820" y="466" font-size="22">4 Tajweed</text>
+<text class="c ink" x="1036" y="436" font-size="22">5 Juz Amma</text>
+</svg>
