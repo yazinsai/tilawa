@@ -1,10 +1,15 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { Hono } from "hono";
 import { Marked } from "marked";
+import { LOCAL_POSTS } from "./blog-posts/index.js";
+import { type LocalArticle, type WidgetId, wordCount } from "./blog-posts/types.js";
+import { WIDGET_CSS } from "./blog-widgets-css.js";
+import { isWidgetId, WIDGET_META } from "./blog-widgets-meta.js";
 
 /**
  * /blog: articles written and published by RankFirst (rankfirst.co), fetched from its v1 API and rendered here.
  * RankFirst calls POST /api/rankfirst/webhook when it publishes, which drops the cache.
+ * Posts in blog-posts/ are written here and replace RankFirst's article of the same slug.
  */
 
 const SITE = "https://tilawa.dev";
@@ -13,7 +18,10 @@ const TTL_MS = 10 * 60 * 1000;
 type Summary = { slug: string; headline: string; excerpt: string; coverImage: string | null; publishedAt: string | null };
 type Article = Summary & { content: string; images?: { url?: string; alt?: string; originalPrompt?: string; status?: string }[]; updatedAt: string; keyword?: string | null; wordCount?: number | null };
 
-export type BlogConfig = { apiKey?: string; webhookSecret?: string; apiUrl?: string; fetch?: typeof fetch };
+export type BlogConfig = { apiKey?: string; webhookSecret?: string; apiUrl?: string; fetch?: typeof fetch; localPosts?: ReadonlyMap<string, LocalArticle> };
+
+const WIDGET_LINE = /^:::widget\s+([a-z0-9-]+)$/;
+const WIDGETS_SCRIPT = `<script type="module" src="/blog/widgets.js"></script>`;
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
@@ -23,9 +31,14 @@ export const slugify = (s: string) =>
 /**
  * RankFirst writes image prompts as markdown image sources; swap each for its generated URL. Raw HTML in the markdown is
  * shown as text, never run. h2/h3 get ids and a link, an image alone in its paragraph becomes a figure (its title is the
- * caption), and a post with four or more h2 sections gets a contents list before the first one.
+ * caption), and a post with four or more h2 sections gets a contents list before the first one. A paragraph that is just
+ * `:::widget <id>` becomes that widget's frame, which /blog/widgets.js fills in; an unknown id stays plain text.
  */
 export function renderMarkdown(article: Pick<Article, "content" | "images">): string {
+  return renderMarkdownWithWidgets(article).html;
+}
+
+export function renderMarkdownWithWidgets(article: Pick<Article, "content" | "images">): { html: string; widgets: WidgetId[] } {
   const urls = new Map((article.images ?? []).filter((i) => i.url && i.originalPrompt && (!i.status || i.status === "ready")).map((i) => [i.originalPrompt!.trim(), i]));
   const md = article.content
     .replace(/^\s*# .*\n+/, "") // the page renders the headline itself
@@ -36,6 +49,7 @@ export function renderMarkdown(article: Pick<Article, "content" | "images">): st
     });
   const seen = new Map<string, number>();
   const sections: { id: string; html: string }[] = [];
+  const widgets: WidgetId[] = [];
   const img = (href: string, alt: string) => `<img src="${esc(href)}" alt="${esc(alt)}" loading="lazy" decoding="async" />`;
   const marked = new Marked({
     renderer: {
@@ -50,7 +64,9 @@ export function renderMarkdown(article: Pick<Article, "content" | "images">): st
         if (depth === 2) sections.push({ id, html: inner });
         return `<h${depth} id="${id}">${inner}<a class="anchor" href="#${id}" aria-label="Link to this section">#</a></h${depth}>`;
       },
-      paragraph({ tokens }) {
+      paragraph({ tokens, text }) {
+        const id = WIDGET_LINE.exec(text.trim())?.[1];
+        if (id && isWidgetId(id)) return widget(id);
         const only = tokens.filter((t) => !(t.type === "text" && !t.raw.trim()));
         if (only.length === 1 && only[0].type === "image") {
           const { href, text, title } = only[0] as { href: string; text: string; title?: string | null };
@@ -61,11 +77,18 @@ export function renderMarkdown(article: Pick<Article, "content" | "images">): st
       image: ({ href, text }) => img(href, text),
     },
   });
+  const widget = (id: WidgetId) => {
+    widgets.push(id);
+    const n = widgets.filter((w) => w === id).length;
+    const titleId = n > 1 ? `tw-title-${id}-${n}` : `tw-title-${id}`;
+    const m = WIDGET_META[id];
+    return `<section class="tw-widget" data-widget="${id}" aria-labelledby="${titleId}"><header class="tw-head"><p class="tw-kicker">${esc(m.kicker)}</p><h3 class="tw-title" id="${titleId}">${esc(m.title)}</h3><p class="tw-sub">${esc(m.subtitle)}</p></header><div class="tw-mount"></div><noscript><p class="tw-note">${esc(m.fallback)}</p></noscript></section>`;
+  };
   const html = marked.parse(md, { async: false });
-  if (sections.length < 4) return html;
+  if (sections.length < 4) return { html, widgets };
   const toc = `<nav class="toc" aria-label="Contents"><p>Contents</p><ol>${sections.map((s) => `<li><a href="#${s.id}">${s.html.replace(/<a [^>]*>|<\/a>/g, "")}</a></li>`).join("")}</ol></nav>`;
   const at = html.indexOf("<h2");
-  return html.slice(0, at) + toc + html.slice(at);
+  return { html: html.slice(0, at) + toc + html.slice(at), widgets };
 }
 
 /** Question/answer pairs from a "## FAQ" (or "Frequently asked questions") section, up to the next h2 or rule: each h3 a question, the text under it the answer. */
@@ -82,7 +105,7 @@ export function faqFromMarkdown(content: string): { q: string; a: string }[] {
     } else if (inFaq && t.type === "heading" && t.depth === 3) {
       flush();
       cur = { q: plain(t.text), a: [] };
-    } else if (inFaq && cur && t.type !== "space") cur.a.push(plain(t.raw));
+    } else if (inFaq && cur && t.type !== "space" && !(t.type === "paragraph" && WIDGET_LINE.test(t.text.trim()))) cur.a.push(plain(t.raw));
   }
   flush();
   return out;
@@ -184,7 +207,7 @@ nav a:hover,.release:hover .release-more,.kicker a:hover{text-decoration:underli
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
 `;
 
-export function page(o: { title: string; description: string; path: string; image?: string | null; hero: string; body: string; cover?: boolean; jsonLd?: object; cta?: boolean; css?: string; lang?: Lang; alt?: string }): string {
+export function page(o: { title: string; description: string; path: string; image?: string | null; hero: string; body: string; cover?: boolean; jsonLd?: object; cta?: boolean; css?: string; scripts?: string; lang?: Lang; alt?: string }): string {
   const url = SITE + o.path;
   const t = UI[o.lang ?? "en"];
   return `<!doctype html>
@@ -219,6 +242,7 @@ ${o.path === RELEASE ? "" : `<a class="release" href="${RELEASE}"><span>${t.rele
 <p>${t.colophon}</p>
 <nav aria-label="${t.footerNav}"><a href="/help/">${t.help}</a><a href="${t.apps}">${t.appsLabel}</a><a href="/blog">${t.blog}</a><a href="https://www.npmjs.com/package/@tilawa/core" target="_blank" rel="noopener">npm</a><a href="${GITHUB}" target="_blank" rel="noopener">GitHub</a>${t.lang === "en" ? `<a href="/support">Support</a><a href="/privacy">Privacy</a>` : ""}</nav>
 </footer>
+${o.scripts ?? ""}
 </body>
 </html>`;
 }
@@ -250,6 +274,7 @@ export function createBlog(cfg: BlogConfig) {
   const apiUrl = cfg.apiUrl ?? "https://rankfirst.co/api/v1";
   const doFetch = cfg.fetch ?? fetch;
   const cache = new Map<string, { at: number; value: unknown }>();
+  const localPosts = cfg.localPosts ?? LOCAL_POSTS;
 
   async function api<T>(path: string): Promise<T | null> {
     const hit = cache.get(path);
@@ -265,7 +290,12 @@ export function createBlog(cfg: BlogConfig) {
       return (hit?.value as T) ?? null;
     }
   }
-  const list = async () => (await api<{ items: Summary[] }>("/articles?limit=200"))?.items ?? [];
+  // Local posts replace RankFirst's of the same slug. Newest first, undated last.
+  const list = async (): Promise<Summary[]> => {
+    const remote = ((await api<{ items: Summary[] }>("/articles?limit=200"))?.items ?? []).filter((a) => !localPosts.has(a.slug));
+    const time = (a: Summary) => (a.publishedAt ? Date.parse(a.publishedAt) : -Infinity);
+    return [...localPosts.values(), ...remote].sort((a, b) => time(b) - time(a));
+  };
 
   app.get("/blog", async (c) => {
     const items = await list();
@@ -284,17 +314,22 @@ export function createBlog(cfg: BlogConfig) {
       .join("")}</channel></rss>`);
   });
 
-  app.get("/blog/:slug", async (c) => {
-    const a = await api<Article>(`/articles/${encodeURIComponent(c.req.param("slug"))}`);
+  // No dot in a slug, so files under /blog (widgets.js) fall through to the static files.
+  app.get("/blog/:slug{[^/.]+}", async (c) => {
+    const slug = c.req.param("slug");
+    const local = localPosts.get(slug);
+    const a: Article | null = local ? { ...local, wordCount: wordCount(local.content) } : await api<Article>(`/articles/${encodeURIComponent(slug)}`);
     if (!a) return c.html(page({ title: "Not found · Tilawa", description: "", path: c.req.path, hero: `<p class="kicker"><a href="/blog">Blog</a></p><h1>This post isn't here.</h1><p class="lede">It may have moved. <a href="/blog">See all posts</a>.</p>`, body: "" }), 404);
     const path = `/blog/${encodeURIComponent(a.slug)}`;
     const hero = `<p class="kicker"><a href="/blog">Blog</a>${a.publishedAt ? ` · <time datetime="${esc(a.publishedAt)}">${date(a.publishedAt)}</time>` : ""}</p><h1>${esc(a.headline)}</h1>`; // the excerpt is the first paragraph, so the hero leaves it to the post
-    const body = `<article>${a.coverImage ? `<img class="cover" src="${esc(a.coverImage)}" alt="" />` : ""}<div class="prose">${renderMarkdown(a)}</div></article>`;
+    const { html, widgets } = renderMarkdownWithWidgets(a);
+    const body = `<article>${a.coverImage ? `<img class="cover" src="${esc(a.coverImage)}" alt="" />` : ""}<div class="prose">${html}</div></article>`;
+    const image = a.coverImage?.startsWith("/") ? SITE + a.coverImage : a.coverImage; // share cards need an absolute URL
     const posting = {
       "@type": "BlogPosting",
       headline: a.headline,
       description: a.excerpt,
-      image: a.coverImage ?? undefined,
+      image: image ?? undefined,
       datePublished: a.publishedAt ?? undefined,
       dateModified: a.updatedAt,
       keywords: a.keyword ?? undefined,
@@ -306,7 +341,7 @@ export function createBlog(cfg: BlogConfig) {
     const faq = faqFromMarkdown(a.content);
     const faqPage = faq.length > 1 && { "@type": "FAQPage", mainEntity: faq.map((f) => ({ "@type": "Question", name: f.q, acceptedAnswer: { "@type": "Answer", text: f.a } })) };
     const jsonLd = { "@context": "https://schema.org", "@graph": faqPage ? [posting, faqPage] : [posting] };
-    return c.html(page({ title: `${a.headline} · Tilawa`, description: a.excerpt, path, image: a.coverImage, hero, body, cover: !!a.coverImage, jsonLd }));
+    return c.html(page({ title: `${a.headline} · Tilawa`, description: a.excerpt, path, image, hero, body, cover: !!a.coverImage, jsonLd, ...(widgets.length ? { css: WIDGET_CSS, scripts: WIDGETS_SCRIPT } : {}) }));
   });
 
   app.get("/sitemap.xml", async (c) => {

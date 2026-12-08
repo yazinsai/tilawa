@@ -1,6 +1,8 @@
 import { createHmac } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { createBlog, faqFromMarkdown, renderMarkdown, verifySignature } from "../server/blog";
+import { createBlog, faqFromMarkdown, renderMarkdown, renderMarkdownWithWidgets, verifySignature } from "../server/blog";
+import { type LocalArticle, wordCount } from "../server/blog-posts/types";
+import { WIDGET_CSS } from "../server/blog-widgets-css";
 
 const article = {
   slug: "memorize-faster",
@@ -13,7 +15,7 @@ const article = {
   images: [{ url: "https://cdn.example/rehal.png", alt: "Rehal", originalPrompt: "A photo of a rehal", status: "ready" }],
 };
 
-function fakeApi() {
+function fakeApi(localPosts?: ReadonlyMap<string, LocalArticle>) {
   const calls: string[] = [];
   const fetch = (async (url: string) => {
     calls.push(url);
@@ -21,7 +23,7 @@ function fakeApi() {
     if (url.endsWith("/articles/memorize-faster")) return Response.json(article);
     return new Response("{}", { status: 404 });
   }) as typeof globalThis.fetch;
-  return { calls, app: createBlog({ apiKey: "k", webhookSecret: "s", apiUrl: "https://rf/api/v1", fetch }) };
+  return { calls, app: createBlog({ apiKey: "k", webhookSecret: "s", apiUrl: "https://rf/api/v1", fetch, localPosts }) };
 }
 
 describe("renderMarkdown", () => {
@@ -106,5 +108,88 @@ describe("blog routes", () => {
     expect(res.status).toBe(200);
     await app.request("/blog");
     expect(calls).toHaveLength(2);
+  });
+});
+
+describe("widgets", () => {
+  const content = [
+    "Intro.", "",
+    "## One", "", ":::widget hifz-pace-calculator", "",
+    "## Two", "", ":::widget hifz-pace-calculator", "",
+    "## Three", "", ":::widget evil-script", "", ":::widget <img src=x onerror=alert(1)>", "",
+    "```md", ":::widget hifz-readiness-check", "```", "",
+    "## FAQ", "", "### How long?", "", "About two years.", "", ":::widget tilawa-model-picker",
+  ].join("\n");
+  const { html, widgets } = renderMarkdownWithWidgets({ content });
+  it("renders a known widget's frame with a no-JS fallback, outside the contents list", () => {
+    expect(widgets).toEqual(["hifz-pace-calculator", "hifz-pace-calculator", "tilawa-model-picker"]);
+    expect(html).toContain('<section class="tw-widget" data-widget="hifz-pace-calculator" aria-labelledby="tw-title-hifz-pace-calculator"><header class="tw-head"><p class="tw-kicker">');
+    expect(html).toContain('id="tw-title-hifz-pace-calculator-2"');
+    expect(html).toMatch(/<div class="tw-mount"><\/div><noscript><p class="tw-note">Turn on JavaScript/);
+    const toc = html.slice(html.indexOf('<nav class="toc"'), html.indexOf("</nav>"));
+    expect(toc).toContain('href="#one"');
+    expect(toc).not.toContain("tw-");
+    expect(faqFromMarkdown(content)).toEqual([{ q: "How long?", a: "About two years." }]);
+  });
+  it("leaves unknown ids and code blocks as text", () => {
+    expect(html).toContain("<p>:::widget evil-script</p>");
+    expect(html).not.toContain('data-widget="evil-script"');
+    expect(html).not.toContain("<img src=x");
+    expect(html).toContain(":::widget hifz-readiness-check\n</code></pre>");
+    expect(html.match(/data-widget=/g)).toHaveLength(3);
+  });
+  it("counts words without widget lines or code", () => {
+    expect(wordCount("Two words.\n\n:::widget hifz-pace-calculator\n\n```ts\nconst x = 1;\n```\n\n## And — more")).toBe(4);
+  });
+});
+
+describe("local posts", () => {
+  const local = (slug: string, publishedAt: string, extra: Partial<LocalArticle> = {}): LocalArticle => ({
+    slug, headline: `Local ${slug}`, excerpt: `Local excerpt ${slug}`, coverImage: null, publishedAt, updatedAt: publishedAt, keyword: null, content: "Hello there.", ...extra,
+  });
+  const posts = new Map([
+    ["memorize-faster", local("memorize-faster", "2026-12-01T00:00:00.000Z", { coverImage: "/blog/memorize-faster/cover.png", content: "Intro.\n\n:::widget hifz-pace-calculator" })],
+    ["old-local", local("old-local", "2025-01-01T00:00:00.000Z")],
+  ]);
+  const count = (s: string, sub: string) => s.split(sub).length - 1;
+
+  it("serves a local post in place of RankFirst's, with absolute share images and its widget assets", async () => {
+    const { app, calls } = fakeApi(posts);
+    const post = await (await app.request("/blog/memorize-faster")).text();
+    expect(post).toContain("<h1>Local memorize-faster</h1>");
+    expect(post).not.toContain("How to memorize faster");
+    expect(calls.some((u) => u.endsWith("/articles/memorize-faster"))).toBe(false);
+    expect(post).toContain('<img class="cover" src="/blog/memorize-faster/cover.png"');
+    expect(post).toContain('<meta property="og:image" content="https://tilawa.dev/blog/memorize-faster/cover.png" />');
+    expect(post).toContain('"image":"https://tilawa.dev/blog/memorize-faster/cover.png"');
+    expect(post).toContain('"wordCount":1');
+    expect(post).toContain('<script type="module" src="/blog/widgets.js"></script>');
+    expect(post).toContain(WIDGET_CSS);
+
+    const plain = await (await app.request("/blog/old-local")).text();
+    expect(plain).toContain("<h1>Local old-local</h1>");
+    expect(plain).not.toContain("widgets.js");
+    expect(plain).not.toContain(".tw-widget{");
+  });
+
+  it("lists each slug once, newest first, in the index, RSS and sitemap", async () => {
+    const { app } = fakeApi(posts);
+    const index = await (await app.request("/blog")).text();
+    expect(count(index, 'href="/blog/memorize-faster"')).toBe(1);
+    expect(index).toContain("Local excerpt memorize-faster");
+    expect(index).not.toContain("How to memorize faster");
+    expect(index.indexOf('href="/blog/memorize-faster"')).toBeLessThan(index.indexOf('href="/blog/old-local"'));
+    const rss = await (await app.request("/blog/rss.xml")).text();
+    expect(count(rss, "<link>https://tilawa.dev/blog/memorize-faster</link>")).toBe(1);
+    expect(rss).toContain("<title>Local memorize-faster</title>");
+    const sitemap = await (await app.request("/sitemap.xml")).text();
+    expect(count(sitemap, "<loc>https://tilawa.dev/blog/memorize-faster</loc>")).toBe(1);
+    expect(sitemap).toContain("<loc>https://tilawa.dev/blog/old-local</loc>");
+  });
+
+  it("leaves /blog/widgets.js to the static files", async () => {
+    const { app, calls } = fakeApi(posts);
+    await app.request("/blog/widgets.js");
+    expect(calls.some((u) => u.includes("widgets"))).toBe(false);
   });
 });
