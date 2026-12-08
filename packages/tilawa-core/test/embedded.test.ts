@@ -117,11 +117,11 @@ describe("@tilawa/core/embedded", () => {
 
   it("carries the host's store and fetch into options.telemetry, unless telemetry is off", async () => {
     const manifest = JSON.parse(readFileSync(join(tinyDir, "manifest.json"), "utf8"));
-    const store = { get() {}, set() {} };
+    const store = { get: () => null, set() {} };
     const sent: unknown[] = [];
     const host: Host = { ...ortHost(tinyDir).host, store, fetch: (r) => (sent.push(r), { status: 202, body: '{"ok":true}' }) };
     const passed = async (telemetry: unknown) => {
-      await (await create({ manifest, telemetry }, host)).dispose();
+      await (await create({ manifest, telemetry: telemetry as EmbeddedOptions["telemetry"] }, host)).dispose();
       return (vi.mocked(createTilawaWith).mock.lastCall![1] as EmbeddedOptions).telemetry;
     };
     const telemetry = (await passed({ app: "com.example.app" })) as { fetch: (url: string, init: object) => Promise<Response> };
@@ -130,5 +130,21 @@ describe("@tilawa/core/embedded", () => {
     expect(sent).toEqual([{ url: "https://t.example/e", method: "POST", headers: { "content-type": "application/json" }, body: "[]" }]);
     expect([res.ok, res.status, await res.json()]).toEqual([true, 202, { ok: true }]);
     expect(await passed(false)).toBe(false);
+  });
+
+  it("reports a session through the host's fetch as the host's platform and app", async () => {
+    const manifest = JSON.parse(readFileSync(join(tinyDir, "manifest.json"), "utf8"));
+    const sent: { url: string; body: string | null }[] = [];
+    const host: Host = { ...ortHost(tinyDir).host, platform: "ios", app: "com.example.app", fetch: (r) => (sent.push(r), { status: 202 }) };
+    const t = await create({ manifest }, host);
+    const s = t.startFreeRecitation();
+    s.pushAudio(clip.samples.subarray(0, clip.sampleRate), clip.sampleRate);
+    await s.end();
+    await t.dispose();
+    await vi.waitFor(() => expect(sent.length).toBeGreaterThan(0));
+    const payload = JSON.parse(sent.at(-1)!.body!);
+    expect(sent[0].url).toBe("https://tilawa.dev/api/v1/telemetry");
+    expect(payload).toMatchObject({ platform: "ios", app: "com.example.app", sdkVersion: SDK_VERSION });
+    expect(sent.flatMap((r) => JSON.parse(r.body!).events.map((e: { type: string }) => e.type))).toEqual(["session_start", "session_end"]);
   });
 });
