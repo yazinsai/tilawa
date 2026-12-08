@@ -80,7 +80,7 @@ class TilawaException(val name: String, message: String, val detail: String? = n
  * engine (docs/adr/0002) in QuickJS on a thread of its own, with ONNX Runtime for the model.
  */
 class Tilawa private constructor(
-    private val engine: Engine,
+    internal val engine: Engine,
     private val context: Context?,
     val model: ModelInfo,
     /** The `capabilities` event every session sends first. */
