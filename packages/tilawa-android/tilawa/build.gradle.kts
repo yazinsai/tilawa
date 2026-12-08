@@ -3,6 +3,7 @@ import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 plugins {
     id("com.android.library")
     id("org.jetbrains.kotlin.android")
+    `maven-publish`
 }
 
 // The engine is @tilawa/core/embedded from this repo's packages/tilawa-core: same version, same pin as npm.
@@ -36,6 +37,14 @@ android {
         getByName("androidTest").assets.srcDirs("src/sharedTest/fixtures", layout.buildDirectory.dir("generated/deviceFixtures"))
     }
     testOptions.unitTests.isReturnDefaultValues = true // android.util.Log in the JVM tests
+    publishing.singleVariant("release")
+}
+
+// `./gradlew :tilawa-android:publish` puts the AAR in build/repo, a Maven repository that the Flutter plugin's example
+// reads. A Flutter app can't include this build directly: Flutter needs a newer Android Gradle plugin than this one.
+publishing {
+    publications.register<MavenPublication>("release") { afterEvaluate { from(components["release"]) } }
+    repositories.maven(rootDir.resolve("build/repo")) { name = "local" }
 }
 
 kotlin {

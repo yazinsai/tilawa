@@ -56,13 +56,14 @@ describe("telemetry", () => {
     ]);
 
     // The same store keeps the same id; a disposed session still counts as ended.
-    const again = await tinyTilawa({ telemetry: { fetch: fetch as never, store } });
+    const again = await tinyTilawa({ telemetry: { fetch: fetch as never, store, platform: "flutter-web" } });
     again.startFreeRecitation();
     await again.dispose();
     await t.dispose();
     await settle();
     expect(bodies.at(-1)!.installId).toBe(body.installId);
     expect(bodies.at(-1)!.app).toBe("@tilawa/core"); // the nearest package.json
+    expect(bodies.at(-1)!.platform).toBe("flutter-web"); // a wrapper names itself
     expect(bodies.slice(2).flatMap((b) => b.events)).toEqual([
       { type: "session_start", mode: "free" },
       { type: "session_end", mode: "free", durationMs: 0 },

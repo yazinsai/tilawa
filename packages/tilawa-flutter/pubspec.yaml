@@ -1,0 +1,41 @@
+name: tilawa_sdk
+description: Live, word-by-word Quran recitation tracking and memorization-mistake detection, on the device. Wraps the Tilawa Swift and Kotlin SDKs and @tilawa/core/web.
+version: 3.0.0
+homepage: https://tilawa.dev
+repository: https://github.com/yazinsai/tilawa/tree/main/packages/tilawa-flutter
+
+environment:
+  sdk: ^3.10.0
+  flutter: '>=3.41.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_web_plugins:
+    sdk: flutter
+  web: ^1.1.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  plugin:
+    platforms:
+      android:
+        package: dev.tilawa.flutter
+        pluginClass: TilawaPlugin
+      ios:
+        pluginClass: TilawaPlugin
+        sharedDarwinSource: true
+      macos:
+        pluginClass: TilawaPlugin
+        sharedDarwinSource: true
+      web:
+        pluginClass: TilawaWeb
+        fileName: src/web.dart
+  assets:
+    # @tilawa/core/web as one ES module, for the web host only.
+    - path: assets/tilawa-web.js
+      platforms: [web]
