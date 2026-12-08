@@ -170,7 +170,7 @@ public struct TilawaError: Error, LocalizedError, Sendable, Equatable {
     public var message: String
     /// `TilawaLoadError`: `model`, `reference` or `warmup`.
     public var stage: String?
-    /// `MicrophoneError`: `denied` or `unavailable`.
+    /// `MicrophoneError`: `denied` or `unavailable`. `ReportSendError`: the HTTP status, nil for a network error.
     public var reason: String?
 
     public init(name: String, message: String, stage: String? = nil, reason: String? = nil) {
@@ -191,6 +191,6 @@ public struct TilawaError: Error, LocalizedError, Sendable, Equatable {
     }
 }
 
-private func json<T: Encodable>(_ value: T) -> String {
+func json<T: Encodable>(_ value: T) -> String {
     String(decoding: try! JSONEncoder().encode(value), as: UTF8.self)
 }

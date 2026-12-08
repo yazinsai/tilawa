@@ -26,6 +26,8 @@ class TilawaWeb {
   final _microphones = <String, _Microphone>{};
   final _lastPush = <String, Future<void>>{};
   final _failures = <String, PlatformException>{};
+  final _recorders = <String, _Recorder>{};
+  var _recorderSeq = 0;
 
   static Future<_Core> _load() async {
     final url = Uri.parse(web.document.baseURI).resolve(ui_web.assetManager.getAssetUrl('packages/tilawa_sdk/assets/tilawa-web.js'));
@@ -84,6 +86,25 @@ class TilawaWeb {
         case 'dispose':
           await _tilawas.remove(a['tilawa'])?.dispose().toDart;
           return null;
+        case 'record':
+          final options = {'source': a['source'], 'consent': ?a['consent'], 'contributor': ?a['contributor']};
+          final id = '${++_recorderSeq}';
+          _recorders[id] = (await _core).createRecorder(_session(a), options.jsify()! as JSObject);
+          return id;
+        case 'report':
+          final r = _recorders[a['recorder']] ?? (throw _error('RecorderError', 'The recorder is disposed'));
+          final input = {...a}..remove('recorder');
+          final files = (await _core).encodeReport(await r.report(input.jsify()! as JSObject).toDart);
+          return {'json': files.json, 'wav': files.wav.toDart};
+        case 'disposeRecorder':
+          _recorders.remove(a['recorder'])?.dispose();
+          return null;
+        case 'sendReport':
+          final core = await _core;
+          final report = await core.decodeReport(a['json']! as String, (a['wav']! as Uint8List).toJS).toDart;
+          // Only a missing endpoint means the Tilawa team's.
+          final options = a['endpoint'] == null ? <String, Object?>{} : {'endpoint': a['endpoint'], 'headers': a['headers']};
+          return (await core.sendReport(report, options.jsify()! as JSObject).toDart).dartify();
       }
       throw MissingPluginException();
     } catch (e) {
@@ -126,6 +147,20 @@ List<String> _jsons(JSArray<JSObject> events) => [for (final e in events.toDart)
 
 extension type _Core(JSObject _) implements JSObject {
   external JSPromise<_Tilawa> createTilawa(JSObject options);
+  external _Recorder createRecorder(_Session session, JSObject options);
+  external _Files encodeReport(JSObject report);
+  external JSPromise<JSObject> decodeReport(String json, JSUint8Array wav);
+  external JSPromise<JSObject> sendReport(JSObject report, JSObject options);
+}
+
+extension type _Recorder(JSObject _) implements JSObject {
+  external JSPromise<JSObject> report(JSObject input);
+  external void dispose();
+}
+
+extension type _Files(JSObject _) implements JSObject {
+  external String get json;
+  external JSUint8Array get wav;
 }
 
 extension type _Tilawa(JSObject _) implements JSObject {

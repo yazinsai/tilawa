@@ -107,7 +107,7 @@ Tilawa.version: string                                            // the @tilawa
 Tilawa.create(options: EmbeddedOptions, host: Host): Promise<Tilawa>
 ```
 
-It also installs `queueMicrotask` when the context has none (Bellard's QuickJS and the `jsc` shell have none). It needs nothing else from the context: no `console`, `fetch`, `crypto`, timers or `TextDecoder`.
+It also installs `queueMicrotask` when the context has none (Bellard's QuickJS and the `jsc` shell have none). It needs nothing else from the context: no `console`, `fetch`, `crypto`, timers or `TextDecoder`, except for report recorders (below).
 
 ### Threading and the job queue
 
@@ -231,6 +231,10 @@ Schema `v: 1`, the same as every `@tilawa/core` platform ([reference](../api.md#
 - A host function that throws or rejects makes the call that needed it reject. `create` rejects with `TilawaLoadError`. A failed `run` rejects that `pushAudio` with the host's own error, and the session ends (`state` becomes `"ended"`). Later pushes reject with `SessionEndedError`.
 - Errors carry `name` and `message`. Map them to native errors by `name`.
 - A host function must not call back into the session it serves.
+
+### Reports
+
+`Tilawa.createRecorder(session, options)` and `Tilawa.encodeReport(report)` are `@tilawa/core/report`'s, for reports from native apps ([reporting](../reporting.md#native-apps)). Options and report inputs are JSON. `encodeReport` returns `{ json, wav }`, `wav` a `Uint8Array` the host copies out (JavaScriptCore's `JSObjectGetTypedArrayBytesPtr` points at the start of the buffer, so add `JSObjectGetTypedArrayByteOffset`). A recorder needs `setTimeout(fn, ms)` and `clearTimeout(id)` for its expiry after the session ends: the host installs them as globals, calling `fn` on the engine thread. The host uploads the files itself, as a multipart POST: binary bodies stay out of the JS bridge.
 
 ### Telemetry
 

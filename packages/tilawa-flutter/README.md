@@ -145,6 +145,26 @@ Every error is a `TilawaException` with a `name`, a `message` and, for some, a `
 | `telemetry` | `true` | See [Telemetry](#telemetry). |
 | `onProgress` | none | Download progress of the model and the reference. |
 
+## Reports
+
+Let readers tell the Tilawa team (or your own server) when the engine got it wrong: a warning that wasn't a mistake, or a mistake it missed. A report is a short clip and what the engine showed, the same `report.json` and `audio.wav` as [`@tilawa/core/report`](../../docs/reporting.md#native-apps), on every platform. Recording is off until you start it, and nothing is built or sent without the reader's consent.
+
+```dart
+// What the reader agreed to in your consent screen. For the Tilawa team's endpoint, show the wording of
+// tilawa-help-report 2026-11-report-1 (docs/privacy.md) and pass that version.
+const consent = ReportConsent(policy: 'tilawa-help-report', version: '2026-11-report-1', send: true);
+final session = await tilawa.startFreeRecitation();
+final recorder = await session.startRecording(source: 'com.example.hifz'); // keeps the last 45 s in memory
+
+// The reader taps "That's not a mistake" under a warning and agrees to send it:
+final report = await recorder.report(IncidentKind.falseWarning, eventId: warning.id, claim: const ReportClaim(answer: ClaimAnswer.no), consent: consent);
+final receipt = await Tilawa.sendReport(report); // or endpoint: yourEndpoint, headers: {...}
+print(receipt.deleteToken);                       // show it to the reader once: it deletes the report
+await recorder.dispose();                         // drops the audio; otherwise it goes 10 minutes after the session ends
+```
+
+`report` waits for 5 s of audio after the moment, or for the session to end. `sendReport` retries the same bytes on network errors, 429 and 5xx, and throws `TilawaException` named `ConsentError` without consent, or `ReportSendError` (detail: the HTTP status) for other 4xx replies. `headers` need an `endpoint`. To send later, save `report.json` and `report.wav` and rebuild with `TilawaReport(json, wav)`.
+
 ## Telemetry
 
 On by default, as on every Tilawa platform: anonymous counts of sessions started and ended, their recited length, and load and inference errors. Never audio, text, Quran positions or anything about the user. Each report names the platform as `flutter-ios`, `flutter-macos`, `flutter-android` or `flutter-web`, and the app as your bundle id, package name or web hostname. Details are in [docs/telemetry.md](../../docs/telemetry.md).

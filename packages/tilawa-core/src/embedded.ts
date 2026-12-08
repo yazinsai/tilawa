@@ -15,6 +15,10 @@ import type { TelemetryStore } from "./telemetry.js";
 
 export type { Tilawa };
 export const version = SDK_VERSION;
+// Reporting (docs/reporting.md): `createRecorder(session, options)` and `encodeReport(report)` as in
+// `@tilawa/core/report`. The host uploads the files itself. A recorder needs the host's `setTimeout` and `clearTimeout`.
+export { createRecorder } from "./report/recorder.js";
+export { encodeReport } from "./report/artifact.js";
 
 // The session rethrows a subscriber's error on a microtask; QuickJS has no `queueMicrotask`.
 globalThis.queueMicrotask ??= (f) => void Promise.resolve().then(f);

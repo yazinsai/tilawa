@@ -13,6 +13,7 @@ public final class TilawaPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
     private var tilawas: [Int: Tilawa] = [:]
     private var sessions: [String: TilawaSession] = [:]
     private var microphones: [String: Microphone] = [:]
+    private var recorders: [String: TilawaRecorder] = [:]
 
     public static func register(with registrar: FlutterPluginRegistrar) {
         #if os(iOS)
@@ -117,9 +118,43 @@ public final class TilawaPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
         case "dispose":
             await tilawas.removeValue(forKey: a["tilawa"] as? Int ?? 0)?.dispose()
             return nil
+        case "record":
+            let r = try await session().startRecording(source: a["source"] as? String ?? "", consent: consent(a["consent"]),
+                                                       contributor: a["contributor"] as? String)
+            let id = UUID().uuidString
+            recorders[id] = r
+            return id
+        case "report":
+            guard let r = recorders[a["recorder"] as? String ?? ""] else { throw TilawaError(name: "RecorderError", message: "The recorder is disposed", reason: "disposed") }
+            guard let kind = IncidentKind(rawValue: a["kind"] as? String ?? "") else { throw TilawaError(name: "TypeError", message: "Unknown incident kind") }
+            let c = a["claim"] as? [String: Any] ?? [:]
+            let claim = ReportClaim(answer: (c["answer"] as? String).flatMap(ReportClaim.Answer.init(rawValue:)), question: c["question"] as? String,
+                                    note: c["note"] as? String, text: c["text"] as? String)
+            let report = try await r.report(kind, eventId: a["eventId"] as? String, atMs: a["atMs"] as? Double, claim: claim, consent: consent(a["consent"]))
+            return ["json": report.json, "wav": FlutterStandardTypedData(bytes: report.wav)]
+        case "disposeRecorder":
+            recorders.removeValue(forKey: a["recorder"] as? String ?? "")?.dispose()
+            return nil
+        case "sendReport":
+            let report = try TilawaReport(json: a["json"] as? String ?? "", wav: (a["wav"] as? FlutterStandardTypedData)?.data ?? Data())
+            let receipt: ReportReceipt
+            if let endpoint = a["endpoint"] as? String {
+                guard let url = URL(string: endpoint) else { throw TilawaError(name: "TypeError", message: "Bad endpoint URL: \(endpoint)") }
+                receipt = try await Tilawa.sendReport(report, to: url, headers: a["headers"] as? [String: String] ?? [:])
+            } else {
+                receipt = try await Tilawa.sendReport(report)
+            }
+            return ["reportId": receipt.reportId, "receivedAt": receipt.receivedAt as Any, "deleteToken": receipt.deleteToken as Any,
+                    "duplicate": receipt.duplicate, "status": receipt.status]
         default:
             return FlutterMethodNotImplemented
         }
+    }
+
+    private func consent(_ value: Any?) -> ReportConsent? {
+        guard let c = value as? [String: Any] else { return nil }
+        return ReportConsent(policy: c["policy"] as? String ?? "", version: c["version"] as? String ?? "", send: c["send"] as? Bool ?? false,
+                             training: c["training"] as? Bool ?? false, publicDataset: c["publicDataset"] as? Bool ?? false)
     }
 
     /// Sends the session's events, then `ended` (with the inference error that ended it, if one did).
