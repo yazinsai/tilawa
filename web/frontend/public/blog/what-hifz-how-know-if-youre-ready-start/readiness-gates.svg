@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 380" role="img" aria-label="Four gates before day one of hifz. One, fluent sight-reading: if not yet, spend 6 weeks reading a page aloud. Two, a fixed daily slot: if not yet, guard 20 minutes for 3 weeks. Three, a teacher or listener: if not yet, book one online check-in a week. Four, a revision-first mindset: if not yet, run a 90-day Juz Amma trial.">
+<title>Four gates before day one of hifz. One, fluent sight-reading: if not yet, spend 6 weeks reading a page aloud. Two, a fixed daily slot: if not yet, guard 20 minutes for 3 weeks. Three, a teacher or listener: if not yet, book one online check-in a week. Four, a revision-first mindset: if not yet, run a 90-day Juz Amma trial.</title>
+<defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2536F5"/><stop offset=".5" stop-color="#1B29E0"/><stop offset="1" stop-color="#0F1899"/></linearGradient></defs>
+<style>
+text{font-family:"Bricolage Grotesque",ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;fill:#FCFBF7;font-weight:600}
+.k{font-size:16px;font-weight:600;letter-spacing:.08em;fill-opacity:.7}
+.tag{font-size:11px;font-weight:650;letter-spacing:.1em;fill:#FFA34D}
+.m{fill-opacity:.7;font-weight:500}
+.c{text-anchor:middle}
+.ink{fill:#14151A}
+.flow{fill:none;stroke-linecap:round;animation:flow 1s linear infinite}
+@keyframes flow{to{stroke-dashoffset:-16}}
+.n0{animation:n0 8s infinite}@keyframes n0{0%,4%{fill:#FCFBF7}8%,92%{fill:#FFA34D}100%{fill:#FCFBF7}}
+.n1{animation:n1 8s infinite}@keyframes n1{0%,22%{fill:#FCFBF7}26%,92%{fill:#FFA34D}100%{fill:#FCFBF7}}
+.n2{animation:n2 8s infinite}@keyframes n2{0%,40%{fill:#FCFBF7}44%,92%{fill:#FFA34D}100%{fill:#FCFBF7}}
+.n3{animation:n3 8s infinite}@keyframes n3{0%,58%{fill:#FCFBF7}62%,92%{fill:#FFA34D}100%{fill:#FCFBF7}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}}
+</style>
+<rect width="720" height="380" fill="url(#bg)"/>
+<text class="k" x="32" y="46">FOUR GATES BEFORE DAY ONE</text>
+<path class="flow" d="M56 104V350" stroke="#FCFBF7" stroke-opacity=".5" stroke-width="2.5" stroke-dasharray="2 6"/>
+<circle class="n n0" cx="56" cy="104" r="19" fill="#FCFBF7"/><text class="c ink" x="56" y="111" font-size="19">1</text>
+<text x="92" y="100" font-size="20">Fluent sight-reading</text><text class="m" x="92" y="123" font-size="15">One new page aloud in under 3 minutes</text>
+<rect x="420" y="79" width="268" height="50" rx="12" fill="#FCFBF7" fill-opacity=".1" stroke="#FCFBF7" stroke-opacity=".35"/><text class="tag" x="438" y="98">IF NOT YET</text><text x="438" y="119" font-size="15">6 weeks of reading a page aloud</text>
+<circle class="n n1" cx="56" cy="170" r="19" fill="#FCFBF7"/><text class="c ink" x="56" y="177" font-size="19">2</text>
+<text x="92" y="166" font-size="20">Fixed daily slot</text><text class="m" x="92" y="189" font-size="15">The same time, protected every day</text>
+<rect x="420" y="145" width="268" height="50" rx="12" fill="#FCFBF7" fill-opacity=".1" stroke="#FCFBF7" stroke-opacity=".35"/><text class="tag" x="438" y="164">IF NOT YET</text><text x="438" y="185" font-size="15">20 minutes guarded for 3 weeks</text>
+<circle class="n n2" cx="56" cy="236" r="19" fill="#FCFBF7"/><text class="c ink" x="56" y="243" font-size="19">3</text>
+<text x="92" y="232" font-size="20">Teacher or listener</text><text class="m" x="92" y="255" font-size="15">Someone hears you recite each week</text>
+<rect x="420" y="211" width="268" height="50" rx="12" fill="#FCFBF7" fill-opacity=".1" stroke="#FCFBF7" stroke-opacity=".35"/><text class="tag" x="438" y="230">IF NOT YET</text><text x="438" y="251" font-size="15">One online check-in a week</text>
+<circle class="n n3" cx="56" cy="302" r="19" fill="#FCFBF7"/><text class="c ink" x="56" y="309" font-size="19">4</text>
+<text x="92" y="298" font-size="20">Revision-first mindset</text><text class="m" x="92" y="321" font-size="15">Review comes before new lines</text>
+<rect x="420" y="277" width="268" height="50" rx="12" fill="#FCFBF7" fill-opacity=".1" stroke="#FCFBF7" stroke-opacity=".35"/><text class="tag" x="438" y="296">IF NOT YET</text><text x="438" y="317" font-size="15">A 90-day Juz Amma trial</text>
+<rect x="40" y="340" width="32" height="22" rx="11" fill="#FFA34D"/><path d="M50 351l4 4 8-8" fill="none" stroke="#14151A" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+<text class="m" x="92" y="357" font-size="15">All four open? Start your first lesson.</text>
+</svg>
