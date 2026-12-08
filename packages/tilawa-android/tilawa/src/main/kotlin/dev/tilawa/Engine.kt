@@ -4,7 +4,6 @@ import ai.onnxruntime.OnnxJavaType
 import ai.onnxruntime.OnnxTensor
 import ai.onnxruntime.OrtEnvironment
 import ai.onnxruntime.OrtSession
-import android.util.Log
 import java.io.File
 import java.io.IOException
 import java.net.HttpURLConnection
@@ -114,7 +113,7 @@ internal class Engine(
         return done.await()
     }
 
-    /** Queues `op` without waiting for it (the microphone's pushes). A failure other than a closed session is logged. */
+    /** Queues `op` without waiting for it (the microphone's pushes). A failed push reaches the session's events. */
     fun post(op: String, arg: JSONObject, pcm: FloatArray? = null) = onThread {
         js.call("__tilawa", JSONObject().put("id", 0).put("op", op).put("arg", arg).toString(), pcm)
     }
@@ -126,6 +125,8 @@ internal class Engine(
             val disposed = TilawaException("SessionEndedError", "Tilawa is disposed")
             calls.values.forEach { it.completeExceptionally(disposed) }
             calls.clear()
+            sessions.values.forEach { it.finish(null) }
+            sessions.clear()
             if (::js.isInitialized) js.close()
             models.values.forEach { it.close() }
             models.clear()
@@ -146,7 +147,8 @@ internal class Engine(
     private fun host(op: String, arg: String?, buffers: Array<ByteBuffer>?): Any? = when (op) {
         "done" -> done(JSONObject(arg!!), buffers)
         "event" -> JSONObject(arg!!).let { sessions[it.getString("session")]?.deliver(it.getString("event")) }
-        "ended" -> sessions[arg!!]?.deliver(null)
+        "ended" -> JSONObject(arg!!).let { sessions.remove(it.getString("session"))?.finish(it.optJSONObject("error")?.let(::error)) }
+        "uuid" -> java.util.UUID.randomUUID().toString() // SecureRandom
         "loadModel" -> loadModel(JSONObject(arg!!))
         "run" -> run(JSONObject(arg!!), buffers!!)
         "release" -> models.remove(arg!!)?.close()
@@ -173,12 +175,12 @@ internal class Engine(
             val bytes = buffers?.firstOrNull()?.let { b -> ByteArray(b.remaining()).also { b.get(it) } }
             call?.complete(Reply(List(lines.length()) { lines.getString(it) }, bytes))
         } else {
-            val e = msg.getJSONObject("error")
-            val error = TilawaException(e.getString("name"), e.getString("message"), e.optString("detail").ifEmpty { null })
-            if (call != null) call.completeExceptionally(error)
-            else if (error.name != "SessionEndedError") Log.w(TAG, "push failed", error)
+            // A posted push (id 0) has no caller: its failure reaches the session's events with `ended`.
+            call?.completeExceptionally(error(msg.getJSONObject("error")))
         }
     }
+
+    private fun error(e: JSONObject) = TilawaException(e.getString("name"), e.getString("message"), e.optString("detail").ifEmpty { null })
 
     private fun loadModel(file: JSONObject): String {
         val options = OrtSession.SessionOptions().apply {
@@ -290,7 +292,6 @@ internal class Engine(
     }
 
     companion object {
-        private const val TAG = "Tilawa"
         private const val STACK_BYTES = 4L shl 20 // QuickJS's own limit is 1 MB; ONNX Runtime and JNI run on top
         private val TYPES = mapOf(
             "float32" to OnnxJavaType.FLOAT, "float64" to OnnxJavaType.DOUBLE, "float16" to OnnxJavaType.FLOAT16,
@@ -303,7 +304,11 @@ internal class Engine(
         private val GLUE = """
             (() => {
               const host = globalThis.__host;
+              // QuickJS has no crypto: ids (sessions, installs, reports) come from the platform's CSPRNG, not Math.random.
+              globalThis.crypto = { randomUUID: () => host("uuid") };
               const sessions = new Map(), waiting = new Map(), recorders = new Map(), timers = new Map();
+              const lastPush = new Map(), failures = new Map();
+              const errorJson = (e) => ({ name: e?.name ?? "Error", message: String(e?.message ?? e), detail: e?.stage ?? e?.reason });
               let tilawa = null, seq = 0, timerSeq = 0, recorderSeq = 0;
               // A report recorder's expiry: QuickJS has no timers of its own.
               globalThis.setTimeout = (fn, ms) => {
@@ -359,10 +364,20 @@ internal class Engine(
                   let live = false; // subscribe hands over capabilities at once; Kotlin has them already
                   s.subscribe((e) => live && host("event", JSON.stringify({ session: s.id, event: JSON.stringify(e) })));
                   live = true;
-                  s.onEnded(() => host("ended", s.id));
+                  // After the last push settles, so an inference failure that ended the session rides along.
+                  s.onEnded(() => Promise.resolve(lastPush.get(s.id)).then(() => {
+                    const error = failures.get(s.id);
+                    lastPush.delete(s.id);
+                    failures.delete(s.id);
+                    host("ended", JSON.stringify({ session: s.id, error: error && errorJson(error) }));
+                  }));
                   return [JSON.stringify({ id: s.id, mode: s.mode })];
                 },
-                push: ({ session: id, sampleRate }, pcm) => session(id).pushAudio(new Float32Array(pcm), sampleRate).then(lines),
+                push({ session: id, sampleRate }, pcm) {
+                  const pushed = session(id).pushAudio(new Float32Array(pcm), sampleRate);
+                  lastPush.set(id, pushed.catch((e) => void (e?.name !== "SessionEndedError" && failures.set(id, e))));
+                  return pushed.then(lines);
+                },
                 end: ({ session: id }) => session(id).end().then(lines),
                 mistakes: ({ session: id }) => lines(session(id).mistakes()),
                 record({ session: id, options }) {
@@ -398,7 +413,7 @@ internal class Engine(
                   .then(() => ops[op](arg, pcm))
                   .then(
                     (r) => host("done", JSON.stringify({ id, ok: true, lines: r.lines ?? r }), r.bytes && [r.bytes]),
-                    (e) => host("done", JSON.stringify({ id, ok: false, error: { name: e?.name ?? "Error", message: String(e?.message ?? e), detail: e?.stage ?? e?.reason } })),
+                    (e) => host("done", JSON.stringify({ id, ok: false, error: errorJson(e) })),
                   );
               };
             })();

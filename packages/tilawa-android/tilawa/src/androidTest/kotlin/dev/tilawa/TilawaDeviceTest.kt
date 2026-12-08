@@ -4,7 +4,13 @@ import android.util.Log
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.json.JSONObject
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
@@ -54,5 +60,29 @@ class TilawaDeviceTest {
         Log.i("TilawaBench", "first create (copy + verify + build) $firstMs ms; create from cache $createMs ms; Ya-Sin " +
             "${"%.1f".format(yasin.seconds)} s: ${perSecond(mic)} ms of JS+inference per audio second at 16 kHz, " +
             "${perSecond(runs[1].second.second)} pushed at ${yasin.sampleRate} Hz")
+    }
+
+    /** Disposing a session the microphone records into ends its events and stops the capture. */
+    @Test
+    fun disposeDuringListenEndsEventsAndStopsTheMicrophone() = runBlocking<Unit> {
+        InstrumentationRegistry.getInstrumentation().uiAutomation.grantRuntimePermission(context.packageName, android.Manifest.permission.RECORD_AUDIO)
+        val registry = File(context.cacheDir, "tiny-registry")
+        for ((from, to) in listOf("tiny-v2/model.onnx" to "tiny-v2-random/model.onnx", "registry/reference/ref-v3.json" to "reference/ref-v3.json")) {
+            val file = File(registry, to).apply { parentFile!!.mkdirs() }
+            assets.open(from).use { input -> file.outputStream().use { input.copyTo(it) } }
+        }
+        val manifest = JSONObject(assets.open("tiny-v2/manifest.json").use { it.readBytes().decodeToString() })
+        val options = TilawaOptions(assetBase = registry.toURI().toString(), telemetry = false, extra = mapOf("manifest" to manifest))
+        val tilawa = Tilawa.create(context, options)
+        val session = tilawa.startFreeRecitation()
+        val events = async(start = CoroutineStart.UNDISPATCHED) { session.events.toList() }
+        val mic = session.listen()
+        delay(500) // a few reads reach the engine
+        assertTrue(mic.isRecording)
+        session.dispose()
+        withTimeout(5_000) { events.await() }
+        assertTrue(session.isEnded)
+        withTimeout(2_000) { while (mic.isRecording) delay(20) } // within one 100 ms read
+        tilawa.dispose()
     }
 }
