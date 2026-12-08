@@ -4,6 +4,7 @@
 
 - **Telemetry, on by default.** `createTilawa` (web, Node, React Native) sends anonymous usage counts to `https://tilawa.dev/api/v1/telemetry`: session starts, session ends with their recited time and mode, and load, inference and `listen()` errors (code, trimmed message and stack, with directories removed), plus the app id, platform, SDK and model versions and a random install id. Never audio, transcripts, Quran positions or user identity. It never throws or blocks a session. Turn it off with `telemetry: false`, or `TILAWA_TELEMETRY=0` on Node; it stays off under `CI`, `VITEST` and `NODE_ENV=test` unless `telemetry.fetch` is injected. `telemetry: { app, store, endpoint, fetch }` overrides the defaults. See docs/telemetry.md.
 - **`sendReport` defaults to the Tilawa team.** `endpoint` is now optional and defaults to `TILAWA_REPORTS_ENDPOINT` (`https://tilawa.dev/help/api/v2/reports`), which accepts reports from any origin and from native apps. Consent stays mandatory: the server only accepts its own consent version (`tilawa-help-report` / `2026-11-report-1`). See docs/reporting.md.
+- **`@tilawa/core/embedded`** (experimental): the engine as one script for the JS engine inside a native SDK (JavaScriptCore on iOS and macOS, QuickJS on Android). The native host loads files and runs ONNX Runtime; events are the same as every other platform's. See `docs/adr/0002-native-sdks-embed-the-js-engine.md`.
 
 ## 2.1.0
 
