@@ -7,7 +7,11 @@ import java.security.MessageDigest
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -28,14 +32,20 @@ class TilawaTest {
     private val bundle = File(System.getProperty("tilawa.assets")!!, "tilawa/tilawa-embedded.js")
     private val yasin = Clip.wav(File(System.getProperty("tilawa.yasin")!!).readBytes())
 
-    private fun create(model: String, cache: File = tmp.newFolder(), options: TilawaOptions = TilawaOptions(telemetry = false)) = runBlocking {
-        val manifest = JSONObject(File(core, "test/fixtures/$model/manifest.json").readText())
+    private fun create(
+        model: String,
+        cache: File = tmp.newFolder(),
+        options: TilawaOptions = TilawaOptions(telemetry = false),
+        manifestText: (String) -> String = { it },
+        prelude: String = "",
+    ) = runBlocking {
+        val manifest = JSONObject(manifestText(File(core, "test/fixtures/$model/manifest.json").readText()))
         val registry = File(tmp.root, "registry-$model")
         if (!registry.exists()) {
             File(core, "test/fixtures/$model/model.onnx").copyTo(File(registry, "${manifest.getString("id")}/model.onnx"))
             File(core, "assets").copyRecursively(File(registry, "reference"))
         }
-        Tilawa.create(bundle.readBytes(), cache, "dev.tilawa.test", null, options.copy(assetBase = registry.toURI().toString(), extra = options.extra + ("manifest" to manifest)))
+        Tilawa.create(prelude.toByteArray() + bundle.readBytes(), cache, "dev.tilawa.test", null, options.copy(assetBase = registry.toURI().toString(), extra = options.extra + ("manifest" to manifest)))
     }
 
     private fun expectedEvents(name: String) = expected(javaClass.getResource("/expected/$name.jsonl")!!.readText())
@@ -94,6 +104,54 @@ class TilawaTest {
         session.end()
         val ended = assertThrows(TilawaException::class.java) { runBlocking { session.pushAudio(FloatArray(1600)) } }
         assertEquals("SessionEndedError", ended.name)
+        tilawa.dispose()
+    }
+
+    @Test fun `dispose during pushes ends the session's events`() = runBlocking {
+        val tilawa = create("tiny")
+        val session = tilawa.startFreeRecitation()
+        val events = async(start = CoroutineStart.UNDISPATCHED) { session.events.toList() }
+        repeat(10) { session.send(FloatArray(1600), 16_000) } // the microphone's path
+        session.dispose()
+        assertEquals("capabilities", withTimeout(10_000) { events.await() }.first().type)
+        assertTrue(session.isEnded)
+        // A collector after the end gets capabilities, then completes.
+        assertEquals(listOf("capabilities"), session.events.toList().map { it.type })
+        tilawa.dispose()
+    }
+
+    @Test fun `disposing the Tilawa ends its sessions' events`() = runBlocking {
+        val tilawa = create("tiny")
+        val session = tilawa.startFreeRecitation()
+        val events = async(start = CoroutineStart.UNDISPATCHED) { session.events.toList() }
+        session.send(FloatArray(1600), 16_000)
+        tilawa.dispose()
+        withTimeout(10_000) { events.await() }
+        assertTrue(session.isEnded)
+    }
+
+    // The manifest names a state input the model doesn't have, so the first inference fails, here on a push nobody awaits.
+    @Test fun `an inference failure on the microphone's push path ends events with its error`() = runBlocking {
+        val tilawa = create("tiny-v2", manifestText = { it.replace("\"cached_avg\"", "\"no_such_state\"") })
+        val session = tilawa.startFreeRecitation()
+        val events = async(start = CoroutineStart.UNDISPATCHED) { runCatching { session.events.toList() } }
+        session.send(FloatArray(16_000), 16_000)
+        val failure = withTimeout(10_000) { events.await() }.exceptionOrNull()
+        assertTrue("$failure", failure is TilawaException && failure.message!!.contains("no_such_state"))
+        assertTrue(session.isEnded)
+        // A collector after the end gets the same error.
+        val late = runCatching { session.events.toList() }.exceptionOrNull()
+        assertEquals((failure as TilawaException).name, (late as TilawaException).name)
+        tilawa.dispose()
+    }
+
+    // QuickJS has no crypto, so without the host's randomUUID the engine falls back to Math.random: pinned here to 0.
+    @Test fun `session and report ids come from the host's CSPRNG`() = runBlocking {
+        val tilawa = create("tiny", prelude = "Math.random = () => 0;\n")
+        val ids = List(3) { tilawa.startFreeRecitation().id }
+        val v4 = Regex("^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
+        assertTrue("$ids", ids.all(v4::matches))
+        assertEquals(3, ids.toSet().size)
         tilawa.dispose()
     }
 

@@ -47,11 +47,19 @@ class Microphone internal constructor(private val session: TilawaSession, contex
         maxOf(AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT), RATE), // ≥ 0.5 s
     )
 
+    /** True until the microphone stops: [stop], the session's [TilawaSession.dispose] or its end. */
+    val isRecording get() = reader.isAlive
+
     /** Stops recording, lets the queued audio through, then ends the session and returns [TilawaSession.end]'s events. */
     suspend fun stop(): List<TilawaEvent> {
-        running = false
+        halt()
         withContext(Dispatchers.IO) { reader.join() }
         return session.end()
+    }
+
+    /** Stops recording within one read (100 ms), from any thread, without ending the session. */
+    internal fun halt() {
+        running = false
     }
 
     private companion object {
