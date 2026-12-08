@@ -46,12 +46,10 @@ class TilawaPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventChanne
     private var activity: ActivityPluginBinding? = null
     private var permission: CompletableDeferred<Boolean>? = null
 
-    private val tilawas = HashMap<Int, Tilawa>()
-    private val sessions = HashMap<String, TilawaSession>()
-    private val microphones = HashMap<String, Microphone>()
-    private val recorders = HashMap<String, TilawaRecorder>()
-    /** The Tilawa each session and recorder belongs to, by its id (uuids: the two never collide). */
-    private val owners = HashMap<String, Int>()
+    private val tilawas = HashMap<Int, HostedTilawa>()
+    private val sessions = HashMap<String, HostedSession>()
+    /** Each recorder's session, by the recorder's id. */
+    private val recorders = HashMap<String, HostedSession>()
 
     override fun onAttachedToEngine(binding: FlutterPlugin.FlutterPluginBinding) {
         context = binding.applicationContext
@@ -64,19 +62,31 @@ class TilawaPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventChanne
         events.setStreamHandler(null)
         scope.cancel()
         permission?.complete(false)
-        val engines = tilawas.keys.toList().mapNotNull(::drop)
+        val engines = tilawas.values.map(::drop)
+        tilawas.clear()
         CoroutineScope(Dispatchers.Default).launch { engines.forEach { it.dispose() } }
     }
 
-    /** Removes the Tilawa and stops and drops every microphone, session and recorder it owns. The caller disposes it. */
-    private fun drop(id: Int): Tilawa? {
-        for (key in owners.filterValues { it == id }.keys) {
-            owners.remove(key)
-            microphones.remove(key)
-            sessions.remove(key)?.dispose() // stops its microphone
-            recorders.remove(key)?.dispose()
+    /**
+     * Forgets the session and disposes it and its recorders at once, so no call that resumes later finds them. The
+     * session's disposal halts its microphone without draining.
+     */
+    private fun forget(h: HostedSession) {
+        h.disposed = true
+        sessions.remove(h.session.id)
+        h.owner.sessions.remove(h.session.id)
+        for ((id, r) in h.recorders) {
+            recorders.remove(id)
+            r.dispose()
         }
-        return tilawas.remove(id)
+        h.session.dispose()
+    }
+
+    /** Forgets every session the Tilawa owns before anything waits. The caller disposes the Tilawa, releasing its model. */
+    private fun drop(t: HostedTilawa): Tilawa {
+        t.disposed = true
+        t.sessions.values.toList().forEach(::forget)
+        return t.tilawa
     }
 
     override fun onListen(arguments: Any?, events: EventChannel.EventSink) {
@@ -104,8 +114,10 @@ class TilawaPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventChanne
     }
 
     private suspend fun handle(call: MethodCall): Any? {
-        fun tilawa() = tilawas[call.argument<Int>("tilawa")] ?: throw TilawaException("Error", "This Tilawa is disposed")
-        fun session() = sessions[call.argument<String>("session")] ?: throw TilawaException("SessionEndedError", "The session is disposed")
+        fun tilawaDisposed() = TilawaException("Error", "This Tilawa is disposed")
+        fun sessionDisposed() = TilawaException("SessionEndedError", "The session is disposed")
+        fun tilawa() = tilawas[call.argument<Int>("tilawa")] ?: throw tilawaDisposed()
+        fun session() = sessions[call.argument<String>("session")] ?: throw sessionDisposed()
         return when (call.method) {
             "create" -> {
                 val id = call.argument<Int>("id")!!
@@ -122,8 +134,7 @@ class TilawaPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventChanne
                         scope.launch { sink?.success(mapOf("tilawa" to id, "progress" to mapOf("stage" to stage, "loaded" to p.loaded, "total" to p.total))) }
                     },
                 ))
-                drop(id)?.dispose() // a hot restart reuses ids
-                tilawas[id] = t
+                tilawas.put(id, HostedTilawa(t))?.let(::drop)?.dispose() // a hot restart reuses ids
                 val m = t.model
                 val model = JSONObject().put("id", m.id).putOpt("version", m.version).putOpt("sha256", m.sha256).putOpt("tier", m.tier).put("backend", m.backend)
                 mapOf("model" to model.toString(), "capabilities" to t.capabilities.json)
@@ -133,14 +144,19 @@ class TilawaPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventChanne
                 // Every policy field, typed or not, passes through as JSON.
                 val policy = call.argument<Map<String, Any?>>("policy")?.let { SessionPolicy(extra = it) }
                 val p = call.argument<Map<String, Int>>("passage")
-                val s = if (p == null) t.startFreeRecitation(policy) else t.startMemorization(Passage(p["surah"]!!, p["fromAyah"]!!, p["toAyah"]!!), policy)
-                sessions[s.id] = s
-                owners[s.id] = call.argument<Int>("tilawa")!!
-                scope.launch(start = CoroutineStart.UNDISPATCHED) { forward(s) }
+                val s = if (p == null) t.tilawa.startFreeRecitation(policy) else t.tilawa.startMemorization(Passage(p["surah"]!!, p["fromAyah"]!!, p["toAyah"]!!), policy)
+                if (t.disposed) {
+                    s.dispose()
+                    throw tilawaDisposed()
+                }
+                val h = HostedSession(t, s)
+                t.sessions[s.id] = h
+                sessions[s.id] = h
+                scope.launch(start = CoroutineStart.UNDISPATCHED) { forward(h) }
                 mapOf("id" to s.id, "mode" to s.mode)
             }
             "push" -> {
-                val s = session()
+                val s = session().session
                 val samples = call.argument<FloatArray>("samples")!!
                 val rate = call.argument<Int>("sampleRate")!!
                 // Queued in call order (each push enters the engine's queue before this returns). Its events, and an
@@ -153,36 +169,40 @@ class TilawaPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventChanne
                 }
                 null
             }
-            "end" -> session().end().map { it.json }
-            "mistakes" -> session().mistakes().map { it.json }
+            "end" -> session().session.end().map { it.json }
+            "mistakes" -> session().session.mistakes().map { it.json }
             "listen" -> {
-                val s = session()
+                val h = session()
                 askForMicrophone()
-                microphones[s.id] = s.listen()
+                // It ended or went while the user answered the permission prompt: nothing else would stop a microphone now.
+                if (h.ended || h.disposed) throw TilawaException("SessionEndedError", "listen() on a session that has ended")
+                h.microphone = h.session.listen()
                 null
             }
             "stop" -> {
-                val s = session()
-                (microphones.remove(s.id)?.stop() ?: s.end()).map { it.json }
+                val h = session()
+                (h.microphone?.stop() ?: h.session.end()).map { it.json }
             }
             "disposeSession" -> {
-                val id = call.argument<String>("session")
-                owners.remove(id)
-                microphones.remove(id)
-                sessions.remove(id)?.dispose() // stops its microphone
+                sessions[call.argument<String>("session")]?.let(::forget)
                 null
             }
             "dispose" -> {
-                drop(call.argument<Int>("tilawa")!!)?.dispose()
+                tilawas.remove(call.argument<Int>("tilawa"))?.let(::drop)?.dispose()
                 null
             }
             "record" -> {
-                val s = session()
-                val r = s.startRecording(call.argument<String>("source")!!, consent(call.argument("consent")), call.argument("contributor"))
-                java.util.UUID.randomUUID().toString().also { recorders[it] = r; owners[it] = owners[s.id]!! }
+                val h = session()
+                val r = h.session.startRecording(call.argument<String>("source")!!, consent(call.argument("consent")), call.argument("contributor"))
+                if (h.disposed) {
+                    r.dispose()
+                    throw sessionDisposed()
+                }
+                java.util.UUID.randomUUID().toString().also { h.recorders[it] = r; recorders[it] = h }
             }
             "report" -> {
-                val r = recorders[call.argument<String>("recorder")] ?: throw TilawaException("RecorderError", "The recorder is disposed", "disposed")
+                val id = call.argument<String>("recorder")
+                val r = recorders[id]?.recorders?.get(id) ?: throw TilawaException("RecorderError", "The recorder is disposed", "disposed")
                 val kind = IncidentKind.entries.firstOrNull { it.json == call.argument<String>("kind") } ?: throw TilawaException("TypeError", "Unknown incident kind")
                 val c = call.argument<Map<String, Any?>>("claim") ?: emptyMap()
                 val answer = (c["answer"] as String?)?.let { a -> ReportClaim.Answer.entries.first { it.name.equals(a, ignoreCase = true) } }
@@ -191,8 +211,8 @@ class TilawaPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventChanne
                 mapOf("json" to report.json, "wav" to report.wav)
             }
             "disposeRecorder" -> {
-                owners.remove(call.argument<String>("recorder"))
-                recorders.remove(call.argument<String>("recorder"))?.dispose()
+                val id = call.argument<String>("recorder")
+                recorders.remove(id)?.recorders?.remove(id)?.dispose()
                 null
             }
             "sendReport" -> {
@@ -210,17 +230,18 @@ class TilawaPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventChanne
     }
 
     /**
-     * Sends the session's events, then `ended` (with the inference error that ended it, if one did), and drops its
-     * microphone, which has stopped. The session stays until it or its Tilawa is disposed: `mistakes` still answers.
+     * Sends the session's events, then `ended` (with the inference error that ended it, if one did). Its microphone has
+     * stopped itself. The session stays until it or its Tilawa is disposed: `mistakes` still answers.
      */
-    private suspend fun forward(s: TilawaSession) {
+    private suspend fun forward(h: HostedSession) {
+        val s = h.session
         val e = try {
             s.events.collect { sink?.success(mapOf("session" to s.id, "event" to it.json)) }
             null
         } catch (e: TilawaException) {
             e
         }
-        microphones.remove(s.id)
+        h.ended = true
         val error = e?.let { mapOf("name" to it.name, "message" to it.message?.removePrefix("${it.name}: "), "detail" to it.detail) }
         sink?.success(mapOf("session" to s.id, "ended" to true, "error" to error))
     }
@@ -235,7 +256,13 @@ class TilawaPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventChanne
             val a = activity?.activity ?: return
             CompletableDeferred<Boolean>().also {
                 permission = it
-                a.requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQUEST)
+                try {
+                    a.requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQUEST)
+                } catch (_: RuntimeException) {
+                    // No request is pending, so no answer will come: listen reports the denial.
+                    permission = null
+                    it.complete(false)
+                }
             }
         }
         answer.await()
@@ -271,4 +298,18 @@ class TilawaPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventChanne
     private companion object {
         const val REQUEST = 0x7177
     }
+}
+
+/** A Tilawa and the sessions it owns. [disposed] is set before its teardown waits on anything; a call that waits re-checks it. */
+private class HostedTilawa(val tilawa: Tilawa) {
+    val sessions = HashMap<String, HostedSession>()
+    var disposed = false
+}
+
+/** A session and what it owns. [ended] and [disposed] are set the moment they happen; a call that waits re-checks them. */
+private class HostedSession(val owner: HostedTilawa, val session: TilawaSession) {
+    var microphone: Microphone? = null
+    val recorders = HashMap<String, TilawaRecorder>()
+    var ended = false
+    var disposed = false
 }

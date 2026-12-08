@@ -374,8 +374,11 @@ internal class Engine(
                   return [JSON.stringify({ id: s.id, mode: s.mode })];
                 },
                 push({ session: id, sampleRate }, pcm) {
-                  const pushed = session(id).pushAudio(new Float32Array(pcm), sampleRate);
-                  lastPush.set(id, pushed.catch((e) => void (e?.name !== "SessionEndedError" && failures.set(id, e))));
+                  const s = session(id);
+                  // An ended session's push only rejects (SessionEndedError): nothing for `ended` to wait for or keep.
+                  const active = s.state === "active";
+                  const pushed = s.pushAudio(new Float32Array(pcm), sampleRate);
+                  if (active) lastPush.set(id, pushed.catch((e) => void (e?.name !== "SessionEndedError" && failures.set(id, e))));
                   return pushed.then(lines);
                 },
                 end: ({ session: id }) => session(id).end().then(lines),
@@ -406,6 +409,8 @@ internal class Engine(
                   sessions.clear();
                   return [];
                 },
+                // What the glue still holds, for the JVM tests: an ended or disposed session leaves nothing behind.
+                retained: () => [JSON.stringify({ sessions: sessions.size, lastPush: lastPush.size, failures: failures.size, recorders: recorders.size })],
               };
               globalThis.__tilawa = (json, pcm) => {
                 const { id, op, arg } = JSON.parse(json);

@@ -273,13 +273,15 @@ class TilawaSession {
   }
 
   /// Starts keeping this session's recent audio in memory, for reports (docs/reporting.md): the last 45 s, until
-  /// [TilawaRecorder.dispose] or 10 minutes after the session ends. Call it right after starting the session. Nothing
-  /// leaves the device unless you pass a report to [Tilawa.sendReport]. A report needs [consent] with `send: true`, here
-  /// or in [TilawaRecorder.report]. [source] names your app (1 to 128 characters, such as its bundle id).
+  /// [TilawaRecorder.dispose], this session's [dispose], or 10 minutes after the session ends. Call it right after
+  /// starting the session. Nothing leaves the device unless you pass a report to [Tilawa.sendReport]. A report needs
+  /// [consent] with `send: true`, here or in [TilawaRecorder.report]. [source] names your app (1 to 128 characters, such
+  /// as its bundle id).
   Future<TilawaRecorder> startRecording({required String source, ReportConsent? consent, String? contributor}) async =>
       TilawaRecorder._((await _call('record', {'session': id, 'source': source, 'consent': ?consent?._toMap(), 'contributor': ?contributor}))! as String);
 
-  /// Drops the session's audio and listeners. Doesn't release the model.
+  /// Stops its microphone without draining, and drops the session's audio, listeners and recorders. Doesn't release
+  /// the model.
   Future<void> dispose() => _call('disposeSession', {'session': id});
 
   void _deliver(TilawaEvent event) {

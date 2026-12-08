@@ -130,6 +130,19 @@ class TilawaTest {
         assertTrue(session.isEnded)
     }
 
+    // The microphone stops within one read of the end, so its last pushes can land on an ended session.
+    @Test fun `pushes after the end leave nothing behind in the engine`() = runBlocking {
+        val tilawa = create("tiny")
+        val session = tilawa.startFreeRecitation()
+        session.pushAudio(FloatArray(1600))
+        session.end()
+        repeat(3) { session.send(FloatArray(1600), 16_000) }
+        assertEquals("""{"sessions":1,"lastPush":0,"failures":0,"recorders":0}""", tilawa.engine.call("retained").single())
+        session.dispose()
+        assertEquals("""{"sessions":0,"lastPush":0,"failures":0,"recorders":0}""", tilawa.engine.call("retained").single())
+        tilawa.dispose()
+    }
+
     // The manifest names a state input the model doesn't have, so the first inference fails, here on a push nobody awaits.
     @Test fun `an inference failure on the microphone's push path ends events with its error`() = runBlocking {
         val tilawa = create("tiny-v2", manifestText = { it.replace("\"cached_avg\"", "\"no_such_state\"") })
