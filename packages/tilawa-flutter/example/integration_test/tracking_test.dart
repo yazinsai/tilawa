@@ -46,4 +46,40 @@ void main() {
     await memorization.dispose();
     await tilawa.dispose();
   }, timeout: const Timeout(Duration(minutes: 10)));
+
+  // A call still running when its session or Tilawa is disposed either fails, or finishes and is torn down at once.
+  testWidgets('dispose tears down the sessions and recorders still starting', (_) async {
+    Matcher named(String name) => throwsA(isA<TilawaException>().having((e) => e.name, 'name', name));
+    // The call's result or error, caught at once: the teardown that races it decides which.
+    Future<Object?> outcome(Future<Object?> call) => call.then((v) => v, onError: (Object e) => e);
+    Future<String> gone<T>(Object? outcome, Future<void> Function(T made) isDead) async {
+      if (outcome is TilawaException) return 'refused (${outcome.name})';
+      await isDead(outcome as T);
+      return 'made, then torn down';
+    }
+
+    final tilawa = await Tilawa.create(const TilawaOptions(tier: TilawaTier.lite, telemetry: false));
+    // A recorder goes with its session.
+    final kept = await tilawa.startFreeRecitation();
+    final recorder = await kept.startRecording(source: 'dev.tilawa.example');
+    await kept.dispose();
+    await expectLater(recorder.report(IncidentKind.other), named('RecorderError'));
+    await kept.events.drain<void>();
+
+    final session = await tilawa.startFreeRecitation();
+    final recording = outcome(session.startRecording(source: 'dev.tilawa.example'));
+    await session.dispose();
+    final recorderRace = await gone<TilawaRecorder>(await recording, (r) => expectLater(r.report(IncidentKind.other), named('RecorderError')));
+
+    final last = await tilawa.startFreeRecitation();
+    final starting = outcome(tilawa.startFreeRecitation());
+    final lastRecording = outcome(last.startRecording(source: 'dev.tilawa.example'));
+    await tilawa.dispose();
+    final startRace = await gone<TilawaSession>(await starting, (s) => expectLater(s.mistakes(), named('SessionEndedError')));
+    final ownerRace = await gone<TilawaRecorder>(await lastRecording, (r) => expectLater(r.report(IncidentKind.other), named('RecorderError')));
+    await expectLater(last.mistakes(), named('SessionEndedError'));
+    await last.events.drain<void>();
+    // ignore: avoid_print
+    print('TILAWA races: record/disposeSession $recorderRace, start/dispose $startRace, record/dispose $ownerRace');
+  }, timeout: const Timeout(Duration(minutes: 10)));
 }
