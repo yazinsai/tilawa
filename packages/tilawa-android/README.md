@@ -18,6 +18,8 @@ dependencies {
 
 Building it needs the engine bundle first: `cd packages/tilawa-core && npm ci && npm run build` (see [The engine bundle](#the-engine-bundle)).
 
+`includeBuild` needs your app on the same Android Gradle plugin as this build (8.13). Otherwise, such as in a Flutter app, run `./gradlew :tilawa-android:publish` here and add `maven("path/to/tilawa/packages/tilawa-android/build/repo")` to your app's repositories.
+
 **minSdk 24.** onnxruntime-android sets that floor. QuickJS and the microphone code would run on 21.
 
 ## Permissions
@@ -72,7 +74,7 @@ Pushes run one at a time, in call order. Never call into the session from an aud
 
 | Kotlin | `@tilawa/core` |
 |---|---|
-| `suspend Tilawa.create(context, TilawaOptions(tier, models, assetBase, threads, providers, recordEvidence, telemetry, onProgress, extra))` | `createTilawa(options)` |
+| `suspend Tilawa.create(context, TilawaOptions(tier, models, assetBase, threads, providers, recordEvidence, telemetry, onProgress, extra, telemetryPlatform))` | `createTilawa(options)` |
 | `tilawa.capabilities`, `tilawa.model` | same |
 | `suspend tilawa.startFreeRecitation(policy?)`, `startMemorization(Passage, policy?)` | same |
 | `suspend tilawa.dispose()` | same |
@@ -98,6 +100,8 @@ On by default, as on every `@tilawa/core` platform: anonymous counts of sessions
 ```kotlin
 Tilawa.create(context, TilawaOptions(telemetry = false))
 ```
+
+`telemetryPlatform` names a wrapper instead of `android`: the Flutter plugin sends `flutter-android`.
 
 ## APK size
 

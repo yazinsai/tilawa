@@ -107,10 +107,11 @@ final class Engine: @unchecked Sendable {
     private func makeHost(_ ctx: JSContext) -> JSValue {
         let host = JSValue(newObjectIn: ctx)!
         #if os(iOS)
-        host.setValue("ios", forProperty: "platform")
+        let platform = "ios"
         #else
-        host.setValue("macos", forProperty: "platform")
+        let platform = "macos"
         #endif
+        host.setValue(options.telemetryPlatform ?? platform, forProperty: "platform")
         if let app = Bundle.main.bundleIdentifier { host.setValue(app, forProperty: "app") }
 
         let loadModel: @convention(block) (JSValue) -> JSValue = { [weak self] file in

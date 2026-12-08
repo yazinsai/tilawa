@@ -25,7 +25,7 @@ One small JSON body per batch, `POST https://tilawa.dev/api/v1/telemetry`:
 |---|---|
 | `installId` | A random id made on first use and kept in `store`. It isn't derived from the device, the user or the app's own ids. Clearing the store makes a new one. |
 | `app` | Your app: the page's hostname on the web, the `name` in the nearest `package.json` on Node, the bundle id or package name on React Native with Expo (otherwise `react-native`), or what you pass. |
-| `platform`, `sdkVersion`, `model` | `web` / `node` / `react-native`, this package's version, and the model id and registry version. |
+| `platform`, `sdkVersion`, `model` | `web` / `node` / `react-native` (`ios`, `macos` and `android` from the native SDKs, `flutter-ios`, `flutter-macos`, `flutter-android` and `flutter-web` from the Flutter plugin), this package's version, and the model id and registry version. |
 | `session_start` | A session was started (`startFreeRecitation` or `startMemorization`), with its mode. |
 | `session_end` | A session ended or was disposed. `durationMs` is the session clock: milliseconds of audio the engine heard. |
 | `error` | A model or reference that failed to load, an inference failure during a session, or a failed `listen()`. `code` is the error's name plus its stage or reason, `message` is trimmed to 500 characters and `stack` to 10 frames. Directories in paths and URLs are replaced with `…/`, so a path like `/Users/<name>/` never leaves. |
@@ -57,6 +57,7 @@ createTilawa({
     store: { get: (k) => storage.getItem(k), set: (k, v) => storage.setItem(k, v) }, // keeps installId; sync or async
     endpoint: "https://telemetry.example.com/tilawa", // default https://tilawa.dev/api/v1/telemetry
     fetch, // default globalThis.fetch
+    platform: "flutter-web", // for wrappers that run on this platform; default per platform (above)
   },
 });
 ```

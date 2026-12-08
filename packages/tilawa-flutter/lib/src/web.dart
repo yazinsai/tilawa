@@ -1,0 +1,151 @@
+import 'dart:async';
+import 'dart:js_interop';
+import 'dart:js_interop_unsafe';
+import 'dart:typed_data';
+import 'dart:ui_web' as ui_web;
+
+import 'package:flutter/services.dart';
+import 'package:flutter_web_plugins/flutter_web_plugins.dart';
+import 'package:web/web.dart' as web;
+
+/// The web host: answers the plugin's channels (see lib/tilawa_sdk.dart) with `@tilawa/core/web`, which the plugin ships
+/// as one ES module (`assets/tilawa-web.js`, built by `npm run sync-flutter` in packages/tilawa-core).
+class TilawaWeb {
+  TilawaWeb._();
+
+  static void registerWith(Registrar registrar) {
+    final host = TilawaWeb._();
+    MethodChannel('dev.tilawa/methods', const StandardMethodCodec(), registrar).setMethodCallHandler(host._handle);
+    PluginEventChannel<Object?>('dev.tilawa/events', const StandardMethodCodec(), registrar).setController(host._events);
+  }
+
+  final _events = StreamController<Object?>.broadcast();
+  late final Future<_Core> _core = _load();
+  final _tilawas = <int, _Tilawa>{};
+  final _sessions = <String, _Session>{};
+  final _microphones = <String, _Microphone>{};
+  final _lastPush = <String, Future<void>>{};
+  final _failures = <String, PlatformException>{};
+
+  static Future<_Core> _load() async {
+    final url = Uri.parse(web.document.baseURI).resolve(ui_web.assetManager.getAssetUrl('packages/tilawa_sdk/assets/tilawa-web.js'));
+    return (await importModule(url.toString().toJS).toDart) as _Core;
+  }
+
+  Future<Object?> _handle(MethodCall call) async {
+    final a = (call.arguments as Map).cast<String, Object?>();
+    try {
+      switch (call.method) {
+        case 'create':
+          final id = a['id']! as int;
+          final o = (a['options']! as Map).cast<String, Object?>();
+          final options = {...o, 'telemetry': o['telemetry'] == true ? {'platform': 'flutter-web'} : false}.jsify()! as JSObject;
+          options['onProgress'] = ((JSObject p) => _events.add({'tilawa': id, 'progress': p.dartify()})).toJS;
+          final t = await (await _core).createTilawa(options).toDart;
+          _tilawas[id] = t;
+          return {'model': _json(t.model), 'capabilities': _json(t.capabilities)};
+        case 'start':
+          final t = _tilawas[a['tilawa']] ?? (throw _error('Error', 'This Tilawa is disposed'));
+          // Arguments left out, not null: the engine defaults a missing policy only when it is undefined.
+          final s = t.callMethodVarArgs<_Session>(
+            (a['passage'] == null ? 'startFreeRecitation' : 'startMemorization').toJS,
+            [?a['passage'].jsify(), ?a['policy'].jsify()],
+          );
+          _sessions[s.id] = s;
+          s.subscribe(((JSObject e) => _events.add({'session': s.id, 'event': _json(e)})).toJS);
+          s.onEnded((() => unawaited(_ended(s.id))).toJS);
+          return {'id': s.id, 'mode': s.mode};
+        case 'push':
+          final s = _session(a);
+          final pushed = s.pushAudio((a['samples']! as Float32List).toJS, a['sampleRate']! as int).toDart;
+          _lastPush[s.id] = pushed.then((_) {}, onError: (Object e) {
+            final x = _platform(e);
+            if (x.code != 'SessionEndedError') _failures[s.id] = x;
+          });
+          return null;
+        case 'end':
+          return _jsons(await _session(a).end().toDart);
+        case 'mistakes':
+          return _jsons(_session(a).mistakes());
+        case 'listen':
+          final s = _session(a);
+          final t = _tilawas[a['tilawa']] ?? (throw _error('Error', 'This Tilawa is disposed'));
+          _microphones[s.id] = await t.listen(s).toDart;
+          return null;
+        case 'stop':
+          final s = _session(a);
+          final mic = _microphones.remove(s.id);
+          return _jsons(await (mic == null ? s.end() : mic.stop()).toDart);
+        case 'disposeSession':
+          final id = a['session'];
+          await _microphones.remove(id)?.stop().toDart.then((_) {}, onError: (_) {});
+          _sessions.remove(id)?.dispose();
+          return null;
+        case 'dispose':
+          await _tilawas.remove(a['tilawa'])?.dispose().toDart;
+          return null;
+      }
+      throw MissingPluginException();
+    } catch (e) {
+      throw _platform(e);
+    }
+  }
+
+  _Session _session(Map<String, Object?> a) =>
+      _sessions[a['session']] ?? (throw _error('SessionEndedError', 'The session is disposed'));
+
+  /// After the session's last push has settled, so an inference failure that ended it rides along.
+  Future<void> _ended(String id) async {
+    await _lastPush.remove(id);
+    final e = _failures.remove(id);
+    _events.add({
+      'session': id,
+      'ended': true,
+      if (e != null) 'error': {'name': e.code, 'message': e.message, 'detail': e.details},
+    });
+  }
+}
+
+PlatformException _error(String name, String message) => PlatformException(code: name, message: message);
+
+/// A JS error (`name`, `message`, and `stage` or `reason`) as the channel's error.
+PlatformException _platform(Object e) {
+  if (e is PlatformException) return e;
+  // dart2js turns a JS RangeError thrown synchronously (startMemorization's bad passage) into an ArgumentError.
+  if (e is ArgumentError) return _error('RangeError', '${e.message}');
+  if (e is Error || e is Exception) return _error('Error', '$e');
+  final o = e as JSObject;
+  String? text(String key) => o.has(key) && o[key].isA<JSString>() ? (o[key]! as JSString).toDart : null;
+  return PlatformException(code: text('name') ?? 'Error', message: text('message') ?? '$e', details: text('stage') ?? text('reason'));
+}
+
+@JS('JSON.stringify')
+external String _json(JSAny? value);
+
+List<String> _jsons(JSArray<JSObject> events) => [for (final e in events.toDart) _json(e)];
+
+extension type _Core(JSObject _) implements JSObject {
+  external JSPromise<_Tilawa> createTilawa(JSObject options);
+}
+
+extension type _Tilawa(JSObject _) implements JSObject {
+  external JSObject get model;
+  external JSObject get capabilities;
+  external JSPromise<_Microphone> listen(_Session session);
+  external JSPromise<JSAny?> dispose();
+}
+
+extension type _Session(JSObject _) implements JSObject {
+  external String get id;
+  external String get mode;
+  external JSFunction subscribe(JSFunction listener);
+  external JSFunction onEnded(JSFunction listener);
+  external JSPromise<JSArray<JSObject>> pushAudio(JSFloat32Array samples, int sampleRate);
+  external JSPromise<JSArray<JSObject>> end();
+  external JSArray<JSObject> mistakes();
+  external void dispose();
+}
+
+extension type _Microphone(JSObject _) implements JSObject {
+  external JSPromise<JSArray<JSObject>> stop();
+}

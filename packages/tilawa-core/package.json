@@ -78,6 +78,7 @@
     "sync-engine": "node scripts/sync-engine.mjs",
     "sync-docs": "node -e \"import { copyFileSync } from 'node:fs'; for (const f of ['README.md', 'LICENSE', 'NOTICE.md']) copyFileSync('../../' + f, f);\"",
     "sync-swift": "npm run build:embedded && node -e \"import { copyFileSync } from 'node:fs'; copyFileSync('dist/embedded/tilawa-embedded.js', '../tilawa-swift/Sources/Tilawa/Resources/tilawa-embedded.js');\"",
+    "sync-flutter": "node scripts/build-browser.mjs",
     "parity:golden": "node scripts/parity-golden.mjs",
     "prepack": "npm run sync-docs && npm run build",
     "test": "vitest run",
