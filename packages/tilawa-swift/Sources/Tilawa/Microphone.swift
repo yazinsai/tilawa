@@ -2,13 +2,18 @@ import AVFoundation
 
 /// The microphone streaming into a session (`tilawa.listen(session)`), resampled to 16 kHz mono. It survives
 /// interruptions (a call, Siri) and route changes (headphones), resuming when the system allows.
+///
+/// Every change to the audio engine runs on `queue`, so a restart from a notification can't race `stop()`.
 public final class Microphone: @unchecked Sendable {
     /// The device's input rate.
     public private(set) var sampleRate: Double = 0
 
     private let session: TilawaSession
     private let engine = AVAudioEngine()
+    private let queue = DispatchQueue(label: "dev.tilawa.microphone")
+    // On `queue` once started.
     private var observers: [NSObjectProtocol] = []
+    private var closed = false
 
     private init(_ session: TilawaSession) { self.session = session }
 
@@ -27,13 +32,13 @@ public final class Microphone: @unchecked Sendable {
                 let info = note.userInfo ?? [:]
                 let ended = (info[AVAudioSessionInterruptionTypeKey] as? UInt) == AVAudioSession.InterruptionType.ended.rawValue
                 let resume = AVAudioSession.InterruptionOptions(rawValue: info[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0).contains(.shouldResume)
-                if ended && resume { try? mic?.restart() }
+                if ended && resume { mic?.restart() }
             })
             #endif
             mic.observers.append(NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: mic.engine, queue: nil) { [weak mic] _ in
-                try? mic?.restart()
+                mic?.restart()
             })
-            try mic.run()
+            try mic.queue.sync { try mic.run() }
         } catch {
             mic.close()
             throw error as? TilawaError ?? TilawaError(name: "MicrophoneError", message: error.localizedDescription, reason: "unavailable")
@@ -59,14 +64,30 @@ public final class Microphone: @unchecked Sendable {
         try engine.start()
     }
 
-    /// After an interruption or a route change, which stop the engine and can change the input format.
-    private func restart() throws {
-        engine.stop()
-        engine.inputNode.removeTap(onBus: 0)
-        try run()
+    /// After an interruption or a route change, which stop the engine and can change the input format. Not once closed.
+    private func restart() {
+        queue.async { [weak self] in
+            guard let self, !closed else { return }
+            engine.stop()
+            engine.inputNode.removeTap(onBus: 0)
+            try? run()
+        }
     }
 
     private func close() {
+        queue.sync {
+            guard !closed else { return }
+            teardown()
+        }
+    }
+
+    /// Without `stop()`, the observers and the tap go with the microphone. Nothing else can hold it here, so no queue.
+    deinit {
+        if !closed { teardown() }
+    }
+
+    private func teardown() {
+        closed = true
         observers.forEach(NotificationCenter.default.removeObserver)
         observers = []
         engine.inputNode.removeTap(onBus: 0)
