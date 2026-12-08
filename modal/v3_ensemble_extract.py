@@ -384,7 +384,8 @@ def run_ensemble_extraction_on_rows(ens, feature_extractor, rows, waves, *, devi
                 t40, t20 = int(cpu["lengths_40ms"][j]), int(cpu["lengths_20ms"][j])
                 lp40 = cpu["log_probs"][j, :t40]
                 teacher_ids = ctc_greedy_decode(lp40.argmax(dim=-1))
-                ref_ids = v2x._normalize_ref_ids(row.get("ref_v3_ids"))
+                is_pseudo = row.get("target_kind") == "acoustic_pseudo_label"
+                ref_ids = teacher_ids if is_pseudo else v2x._normalize_ref_ids(row.get("ref_v3_ids"))
                 word_cuts, timing_aligned, u_per = [], None, -1.0
                 if ref_ids:
                     aln = ctc_viterbi_align(lp40, ref_ids, T_20=t20)
@@ -392,8 +393,9 @@ def run_ensemble_extraction_on_rows(ens, feature_extractor, rows, waves, *, devi
                     timing_aligned = np.full(t20, BLANK_ID, dtype=np.uint8)
                     for k, (s20, e20) in enumerate(aln.token_spans_20ms):
                         timing_aligned[s20:e20] = int(ref_ids[k])
-                    u_per = edit_distance(teacher_ids, ref_ids) / max(1, len(ref_ids))
-                    per_pairs.append((teacher_ids, ref_ids))
+                    if not is_pseudo:
+                        u_per = edit_distance(teacher_ids, ref_ids) / max(1, len(ref_ids))
+                        per_pairs.append((teacher_ids, ref_ids))
 
                 def head(name: str):
                     return cpu[name][j, :t20] if name in cpu else None
@@ -439,8 +441,9 @@ def run_ensemble_extraction_on_rows(ens, feature_extractor, rows, waves, *, devi
 
 def extract_ensemble_shard(ens, feature_extractor, src, dst, *, device, projectors=None,
                            timing_topk: int = v2x.DEFAULT_TIMING_TOPK, full_timing_fp16: bool = False,
-                           extraction_config: dict[str, Any] | None = None) -> dict[str, Any]:
-    """`v2_teacher_extract.extract_shard_targets` (non-learner path) for the ensemble: same streaming single-row
+                           extraction_config: dict[str, Any] | None = None,
+                           skip_pseudo_labels: bool = True, only_uids: set[str] | None = None) -> dict[str, Any]:
+    """`v2_teacher_extract.extract_shard_targets` for the ensemble: same streaming single-row
     groups, footer stats/config/UID list, atomic publish."""
     import pyarrow as pa
     import pyarrow.parquet as pq
@@ -476,10 +479,13 @@ def extract_ensemble_shard(ens, feature_extractor, src, dst, *, device, projecto
             if row["uid"] in seen:
                 raise ValueError("Duplicate corpus shard UID")
             seen.add(row["uid"])
-            if row.get("target_kind") == "acoustic_pseudo_label":
+            if only_uids is not None and str(row["uid"]) not in only_uids:
+                continue
+            if skip_pseudo_labels and row.get("target_kind") == "acoustic_pseudo_label":
                 skipped += 1
                 continue
-            v2x._normalize_ref_ids(row.get("ref_v3_ids"))  # validate before expensive inference
+            if skip_pseudo_labels:
+                v2x._normalize_ref_ids(row.get("ref_v3_ids"))  # validate before expensive inference
             wave = v2x.decode_audio_row(row)
             if wave is None or len(wave) < 0.2 * SR:
                 invalid_audio += 1
@@ -718,6 +724,78 @@ if modal is not None:
         data_vol.commit()
         if manifest["shards_failed"]:
             raise RuntimeError(f"Ensemble extraction failed for {manifest['shards_failed']} shards")
+        return manifest
+
+    @app.function(gpu=["H100", "A100-80GB", "L40S"], cpu=8, memory=49152, volumes=_gpu_volumes,
+                  secrets=[hf_secret], timeout=2 * 60 * 60)
+    def extract_learner_shards(
+        ckpt1: str,
+        ckpt2: str,
+        manifest_path: str = "/data/manifests/corpus-v2.json",
+        base_targets_dir: str = "/data/teacher-targets/v3-ens-t2",
+        out_dir: str = "/data/teacher-targets/v3-ens-t2-learners",
+        learner_sources: str = ",".join(v2x.DEFAULT_LEARNER_SOURCES),
+        hidden_layers: str = "24,48",
+        hidden_dim: int = 256,
+        w1: float = 0.45,
+        w2: float = 0.55,
+        temp1: float = 1.4123,
+        temp2: float = 1.5451,
+        anchor: str = "teacher2",
+        timing_topk: int = v2x.DEFAULT_TIMING_TOPK,
+        full_timing_fp16: bool = False,
+        overwrite: bool = False,
+    ) -> dict[str, Any]:
+        """Extract v3 ensemble as-said targets for Stage 2 learner adaptation (`stage=learner_adapt`)."""
+        import torch
+        from v3_teacher_ensemble import WaveFeatureExtractor
+
+        base, out = Path(base_targets_dir).resolve(), Path(out_dir).resolve()
+        if out == base or base in out.parents:
+            raise ValueError("out_dir must be separate from base_targets_dir")
+        data_vol.reload()
+        teacher_vol.reload()
+        v2x._corpus_shards.cache_clear()
+        sources = tuple(s.strip() for s in learner_sources.split(",") if s.strip())
+        layers = v2x.parse_layer_list(hidden_layers)
+        projectors, pca_sha = ({}, {}) if hidden_dim <= 0 else load_projectors(base, layers)
+        pca = json.loads((base / "pca.json").read_text()) if (base / "pca.json").exists() else {}
+        config = {
+            "version": 3, "ensemble": True, "anchor": anchor,
+            "ckpt1": v2x.checkpoint_identity(ckpt1), "ckpt2": v2x.checkpoint_identity(ckpt2),
+            "weights": [w1, w2], "temperatures": [temp1, temp2], "layers": list(layers),
+            "hidden_dim": hidden_dim, "timing_topk": timing_topk, "full_timing_fp16": full_timing_fp16,
+            "skip_pseudo_labels": False, "pseudo_label_targets": "teacher_greedy_as_said",
+            "learner_sources": sorted(sources), "pca_sha256": pca_sha,
+        }
+        plan = v2x.learner_shard_uids(manifest_path, sources)
+        if not plan:
+            raise RuntimeError(f"No learner rows for {sorted(sources)} in {manifest_path}")
+        device = torch.device("cuda")
+        ens = load_ensemble(ckpt1, ckpt2, device, layers, w1=w1, w2=w2, temp1=temp1, temp2=temp2, anchor=anchor)
+        fe = WaveFeatureExtractor(normalize=False)
+        root = v2x.corpus_shards_root(manifest_path)
+        results = []
+        for rel, uids in plan.items():
+            dst = out / Path(rel).with_suffix(".parquet")
+            if dst.exists() and not overwrite:
+                results.append({"shard": rel, "skipped": True, **v2x.resume_shard_stats(dst, config)})
+                continue
+            t0 = time.time()
+            stats = extract_ensemble_shard(
+                ens, fe, root / rel, dst, device=device, projectors=projectors or None,
+                timing_topk=timing_topk, full_timing_fp16=full_timing_fp16, extraction_config=config,
+                skip_pseudo_labels=False, only_uids=uids,
+            )
+            results.append({"shard": rel, "elapsed_s": round(time.time() - t0, 1), **stats})
+            print(json.dumps(results[-1]), flush=True)
+        manifest = v2x.write_targets_manifest(
+            out, results, ensemble=True, anchor=anchor, ckpt1=ckpt1, ckpt2=ckpt2, weights=[w1, w2],
+            temperatures=[temp1, temp2], base_targets_dir=str(base), learner_sources=sorted(sources),
+            pseudo_label_targets="teacher_greedy_as_said", hidden_layers=list(layers),
+            hidden_dim=hidden_dim, timing_topk=timing_topk, full_timing_fp16=full_timing_fp16, pca=pca,
+        )
+        data_vol.commit()
         return manifest
 
 
