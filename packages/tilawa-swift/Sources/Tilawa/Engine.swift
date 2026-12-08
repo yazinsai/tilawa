@@ -88,6 +88,11 @@ final class Engine: @unchecked Sendable {
         let clearTimeout: @convention(block) (JSValue) -> Void = { [weak self] id in self?.timers[Int(id.toInt32())] = nil }
         ctx.setObject(setTimeout, forKeyedSubscript: "setTimeout" as NSString)
         ctx.setObject(clearTimeout, forKeyedSubscript: "clearTimeout" as NSString)
+        // JavaScriptCore has no crypto: ids (sessions, installs, reports) come from the system CSPRNG, not Math.random.
+        let randomUUID: @convention(block) () -> String = { UUID().uuidString.lowercased() }
+        let crypto = JSValue(newObjectIn: ctx)!
+        crypto.setValue(randomUUID, forProperty: "randomUUID")
+        ctx.setObject(crypto, forKeyedSubscript: "crypto" as NSString)
         ctx.evaluateScript(try String(contentsOf: url, encoding: .utf8), withSourceURL: url)
         try ctx.rethrow()
         context = ctx
