@@ -3,7 +3,8 @@ import { clear, el, type WidgetMount } from "./dom.js";
 type Goal = "hifz" | "tajweed" | "script" | "habit" | "meanings";
 type State = { goal: Goal | "all"; budget: "any" | "free" | "paid"; privacy: "any" | "offline" };
 type Example = { name: string; href: string };
-type AppType = { name: string; bestAt: string; blindSpot: string; free: boolean; cost: string; offline: boolean; goals: Goal[]; examples: Example[] };
+type OfflineStatus = "offline" | "varies" | "online";
+type AppType = { name: string; bestAt: string; blindSpot: string; free: boolean; cost: string; offline: OfflineStatus; goals: Goal[]; examples: Example[] };
 
 const apps = (slug: string, name: string): Example => ({ name, href: `/apps#${slug}` });
 
@@ -14,7 +15,7 @@ const TYPES: AppType[] = [
     blindSpot: "No tajweed grading. Tilawa doesn't support fast hadr or children's voices yet.",
     free: true,
     cost: "Free options, such as Tilawa and Quran Pencil",
-    offline: true,
+    offline: "offline",
     goals: ["hifz"],
     examples: [{ name: "Tilawa", href: "/" }, apps("sahab-hifz", "Sahab Hifz"), apps("rusukh", "Rusūkh"), apps("quran-pencil", "Quran Pencil"), apps("islameco", "Islam Eco")],
   },
@@ -24,7 +25,7 @@ const TYPES: AppType[] = [
     blindSpot: "Your audio goes to a server, so no signal means no checking. Mistake alerts are often behind a subscription.",
     free: true,
     cost: "Free basics, paid mistake alerts",
-    offline: false,
+    offline: "online",
     goals: ["hifz"],
     examples: [],
   },
@@ -34,7 +35,7 @@ const TYPES: AppType[] = [
     blindSpot: "Costs money every month and needs a booked time. Quality varies between teachers.",
     free: false,
     cost: "Paid per minute or monthly",
-    offline: false,
+    offline: "online",
     goals: ["tajweed", "script", "hifz"],
     examples: [],
   },
@@ -44,19 +45,19 @@ const TYPES: AppType[] = [
     blindSpot: "Knowing a rule is not saying it right. No ear checks your voice.",
     free: true,
     cost: "Free basics, paid full course",
-    offline: false,
+    offline: "varies",
     goals: ["script", "tajweed"],
-    examples: [apps("sabaq", "Sabaq (French)"), apps("quran-tajweed", "Quran Tajweed (color-coded rules)")],
+    examples: [apps("sabaq", "Sabaq (French)"), apps("quran-tajweed", "Quran Tajweed (offline, color-coded rules)")],
   },
   {
-    name: "Hifz planners and revision schedulers",
+    name: "Hifz planners and daily habit apps",
     bestAt: "Turning a big goal into a daily amount, with new, recent and old revision on a schedule.",
     blindSpot: "A streak shows you showed up, not that you recited correctly.",
     free: true,
     cost: "Free basics, paid extras",
-    offline: true,
+    offline: "offline",
     goals: ["habit", "hifz"],
-    examples: [apps("rusukh", "Rusūkh"), apps("sahab-hifz", "Sahab Hifz"), apps("khatm", "Khatm"), apps("laqta", "Laqta")],
+    examples: [apps("rusukh", "Rusūkh"), apps("sahab-hifz", "Sahab Hifz"), apps("khatm", "Khatm (habit)"), apps("laqta", "Laqta (habit)")],
   },
   {
     name: "Ad-free audio Mushafs",
@@ -64,7 +65,7 @@ const TYPES: AppType[] = [
     blindSpot: "Nothing checks you. You hide the text and catch your own slips.",
     free: true,
     cost: "Free",
-    offline: true,
+    offline: "offline",
     goals: ["tajweed", "hifz", "script", "meanings"],
     examples: [apps("al-quran-app", "Al Quran (50+ offline reciters)")],
   },
@@ -74,9 +75,9 @@ const TYPES: AppType[] = [
     blindSpot: "Builds understanding, not recitation. Cap it at 5 to 10 minutes a day.",
     free: true,
     cost: "Free basics, paid lessons",
-    offline: false,
+    offline: "varies",
     goals: ["meanings"],
-    examples: [apps("nuqta", "Nuqta"), apps("quranreel", "Quran Reel")],
+    examples: [apps("nuqta", "Nuqta")],
   },
 ];
 
@@ -115,7 +116,9 @@ const GROUPS: { [K in keyof State]: { label: string; options: Option<K>[] } } = 
   privacy: { label: "Privacy and offline", options: [{ value: "any", label: "Any" }, { value: "offline", label: "Works offline & private" }] },
 };
 
-const matches = (t: AppType, s: State) => (s.goal === "all" || t.goals.includes(s.goal)) && (s.budget !== "free" || t.free) && (s.privacy !== "offline" || t.offline);
+const matches = (t: AppType, s: State) => (s.goal === "all" || t.goals.includes(s.goal)) && (s.budget !== "free" || t.free) && (s.privacy !== "offline" || t.offline === "offline");
+
+const offlineLabel = (o: OfflineStatus) => (o === "offline" ? el("span", { class: "tw-val" }, "Works offline") : o === "varies" ? "Offline varies by app" : "Needs internet");
 
 const card = (t: AppType) =>
   el(
@@ -127,7 +130,7 @@ const card = (t: AppType) =>
       el("strong", {}, t.name),
       el("p", {}, t.bestAt),
       el("p", { class: "tw-note" }, `Blind spot: ${t.blindSpot}`),
-      el("p", { class: "tw-note" }, t.cost, " · ", t.offline ? el("span", { class: "tw-val" }, "Works offline") : "Needs internet"),
+      el("p", { class: "tw-note" }, t.cost, " · ", offlineLabel(t.offline)),
       t.examples.length > 0 &&
         el("p", { class: "tw-note" }, "Examples: ", ...t.examples.flatMap((e, i) => [i ? ", " : "", el("a", { href: e.href }, e.name)])),
     ),
@@ -135,8 +138,8 @@ const card = (t: AppType) =>
 
 export const mount: WidgetMount = (container) => {
   const state: State = { goal: "all", budget: "any", privacy: "any" };
-  const count = el("p", { class: "tw-progress" });
-  const list = el("ul", { class: "tw-checklist", "aria-live": "polite" });
+  const count = el("p", { class: "tw-progress", "aria-live": "polite" });
+  const list = el("ul", { class: "tw-checklist" });
   const stack = el("div", { class: "tw-callout" });
 
   const render = () => {
@@ -145,7 +148,7 @@ export const mount: WidgetMount = (container) => {
     list.replaceChildren(...shown.map(card));
     const [first, second] = STACK[state.goal](state);
     clear(stack);
-    stack.append(el("strong", {}, "Recommended 2-app stack"), el("p", {}, `${first}, plus ${second}.`));
+    stack.append(el("strong", {}, "Recommended 2-tool stack"), el("p", {}, `${first}, plus ${second}.`));
   };
 
   const group = <K extends keyof State>(key: K) => {

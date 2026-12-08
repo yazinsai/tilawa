@@ -5,7 +5,7 @@ export const post: LocalArticle = {
   headline: "What is hifz, and how do you know if you're ready to start?",
   excerpt:
     "Hifz means memorizing the Quran and keeping it for life. Here is how the daily routine works, the myths that make beginners quit, and four checks that tell you whether to start now or build one skill first.",
-  coverImage: "/blog/what-hifz-how-know-if-youre-ready-start/cover.svg",
+  coverImage: "/blog/what-hifz-how-know-if-youre-ready-start/cover.png",
   publishedAt: "2026-12-05T09:00:31.157Z",
   updatedAt: "2026-12-08T12:00:00.000Z",
   keyword: "hifz",
@@ -87,7 +87,7 @@ The three-part day stays the same at every age. What changes is how many new lin
 
 | Who | Daily time | New lines a day | Rough timeline |
 | --- | --- | --- | --- |
-| Busy parent or shift worker | 20 to 30 min | 3, Juz Amma first | Juz Amma in about 5 months |
+| Busy parent or shift worker | 20 to 30 min | 3, Juz Amma first | Juz Amma in about 4 to 5 months |
 | Working adult | 45 to 60 min | 5 to 7 | Whole Quran in 4.5 to 6 years |
 | University student | 60 to 90 min | 10 | Whole Quran in 3 to 3.5 years |
 | Child aged 8 to 13 | 45 to 60 min | 10 to 15 | Whole Quran in 2.5 to 3.5 years |
@@ -118,7 +118,7 @@ If you finish 90 days and can recite Juz Amma from start to end with only a few 
 
 ### How long does it take to memorize the whole Quran?
 
-At 5 new lines a day, six days a week, about six years with breaks. At 7 lines, about four and a half years. At a full page a day, about two years, but only if you can also give two to three hours a day to review once you pass the halfway mark.
+At 5 new lines a day, six days a week, about six to seven years with breaks. At 7 lines, about four and a half years. At a full page a day, about two years, as long as you can give about an hour and a half to two hours a day in total by the end.
 
 ### Does listening to recordings count as revision?
 

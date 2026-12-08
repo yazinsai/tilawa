@@ -224,6 +224,7 @@ describe("curated published posts", () => {
 
     for (const post of LOCAL_POSTS.values()) {
       expect(post.coverImage).toBeTruthy();
+      expect(post.coverImage, `${post.slug} cover should be a raster image for social previews`).toMatch(/\.(png|jpe?g|webp)$/i);
       const coverPath = path.join(publicDir, post.coverImage!.replace(/^\//, ""));
       expect(existsSync(coverPath), `missing cover for ${post.slug}: ${coverPath}`).toBe(true);
 

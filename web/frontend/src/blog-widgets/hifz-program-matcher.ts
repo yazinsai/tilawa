@@ -78,10 +78,10 @@ const AUDIT = [
 
 const BARS = ["New lines (Sabaq)", "Recent review (Sabaqi)", "Old review (Manzil)"];
 
-/** Your own profile's model if your week fits it, else the model for your worry, else the modular default. */
+/** Your own profile's model if your week fits it, else the model for your worry (never escalating into sanad), else the modular default. */
 function recommend(who: ModelId, time: Time, worry: ModelId): { model: ModelId; outgrown: ModelId | null } {
   if (MODELS[who].fits.includes(time)) return { model: who, outgrown: null };
-  return { model: MODELS[worry].fits.includes(time) ? worry : "modular", outgrown: who };
+  return { model: worry !== "sanad" && MODELS[worry].fits.includes(time) ? worry : "modular", outgrown: who };
 }
 
 function verdict(checked: number): string {

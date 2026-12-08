@@ -4,14 +4,12 @@ export const post: LocalArticle = {
   slug: "how-read-quran-5-simple-steps",
   headline: "How to read the Quran in 5 simple steps",
   excerpt:
-    "Most adult beginners can read short surahs in Arabic after about 12 weeks of 20 minutes a day. Learn the letters, then the vowel marks, then whole words, then four tajweed rules, then Juz Amma.",
-  coverImage: "/blog/how-read-quran-5-simple-steps/cover.svg",
+    "Most adult beginners can read short surahs in Arabic after 8 to 12 weeks of 20 minutes a day. Learn the letters, then the vowel marks, then whole words, then four tajweed rules, then Juz Amma.",
+  coverImage: "/blog/how-read-quran-5-simple-steps/cover.png",
   publishedAt: "2026-12-04T09:00:31.928Z",
   updatedAt: "2026-12-08T12:00:00.000Z",
   keyword: "how to read the quran",
-  content: `# How to read the Quran in 5 simple steps
-
-Most adults can learn to read the Quran in Arabic in about 12 weeks, at 20 minutes a day. Each of the five steps below teaches one skill: the letters, the vowel marks, whole words, four tajweed rules, and the short surahs of Juz Amma.
+  content: `Most adults can learn to read the Quran in Arabic in 8 to 12 weeks, at 20 minutes a day. Each of the five steps below teaches one skill: the letters, the vowel marks, whole words, four tajweed rules, and the short surahs of Juz Amma.
 
 Taking the steps in order avoids the two usual stalls. One is leaning on English transliteration. The other is opening a long surah before your eyes can read joined letters.
 
@@ -57,7 +55,7 @@ Six letters, ا د ذ ر ز و, join the letter before them but never the one af
 
 ### Practise the sounds English lacks
 
-Five sounds need extra work, because English has nothing close to them:
+Six letters need extra work, because English has nothing close to their sounds:
 
 - **ع ayn.** A squeeze in the middle of the throat.
 - **ح ha.** A sharp, breathy h from the middle of the throat.

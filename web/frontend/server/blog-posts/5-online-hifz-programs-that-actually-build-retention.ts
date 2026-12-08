@@ -7,7 +7,7 @@ export const post: LocalArticle = {
   headline: "5 online hifz program models that actually build retention",
   excerpt:
     "A good online hifz program spends most of your week on revision, so the juz you learned in spring are still there in winter. Here are the five program models that do it, and how to test one before you pay.",
-  coverImage: `${IMG}/cover.svg`,
+  coverImage: `${IMG}/cover.png`,
   publishedAt: "2026-12-06T09:00:26.347Z",
   updatedAt: "2026-12-08T12:00:00.000Z",
   keyword: "online hifz program",
@@ -17,7 +17,7 @@ The cause is usually the program, not the memory. This guide covers the five onl
 
 ## Why memorizers stall at Juz 4 or 5
 
-Every juz you finish adds about 20 pages that need regular review. For the first two or three juz, a class that only hears new lines seems to work. By Juz 5 the old pages far outnumber the new ones. If nobody schedules their review, they fade faster than you add new lines. You memorize Juz 6 while Juz 2 quietly goes.
+Every juz you finish adds about 20 pages that need regular review. For the first two or three juz, a class that only hears new lines seems to work. By Juz 5 the old pages far outnumber the new ones. If nobody schedules their review, they fade faster than you add new lines. You memorize Juz 6 while Juz 2 slips away.
 
 ![Line chart. A new-lines-only track drops sharply at Juz 4 and 5. A 60/40 revision-first track stays near the top to Juz 30.](${IMG}/retention-wall.svg "An illustration of the pattern hifz teachers describe, not measured data.")
 
@@ -69,7 +69,7 @@ Most adults who quit hifz quit because a 60-minute daily class collides with wor
 
 ### 3. Sanad and ijazah track
 
-Many memorizers who hold several juz carry small tajweed slips or stumble at the joins between long surahs such as Al-Baqarah and Al-Imran. Senior teachers find those by asking for three to five juz in one sitting. It does not suit someone starting at Juz 30. Being stopped every two words before you have a rhythm usually ends the motivation within a month.
+Many memorizers who hold several juz carry small tajweed slips or stumble at the joins between long surahs such as Al-Baqarah and Aal-Imran. Senior teachers find those by asking for three to five juz in one sitting. It does not suit someone starting at Juz 30. Being stopped every two words before you have a rhythm usually ends the motivation within a month.
 
 ### 4. Youth and accountability checkpoint
 
@@ -101,9 +101,9 @@ Live class time is short and costs money. Spend it on what only a teacher can do
 
 ![A week of hifz. Four 15-minute live teacher sessions, and a solo recall block with a paper Mushaf and an on-device check every day.](${IMG}/teacher-plus-solo.svg "Live classes for correction, daily solo time for recall.")
 
-A typical week has three to five live sessions of about 15 minutes. In the daily solo block, recite your manzil from memory, check doubtful spots in a paper Mushaf, and bring the pages that slipped to your next class.
+A typical week pairs your live teacher sessions (even short 15-minute check-ins for solo reciters) with a daily solo block. In the solo block, recite your manzil from memory, check doubtful spots in a paper Mushaf, and bring the pages that slipped to your next class.
 
-A recitation checker covers the one thing a Mushaf cannot do, which is listen. [Tilawa](/) runs in your browser and follows your recitation word by word. It flags missed, added and different words, and skipped passages. After one download of about 70 MB it runs fully on your phone or laptop, so your audio is never uploaded and it works offline. It does not check tajweed or pronunciation yet, it does not support fast hadr recitation or children's voices, and it can still miss a mistake. It suits adults revising manzil alone. Corrections stay with your teacher.
+A recitation checker covers the one thing a Mushaf cannot do, which is listen. [Tilawa](/) runs in your browser and follows your recitation word by word. It flags missed, added and different words, and skipped passages. After one download of 25 to 68 MB it runs fully on your phone or laptop, so your audio is never uploaded and it works offline. It does not check tajweed or pronunciation yet, it does not support fast hadr recitation or children's voices, and it can still miss a mistake. It suits adults revising manzil alone. Corrections stay with your teacher.
 
 ## Test a program before you pay
 
@@ -138,7 +138,7 @@ More than three mistakes a page means your new lines are outrunning your revisio
 
 ### How long does an adult take to memorize the Quran online?
 
-The standard Mushaf has 604 pages. At half a page four days a week, with pauses for juz tests, it takes about six to eight years. At a full page five days a week it takes three to four. A slower pace that keeps every juz beats a fast one followed by years of re-memorizing.
+The standard Mushaf has 604 pages. At half a page four days a week, with pauses for juz tests, it takes about six to eight years. At a full page five days a week it takes about two to two and a half years. A slower pace that keeps every juz beats a fast one followed by years of re-memorizing.
 
 ### Can I do hifz online if I don't speak Arabic?
 

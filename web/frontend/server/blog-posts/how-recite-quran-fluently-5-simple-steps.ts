@@ -6,7 +6,7 @@ export const post: LocalArticle = {
   slug: "how-recite-quran-fluently-5-simple-steps",
   headline: "How to recite the Quran fluently in 5 simple steps",
   excerpt: "You know the Arabic letters but still read word by word. These five steps, practiced in order for 20 minutes a day, turn choppy decoding into smooth recitation.",
-  coverImage: `${IMG}/cover.svg`,
+  coverImage: `${IMG}/cover.png`,
   publishedAt: "2026-12-02T09:00:17.333Z",
   updatedAt: "2026-12-08T12:00:00.000Z",
   keyword: "recite quran",

@@ -36,6 +36,11 @@ export function mountAll(root: ParentNode = document): number {
       mounted++;
     } catch (err) {
       console.error(`widget ${frame.dataset.widget} failed`, err); // one broken widget leaves the rest working
+      const note = document.createElement("p");
+      note.className = "tw-note";
+      note.style.padding = "16px 22px";
+      note.textContent = "This interactive tool could not load in your browser.";
+      target.replaceChildren(note);
     }
   }
   return mounted;
