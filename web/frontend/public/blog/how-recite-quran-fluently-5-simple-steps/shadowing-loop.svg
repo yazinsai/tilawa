@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 360" role="img" aria-label="The 3-verse shadowing loop: listen slowly three times, recite alongside the reciter, recite solo, then fix stumbles and link verse 3 into verse 4. Then start the next 3 verses.">
+<title>The 3-verse shadowing loop: listen slowly three times, recite alongside the reciter, recite solo, then fix stumbles and link verse 3 into verse 4. Then start the next 3 verses.</title>
+<defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2536F5"/><stop offset=".5" stop-color="#1B29E0"/><stop offset="1" stop-color="#0F1899"/></linearGradient></defs>
+<style>
+text{font-family:"Bricolage Grotesque",ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;fill:#FCFBF7;font-weight:600}
+.k{font-size:16px;font-weight:600;letter-spacing:.08em;fill-opacity:.7}
+.m{fill-opacity:.7;font-weight:500}
+.c{text-anchor:middle}
+.ink{fill:#14151A}
+.ar{font-family:"IBM Plex Sans Arabic","Geeza Pro","Noto Sans Arabic",sans-serif;font-weight:500}
+.flow{fill:none;stroke-linecap:round;animation:flow 1s linear infinite}
+@keyframes flow{to{stroke-dashoffset:-16}}
+.s0{animation:s0 8s infinite}@keyframes s0{0%,0%{stroke:#FCFBF7;stroke-opacity:.25}2%,23%{stroke:#FFA34D;stroke-opacity:1}25%,100%{stroke:#FCFBF7;stroke-opacity:.25}}
+.s1{animation:s1 8s infinite}@keyframes s1{0%,25%{stroke:#FCFBF7;stroke-opacity:.25}27%,48%{stroke:#FFA34D;stroke-opacity:1}50%,100%{stroke:#FCFBF7;stroke-opacity:.25}}
+.s2{animation:s2 8s infinite}@keyframes s2{0%,50%{stroke:#FCFBF7;stroke-opacity:.25}52%,73%{stroke:#FFA34D;stroke-opacity:1}75%,100%{stroke:#FCFBF7;stroke-opacity:.25}}
+.s3{animation:s3 8s infinite}@keyframes s3{0%,75%{stroke:#FCFBF7;stroke-opacity:.25}77%,98%{stroke:#FFA34D;stroke-opacity:1}100%,100%{stroke:#FCFBF7;stroke-opacity:.25}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}}
+</style>
+<rect width="720" height="360" fill="url(#bg)"/>
+<text class="k" x="32" y="46">THE 3-VERSE SHADOWING LOOP</text>
+<text class="m" x="32" y="72" style="font-size:15px">One block of 3 verses, about 10 minutes</text>
+<rect class="s0" x="32.0" y="92" width="148" height="150" rx="16" fill="#FCFBF7" fill-opacity=".1" stroke="#FCFBF7" stroke-opacity=".25" stroke-width="2"/>
+<circle cx="106.0" cy="124" r="16" fill="#FCFBF7"/><text class="c ink" x="106.0" y="130" style="font-size:16px">1</text>
+<text class="c" x="106.0" y="170" style="font-size:18px">Listen</text>
+<text class="c" x="106.0" y="192" style="font-size:18px">slowly</text>
+<text class="c m" x="106.0" y="216" style="font-size:13px">3 times, eyes</text>
+<text class="c m" x="106.0" y="232" style="font-size:13px">on the Mushaf</text>
+<path d="M185.7 160 l6 7 l-6 7" fill="none" stroke="#FFA34D" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+<rect class="s1" x="201.3" y="92" width="148" height="150" rx="16" fill="#FCFBF7" fill-opacity=".1" stroke="#FCFBF7" stroke-opacity=".25" stroke-width="2"/>
+<circle cx="275.3" cy="124" r="16" fill="#FCFBF7"/><text class="c ink" x="275.3" y="130" style="font-size:16px">2</text>
+<text class="c" x="275.3" y="170" style="font-size:18px">Recite</text>
+<text class="c" x="275.3" y="192" style="font-size:18px">alongside</text>
+<text class="c m" x="275.3" y="216" style="font-size:13px">Out loud, with</text>
+<text class="c m" x="275.3" y="232" style="font-size:13px">the reciter</text>
+<path d="M355.0 160 l6 7 l-6 7" fill="none" stroke="#FFA34D" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+<rect class="s2" x="370.7" y="92" width="148" height="150" rx="16" fill="#FCFBF7" fill-opacity=".1" stroke="#FCFBF7" stroke-opacity=".25" stroke-width="2"/>
+<circle cx="444.7" cy="124" r="16" fill="#FCFBF7"/><text class="c ink" x="444.7" y="130" style="font-size:16px">3</text>
+<text class="c" x="444.7" y="170" style="font-size:18px">Recite</text>
+<text class="c" x="444.7" y="192" style="font-size:18px">solo</text>
+<text class="c m" x="444.7" y="216" style="font-size:13px">Record it. No</text>
+<text class="c m" x="444.7" y="232" style="font-size:13px">stops mid-word</text>
+<path d="M524.3 160 l6 7 l-6 7" fill="none" stroke="#FFA34D" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+<rect class="s3" x="540.0" y="92" width="148" height="150" rx="16" fill="#FCFBF7" fill-opacity=".1" stroke="#FCFBF7" stroke-opacity=".25" stroke-width="2"/>
+<circle cx="614.0" cy="124" r="16" fill="#FCFBF7"/><text class="c ink" x="614.0" y="130" style="font-size:16px">4</text>
+<text class="c" x="614.0" y="170" style="font-size:18px">Fix stumbles</text>
+<text class="c" x="614.0" y="192" style="font-size:18px">and link</text>
+<text class="c m" x="614.0" y="216" style="font-size:13px">Join verse 3</text>
+<text class="c m" x="614.0" y="232" style="font-size:13px">into verse 4</text>
+<path class="flow" d="M614.0 244 V280 H106.0 V254" stroke="#FFA34D" stroke-width="3" stroke-dasharray="8 8"/>
+<path d="M99.0 256 L106.0 246 L113.0 256" fill="none" stroke="#FFA34D" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<text class="c" x="360" y="308" style="font-size:16px">Then start the next 3 verses</text>
+<text class="c m" x="360" y="334" style="font-size:13px">If you lag behind the reciter, slow the audio to 0.75x for a few sessions.</text>
+</svg>
