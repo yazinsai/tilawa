@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 630" role="img" aria-label="What is hifz? Three overlapping rings for new lines, recent review and old review rest on an open Mushaf.">
+<title>What is hifz? Three overlapping rings for new lines, recent review and old review rest on an open Mushaf.</title>
+<defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2536F5"/><stop offset=".5" stop-color="#1B29E0"/><stop offset="1" stop-color="#0F1899"/></linearGradient></defs>
+<style>
+text{font-family:"Bricolage Grotesque",ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;fill:#FCFBF7;font-weight:600}
+.k{font-size:22px;letter-spacing:.08em;fill-opacity:.7}
+.m{fill-opacity:.7;font-weight:500}
+.c{text-anchor:middle}
+.ink{fill:#14151A}
+.ring{transform-box:fill-box;transform-origin:center;animation:breathe 6s ease-in-out infinite}
+@keyframes breathe{50%{transform:scale(1.03)}}
+.star{transform-box:fill-box;transform-origin:center;animation:spin 18s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}}
+</style>
+<rect width="1200" height="630" fill="url(#bg)"/>
+<text class="k" x="72" y="112">HIFZ, EXPLAINED</text>
+<text x="72" y="206" font-size="64" letter-spacing="-1">What is hifz,</text>
+<text x="72" y="280" font-size="64" letter-spacing="-1">and are you</text>
+<text x="72" y="354" font-size="64" letter-spacing="-1">ready to start?</text>
+<text class="m" x="72" y="430" font-size="26">New lines, recent review, old review.</text>
+<text class="m" x="72" y="566" font-size="22">tilawa.dev</text>
+<path d="M940 528C890 508 826 506 770 518V584C826 572 890 574 940 594Z" fill="#FCFBF7" fill-opacity=".12" stroke="#FCFBF7" stroke-opacity=".55" stroke-width="2.5" stroke-linejoin="round"/>
+<path d="M940 528C990 508 1054 506 1110 518V584C1054 572 990 574 940 594Z" fill="#FCFBF7" fill-opacity=".12" stroke="#FCFBF7" stroke-opacity=".55" stroke-width="2.5" stroke-linejoin="round"/>
+<g fill="none" stroke="#FCFBF7" stroke-opacity=".4" stroke-width="2" stroke-linecap="round">
+<path d="M790 536C840 528 888 530 922 542"/><path d="M790 552C840 544 888 546 922 558"/><path d="M790 568C840 560 888 562 922 574"/>
+<path d="M958 542C992 530 1040 528 1090 536"/><path d="M958 558C992 546 1040 544 1090 552"/><path d="M958 574C992 562 1040 560 1090 568"/>
+</g>
+<circle class="ring" cx="855" cy="230" r="105" fill="#FFA34D" stroke="#FCFBF7" stroke-width="3"/>
+<circle class="ring" cx="1025" cy="230" r="105" fill="#FCFBF7" fill-opacity=".16" stroke="#FCFBF7" stroke-width="3" style="animation-delay:-2s"/>
+<circle class="ring" cx="940" cy="376" r="105" fill="#FCFBF7" fill-opacity=".1" stroke="#FCFBF7" stroke-width="3" style="animation-delay:-4s"/>
+<text class="c ink" x="826" y="214" font-size="30">New</text>
+<text class="c ink m" x="826" y="244" font-size="18" style="fill-opacity:.8">Sabaq</text>
+<text class="c" x="1054" y="214" font-size="30">Recent</text>
+<text class="c m" x="1054" y="244" font-size="18">Sabaqi</text>
+<text class="c" x="940" y="430" font-size="30">Old</text>
+<text class="c m" x="940" y="460" font-size="18">Manzil</text>
+<path class="star" d="M940 263L945 273L956 275L948 283L950 294L940 289L930 294L932 283L924 275L935 273Z" fill="#FCFBF7"/>
+</svg>
