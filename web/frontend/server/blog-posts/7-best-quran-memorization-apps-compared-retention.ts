@@ -7,7 +7,7 @@ export const post: LocalArticle = {
   headline: "7 Quran memorization app types, compared on real retention",
   excerpt:
     "Most Quran memorization apps help you read the page. Here are seven types, judged on what matters for hifz: whether you can still recite the passage in prayer a month later.",
-  coverImage: `${IMG}/cover.svg`,
+  coverImage: `${IMG}/cover.png`,
   publishedAt: "2026-12-03T09:00:19.004Z",
   updatedAt: "2026-12-08T12:00:00.000Z",
   keyword: "quran memorization app",
@@ -47,7 +47,7 @@ Holding one ayah in mind long enough to chain it to the next takes a few seconds
 
 ## The 7 app types at a glance
 
-| Type | Built with Tilawa | Skip it if |
+| Type | Examples | Skip it if |
 | --- | --- | --- |
 | On-device voice tracker | [Tilawa](/), [Sahab Hifz](/apps#sahab-hifz), [Rusūkh](/apps#rusukh) | You need tajweed graded |
 | Cloud AI recitation app | None. Tilawa runs on the device | You revise offline or want your audio private |
@@ -89,7 +89,7 @@ Non-Arabic speakers memorize sounds with no meaning attached, and that fails at 
 
 ## Build a two-tool stack for your stage
 
-One app rarely covers a whole hifz. Two tools that cover different pillars do more than five that overlap. Pick your bottleneck, your stage and your Mushaf.
+One app rarely covers a whole hifz. Two tools that cover different jobs do more than five that overlap. Pick your bottleneck, your stage and your Mushaf.
 
 :::widget hifz-stack-builder
 
@@ -99,9 +99,9 @@ How the stack shifts as your hifz grows:
 - **1 to 15 juz.** Revision grows to most of the session. A voice tracker lets you test half a juz alone and bring only the shaky pages to your teacher.
 - **15 juz and up.** Most of the work is keeping old juz alive. Audit one juz at a time with a tracker and log every stall.
 
-For children aged 7 to 12, skip voice tracking for now. Current models, Tilawa included, don't handle children's voices well. A looper plus a parent or teacher listening works better.
+For children aged 7 to 12, skip voice tracking for now. Tilawa has not been evaluated on children's voices yet. A looper plus a parent or teacher listening works better.
 
-## Four setups that quietly sabotage retention
+## Four setups that sabotage retention
 
 ### Infinite-scroll Mushafs
 

@@ -42,7 +42,10 @@ const num = (n: number): string => formatNumber(n, { maximumFractionDigits: 2 })
 const pages = (n: number): string => `${num(n)} ${n === 1 ? "page" : "pages"}`;
 
 function duration(m: number): string {
-  if (m < 1) return `${Math.max(1, Math.round((m * DAYS_PER_MONTH) / 7))} weeks`;
+  if (m < 1) {
+    const weeks = Math.max(1, Math.round((m * DAYS_PER_MONTH) / 7));
+    return `${weeks} ${weeks === 1 ? "week" : "weeks"}`;
+  }
   const whole = Math.round(m);
   const years = Math.floor(whole / 12);
   const rest = whole % 12;
@@ -91,7 +94,7 @@ export const mount: WidgetMount = (container) => {
   const goal = pills<Goal>("Goal", [["quran", "Full Quran (604 pages)"], ["amma", "Juz Amma (23 pages)"], ["custom", "Custom juz count"]], (v) => set({ goal: v }));
   const juz = range("Juz to memorize", 1, 30, 1, (v) => set({ juz: v }));
   const buffer = pills("Plan for", [[true, "Steady +15% life buffer"], [false, "Ideal zero-missed-days"]], (v) => set({ buffer: v }));
-  const out = el("div", { class: "tw-controls", "aria-live": "polite" });
+  const out = el("div", { class: "tw-controls" });
 
   function render() {
     const same = (p: Plan) => p.lines === plan.lines && p.days === plan.days && p.goal === plan.goal && p.buffer === plan.buffer && (p.goal !== "custom" || p.juz === plan.juz);
@@ -141,14 +144,14 @@ export const mount: WidgetMount = (container) => {
             { class: "tw-bar-row" },
             el("span", {}, label),
             el("span", { class: "tw-bar-track", "aria-hidden": "true" }, el("span", { class: "tw-bar-fill", style: `width:${(d.sabaq / scale) * 100}%` }), el("span", { class: "tw-bar-fill", style: `width:${(review / scale) * 100}%;opacity:.4` })),
-            el("span", {}, `${Math.round(d.sabaq)} new + ${min(review)} review`),
+            el("span", {}, `${min(d.sabaq)} new + ${min(review)} review`),
           );
         }),
         el("span", { class: "tw-note" }, "Solid: new lines. Faded: revision of this week's lines and older juz. Minutes on a memorization day."),
       ),
       el(
         "div",
-        { class: busy ? "tw-result is-warn" : "tw-result" },
+        { class: busy ? "tw-result is-warn" : "tw-result", "aria-live": "polite" },
         el("strong", {}, `${profile(plan.lines)}: ${num(plan.lines)} lines, ${plan.days} days a week.`),
         el("span", {}, `At the end, a memorization day takes about ${min(total(peak))}: ${min(peak.sabaq)} on new lines (sabaq), ${min(peak.sabaqi)} on this week's lines (sabaqi) and ${min(peak.manzil)} on older juz (manzil).`),
         busy && el("span", {}, `That is over two hours a day, which few people keep up for years. At ${num(gentler)} lines a day your last stretch stays under two hours, and you'd finish in ${duration(months({ ...plan, lines: gentler }))}.`),

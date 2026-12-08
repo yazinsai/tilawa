@@ -41,7 +41,7 @@ const FILTERS: { label: string; letters: string }[] = [
   { label: "All 28", letters: "" },
   { label: "Boat family", letters: "بتث" },
   { label: "6 non-connectors", letters: NON_JOINERS },
-  { label: "Emphatic & throat", letters: "حخعغقصضطظ" },
+  { label: "Emphatic & throat", letters: "حخعغقصضطظه" },
 ];
 
 /** A non-connector joins the letter before it but never the one after, so it has no tatweel on its left. */
@@ -85,7 +85,7 @@ function lettersPanel(): HTMLElement {
   const inspector = el("div", { "aria-live": "polite", class: "tw-controls" });
   const grid = el("div", { class: "tw-words", role: "group", "aria-label": "Letters" });
   const letterBtns = LETTERS.map((l) =>
-    el("button", { type: "button", class: "tw-word-btn", lang: "ar", "aria-label": l.name, onclick: () => pick(l) }, l.ch),
+    el("button", { type: "button", class: "tw-word-btn", "aria-label": l.name, onclick: () => pick(l) }, el("span", { lang: "ar" }, l.ch)),
   );
   const filterBtns = FILTERS.map((f, i) =>
     el("button", { type: "button", class: "tw-pill", onclick: () => setFilter(i) },

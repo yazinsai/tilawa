@@ -6,7 +6,7 @@ export const post: LocalArticle = {
   slug: "7-best-learn-quran-apps-compared-tajweed-hifz",
   headline: "7 types of Quran learning apps, compared on tajweed and hifz",
   excerpt: "Apps can now check which words you recite, but only a teacher can check how you pronounce them. Here are the seven types of Quran learning app, what each one catches, and which two to pair.",
-  coverImage: `${IMG}/cover.svg`,
+  coverImage: `${IMG}/cover.png`,
   publishedAt: "2026-12-08T09:00:46.990Z",
   updatedAt: "2026-12-08T12:00:00.000Z",
   keyword: "learn quran app",
@@ -91,7 +91,7 @@ Knowing a rule is different from producing it at reading speed. Plenty of learne
 
 ### 5. Hifz planners and revision schedulers
 
-A planner turns "memorize Juz Amma" into "five lines after Fajr" and schedules the three revision cycles: new lines (sabaq), the last few pages (sabqi) and older juz (manzil). Rusūkh fits the plan to your week. Khatm and Laqta put a short Quran moment in front of the apps that distract you.
+A planner turns "memorize Juz Amma" into "five lines after Fajr" and schedules the three revision cycles: new lines (sabaq), the last seven days (sabaqi) and older juz (manzil). Rusūkh fits the plan to your week. Khatm and Laqta put a short Quran moment in front of the apps that distract you.
 
 The weak point is the streak. It shows you opened the app. It doesn't show whether you recited correctly, so pair a planner with something that checks recall.
 

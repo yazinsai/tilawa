@@ -5,7 +5,7 @@ export const post: LocalArticle = {
   headline: "How long does it take to memorize the Quran? Find your real pace",
   excerpt:
     "Most people finish in 2 to 7 years, and revision decides where you land. Plug in your own daily lines and see your finish date and how long your days will get.",
-  coverImage: "/blog/how-long-does-it-take-memorize-quran-find-your-pace/cover.svg",
+  coverImage: "/blog/how-long-does-it-take-memorize-quran-find-your-pace/cover.png",
   publishedAt: "2026-12-07T09:00:39.917Z",
   updatedAt: "2026-12-08T12:00:00.000Z",
   keyword: "how long does it take to memorize the quran",
@@ -55,7 +55,7 @@ Pick the schedule that fits your hardest normal week. Your best week does not co
 
 **Intensive.** One page a day, six days a week, finishes in about 2 years. It suits full-time hifz students and people on a gap year. Expect about 100 minutes a day near the end. Two pages a day gets you close to one year, but the last months need over two and a half hours daily. Three missed days in a row leave a large sabaqi backlog.
 
-**Student.** Half a page a day, six days a week, finishes in about 4 years. Split the day in two. Do the new lines in 25 minutes at Fajr, and revise later in the day. During exams, pause new lines and keep revision going.
+**Student.** Half a page a day, six days a week, finishes in about 4 to 4.5 years. Split the day in two. Do the new lines in 25 minutes at Fajr, and revise later in the day. During exams, pause new lines and keep revision going.
 
 **Working adult or parent.** Five lines a day, six days a week, takes 6 to 7 years. New lines take about 15 minutes. The whole day starts near 20 minutes and grows to about an hour by the last juz. That sounds slow, but those years pass either way. A short daily habit lasts through sick children and overtime weeks, which end most one-page-a-day plans.
 
@@ -64,7 +64,7 @@ Pick the schedule that fits your hardest normal week. Your best week does not co
 | Schedule | Lines a day | Finish | Day at the end |
 | --- | --- | --- | --- |
 | Intensive | 15 (1 page) | About 2 years | About 100 min |
-| Student | 7 to 8 (half a page) | About 4 years | About 70 min |
+| Student | 7 to 8 (half a page) | 4 to 4.5 years | About 70 min |
 | Working adult or parent | 5 | 6 to 7 years | About 60 min |
 | Juz Amma starter | 5, five days a week | 3 to 4 months | About 20 min |
 

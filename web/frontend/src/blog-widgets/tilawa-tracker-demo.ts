@@ -64,7 +64,7 @@ const SCENARIOS: Scenario[] = [
     ],
   },
   {
-    label: "Brief pause (no false alarm!)",
+    label: "Brief pause (no false alarm)",
     chips: FATIHAH,
     events: [
       ...says(0, 8),
@@ -141,7 +141,7 @@ export const mount: WidgetMount = (container) => {
   let step = 0;
   let timer: number | undefined;
 
-  const words = el("div", { class: "tw-words", dir: "rtl", lang: "ar", role: "group", "aria-label": "Al-Fatihah, ayahs 1 to 4" });
+  const words = el("div", { class: "tw-words", dir: "rtl", role: "group", "aria-label": "Al-Fatihah, ayahs 1 to 4" });
   const stat = (label: string) => {
     const num = el("span", { class: "tw-stat-num" });
     const sub = el("span", { class: "tw-stat-label" }, label);
@@ -155,7 +155,7 @@ export const mount: WidgetMount = (container) => {
   const result = el("div", { class: "tw-result", "aria-live": "polite" }, resultTitle, resultText);
   const progress = el("div", { class: "tw-progress" });
   const next = el("button", { class: "tw-btn", type: "button", onclick: () => go(step + 1) }, "Step next word");
-  const play = el("button", { class: "tw-btn-secondary", type: "button", "aria-pressed": false, onclick: () => (timer ? stop() : start()) }, "Auto-play");
+  const play = el("button", { class: "tw-btn-secondary", type: "button", onclick: () => (timer ? stop() : start()) }, "Auto-play");
   const reset = el("button", { class: "tw-btn-secondary", type: "button", onclick: () => (stop(), go(0)) }, "Reset");
 
   const pills = SCENARIOS.map((s) =>
@@ -166,7 +166,7 @@ export const mount: WidgetMount = (container) => {
     clear(words);
     scenario.chips.forEach((c, i) => {
       // A word jumps to the first step where something happens to it.
-      words.append(el("button", { class: "tw-word-btn", type: "button", onclick: () => (stop(), go(reel.findIndex((f) => f.marks[i] !== null))) }, c.ar));
+      words.append(el("button", { class: "tw-word-btn", type: "button", onclick: () => (stop(), go(reel.findIndex((f) => f.marks[i] !== null))) }, el("span", { lang: "ar" }, c.ar)));
     });
   }
 
@@ -204,7 +204,6 @@ export const mount: WidgetMount = (container) => {
   function start() {
     if (step === reel.length - 1) go(0);
     play.textContent = "Pause";
-    play.setAttribute("aria-pressed", "true");
     timer = window.setInterval(() => go(step + 1), 1100);
   }
 
@@ -212,7 +211,6 @@ export const mount: WidgetMount = (container) => {
     window.clearInterval(timer);
     timer = undefined;
     play.textContent = "Auto-play";
-    play.setAttribute("aria-pressed", "false");
   }
 
   function pick(s: Scenario) {

@@ -74,7 +74,7 @@ export const mount: WidgetMount = (container) => {
   const fill = el("div", { class: "tw-bar-fill", style: "transition:none;width:0%" });
   const timing = el("div", { class: "tw-progress" });
   const status = el("div", { class: "tw-note", role: "status" });
-  const button = el("button", { type: "button", class: "tw-btn", onclick: () => (frame ? show() : play()) }, "Play beat");
+  const button = el("button", { type: "button", class: "tw-btn", onclick: () => (frame ? show() : play()) }, "Start count");
   const rule = el("div", {});
   const mistake = el("div", {});
 
@@ -88,7 +88,7 @@ export const mount: WidgetMount = (container) => {
   function stop() {
     cancelAnimationFrame(frame);
     frame = 0;
-    button.textContent = "Play beat";
+    button.textContent = "Start count";
   }
 
   function tick(now: number) {

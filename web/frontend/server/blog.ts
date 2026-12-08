@@ -324,7 +324,8 @@ export function createBlog(cfg: BlogConfig) {
     const hero = `<p class="kicker"><a href="/blog">Blog</a>${a.publishedAt ? ` · <time datetime="${esc(a.publishedAt)}">${date(a.publishedAt)}</time>` : ""}</p><h1>${esc(a.headline)}</h1>`; // the excerpt is the first paragraph, so the hero leaves it to the post
     const { html, widgets } = renderMarkdownWithWidgets(a);
     const body = `<article>${a.coverImage ? `<img class="cover" src="${esc(a.coverImage)}" alt="" />` : ""}<div class="prose">${html}</div></article>`;
-    const image = a.coverImage?.startsWith("/") ? SITE + a.coverImage : a.coverImage; // share cards need an absolute URL
+    const rawImage = a.coverImage?.startsWith("/") ? SITE + a.coverImage : a.coverImage; // share cards need an absolute URL
+    const image = rawImage && /\.svg(?:$|\?)/i.test(rawImage) ? `${SITE}/meta-image.png` : rawImage; // social platforms ignore SVG og:image
     const posting = {
       "@type": "BlogPosting",
       headline: a.headline,
