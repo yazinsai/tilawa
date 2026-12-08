@@ -23,6 +23,8 @@ async function setup(patch: Partial<NonNullable<Config>> = {}) {
     legacyDir: root,
     consentVersions: ["2026-11-report-1"],
     allowedOrigins: [ORIGIN],
+    firstPartyOrigins: [ORIGIN],
+    publicReportsPerHour: 1000,
     ingestKeys: new Map([[sha256(INGEST_KEY), "quran-app"]]),
     reportsPerHour: 20,
     deleteRetentionMs: 30 * 86_400_000,
@@ -151,7 +153,7 @@ describe("POST /reports", () => {
     expect(row).toMatchObject({ source: "quran-app", claimedSource: "claims-to-be-tilawa", ingest: { via: "key", app: "quran-app" } });
   });
 
-  test('HELP_ALLOWED_ORIGINS="*" (the default) takes reports from any app, keeping its source', async () => {
+  test('HELP_ALLOWED_ORIGINS="*" (the default) takes reports from any app, keeping its source marked unverified', async () => {
     const { app, config } = await setup({ allowedOrigins: ["*"] });
     const wav = makeWav(500);
     const web = await post(app, reportForm(makeReport(wav, (r) => (r.source = "hifz.example")), wav), { origin: "https://hifz.example" });
@@ -164,13 +166,44 @@ describe("POST /reports", () => {
     expect(native.status).toBe(201);
     const rows = (await readFile(join(config.dir, "index.jsonl"), "utf8")).trim().split("\n").map((l) => JSON.parse(l));
     expect(rows.map((r) => [r.source, r.ingest])).toEqual([
-      ["hifz.example", { via: "origin", origin: "https://hifz.example" }],
-      ["com.example.hifz", { via: "public" }],
+      ["unverified:hifz.example", { via: "origin", origin: "https://hifz.example" }],
+      ["unverified:com.example.hifz", { via: "public" }],
     ]);
     // Consent stays mandatory: a report without send consent is refused for everyone.
     const refused = await post(app, reportForm(makeReport(wav, (r) => (r.consent.send = false)), wav), { origin: "https://hifz.example" });
     expect(refused.status).toBe(400);
     expect(configFromEnv({}).allowedOrigins).toEqual(["*"]);
+  });
+
+  test("only a first-party origin can claim the tilawa.dev/help source; the admin list shows the channel", async () => {
+    const { app } = await setup({ allowedOrigins: ["*"] });
+    const wav = makeWav(500);
+    const send = (headers: Record<string, string>) => post(app, reportForm(makeReport(wav), wav), headers); // source "tilawa.dev/help"
+    expect((await send({})).status).toBe(201);
+    expect((await send({ origin: "https://evil.example" })).status).toBe(201);
+    expect((await send({ origin: ORIGIN })).status).toBe(201);
+    const { reports } = await (await app.request("/reports", { headers: admin })).json();
+    expect(reports.map((r: any) => [r.source, r.claimedSource, r.ingest])).toEqual([
+      ["unverified:tilawa.dev/help", "tilawa.dev/help", { via: "public" }],
+      ["unverified:tilawa.dev/help", "tilawa.dev/help", { via: "origin", origin: "https://evil.example" }],
+      ["tilawa.dev/help", "tilawa.dev/help", { via: "origin", origin: ORIGIN }],
+    ]);
+  });
+
+  test("a global hourly cap on public uploads holds across IPs; tilawa.dev and keyed uploads are exempt", async () => {
+    const { app, clock } = await setup({ allowedOrigins: ["*"], publicReportsPerHour: 2 });
+    const wav = makeWav(300);
+    const send = (headers: Record<string, string>) => post(app, reportForm(makeReport(wav), wav), headers);
+    expect((await send({ "cf-connecting-ip": "1.1.1.1" })).status).toBe(201);
+    expect((await send({ origin: "https://hifz.example", "cf-connecting-ip": "2.2.2.2" })).status).toBe(201);
+    const capped = await send({ "cf-connecting-ip": "3.3.3.3" });
+    expect(capped.status).toBe(429);
+    expect(Number(capped.headers.get("retry-after"))).toBeGreaterThan(0);
+    expect((await send({ origin: ORIGIN, "cf-connecting-ip": "4.4.4.4" })).status).toBe(201);
+    expect((await send({ authorization: `Bearer ${INGEST_KEY}`, "cf-connecting-ip": "5.5.5.5" })).status).toBe(201);
+    clock.t += 31 * 60_000; // one public upload refills every 30 minutes
+    expect((await send({ "cf-connecting-ip": "6.6.6.6" })).status).toBe(201);
+    expect(configFromEnv({}).publicReportsPerHour).toBeGreaterThan(0);
   });
 
   test("rate limit: a token bucket per IP hash", async () => {
