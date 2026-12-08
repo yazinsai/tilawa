@@ -25,6 +25,7 @@ async function setup(patch: Partial<NonNullable<Config>> = {}) {
     allowedOrigins: [ORIGIN],
     firstPartyOrigins: [ORIGIN],
     publicReportsPerHour: 1000,
+    firstPartyReportsPerHour: 1000,
     ingestKeys: new Map([[sha256(INGEST_KEY), "quran-app"]]),
     reportsPerHour: 20,
     deleteRetentionMs: 30 * 86_400_000,
@@ -190,7 +191,7 @@ describe("POST /reports", () => {
     ]);
   });
 
-  test("a global hourly cap on public uploads holds across IPs; tilawa.dev and keyed uploads are exempt", async () => {
+  test("a global hourly cap on public uploads holds across IPs; only keyed uploads are exempt", async () => {
     const { app, clock } = await setup({ allowedOrigins: ["*"], publicReportsPerHour: 2 });
     const wav = makeWav(300);
     const send = (headers: Record<string, string>) => post(app, reportForm(makeReport(wav), wav), headers);
@@ -199,11 +200,33 @@ describe("POST /reports", () => {
     const capped = await send({ "cf-connecting-ip": "3.3.3.3" });
     expect(capped.status).toBe(429);
     expect(Number(capped.headers.get("retry-after"))).toBeGreaterThan(0);
+    // First-party-origin uploads draw on their own bucket, so a public flood doesn't block /help.
     expect((await send({ origin: ORIGIN, "cf-connecting-ip": "4.4.4.4" })).status).toBe(201);
     expect((await send({ authorization: `Bearer ${INGEST_KEY}`, "cf-connecting-ip": "5.5.5.5" })).status).toBe(201);
     clock.t += 31 * 60_000; // one public upload refills every 30 minutes
     expect((await send({ "cf-connecting-ip": "6.6.6.6" })).status).toBe(201);
     expect(configFromEnv({}).publicReportsPerHour).toBeGreaterThan(0);
+  });
+
+  test("a forged first-party Origin can't flood: those uploads share their own global hourly cap", async () => {
+    const { app, clock } = await setup({ allowedOrigins: ["*"], publicReportsPerHour: 2, firstPartyReportsPerHour: 2 });
+    const wav = makeWav(300);
+    const send = (headers: Record<string, string>) => post(app, reportForm(makeReport(wav), wav), headers);
+    // A script on many IPs claiming Origin: https://tilawa.dev.
+    expect((await send({ origin: ORIGIN, "cf-connecting-ip": "1.1.1.1" })).status).toBe(201);
+    expect((await send({ origin: ORIGIN, "cf-connecting-ip": "2.2.2.2" })).status).toBe(201);
+    const capped = await send({ origin: ORIGIN, "cf-connecting-ip": "3.3.3.3" });
+    expect(capped.status).toBe(429);
+    expect(Number(capped.headers.get("retry-after"))).toBeGreaterThan(0);
+    // The public bucket and keyed uploads are untouched.
+    expect((await send({ "cf-connecting-ip": "4.4.4.4" })).status).toBe(201);
+    expect((await send({ authorization: `Bearer ${INGEST_KEY}`, "cf-connecting-ip": "5.5.5.5" })).status).toBe(201);
+    clock.t += 31 * 60_000;
+    expect((await send({ origin: ORIGIN, "cf-connecting-ip": "6.6.6.6" })).status).toBe(201);
+    // Generous enough for real /help traffic: well above the public cap.
+    const env = configFromEnv({});
+    expect(env.firstPartyReportsPerHour).toBeGreaterThan(env.publicReportsPerHour);
+    expect(configFromEnv({ HELP_FIRST_PARTY_REPORTS_PER_HOUR: "50" }).firstPartyReportsPerHour).toBe(50);
   });
 
   test("rate limit: a token bucket per IP hash", async () => {
