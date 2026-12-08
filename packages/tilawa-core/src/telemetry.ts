@@ -55,7 +55,6 @@ export interface Telemetry {
 
 const ID_KEY = "tilawa.telemetry.installId";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-const FLUSH_MS = 10_000;
 const MAX_EVENTS = 100;
 
 const OFF: Telemetry = { model: null, send() {}, error() {}, close() {} };
@@ -88,12 +87,9 @@ export function createTelemetry(option: false | TelemetryOptions | undefined, de
 function live(doFetch: typeof globalThis.fetch, endpoint: string, d: TelemetryDefaults): Telemetry {
   let installId: Promise<string> | null = null;
   let queue: TelemetryEvent[] = [];
-  let timer: ReturnType<typeof setTimeout> | null = null;
   let soon = false;
 
   const flush = () => {
-    if (timer !== null) clearTimeout(timer);
-    timer = null;
     if (!queue.length) return;
     const events = queue;
     queue = [];
@@ -123,18 +119,14 @@ function live(doFetch: typeof globalThis.fetch, endpoint: string, d: TelemetryDe
       try {
         if (queue.length >= MAX_EVENTS) queue.shift();
         queue.push(event);
-        // Ends and errors go at once, batched per tick (a Node script may exit right after); starts wait a little.
-        if (event.type !== "session_start") {
-          if (!soon) {
-            soon = true;
-            queueMicrotask(() => {
-              soon = false;
-              flush();
-            });
-          }
-        } else if (timer === null) {
-          timer = setTimeout(flush, FLUSH_MS);
-          (timer as { unref?: () => void }).unref?.();
+        // Every event goes at the end of its tick, batched with its neighbours: no timers, which the JS engines inside
+        // native SDKs lack, and a session cut off mid-way (an app killed) still counts its start.
+        if (!soon) {
+          soon = true;
+          void Promise.resolve().then(() => {
+            soon = false;
+            flush();
+          });
         }
       } catch {
         /* never let telemetry break a session */

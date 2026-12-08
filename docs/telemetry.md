@@ -34,7 +34,7 @@ Never sent: audio, transcripts, recognised words or Quran positions, mistakes, t
 
 ## When it is sent
 
-Ends and errors are sent right away, batched per tick. Starts wait up to 10 seconds to ride along. On the web, a page that is hidden sends what is queued with a `keepalive` request. A failed send is dropped, not retried. Sending never throws, never blocks a session and never delays `createTilawa`.
+Events are sent right away, batched per tick, so a session cut off mid-way still counts its start. On the web, a page that is hidden sends what is queued with a `keepalive` request. A failed send is dropped, not retried. Sending never throws, never blocks a session and never delays `createTilawa`.
 
 Requests use `Content-Type: text/plain`, so browsers send them without a CORS preflight. A page with a strict Content Security Policy needs `connect-src https://tilawa.dev` (it already needs it for the default model downloads).
 

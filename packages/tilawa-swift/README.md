@@ -104,7 +104,7 @@ To turn it off:
 let tilawa = try await Tilawa.create(TilawaOptions(telemetry: false))
 ```
 
-Unlike the web, a session's start is sent with its end, because the engine's JavaScript context has no timers.
+A session's start is sent as it starts, so a session cut off mid-way still counts.
 
 ## Options
 

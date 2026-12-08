@@ -93,7 +93,7 @@ Pushes run one at a time, in call order. Never call into the session from an aud
 
 ## Telemetry
 
-On by default, as on every `@tilawa/core` platform: anonymous counts of sessions started and ended, their recited length, and load and inference errors, with `platform: "android"` and your package name as `app`. Never audio, text, positions or user identity. The install id lives in the `dev.tilawa` SharedPreferences, and requests go out with `HttpURLConnection` off the engine thread. QuickJS has no timers, so a session's start is sent together with its end instead of up to 10 seconds after it starts. See [docs/telemetry.md](../../docs/telemetry.md).
+On by default, as on every `@tilawa/core` platform: anonymous counts of sessions started and ended, their recited length, and load and inference errors, with `platform: "android"` and your package name as `app`. Never audio, text, positions or user identity. The install id lives in the `dev.tilawa` SharedPreferences, and requests go out with `HttpURLConnection` off the engine thread. A session's start is sent as it starts. See [docs/telemetry.md](../../docs/telemetry.md).
 
 ```kotlin
 Tilawa.create(context, TilawaOptions(telemetry = false))
