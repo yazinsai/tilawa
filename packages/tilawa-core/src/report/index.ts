@@ -19,7 +19,7 @@ export { decodeReport, encodeReport, reportAudio, ReportValidationError } from "
 export type { EncodedReport } from "./artifact.js";
 export { validateReport } from "./validate.js";
 export type { ReportValidation } from "./validate.js";
-export { sendReport, ReportSendError } from "./send.js";
+export { sendReport, ReportSendError, TILAWA_REPORTS_ENDPOINT } from "./send.js";
 export type { ReportReceipt, SendReportOptions } from "./send.js";
 export { encodeWav } from "./wav.js";
 export { REPORT_LIMITS, REPORT_SCHEMA } from "./types.js";

@@ -21,6 +21,7 @@ export type {
   TilawaSession,
 } from "./session.js";
 export type { Microphone, MicrophoneOptions, LoadProgress, Tilawa, TilawaModelInfo, TilawaOptions } from "./tilawa.js";
+export type { TelemetryEvent, TelemetryOptions, TelemetryPayload, TelemetryStore } from "./telemetry.js";
 export type { ListenerOptions } from "./runtime/listener.js";
 export type { VadOptions } from "./runtime/audio.js";
 

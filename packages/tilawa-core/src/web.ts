@@ -10,6 +10,7 @@ import type { WebProvider } from "./runtime/web.js";
 import { MicrophoneError, SessionEndedError } from "./errors.js";
 import { createTilawaWith, fetchReference, holding, tierKey } from "./tilawa.js";
 import type { Microphone, MicrophoneOptions, Platform, PreparedMicrophone, Tilawa, TilawaOptions } from "./tilawa.js";
+import type { TelemetryStore } from "./telemetry.js";
 import { internals } from "./session.js";
 import type { EngineEvent, TilawaSession } from "./session.js";
 import { DEFAULTS } from "./defaults.js";
@@ -68,6 +69,25 @@ const web: Platform<WebTilawaOptions> = {
   },
   loadReference: (o, ctx, ref) => fetchReference(ctx, o.storage ?? defaultStorage(), ref),
   listen: startMicrophone,
+  telemetry: () => ({ platform: "web", app: globalThis.location?.hostname || "web", store: localStore }),
+};
+
+/** localStorage, where the page may use it (it throws in some private modes and sandboxed frames). */
+const localStore: TelemetryStore = {
+  get(key) {
+    try {
+      return globalThis.localStorage?.getItem(key) ?? null;
+    } catch {
+      return null;
+    }
+  },
+  set(key, value) {
+    try {
+      globalThis.localStorage?.setItem(key, value);
+    } catch {
+      /* the id then lasts this page load */
+    }
+  },
 };
 
 const CONSTRAINTS: MediaStreamConstraints = {

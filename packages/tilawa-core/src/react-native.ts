@@ -75,4 +75,9 @@ const native: Platform<NativeTilawaOptions> = {
   async listen() {
     throw new MicrophoneError("unavailable", "No microphone helper on React Native: push PCM with session.pushAudio(samples, sampleRate)");
   },
+  // Expo exposes the bundle id / package name without a native import; other apps pass `telemetry.app`.
+  telemetry: () => ({
+    platform: "react-native",
+    app: (globalThis as { expo?: { modules?: { ExpoApplication?: { applicationId?: string } } } }).expo?.modules?.ExpoApplication?.applicationId || "react-native",
+  }),
 };
