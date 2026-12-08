@@ -1,8 +1,27 @@
 import type { WidgetId } from "../../server/blog-posts/types";
+import { mount as arabicLettersExplorer } from "./arabic-letters-explorer";
 import type { WidgetMount } from "./dom";
+import { mount as hifzPaceCalculator } from "./hifz-pace-calculator";
+import { mount as hifzProgramMatcher } from "./hifz-program-matcher";
+import { mount as hifzReadinessCheck } from "./hifz-readiness-check";
+import { mount as hifzStackBuilder } from "./hifz-stack-builder";
+import { mount as quranAppFinder } from "./quran-app-finder";
+import { mount as tilawaModelPicker } from "./tilawa-model-picker";
+import { mount as tilawaTrackerDemo } from "./tilawa-tracker-demo";
+import { mount as vowelTimingTrainer } from "./vowel-timing-trainer";
 
 /** /blog/widgets.js: fills each server-rendered `[data-widget]` frame with its interactive UI. */
-const REGISTRY: Partial<Record<WidgetId, WidgetMount>> = {};
+export const REGISTRY: Record<WidgetId, WidgetMount> = {
+  "hifz-pace-calculator": hifzPaceCalculator,
+  "hifz-readiness-check": hifzReadinessCheck,
+  "arabic-letters-explorer": arabicLettersExplorer,
+  "vowel-timing-trainer": vowelTimingTrainer,
+  "hifz-program-matcher": hifzProgramMatcher,
+  "quran-app-finder": quranAppFinder,
+  "hifz-stack-builder": hifzStackBuilder,
+  "tilawa-tracker-demo": tilawaTrackerDemo,
+  "tilawa-model-picker": tilawaModelPicker,
+};
 
 /** Mounts every registered widget under `root` once; returns how many it mounted this call. */
 export function mountAll(root: ParentNode = document): number {
