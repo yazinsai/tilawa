@@ -1,0 +1,112 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 370" role="img" aria-label="Why a fixed 15-line page helps memory. On a fixed page, the same ayah always starts in the top-right corner and the page always ends bottom left. With reflowing text, the same ayah lands on a different line on each phone and font size, so the visual cues reset.">
+<title>Why a fixed 15-line page helps memory. On a fixed page, the same ayah always starts in the top-right corner and the page always ends bottom left. With reflowing text, the same ayah lands on a different line on each phone and font size, so the visual cues reset.</title>
+<defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2536F5"/><stop offset=".5" stop-color="#1B29E0"/><stop offset="1" stop-color="#0F1899"/></linearGradient></defs>
+<style>
+text{font-family:"Bricolage Grotesque",ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;fill:#FCFBF7;font-weight:600}
+.k{font-size:16px;font-weight:600;letter-spacing:.08em;fill-opacity:.7}
+.m{fill-opacity:.7;font-weight:500}
+.c{text-anchor:middle}
+.ink{fill:#14151A}
+.pulse{animation:pu 2.4s ease-in-out infinite}@keyframes pu{50%{opacity:.4}}
+.la{animation:la 8s infinite}@keyframes la{0%,46%{opacity:1}50%,96%{opacity:0}100%{opacity:1}}
+.lb{opacity:0;animation:lb 8s infinite}@keyframes lb{0%,46%{opacity:0}50%,96%{opacity:1}100%{opacity:0}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}}
+</style>
+<rect width="720" height="370" fill="url(#bg)"/>
+<rect x="16" y="12" width="336" height="346" rx="20" fill="#FCFBF7" fill-opacity=".07"/>
+<text class="k" x="36" y="44" font-size="14">FIXED 15-LINE PAGE</text>
+<rect x="368" y="12" width="336" height="346" rx="20" fill="#FCFBF7" fill-opacity=".07"/>
+<text class="k" x="388" y="44" font-size="14">REFLOWING TEXT</text>
+<rect x="82" y="62" width="204" height="232" rx="10" fill="#FCFBF7"/>
+<rect x="100" y="80.0" width="168" height="5" rx="2.5" fill="#14151A" fill-opacity=".22"/>
+<rect x="100" y="93.6" width="168" height="5" rx="2.5" fill="#14151A" fill-opacity=".22"/>
+<rect x="100" y="107.2" width="168" height="5" rx="2.5" fill="#14151A" fill-opacity=".22"/>
+<rect x="100" y="120.8" width="168" height="5" rx="2.5" fill="#14151A" fill-opacity=".22"/>
+<rect x="100" y="134.4" width="168" height="5" rx="2.5" fill="#14151A" fill-opacity=".22"/>
+<rect x="100" y="148.0" width="168" height="5" rx="2.5" fill="#14151A" fill-opacity=".22"/>
+<rect x="100" y="161.6" width="168" height="5" rx="2.5" fill="#14151A" fill-opacity=".22"/>
+<rect x="100" y="175.2" width="168" height="5" rx="2.5" fill="#14151A" fill-opacity=".22"/>
+<rect x="100" y="188.8" width="168" height="5" rx="2.5" fill="#14151A" fill-opacity=".22"/>
+<rect x="100" y="202.4" width="168" height="5" rx="2.5" fill="#14151A" fill-opacity=".22"/>
+<rect x="100" y="216.0" width="168" height="5" rx="2.5" fill="#14151A" fill-opacity=".22"/>
+<rect x="100" y="229.6" width="168" height="5" rx="2.5" fill="#14151A" fill-opacity=".22"/>
+<rect x="100" y="243.2" width="168" height="5" rx="2.5" fill="#14151A" fill-opacity=".22"/>
+<rect x="100" y="256.8" width="168" height="5" rx="2.5" fill="#14151A" fill-opacity=".22"/>
+<rect x="100" y="270.4" width="168" height="5" rx="2.5" fill="#14151A" fill-opacity=".22"/>
+<rect class="pulse" x="216" y="80" width="52" height="5" rx="2.5" fill="#FFA34D"/>
+<rect class="pulse" x="100" y="270.4" width="52" height="5" rx="2.5" fill="#FFA34D"/>
+<path class="pulse" d="M256 54H294V92" fill="none" stroke="#FFA34D" stroke-width="3" stroke-linecap="round"/>
+<path class="pulse" d="M74 264V302H112" fill="none" stroke="#FFA34D" stroke-width="3" stroke-linecap="round"/>
+<text x="36" y="324" font-size="18">Same corners every time</text>
+<text class="m" x="36" y="346" font-size="15">The page points you to the next ayah</text>
+<rect x="402" y="62" width="120" height="232" rx="18" fill="#FCFBF7"/>
+<rect x="446" y="68" width="32" height="5" rx="2.5" fill="#14151A" fill-opacity=".15"/>
+<g class="la">
+<text class="m ink c" x="462" y="88" font-size="12">Small font</text>
+<rect x="412" y="100.0" width="100" height="5" rx="2.5" fill="#14151A" fill-opacity=".22"/>
+<rect x="412" y="113.5" width="100" height="5" rx="2.5" fill="#14151A" fill-opacity=".22"/>
+<rect x="412" y="127.0" width="100" height="5" rx="2.5" fill="#14151A" fill-opacity=".22"/>
+<rect x="450" y="140.5" width="62" height="5" rx="2.5" fill="#14151A" fill-opacity=".22"/>
+<rect x="412" y="154.0" width="100" height="5" rx="2.5" fill="#14151A" fill-opacity=".22"/>
+<rect x="412" y="167.5" width="100" height="5" rx="2.5" fill="#14151A" fill-opacity=".22"/>
+<rect x="412" y="181.0" width="100" height="5" rx="2.5" fill="#14151A" fill-opacity=".22"/>
+<rect x="412" y="194.5" width="100" height="5" rx="2.5" fill="#14151A" fill-opacity=".22"/>
+<rect x="428" y="208.0" width="84" height="5" rx="2.5" fill="#14151A" fill-opacity=".22"/>
+<rect x="412" y="221.5" width="100" height="5" rx="2.5" fill="#14151A" fill-opacity=".22"/>
+<rect x="412" y="235.0" width="100" height="5" rx="2.5" fill="#14151A" fill-opacity=".22"/>
+<rect x="412" y="248.5" width="100" height="5" rx="2.5" fill="#14151A" fill-opacity=".22"/>
+<rect x="412" y="262.0" width="100" height="5" rx="2.5" fill="#14151A" fill-opacity=".22"/>
+<rect x="466" y="275.5" width="46" height="5" rx="2.5" fill="#14151A" fill-opacity=".22"/>
+<rect x="470" y="140.5" width="42" height="5" rx="2.5" fill="#FFA34D"/>
+</g>
+<g class="lb">
+<text class="m ink c" x="462" y="88" font-size="12">Large font</text>
+<rect x="412" y="100.0" width="100" height="8" rx="4.0" fill="#14151A" fill-opacity=".22"/>
+<rect x="412" y="119.0" width="100" height="8" rx="4.0" fill="#14151A" fill-opacity=".22"/>
+<rect x="438" y="138.0" width="74" height="8" rx="4.0" fill="#14151A" fill-opacity=".22"/>
+<rect x="412" y="157.0" width="100" height="8" rx="4.0" fill="#14151A" fill-opacity=".22"/>
+<rect x="412" y="176.0" width="100" height="8" rx="4.0" fill="#14151A" fill-opacity=".22"/>
+<rect x="412" y="195.0" width="100" height="8" rx="4.0" fill="#14151A" fill-opacity=".22"/>
+<rect x="412" y="214.0" width="100" height="8" rx="4.0" fill="#14151A" fill-opacity=".22"/>
+<rect x="412" y="233.0" width="100" height="8" rx="4.0" fill="#14151A" fill-opacity=".22"/>
+<rect x="412" y="252.0" width="100" height="8" rx="4.0" fill="#14151A" fill-opacity=".22"/>
+<rect x="454" y="271.0" width="58" height="8" rx="4.0" fill="#14151A" fill-opacity=".22"/>
+<rect x="412" y="233.0" width="42" height="8" rx="4.0" fill="#FFA34D"/>
+</g>
+<rect x="546" y="62" width="120" height="232" rx="18" fill="#FCFBF7"/>
+<rect x="590" y="68" width="32" height="5" rx="2.5" fill="#14151A" fill-opacity=".15"/>
+<g class="la">
+<text class="m ink c" x="606" y="88" font-size="12">Large font</text>
+<rect x="556" y="100.0" width="100" height="8" rx="4.0" fill="#14151A" fill-opacity=".22"/>
+<rect x="556" y="119.0" width="100" height="8" rx="4.0" fill="#14151A" fill-opacity=".22"/>
+<rect x="582" y="138.0" width="74" height="8" rx="4.0" fill="#14151A" fill-opacity=".22"/>
+<rect x="556" y="157.0" width="100" height="8" rx="4.0" fill="#14151A" fill-opacity=".22"/>
+<rect x="556" y="176.0" width="100" height="8" rx="4.0" fill="#14151A" fill-opacity=".22"/>
+<rect x="556" y="195.0" width="100" height="8" rx="4.0" fill="#14151A" fill-opacity=".22"/>
+<rect x="556" y="214.0" width="100" height="8" rx="4.0" fill="#14151A" fill-opacity=".22"/>
+<rect x="556" y="233.0" width="100" height="8" rx="4.0" fill="#14151A" fill-opacity=".22"/>
+<rect x="556" y="252.0" width="100" height="8" rx="4.0" fill="#14151A" fill-opacity=".22"/>
+<rect x="598" y="271.0" width="58" height="8" rx="4.0" fill="#14151A" fill-opacity=".22"/>
+<rect x="556" y="233.0" width="42" height="8" rx="4.0" fill="#FFA34D"/>
+</g>
+<g class="lb">
+<text class="m ink c" x="606" y="88" font-size="12">Small font</text>
+<rect x="556" y="100.0" width="100" height="5" rx="2.5" fill="#14151A" fill-opacity=".22"/>
+<rect x="556" y="113.5" width="100" height="5" rx="2.5" fill="#14151A" fill-opacity=".22"/>
+<rect x="556" y="127.0" width="100" height="5" rx="2.5" fill="#14151A" fill-opacity=".22"/>
+<rect x="594" y="140.5" width="62" height="5" rx="2.5" fill="#14151A" fill-opacity=".22"/>
+<rect x="556" y="154.0" width="100" height="5" rx="2.5" fill="#14151A" fill-opacity=".22"/>
+<rect x="556" y="167.5" width="100" height="5" rx="2.5" fill="#14151A" fill-opacity=".22"/>
+<rect x="556" y="181.0" width="100" height="5" rx="2.5" fill="#14151A" fill-opacity=".22"/>
+<rect x="556" y="194.5" width="100" height="5" rx="2.5" fill="#14151A" fill-opacity=".22"/>
+<rect x="572" y="208.0" width="84" height="5" rx="2.5" fill="#14151A" fill-opacity=".22"/>
+<rect x="556" y="221.5" width="100" height="5" rx="2.5" fill="#14151A" fill-opacity=".22"/>
+<rect x="556" y="235.0" width="100" height="5" rx="2.5" fill="#14151A" fill-opacity=".22"/>
+<rect x="556" y="248.5" width="100" height="5" rx="2.5" fill="#14151A" fill-opacity=".22"/>
+<rect x="556" y="262.0" width="100" height="5" rx="2.5" fill="#14151A" fill-opacity=".22"/>
+<rect x="610" y="275.5" width="46" height="5" rx="2.5" fill="#14151A" fill-opacity=".22"/>
+<rect x="614" y="140.5" width="42" height="5" rx="2.5" fill="#FFA34D"/>
+</g>
+<text x="388" y="324" font-size="18">The ayah moves every time</text>
+<text class="m" x="388" y="346" font-size="15">Resize or switch phones and cues reset</text>
+</svg>
