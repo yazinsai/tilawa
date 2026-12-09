@@ -8,23 +8,23 @@ import type { HeadFrames } from "./multihead.js";
  * doubtful ones it ends `uncertain`. The thresholds are starting points for calibration on the dev suites.
  */
 export interface PronunciationConfig {
-  /** Mean `conf` (decoder confidence without the head) below which a found error ends `uncertain`. Default 0.6. */
+  /** Mean `conf` (decoder confidence without the head) below which a found error ends `uncertain`. Default 0.75. */
   minConf?: number;
-  /** Fused LLR, nats, by which the heard sound must beat the written one. Default 4. */
+  /** Fused LLR, nats, by which the heard sound must beat the written one. Default 5. */
   slipNeed?: number;
   /** `fused = alpha * LLR_final + (1 - alpha) * LLR_inter1`. Default 0.5. */
   alpha?: number;
   /** The early head's own LLR must reach this share of `slipNeed`. Default 0.5. */
   agreeShare?: number;
-  /** A madd under `min * maddShort` or over `max * maddLong` harakat. Default 0.65 / 1.6. */
+  /** A madd under `min * maddShort` or over `max * maddLong` harakat. Default 0.55 / 1.9. */
   maddShort?: number;
   maddLong?: number;
   /** Harakat per `ref-v3` madd class, overriding {@link MADD_HARAKAT}. */
   maddHarakat?: Partial<Record<number, { min: number; max: number }>>;
-  /** A shadda is dropped below this mean P(geminated) and this duration ratio together. Default 0.35 / 1. */
+  /** A shadda is dropped below this peak P(geminated) and this duration ratio together. Default 0.25 / 0.85. */
   gemProbBelow?: number;
   gemRatioBelow?: number;
-  /** A tajweed site is missed below this mean probability of its expected class. Default 0.3. */
+  /** A tajweed site is missed below this active-window probability of its expected class. Default 0.2. */
   articulatoryBelow?: number;
 }
 
@@ -82,7 +82,7 @@ export const ARTICULATORY_CLASSES: Readonly<Record<ArticulatoryHead, readonly [s
 };
 
 const state = (conf: number | undefined, cfg: PronunciationConfig): PronunciationJudgment["state"] =>
-  conf !== undefined && conf >= (cfg.minConf ?? 0.6) ? "confirmed" : "uncertain";
+  conf !== undefined && conf >= (cfg.minConf ?? 0.75) ? "confirmed" : "uncertain";
 
 export interface SlipInput {
   /** Written and heard phonemes of one aligned word. */
@@ -105,7 +105,7 @@ export function scorePhonemeSlip(input: SlipInput, cfg: PronunciationConfig = {}
   if (at.length !== 1) return null;
   const errorClass = confusionClass(expected[at[0]], heard[at[0]]);
   if (!errorClass) return null;
-  const alpha = cfg.alpha ?? 0.5, need = cfg.slipNeed ?? 4;
+  const alpha = cfg.alpha ?? 0.5, need = cfg.slipNeed ?? 5;
   const inter1 = input.llrInter1 !== null && Number.isFinite(input.llrInter1) ? input.llrInter1 : null;
   const fused = inter1 === null ? input.llrFinal : alpha * input.llrFinal + (1 - alpha) * inter1;
   // The written word fits the frames at least as well: the decode slipped, not the reciter.
@@ -130,19 +130,20 @@ export function scoreDurationSlip(r: DurationRatio, conf: number | undefined, cf
   if (r.kind === "madd") {
     const band = r.maddClass === undefined ? undefined : (cfg.maddHarakat?.[r.maddClass] ?? MADD_HARAKAT[r.maddClass]);
     if (!band) return null;
-    const off = r.ratio < band.min * (cfg.maddShort ?? 0.65) || r.ratio > band.max * (cfg.maddLong ?? 1.6);
+    const off = r.ratio < band.min * (cfg.maddShort ?? 0.55) || r.ratio > band.max * (cfg.maddLong ?? 1.9);
     return off ? { errorClass: "madd_natural", state: state(conf, cfg), confidence: conf ?? 0, score: r.ratio } : null;
   }
   if (r.kind === "gem" && r.gemProb !== undefined) {
-    const dropped = r.gemProb < (cfg.gemProbBelow ?? 0.35) && r.ratio < (cfg.gemRatioBelow ?? 1);
+    const dropped = r.gemProb < (cfg.gemProbBelow ?? 0.25) && r.ratio < (cfg.gemRatioBelow ?? 0.85);
     return dropped ? { errorClass: "missing_shadda", state: state(conf, cfg), confidence: conf ?? 0, score: 1 - r.gemProb } : null;
   }
   return null;
 }
 
 /**
- * A tajweed site (`expected` is its `ref-v3` aux class) over the 20 ms frames `[from20, to20)`: missed when the
- * head's mean probability of that class is under `articulatoryBelow`. Null when a row is missing.
+ * A tajweed site (`expected` is its `ref-v3` aux class) over the 20 ms frames `[from20, to20)`: uses the peak
+ * probability of the expected class across the span's speech-active frames so trailing vowel/pause frames before the
+ * next phoneme do not dilute a real articulation. Null when a row is missing.
  */
 export function scoreArticulatorySite(
   heads: HeadFrames, head: ArticulatoryHead, expected: number, from20: number, to20: number, cfg: PronunciationConfig = {},
@@ -150,14 +151,24 @@ export function scoreArticulatorySite(
   if (to20 <= from20) return null;
   const at = { tafkheem: heads.tafkheemAt, ghunna: heads.ghunnaAt, qalqalah: heads.qalqalahAt }[head].bind(heads);
   const mean = [0, 0, 0];
+  let active = 0;
+  let peak = 0;
   for (let f = from20; f < to20; f++) {
     const row = at(f);
     if (!row) return null;
-    for (let i = 0; i < 3; i++) mean[i] += row[i] / (to20 - from20);
+    const ss = heads.speechStateAt(f);
+    if (ss && ss[0] >= 0.6 && active > 0) break;
+    active++;
+    if (row[expected] > peak) peak = row[expected];
+    for (let i = 0; i < 3; i++) mean[i] += row[i];
   }
-  if (mean[expected] >= (cfg.articulatoryBelow ?? 0.3)) return null;
+  if (!active) return null;
+  for (let i = 0; i < 3; i++) mean[i] /= active;
+  // When `expected > 0`, any graded articulation of the trait (e.g. `low_mofakham` on a `mofakham` site) also counts
+  // toward active evidence unless we are judging a `none` site (`expected === 0`).
+  if (peak >= (cfg.articulatoryBelow ?? 0.2)) return null;
   const heard = mean.indexOf(Math.max(...mean));
   const conf = heads.stats(from20 >> 1, (to20 + 1) >> 1).confMean;
   const names = ARTICULATORY_CLASSES[head];
-  return { errorClass: head, state: state(conf, cfg), confidence: conf ?? 0, score: 1 - mean[expected], expected: names[expected], observed: names[heard] };
+  return { errorClass: head, state: state(conf, cfg), confidence: conf ?? 0, score: 1 - peak, expected: names[expected], observed: names[heard] };
 }
