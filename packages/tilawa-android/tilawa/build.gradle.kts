@@ -1,9 +1,12 @@
+import com.vanniktech.maven.publish.AndroidSingleVariantLibrary
+import com.vanniktech.maven.publish.JavadocJar
+import com.vanniktech.maven.publish.SourcesJar
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
     id("com.android.library")
     id("org.jetbrains.kotlin.android")
-    `maven-publish`
+    id("com.vanniktech.maven.publish")
 }
 
 // The engine is @tilawa/core/embedded from this repo's packages/tilawa-core: same version, same pin as npm.
@@ -37,15 +40,44 @@ android {
         getByName("androidTest").assets.srcDirs("src/sharedTest/fixtures", layout.buildDirectory.dir("generated/deviceFixtures"))
     }
     testOptions.unitTests.isReturnDefaultValues = true // android.util.Log in the JVM tests
-    publishing.singleVariant("release")
 }
 
-// `./gradlew :tilawa-android:publish` puts the AAR in build/repo, a Maven repository that the Flutter plugin's example
-// reads. A Flutter app can't include this build directly: Flutter needs a newer Android Gradle plugin than this one.
-publishing {
-    publications.register<MavenPublication>("release") { afterEvaluate { from(components["release"]) } }
-    repositories.maven(rootDir.resolve("build/repo")) { name = "local" }
+// `./gradlew :tilawa-android:publishAllPublicationsToLocalRepository` puts the AAR in build/repo, a Maven repository
+// that the Flutter plugin's example reads. A Flutter app can't include this build directly: Flutter needs a newer
+// Android Gradle plugin than this one.
+// `./gradlew :tilawa-android:publishToMavenCentral` releases it to Maven Central (the Publish workflow does, on a tag).
+mavenPublishing {
+    configure(AndroidSingleVariantLibrary(JavadocJar.Empty(), SourcesJar.Sources(), "release"))
+    publishToMavenCentral(automaticRelease = true)
+    if (providers.gradleProperty("signingInMemoryKey").isPresent) { // CI only; local builds publish unsigned to build/repo
+        signAllPublications()
+    }
+    coordinates("dev.tilawa", "tilawa-android", version.toString())
+    pom {
+        name.set("Tilawa for Android")
+        description.set("Live, word-by-word Quran recitation tracking and memorization-mistake detection, on the device.")
+        inceptionYear.set("2026")
+        url.set("https://tilawa.dev")
+        licenses {
+            license {
+                name.set("MIT License")
+                url.set("https://github.com/yazinsai/tilawa/blob/main/LICENSE")
+            }
+        }
+        developers {
+            developer {
+                id.set("tilawa")
+                name.set("Tilawa")
+                url.set("https://tilawa.dev")
+            }
+        }
+        scm {
+            url.set("https://github.com/yazinsai/tilawa")
+            connection.set("scm:git:https://github.com/yazinsai/tilawa.git")
+        }
+    }
 }
+publishing.repositories.maven(rootDir.resolve("build/repo")) { name = "local" }
 
 kotlin {
     compilerOptions.jvmTarget.set(JvmTarget.JVM_17)
