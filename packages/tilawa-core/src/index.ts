@@ -33,6 +33,7 @@ export type {
   MemorizationErrorClass,
   PositionCandidate,
   PositionEvent,
+  PronunciationConfig,
   PronunciationErrorClass,
   TrackerState,
   WordRef,
