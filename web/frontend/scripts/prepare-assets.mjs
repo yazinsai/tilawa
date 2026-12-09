@@ -1,29 +1,28 @@
 #!/usr/bin/env node
-// Builds an immutable asset tree that server/assets.ts serves: /v2/ (the default, ASSETS_V2_DIR, dist/v2) or, with
-// --set v1, /v1/ (ASSETS_V1_DIR, dist/v1):
+// Builds an immutable asset tree that server/assets.ts serves: /v3/ (the default, ASSETS_V3_DIR, dist/v3),
+// /v2/ (--set v2, ASSETS_V2_DIR, dist/v2), or /v1/ (--set v1, ASSETS_V1_DIR, dist/v1):
 //
-//   models/<id>/<version>/model.onnx      every tier in the set's registry (@tilawa/core MODEL_REGISTRY for v2,
-//                                         MODEL_REGISTRY_V1 for v1)
+//   models/<id>/<version>/model.onnx      every tier in the set's registry (@tilawa/core MODEL_REGISTRY for v3,
+//                                         MODEL_REGISTRY_V2 for v2, MODEL_REGISTRY_V1 for v1)
 //   models/<id>/<version>/manifest.json   that tier's manifest, from the registry
-//   reference/ref-v3.json (v2)            the set's reference, from packages/tilawa-core/assets
-//   reference/ref-v2.json (v1)
+//   reference/ref-v3.json (v3, v2)        the set's reference (local packages/tilawa-core/assets when hashes match,
+//   reference/ref-v2.json (v1)            otherwise from --models-dir or --models-url)
 //   runtime/ort/<version>/ort-wasm-*      the onnxruntime-web files @tilawa/core/web loads, for the
 //                                         onnxruntime-web version in this package's lock file
 //   manifest.json                         every file above: path, bytes, sha256
 //
 // Model sources (one of):
-//   --models-dir <dir>   local exports laid out as <dir>/<id>-<suffix>/model.onnx, e.g.
-//                        spliced-clean-int8/ for spliced-clean@1-int8, or <dir>/<id>/<version>/model.onnx.
-//                        Only model.onnx is read.
+//   --models-dir <dir>   local exports laid out as <dir>/<id>-<suffix>/model.onnx, <dir>/<id>/<version>/model.onnx,
+//                        or <dir>/<id>-<version>.onnx. Only model.onnx is read.
 //   --models-url <url>   downloads. With {id} / {version} placeholders the URL is a template
-//                        (e.g. a GitHub release: .../download/models-v2/{id}-{version}.onnx);
+//                        (e.g. a GitHub release: .../download/models-v3/{id}-{version}.onnx);
 //                        otherwise it is a mirror of the set's layout (<url>/models/<id>/<version>/model.onnx).
 //
 // Every model and the reference are checked against the sha256 in the registry; a mismatch fails the run.
 // Files already in --out are never overwritten: the same bytes are kept, different bytes fail (they're immutable).
 //
 // Run after `vite build` (which empties dist/). Usage:
-//   node scripts/prepare-assets.mjs [--set v2|v1] --models-dir ../../.scratch/models [--out dist/v2] [--tiers full,lite]
+//   node scripts/prepare-assets.mjs [--set v3|v2|v1] --models-dir ../../.scratch/models [--out dist/v3] [--tiers full,lite]
 import { createHash } from "node:crypto";
 import { createReadStream, createWriteStream, existsSync } from "node:fs";
 import { copyFile, mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
@@ -70,13 +69,22 @@ export async function ortRuntimeFiles(dist) {
 
 function modelCandidates(dir, tier) {
   const short = tier.version.replace(/^\d+-/, "");
-  return [`${tier.id}-${short}`, `${tier.id}-${tier.version}`, join(tier.id, tier.version)].map((d) => join(dir, d, tier.manifest.file));
+  return [
+    ...[`${tier.id}-${short}`, `${tier.id}-${tier.version}`, join(tier.id, tier.version)].map((d) => join(dir, d, tier.manifest.file)),
+    join(dir, `${tier.id}-${tier.version}.onnx`),
+  ];
 }
 
 function modelUrl(base, tier) {
   if (/\{(id|version|file)\}/.test(base))
     return base.replaceAll("{id}", tier.id).replaceAll("{version}", tier.version).replaceAll("{file}", tier.manifest.file);
   return `${base.replace(/\/?$/, "/")}models/${tier.id}/${tier.version}/${tier.manifest.file}`;
+}
+
+function referenceUrl(base, ref) {
+  const name = ref.rel.split("/").pop();
+  if (/\{(id|version|file)\}/.test(base)) return `${base.replace(/\/[^/]*$/, "")}/${name}`;
+  return `${base.replace(/\/?$/, "/")}${ref.rel}`;
 }
 
 async function download(url, dest, log) {
@@ -134,17 +142,24 @@ async function verify(path, want, what) {
 }
 
 /** Each set's registry in the SDK source, to catch a stale packages/tilawa-core/dist. */
-const SOURCES = { v2: "src/models-v2.json", v1: "src/runtime/models-v1.json" };
+const SOURCES = { v3: "src/models-v3.json", v2: "src/models-v2.json", v1: "src/runtime/models-v1.json" };
+/** The immutable ref-v3.json served under /v2/ (before the 6-ayah v3 fix). */
+const V2_REFERENCE = {
+  version: "ref-v3",
+  path: "reference/ref-v3.json",
+  bytes: 8_517_218,
+  sha256: "e99a307aec4fd5d5d5bf8f3ad0d9dcb7f6f92c92f3e98c56a0ece874482d1c37",
+};
 
-export async function defaults(set = "v2") {
-  if (!SOURCES[set]) throw new AssetError(`Unknown --set ${set}: use v2 or v1`);
+export async function defaults(set = "v3") {
+  if (!SOURCES[set]) throw new AssetError(`Unknown --set ${set}: use v3, v2 or v1`);
   const registry = JSON.parse(await readFile(join(core, SOURCES[set]), "utf8"));
   // The registry and the reference's expected size and digest, from the built package.
-  const { REFERENCES, MODEL_REGISTRY, MODEL_REGISTRY_V1 } = await import("@tilawa/core");
-  const built = set === "v1" ? MODEL_REGISTRY_V1 : MODEL_REGISTRY;
+  const { REFERENCES, MODEL_REGISTRY, MODEL_REGISTRY_V2, MODEL_REGISTRY_V1 } = await import("@tilawa/core");
+  const built = set === "v1" ? MODEL_REGISTRY_V1 : set === "v2" ? MODEL_REGISTRY_V2 : MODEL_REGISTRY;
   for (const t of registry.tiers)
     if (built.tiers.find((x) => x.tier === t.tier)?.sha256 !== t.sha256) throw new AssetError(`packages/tilawa-core/dist is stale: rebuild it (tier ${t.tier})`);
-  const ref = REFERENCES[registry.tiers[0].manifest.inventory];
+  const ref = set === "v2" ? V2_REFERENCE : REFERENCES[registry.tiers[0].manifest.inventory];
   return {
     registry,
     reference: { path: join(core, "assets", ref.path.split("/").pop()), rel: ref.path, bytes: ref.bytes, sha256: ref.sha256 },
@@ -153,7 +168,7 @@ export async function defaults(set = "v2") {
 }
 
 /**
- * @param {{ out: string, set?: "v1" | "v2", modelsDir?: string, modelsUrl?: string, tiers?: string[], registry?: any,
+ * @param {{ out: string, set?: "v1" | "v2" | "v3", modelsDir?: string, modelsUrl?: string, tiers?: string[], registry?: any,
  *           reference?: { path: string, rel: string, bytes: number, sha256: string },
  *           ort?: { version: string, dist: string }, log?: (s: string) => void }} o
  */
@@ -189,8 +204,25 @@ export async function prepare(o) {
   }
 
   log(`reference ${d.reference.rel}`);
-  await verify(d.reference.path, d.reference, "reference");
-  await place(out, d.reference.rel, d.reference.path, d.reference, written);
+  let refSrc = d.reference.path;
+  let refCleanup = null;
+  const localMatches = existsSync(refSrc) && (await stat(refSrc)).size === d.reference.bytes && (await sha256File(refSrc)) === d.reference.sha256;
+  if (!localMatches) {
+    const name = d.reference.rel.split("/").pop();
+    if (o.modelsDir) {
+      const candidate = [join(resolve(o.modelsDir), name), join(resolve(o.modelsDir), d.reference.rel)].find((p) => existsSync(p));
+      if (candidate) refSrc = candidate;
+    } else if (o.modelsUrl) {
+      refSrc = refCleanup = join(out, `.download-${name}`);
+    }
+  }
+  try {
+    if (refCleanup) await download(referenceUrl(o.modelsUrl, d.reference), refSrc, log);
+    await verify(refSrc, d.reference, "reference");
+    await place(out, d.reference.rel, refSrc, d.reference, written);
+  } finally {
+    if (refCleanup) await rm(refCleanup, { force: true });
+  }
 
   log(`runtime onnxruntime-web ${d.ort.version}`);
   for (const f of await ortRuntimeFiles(d.ort.dist)) await place(out, join("runtime/ort", d.ort.version, f), join(d.ort.dist, f), null, written);
@@ -204,7 +236,7 @@ export async function prepare(o) {
 }
 
 function parseArgs(argv) {
-  const o = { set: "v2" };
+  const o = { set: "v3" };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     const v = () => {

@@ -11,14 +11,14 @@ export interface ListenerOptions {
   topK?: number;
   /**
    * Attach a Tilawa-v2 multi-head model's extra outputs (`inter1_log_probs`, `timing_log_probs`, `gem`, `boundary`,
-   * `conf`, articulatory heads) plus a per-frame local SNR as `evidence.heads`. Default: with `posteriors`. A
+   * `conf`, `speech_state`, articulatory heads) plus a per-frame local SNR as `evidence.heads`. Default: with `posteriors`. A
    * single-head model has none, and its evidence is unchanged.
    */
   heads?: boolean;
 }
 
 /** Tilawa-v2 head names in one streaming graph (`modal/v2_student_export.py`). */
-export const V2_HEADS = ["inter1_log_probs", "timing_log_probs", "gem", "boundary", "conf", "tafkheem", "ghunna", "qalqalah"] as const;
+export const V2_HEADS = ["inter1_log_probs", "timing_log_probs", "gem", "boundary", "conf", "speech_state", "tafkheem", "ghunna", "qalqalah"] as const;
 
 /** Whether a graph's outputs include any Tilawa-v2 head. */
 export const isMultiHead = (outputs: Record<string, unknown>) => V2_HEADS.some((h) => h in outputs);
@@ -111,6 +111,7 @@ export function createListener(model: LoadedModel, options: ListenerOptions = {}
     aux.gem = rows("gem", 2, nAux, (d) => { const o: number[] = []; for (let i = 0; i + 2 <= d.length; i += 2) o.push(sigmoid(d[i + 1] - d[i])); return o; });
     aux.boundary = rows("boundary", 1, nAux, (d) => Array.from(d, sigmoid));
     aux.conf = rows("conf", 1, nAux, (d) => Array.from(d, sigmoid));
+    aux.speechState = rows("speech_state", 3, nAux, softmax3);
     aux.tafkheem = rows("tafkheem", 3, nAux, softmax3);
     aux.ghunna = rows("ghunna", 3, nAux, softmax3);
     aux.qalqalah = rows("qalqalah", 3, nAux, softmax3);
