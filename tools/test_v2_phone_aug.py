@@ -261,3 +261,13 @@ def test_load_bank_roundtrip(tmp_path):
     got = A.load_bank(tmp_path / "b.npz")
     assert [len(g) for g in got] == [10, 25, 7] and got[0].dtype == np.float32
     np.testing.assert_allclose(got[1], waves[1], atol=1e-3)
+
+
+def test_light_profile_is_lighter_than_full_but_not_off():
+    """Phone-mic sources keep some room / device / codec degradation: with none, undegraded audio alone marked the
+    phone_crowd bucket and teachers learned bucket-specific outputs from it."""
+    light, full = A.PROFILES["phone_crowd"], A.PROFILES["clean_mushaf"]
+    assert A.PROFILES["learner_real"] == light and A.PROFILES["e3pp"] == full
+    for stage in ("room", "device", "codec"):
+        assert 0 < getattr(light, stage) < getattr(full, stage)
+    assert light.gain_db > 0

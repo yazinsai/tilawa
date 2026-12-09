@@ -8,6 +8,7 @@ Architecture (`PLAN-v2.md` Section 3):
   - Profiles:
       * `full` (`Zipformer2-M`, ~65M params, target <= 65 MB int8)
       * `lite` (`Zipformer2-S`, ~25M params, target <= 25 MB int8)
+      * `bridge` (`Zipformer2-L`, ~150M params, v3 streaming Causal Bridge Teacher; never shipped)
       * `tiny` (fast deterministic CPU test profile)
   - 50 Hz (20 ms) pre-downsample streaming tap:
       In `icefall` Zipformer2, `Conv2dSubsampling` subsamples 100 Hz (10 ms) fbank
@@ -28,7 +29,9 @@ Architecture (`PLAN-v2.md` Section 3):
          - `gem`:              [B, T_20, 2]
          - `boundary`:         [B, T_20]
          - `conf`:             [B, T_20]
-         - Optional articulatory: `tafkheem` [B, T_20, 3], `ghunna` [B, T_20, 3], `qalqalah` [B, T_20, 3]
+         - `speech_state`:     [B, T_20, 3] silence / speech / non_speech (optional, on by default)
+         - Optional articulatory: `tafkheem` [B, T_20, 3], `ghunna` [B, T_20, 3], `qalqalah` [B, T_20, 3],
+           optionally through a zero-initialised residual `ArticulatoryAdapter`
       4. Training-Only Intermediate Representation Projectors (`hidden_projectors`,
          `causal_hidden_projectors`): map student intermediate 40 ms hidden states to
          600M Super-Teacher fp16 hidden states (`256` or dual-layer `128+128`) and/or
@@ -62,6 +65,7 @@ from v2_teacher_model import (
     NUM_GEM,
     NUM_GHUNNA,
     NUM_QALQALAH,
+    NUM_SPEECH_STATE,
     NUM_TAFKHEEM,
     REF_V3_COMPACT_CHARS,
     REF_V3_SYMBOLS,
@@ -77,6 +81,7 @@ from v2_teacher_model import (
     focal_bce_with_logits,
     make_length_mask,
     masked_ce_loss,
+    speech_state_from_timing_ids,
     verify_ref_v3_json,
 )
 
@@ -193,6 +198,16 @@ PROFILES: dict[str, dict[str, Any]] = {
         "encoder_dim": (192, 256, 256, 256, 256, 256),
         "encoder_unmasked_dim": (192, 192, 192, 192, 192, 192),
     },
+    # icefall Zipformer2-L (~148M): the v3 streaming Causal Bridge Teacher (`PLAN-v3.md` §4.B).
+    "bridge": {
+        **COMMON_ZIPFORMER,
+        "arch_name": "Zipformer2-L",
+        "target_int8_mb": 150.0,
+        "num_encoder_layers": (2, 2, 4, 5, 4, 2),
+        "feedforward_dim": (512, 768, 1536, 2048, 1536, 768),
+        "encoder_dim": (192, 256, 512, 768, 512, 256),
+        "encoder_unmasked_dim": (192, 192, 256, 320, 256, 192),
+    },
     "tiny": {
         "arch_name": "Zipformer2-Tiny",
         "target_int8_mb": 5.0,
@@ -258,6 +273,11 @@ class StudentConfig:
     inter1_stack_idx: int = 1
     use_aux_20ms: bool = True
     enable_articulatory_heads: bool = True
+    enable_speech_state: bool = True
+    # Route tafkheem / ghunna / qalqalah through a small residual adapter (v3); optionally stop their
+    # gradients at the adapter input so tajweed losses never pull on the shared encoder.
+    articulatory_adapter: bool = False
+    detach_articulatory_backbone: bool = False
     head_dropout: float = 0.1
     warmup_batches: float = 4000.0
     # Training-only Super-Teacher intermediate hidden projectors: e.g. {12: 256} or {12: 128, 24: 128}
@@ -285,7 +305,8 @@ class StudentConfig:
 
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> "StudentConfig":
-        data = dict(d)
+        # Configs saved before `speech_state` existed describe checkpoints without that head.
+        data = {"enable_speech_state": False, **d}
         if "chunk_sizes" in data:
             data["chunk_sizes"] = parse_int_tuple(data["chunk_sizes"])
         if "left_context_frames" in data:
@@ -297,16 +318,23 @@ class StudentConfig:
         return cls(**data)
 
 
-def resolve_student_tap_for_teacher_layer(teacher_layer: int) -> int:
-    """Map a Super-Teacher Conformer layer index (1..24) to a Zipformer2 tap index.
+def resolve_student_tap_for_teacher_layer(
+    teacher_layer: int,
+    all_layers: tuple[int, ...] | list[int] | None = None,
+) -> int:
+    """Map a Super-Teacher layer index (24-layer w2v-bert OR 48-layer XLS-R) to a Zipformer2 tap index.
 
     Returns:
       - `3` (middle-deepest Zipformer2 stack, ds=8 bottleneck, D=512 full / 256 lite)
-        for middle teacher layers (`<= 16`, e.g. layer 12).
+        for the lower/mid teacher layer (e.g. L12 of 24-layer w2v-bert or L24 of 48-layer XLS-R).
       - `-1` (final 40 ms encoder output `h_40`, D=512 full / 256 lite)
-        for top teacher layers (`> 16`, e.g. layer 24).
+        for the upper/top teacher layer (e.g. L24 of w2v-bert or L48 of XLS-R).
     """
-    return 3 if int(teacher_layer) <= 16 else -1
+    layer = int(teacher_layer)
+    if all_layers and len(all_layers) >= 2:
+        hi = max(int(x) for x in all_layers)
+        return 3 if layer < hi else -1
+    return 3 if layer <= 16 else -1
 
 
 def compute_safe_left_context_chunks(
@@ -347,6 +375,51 @@ def fbank_len_to_40ms_len(feat_lens: torch.Tensor) -> torch.Tensor:
 # ---------------------------------------------------------------------------
 # Clean-Room Multi-Head Streaming Zipformer2 Student
 # ---------------------------------------------------------------------------
+
+class ArticulatoryAdapter(nn.Module):
+    """1-layer residual bottleneck (`LayerNorm -> Linear -> SiLU -> Linear` + residual) for tajweed heads.
+
+    The up-projection starts at zero, so a new adapter is the identity and v2 head weights keep
+    their behaviour when loaded into a v3 model.
+    """
+
+    def __init__(self, dim: int, *, detach_input: bool = False):
+        super().__init__()
+        self.detach_input = detach_input
+        self.norm = nn.LayerNorm(dim)
+        self.down = nn.Linear(dim, max(8, dim // 4))
+        self.up = nn.Linear(max(8, dim // 4), dim)
+        nn.init.zeros_(self.up.weight)
+        nn.init.zeros_(self.up.bias)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        if self.detach_input:
+            x = x.detach()
+        return x + self.up(F.silu(self.down(self.norm(x))))
+
+
+def aux_heads_20ms(m: nn.Module, h_50: torch.Tensor, *, articulatory: bool) -> dict[str, torch.Tensor]:
+    """All 20 ms heads on the 50 Hz tap `h_50` `[B, T_20, D]`, in export order.
+
+    `m` is the student or its ONNX export wrapper (same attribute names), so training, PyTorch
+    streaming and the exported graph share one head definition.
+    """
+    h_aux = m.aux_drop(m.aux_norm(h_50))
+    out = {
+        "timing_log_probs": F.log_softmax(m.timing_head(h_aux).float(), dim=-1),
+        "gem": m.gem_head(h_aux).float(),
+        "boundary": m.boundary_head(h_aux).squeeze(-1).float(),
+        "conf": m.conf_head(h_aux).squeeze(-1).float(),
+    }
+    if m.speech_state_head is not None:
+        out["speech_state"] = m.speech_state_head(h_aux).float()
+    if articulatory and m.tafkheem_head is not None:
+        h_art = m.articulatory_adapter(h_aux) if m.articulatory_adapter is not None else h_aux
+        out["tafkheem"] = m.tafkheem_head(h_art).float()
+        out["ghunna"] = m.ghunna_head(h_art).float()
+        out["qalqalah"] = m.qalqalah_head(h_art).float()
+    return out
+
 
 class TilawaV2Student(nn.Module):
     """Factorized Multi-Head Streaming Zipformer2 Student (`Tilawa-v2-full` & `Tilawa-v2-lite`)."""
@@ -437,15 +510,24 @@ class TilawaV2Student(nn.Module):
             self.boundary_head = nn.Linear(self.full_dim, 1)
             self.conf_head = nn.Linear(self.full_dim, 1)
             nn.init.constant_(self.boundary_head.bias, -1.5)
+            self.speech_state_head = (
+                nn.Linear(self.full_dim, NUM_SPEECH_STATE) if self.config.enable_speech_state else None
+            )
 
             if self.config.enable_articulatory_heads:
                 self.tafkheem_head = nn.Linear(self.full_dim, NUM_TAFKHEEM)
                 self.ghunna_head = nn.Linear(self.full_dim, NUM_GHUNNA)
                 self.qalqalah_head = nn.Linear(self.full_dim, NUM_QALQALAH)
+                self.articulatory_adapter = (
+                    ArticulatoryAdapter(self.full_dim, detach_input=self.config.detach_articulatory_backbone)
+                    if self.config.articulatory_adapter
+                    else None
+                )
             else:
                 self.tafkheem_head = None
                 self.ghunna_head = None
                 self.qalqalah_head = None
+                self.articulatory_adapter = None
         else:
             self.aux_norm = None
             self.aux_drop = None
@@ -453,14 +535,17 @@ class TilawaV2Student(nn.Module):
             self.gem_head = None
             self.boundary_head = None
             self.conf_head = None
+            self.speech_state_head = None
             self.tafkheem_head = None
             self.ghunna_head = None
             self.qalqalah_head = None
+            self.articulatory_adapter = None
 
         # 4. Training-Only Intermediate Representation Projectors (DISCARDED at ONNX export!)
         self.hidden_projectors = nn.ModuleDict()
+        all_teacher_layers = sorted(self.config.teacher_hidden_spec.keys())
         for layer_idx, out_dim in sorted(self.config.teacher_hidden_spec.items()):
-            tap_idx = resolve_student_tap_for_teacher_layer(layer_idx)
+            tap_idx = resolve_student_tap_for_teacher_layer(layer_idx, all_teacher_layers)
             in_dim = self.full_dim if tap_idx == -1 else dims[tap_idx]
             self.hidden_projectors[str(layer_idx)] = nn.Sequential(
                 nn.LayerNorm(in_dim),
@@ -557,9 +642,11 @@ class TilawaV2Student(nn.Module):
                 self.gem_head,
                 self.boundary_head,
                 self.conf_head,
+                self.speech_state_head,
                 self.tafkheem_head,
                 self.ghunna_head,
                 self.qalqalah_head,
+                self.articulatory_adapter,
             )
             if m is not None
         )
@@ -603,18 +690,8 @@ class TilawaV2Student(nn.Module):
             out["inter1_log_probs"] = F.log_softmax(self.inter1_head(inter_h).float(), dim=-1)
 
         if self.config.use_aux_20ms and self.aux_norm is not None:
-            h_50 = h_50_tbc.permute(1, 0, 2)  # [B, T_20, D_full]
-            h_aux = self.aux_drop(self.aux_norm(h_50))
-            out["timing_log_probs"] = F.log_softmax(self.timing_head(h_aux).float(), dim=-1)
-            out["gem"] = self.gem_head(h_aux).float()
-            out["boundary"] = self.boundary_head(h_aux).squeeze(-1).float()
-            out["conf"] = self.conf_head(h_aux).squeeze(-1).float()
-
             want_art = self.config.enable_articulatory_heads if export_articulatory is None else export_articulatory
-            if want_art and self.tafkheem_head is not None:
-                out["tafkheem"] = self.tafkheem_head(h_aux).float()
-                out["ghunna"] = self.ghunna_head(h_aux).float()
-                out["qalqalah"] = self.qalqalah_head(h_aux).float()
+            out.update(aux_heads_20ms(self, h_50_tbc.permute(1, 0, 2), articulatory=want_art))
 
         return out
 
@@ -698,9 +775,10 @@ class TilawaV2Student(nn.Module):
 
             if return_hidden_states and len(self.hidden_projectors) > 0:
                 projected: dict[int, torch.Tensor] = {}
+                all_teacher_layers = [int(k) for k in self.hidden_projectors.keys()]
                 for layer_str, proj in self.hidden_projectors.items():
                     layer_idx = int(layer_str)
-                    tap_idx = resolve_student_tap_for_teacher_layer(layer_idx)
+                    tap_idx = resolve_student_tap_for_teacher_layer(layer_idx, all_teacher_layers)
                     projected[layer_idx] = proj(_get_tap_40(tap_idx)).float()
                 out["projected_hidden"] = projected
 
@@ -884,6 +962,7 @@ def bounded_monotonic_posterior_kd(
     delays: tuple[int, ...] = (0, 1, 2),
     kd_mask: torch.Tensor | None = None,
     temperature: float = 1.0,
+    class_weights: torch.Tensor | None = None,
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
     """Full-distribution delayed posterior KD with bounded monotonic alignment (`0/40/80 ms`).
 
@@ -897,9 +976,13 @@ def bounded_monotonic_posterior_kd(
         teacher_log_probs: [B, T_t, V] teacher 40 ms full-distribution log-probabilities (fp16/fp32).
         student_lens: [B] valid student 40 ms lengths.
         teacher_lens: [B] valid teacher 40 ms lengths.
-        delays: sorted non-negative integer frame delays (default `(0, 1, 2)` = `0/40/80 ms`).
+        delays: sorted integer frame delays (`t_teacher = clamp(t_student - d, 0, T_t - 1)`).
+            Negative `d` lets the student emit earlier than a late bidirectional teacher
+            (e.g. `(-7, ..., 0)` for a +300 ms `w2v-bert` teacher); positive `d` allows later emission.
         kd_mask: optional [B, T_s] float/bool mask (`1.0` keep KD, `0.0` mask edited seam).
         temperature: softmax temperature `T` (scales KL by `T^2`).
+        class_weights: optional [V] per-class weights; each frame is weighted by the expected class
+            weight under its aligned teacher distribution (weighted mean, so the loss scale stays put).
 
     Returns:
         (loss_scalar, chosen_delays [B, T_s], aligned_teacher_idx [B, T_s])
@@ -908,8 +991,8 @@ def bounded_monotonic_posterior_kd(
     B, T_s, V = student_log_probs.shape
     T_t = teacher_log_probs.shape[1]
     delay_list = sorted({int(d) for d in delays})
-    if not delay_list or delay_list[0] < 0:
-        raise ValueError(f"delays must be non-empty non-negative ints, got {delays}")
+    if not delay_list:
+        raise ValueError(f"delays must be non-empty ints, got {delays}")
 
     s_lp = student_log_probs.float()
     t_lp = teacher_log_probs.to(device=device, dtype=torch.float32)
@@ -986,11 +1069,14 @@ def bounded_monotonic_posterior_kd(
     d_lookup = torch.tensor(delay_list, device=device, dtype=torch.long)
     chosen_delays = d_lookup[chosen_k]
 
+    if class_weights is not None:
+        frame_w = (t_probs @ class_weights.to(device=device, dtype=torch.float32)).gather(1, aligned_idx)
+        eff_mask_f = eff_mask_f * frame_w
     denom = eff_mask_f.sum()
     if denom.item() == 0:
         loss = s_lp.sum() * 0.0
     else:
-        loss = (selected_kl * eff_mask_f).sum() / denom.clamp_min(1.0)
+        loss = (selected_kl * eff_mask_f).sum() / denom.clamp_min(1e-6)
         if temperature != 1.0:
             loss = loss * (temperature * temperature)
     return loss, chosen_delays, aligned_idx
@@ -1064,15 +1150,113 @@ def align_20ms_indices_from_40ms_delays(
     return torch.minimum((t20 - delays_20).clamp_min(0), t20_max).clamp_max(max(0, T_20_teacher - 1))
 
 
+# Error-prone Arabic contrasts (`PLAN-v3.md` §3.B.3): emphatics, interdentals, pharyngeals, qaf,
+# ghunna-nun and the short vowels.
+HARD_PHONE_SYMBOLS: tuple[str, ...] = ("ض", "ظ", "ذ", "ث", "ع", "ح", "ق", "ص", "ط", "ں", "a", "i", "u")
+HARD_PHONE_IDS: tuple[int, ...] = tuple(REF_V3_SYMBOLS.index(sym) for sym in HARD_PHONE_SYMBOLS)
+
+
+def hard_phone_class_weights(vocab_size: int, weight: float) -> list[float] | None:
+    """`[V]` class weights with `weight` on `HARD_PHONE_IDS`; None when off (1.0) or not `ref-v3`."""
+    if weight == 1.0 or vocab_size != REF_V3_VOCAB_SIZE:
+        return None
+    w = [1.0] * vocab_size
+    for i in HARD_PHONE_IDS:
+        w[i] = float(weight)
+    return w
+
+
+def kd_temperature_at(step: int, total_steps: int, start: float, end: float, schedule: str = "cosine") -> float:
+    """Annealed KD temperature from `start` (step 0) to `end` (step `total_steps`), cosine or linear."""
+    if start == end or total_steps <= 0:
+        return float(start)
+    frac = min(1.0, max(0.0, step / total_steps))
+    if schedule == "linear":
+        return float(start + (end - start) * frac)
+    return float(end + (start - end) * 0.5 * (1.0 + math.cos(math.pi * frac)))
+
+
+def _fit_frames(x: torch.Tensor, T: int) -> torch.Tensor:
+    """Crop or edge-pad a `[B, T']` per-frame tensor to `[B, T]`."""
+    if x.shape[1] >= T:
+        return x[:, :T]
+    return torch.cat([x, x[:, -1:].expand(x.shape[0], T - x.shape[1])], dim=1)
+
+
+class _FastEmitGrad(torch.autograd.Function):
+    """Identity on per-utterance CTC NLL `[B]` whose backward adds `grad_nll[b] * extra[:, b]` to `log_probs`."""
+
+    @staticmethod
+    def forward(ctx, nll: torch.Tensor, log_probs: torch.Tensor, extra: torch.Tensor) -> torch.Tensor:
+        ctx.save_for_backward(extra)
+        return nll.clone()
+
+    @staticmethod
+    def backward(ctx, grad_nll: torch.Tensor):
+        (extra,) = ctx.saved_tensors
+        return grad_nll, grad_nll[None, :, None] * extra, None
+
+
+def fastemit_ctc_loss(
+    log_probs: torch.Tensor,
+    targets: torch.Tensor,
+    input_lengths: torch.Tensor,
+    target_lengths: torch.Tensor,
+    *,
+    blank: int = BLANK_ID,
+    fastemit_lambda: float = 0.0,
+    reduction: str = "mean",
+    zero_infinity: bool = True,
+) -> torch.Tensor:
+    """`F.ctc_loss` on log-softmax `log_probs` `[T, B, V]` with FastEmit (Yu et al. 2021) emission regularization.
+
+    FastEmit multiplies the true gradient of the NLL w.r.t. each non-blank log-probability, `-gamma_k`, by
+    `1 + lambda` and leaves blank's `-gamma_blank` alone. Through log_softmax this adds
+    `lambda * (p_j * (1 - gamma_blank) - [j != blank] * gamma_j)` to the gradient of logit `j`, pushing blank down
+    and the aligned label up wherever the alignment emits, and adding nothing on frames it spends on blank.
+
+    PyTorch's CTC backward returns `p - gamma` rather than `-gamma` (the `p` cancels in log_softmax backward),
+    so scaling its output would scale `p` too. Instead `gamma` comes from a detached side pass, and the extra
+    `-lambda * gamma_k` reaches non-blank `log_probs` scaled by each utterance's upstream gradient. The forward
+    value is exactly `F.ctc_loss`, and `fastemit_lambda == 0` is `F.ctc_loss` itself.
+    """
+    if not fastemit_lambda >= 0.0:
+        raise ValueError(f"fastemit_lambda must be >= 0, got {fastemit_lambda}")
+    if fastemit_lambda == 0.0 or not log_probs.requires_grad:
+        return F.ctc_loss(log_probs, targets, input_lengths, target_lengths, blank=blank,
+                          reduction=reduction, zero_infinity=zero_infinity)
+    input_lengths = torch.as_tensor(input_lengths, device=log_probs.device)
+    target_lengths = torch.as_tensor(target_lengths, device=log_probs.device)
+    with torch.enable_grad():
+        x = log_probs.detach().requires_grad_(True)
+        side = F.ctc_loss(x, targets, input_lengths, target_lengths, blank=blank, reduction="none", zero_infinity=False)
+        (g,) = torch.autograd.grad(side.sum(), x)
+    T = x.shape[0]
+    alignable = (torch.arange(T, device=x.device)[:, None] < input_lengths[None, :]) & torch.isfinite(side)[None, :]
+    gamma = torch.where(alignable[..., None], x.detach().exp() - g, torch.zeros_like(g))
+    extra = -fastemit_lambda * gamma
+    extra[..., blank] = 0.0
+    nll = F.ctc_loss(log_probs, targets, input_lengths, target_lengths, blank=blank,
+                     reduction="none", zero_infinity=zero_infinity)
+    nll = _FastEmitGrad.apply(nll, log_probs, extra)
+    if reduction == "none":
+        return nll
+    if reduction == "sum":
+        return nll.sum()
+    return (nll / target_lengths.to(nll.dtype).clamp_min(1)).mean()
+
+
 @dataclass
 class StudentLossWeights:
     ctc: float = 1.0
     inter1_ctc: float = 0.3
+    # FastEmit on both CTC heads (0.0 = plain CTC, bit-identical to v2; PLAN-v3 Phase 2 Ablation E)
+    fastemit_lambda: float = 0.0
     # Super-Teacher (600M w2v-bert-2.0) distillation
     kd_mode: str = "posterior_hidden"  # none | posterior | posterior_hidden
     kd_weight: float = 0.5
     kd_delays: tuple[int, ...] = (0, 1, 2)
-    kd_temperature: float = 1.0
+    kd_temperature: float = 1.0  # current value; the trainer anneals it via `kd_temperature_at`
     hidden_kd_weight: float = 0.25
     hidden_cosine_weight: float = 0.5
     hidden_mse_weight: float = 0.5
@@ -1084,6 +1268,9 @@ class StudentLossWeights:
     tafkheem: float = 0.05
     ghunna: float = 0.05
     qalqalah: float = 0.05
+    speech_state: float = 0.10
+    # >1.0 upweights `HARD_PHONE_IDS` in 40 ms posterior KD and 20 ms timing CE (1.0 = v2 behaviour)
+    hard_phone_weight: float = 1.0
     # Dual-teacher Causal `Tilawa-v2-full` distillation (for `lite`)
     causal_kd_weight: float = 0.5
     causal_inter1_kd_weight: float = 0.25
@@ -1098,15 +1285,25 @@ class StudentLossWeights:
     aux_ramp_steps: int = 0
 
 
-def _soft_ce_from_probs(log_probs: torch.Tensor, target_probs: torch.Tensor, mask_f: torch.Tensor) -> torch.Tensor:
-    """Mean masked cross-entropy `-(p * log_q).sum(-1)` over `[B, T, C]`."""
+def _soft_ce_from_probs(
+    log_probs: torch.Tensor,
+    target_probs: torch.Tensor,
+    mask_f: torch.Tensor,
+    class_weights: torch.Tensor | None = None,
+) -> torch.Tensor:
+    """Mean masked cross-entropy `-(p * log_q).sum(-1)` over `[B, T, C]`.
+
+    With `class_weights` `[C]`, frames are weighted by their expected class weight under `p`.
+    """
+    p = target_probs.float()
+    p = p / p.sum(dim=-1, keepdim=True).clamp_min(1e-6)
+    if class_weights is not None:
+        mask_f = mask_f * (p @ class_weights)
     denom = mask_f.sum()
     if denom.item() == 0:
         return log_probs.sum() * 0.0
-    p = target_probs.float()
-    p = p / p.sum(dim=-1, keepdim=True).clamp_min(1e-6)
     ce = -(p * log_probs.float()).sum(dim=-1)
-    return (ce * mask_f).sum() / denom.clamp_min(1.0)
+    return (ce * mask_f).sum() / denom.clamp_min(1e-6)
 
 
 def _soft_bce(logits: torch.Tensor, target_p: torch.Tensor, mask_f: torch.Tensor) -> torch.Tensor:
@@ -1142,16 +1339,19 @@ class StudentDistillationCriterion(nn.Module):
         idx_20: torch.Tensor,
         mask_20_f: torch.Tensor,
     ) -> dict[str, torch.Tensor]:
+        """Soft 20 ms head losses (every head but `conf`, which `forward` supervises on its own)."""
         B, T20 = idx_20.shape
         losses: dict[str, torch.Tensor] = {}
 
         # timing_log_probs: full fp16, top-k soft, or hard aligned IDs
         if "timing_log_probs" in outputs:
             V = outputs["timing_log_probs"].shape[-1]
+            cw_list = hard_phone_class_weights(V, self.w.hard_phone_weight)
+            cw = torch.tensor(cw_list, device=idx_20.device) if cw_list is not None else None
             if "timing_log_probs_20ms" in soft_targets:
                 t_lp = soft_targets["timing_log_probs_20ms"].to(idx_20.device, dtype=torch.float32)
                 t_lp = F.log_softmax(t_lp, dim=-1).gather(1, idx_20.unsqueeze(-1).expand(B, T20, V))
-                losses["timing"] = _soft_ce_from_probs(outputs["timing_log_probs"], t_lp.exp(), mask_20_f)
+                losses["timing"] = _soft_ce_from_probs(outputs["timing_log_probs"], t_lp.exp(), mask_20_f, cw)
             elif "timing_topk_ids_20ms" in soft_targets and "timing_topk_p_20ms" in soft_targets:
                 k = soft_targets["timing_topk_ids_20ms"].shape[-1]
                 t_ids = soft_targets["timing_topk_ids_20ms"].to(idx_20.device, dtype=torch.long).gather(
@@ -1162,9 +1362,10 @@ class StudentDistillationCriterion(nn.Module):
                 )
                 t_p = t_p / t_p.sum(dim=-1, keepdim=True).clamp_min(1e-6)
                 ce = -(t_p * outputs["timing_log_probs"].float().gather(-1, t_ids)).sum(dim=-1)
-                denom = mask_20_f.sum()
+                w_f = mask_20_f * (t_p * cw[t_ids]).sum(dim=-1) if cw is not None else mask_20_f
+                denom = w_f.sum()
                 losses["timing"] = (
-                    (ce * mask_20_f).sum() / denom.clamp_min(1.0)
+                    (ce * w_f).sum() / denom.clamp_min(1e-6)
                     if denom.item() > 0
                     else outputs["timing_log_probs"].sum() * 0.0
                 )
@@ -1174,8 +1375,25 @@ class StudentDistillationCriterion(nn.Module):
                 losses["timing"] = masked_ce_loss(
                     outputs["timing_log_probs"],
                     t_ids,
+                    class_weights=cw_list,
                     label_smoothing=self.w.timing_label_smoothing,
                     is_log_probs=True,
+                )
+
+        if "speech_state" in outputs:
+            if "speech_state_p_20ms" in soft_targets:
+                p_ss = soft_targets["speech_state_p_20ms"].to(idx_20.device, dtype=torch.float32).gather(
+                    1, idx_20.unsqueeze(-1).expand(B, T20, NUM_SPEECH_STATE)
+                )
+                losses["speech_state"] = _soft_ce_from_probs(
+                    F.log_softmax(outputs["speech_state"].float(), dim=-1), p_ss, mask_20_f
+                )
+            elif "timing_ids_20ms" in soft_targets:
+                # v2 targets carry no speech_state: derive it from the teacher's aligned phone occupancy.
+                t_ids = soft_targets["timing_ids_20ms"].to(idx_20.device, dtype=torch.long).gather(1, idx_20)
+                ss = speech_state_from_timing_ids(t_ids)
+                losses["speech_state"] = masked_ce_loss(
+                    outputs["speech_state"], torch.where(mask_20_f > 0.5, ss, torch.full_like(ss, -100))
                 )
 
         if "gem" in outputs and "gem_p1_20ms" in soft_targets:
@@ -1186,10 +1404,6 @@ class StudentDistillationCriterion(nn.Module):
         if "boundary" in outputs and "boundary_p_20ms" in soft_targets:
             p_bnd = soft_targets["boundary_p_20ms"].to(idx_20.device, dtype=torch.float32).gather(1, idx_20)
             losses["boundary"] = _soft_bce(outputs["boundary"], p_bnd, mask_20_f)
-
-        if "conf" in outputs and "conf_p_20ms" in soft_targets:
-            p_cnf = soft_targets["conf_p_20ms"].to(idx_20.device, dtype=torch.float32).gather(1, idx_20)
-            losses["conf"] = _soft_bce(outputs["conf"], p_cnf, mask_20_f)
 
         for field_name in ("tafkheem", "ghunna", "qalqalah"):
             p_key = f"{field_name}_p_20ms"
@@ -1213,11 +1427,18 @@ class StudentDistillationCriterion(nn.Module):
         targets_list: list[list[int]] | None = None,
         aux_list: list[dict[str, list[int] | None]] | None = None,
         conf_scalars: list[float] | None = None,
+        conf_20ms: torch.Tensor | None = None,
         teacher_batch: dict[str, Any] | None = None,
         causal_teacher_outputs: dict[str, Any] | None = None,
         kd_mask_40ms: torch.Tensor | None = None,
         step: int = 0,
     ) -> dict[str, torch.Tensor]:
+        """`conf_20ms` `[B, T_20]` is the post-augmentation per-frame reliability (wins over `conf_scalars`).
+
+        The `conf` head is always supervised from that post-augmentation target, multiplied by the
+        Super-Teacher's own `conf` when cached targets exist. The teacher heard clean audio, so its `conf`
+        alone would teach the student that noisy or clipped audio is reliable.
+        """
         log_probs = outputs["log_probs"].float()
         device = log_probs.device
         B, T40, _ = log_probs.shape
@@ -1227,12 +1448,13 @@ class StudentDistillationCriterion(nn.Module):
 
         # 1. Primary 40 ms CTC loss
         ctc_loss = (
-            F.ctc_loss(
+            fastemit_ctc_loss(
                 log_probs.transpose(0, 1),
                 ctc_targets_concat.to(device=device, dtype=torch.long),
                 lengths_40,
                 ctc_target_lens.to(device=device, dtype=torch.long),
                 blank=BLANK_ID,
+                fastemit_lambda=self.w.fastemit_lambda,
                 reduction="sum",
                 zero_infinity=True,
             )
@@ -1248,12 +1470,13 @@ class StudentDistillationCriterion(nn.Module):
         if "inter1_log_probs" in outputs and self.w.inter1_ctc > 0.0:
             inter1_lp = outputs["inter1_log_probs"].float()
             inter1_ctc = (
-                F.ctc_loss(
+                fastemit_ctc_loss(
                     inter1_lp.transpose(0, 1),
                     ctc_targets_concat.to(device=device, dtype=torch.long),
                     lengths_40,
                     ctc_target_lens.to(device=device, dtype=torch.long),
                     blank=BLANK_ID,
+                    fastemit_lambda=self.w.fastemit_lambda,
                     reduction="sum",
                     zero_infinity=True,
                 )
@@ -1280,6 +1503,7 @@ class StudentDistillationCriterion(nn.Module):
                                  f"{teacher_classes}; use kd_mode='none' or matching targets")
         if self.w.kd_mode in ("posterior", "posterior_hidden") and self.w.kd_weight > 0.0 and has_teacher_lp:
             t_lens_40 = teacher_batch["lengths_40ms"].to(device=device, dtype=torch.long)
+            kd_cw = hard_phone_class_weights(log_probs.shape[-1], self.w.hard_phone_weight)
             kd_loss, chosen_delays_40, aligned_idx_40 = bounded_monotonic_posterior_kd(
                 log_probs,
                 teacher_batch["log_probs_40ms"],
@@ -1288,6 +1512,7 @@ class StudentDistillationCriterion(nn.Module):
                 delays=self.w.kd_delays,
                 kd_mask=kd_mask_40,
                 temperature=self.w.kd_temperature,
+                class_weights=torch.tensor(kd_cw, device=device) if kd_cw is not None else None,
             )
             total = total + self.w.kd_weight * kd_loss
             metrics["kd_post"] = kd_loss.detach()
@@ -1348,6 +1573,7 @@ class StudentDistillationCriterion(nn.Module):
             )
 
             aux_losses: dict[str, torch.Tensor] = {}
+            teacher_conf_20 = None
             if has_teacher_20ms:
                 t_lens_20 = teacher_batch["lengths_20ms"].to(device=device, dtype=torch.long)
                 ref_tensor = next(
@@ -1359,6 +1585,9 @@ class StudentDistillationCriterion(nn.Module):
                     chosen_delays_40, T20, t_lens_20, int(ref_tensor.shape[1])
                 )
                 aux_losses = self._compute_soft_aux_20ms(outputs, teacher_batch, idx_20, eff_20_f)
+                if "conf_p_20ms" in teacher_batch:
+                    t_cnf = teacher_batch["conf_p_20ms"].to(device=device, dtype=torch.float32).gather(1, idx_20)
+                    teacher_conf_20 = torch.where(eff_20_f > 0.5, t_cnf, torch.ones_like(t_cnf))
             elif targets_list is not None and scale > 0.0:
                 t20_hard, _ = build_online_20ms_targets(
                     log_probs_40ms=log_probs,
@@ -1366,12 +1595,13 @@ class StudentDistillationCriterion(nn.Module):
                     lengths_20ms=lengths_20,
                     targets_list=targets_list,
                     aux_list=aux_list,
-                    conf_scalars=conf_scalars,
                     max_T_20=T20,
                 )
+                cw_list = hard_phone_class_weights(outputs["timing_log_probs"].shape[-1], self.w.hard_phone_weight)
                 aux_losses["timing"] = masked_ce_loss(
                     outputs["timing_log_probs"],
                     t20_hard["timing"],
+                    class_weights=cw_list,
                     label_smoothing=self.w.timing_label_smoothing,
                     is_log_probs=True,
                 )
@@ -1387,15 +1617,24 @@ class StudentDistillationCriterion(nn.Module):
                     pos_weight=self.w.boundary_pos_weight,
                     gamma=self.w.boundary_focal_gamma,
                 )
-                aux_losses["conf"] = _soft_bce(outputs["conf"], t20_hard["conf"], valid_20.float())
-                for f in ("tafkheem", "ghunna", "qalqalah"):
+                for f in ("tafkheem", "ghunna", "qalqalah", "speech_state"):
                     if f in outputs:
                         aux_losses[f] = masked_ce_loss(outputs[f], t20_hard[f])
             else:
                 # Zero-weight graph touch so DDP never reports unused head parameters
-                for k in ("timing_log_probs", "gem", "boundary", "conf", "tafkheem", "ghunna", "qalqalah"):
+                for k in ("timing_log_probs", "gem", "boundary", "tafkheem", "ghunna", "qalqalah", "speech_state"):
                     if k in outputs:
                         total = total + outputs[k].sum() * 0.0
+
+            # `conf` needs no alignment: supervise it on every batch from the post-augmentation target.
+            if "conf" in outputs:
+                if conf_20ms is not None:
+                    post_aug = _fit_frames(conf_20ms.to(device=device, dtype=torch.float32), T20)
+                else:
+                    c_vals = conf_scalars if conf_scalars is not None else [0.90] * B
+                    post_aug = torch.tensor(c_vals, device=device, dtype=torch.float32).unsqueeze(1).expand(B, T20)
+                conf_tgt = post_aug * teacher_conf_20 if teacher_conf_20 is not None else post_aug
+                aux_losses["conf"] = _soft_bce(outputs["conf"], conf_tgt, valid_20.float())
 
             aux_weight_map = {
                 "timing": self.w.timing,
@@ -1405,6 +1644,7 @@ class StudentDistillationCriterion(nn.Module):
                 "tafkheem": self.w.tafkheem,
                 "ghunna": self.w.ghunna,
                 "qalqalah": self.w.qalqalah,
+                "speech_state": self.w.speech_state,
             }
             for name, val in aux_losses.items():
                 w_aux = aux_weight_map.get(name, 0.0)
@@ -1498,9 +1738,8 @@ class StudentDistillationCriterion(nn.Module):
                     ct_soft["gem_p1_20ms"] = F.softmax(ct["gem"].detach().float(), dim=-1)[..., 1]
                 if "boundary" in ct:
                     ct_soft["boundary_p_20ms"] = torch.sigmoid(ct["boundary"].detach().float())
-                if "conf" in ct:
-                    ct_soft["conf_p_20ms"] = torch.sigmoid(ct["conf"].detach().float())
-                for f in ("tafkheem", "ghunna", "qalqalah"):
+                # No `conf`: v2 causal teachers learned it from clean-audio teacher targets (the v2 bug).
+                for f in ("tafkheem", "ghunna", "qalqalah", "speech_state"):
                     if f in ct:
                         ct_soft[f"{f}_p_20ms"] = F.softmax(ct[f].detach().float(), dim=-1)
 
