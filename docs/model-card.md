@@ -2,11 +2,64 @@
 
 The listener models behind `@tilawa/core`. They turn recitation audio into a stream of phonemes. The SDK's tracker and checker then match those phonemes against the Quran reference to find the reader's place and flag memorization mistakes.
 
-`@tilawa/core` 2.x loads the [v2 models](#v2-models) by default. `models: "v1"` loads the [1.0 models](#10-models). The [licence](#licence), [intended use](#intended-use), [out of scope](#out-of-scope) and [limitations](#limitations) sections apply to both.
+`@tilawa/core` 2.2+ loads the [v3 models](#v3-models) by default. `models: "v2"` loads the [v2 models](#v2-models), and `models: "v1"` loads the [1.0 models](#10-models). The [licence](#licence), [intended use](#intended-use), [out of scope](#out-of-scope) and [limitations](#limitations) sections apply to all three.
+
+## v3 models
+
+`tilawa-v3-full-c16-l256-int8@1` and `tilawa-v3-lite-c16-l256-int8@1`, the default from `@tilawa/core` 2.2.
+
+### At a glance
+
+| | `full` | `lite` |
+|---|---|---|
+| Id | `tilawa-v3-full-c16-l256-int8@1` | `tilawa-v3-lite-c16-l256-int8@1` |
+| File | `models/tilawa-v3-full-c16-l256-int8/1/model.onnx` | `models/tilawa-v3-lite-c16-l256-int8/1/model.onnx` |
+| Size | 68,114,094 bytes | 24,869,045 bytes |
+| sha256 | `411d8e8b2767953c456bb0fe1daa937b7de8631f8e88e8fbed647c3b09c4f6b0` | `532f6195f75e4801ce4f99797de891debc5dc6bde27d9cfc4d9a8ab87409533a` |
+| Quantized from (fp32 sha256) | `d8bd1bc46a0372ae32bbf92a030a0e391c676582088673deecebaf6107ec903c` | `89766f821f2e43e410e5edf9b8513fb5075783d04aa1c04ed6504a40a48911cd` |
+| Reference | `ref-v3` (inventory `tilawa-atomic-v3`, 6-ayah fix) | `ref-v3` |
+| Default for | browsers and Node | low-memory devices, iPhone and iPad, other mobile browsers, React Native |
+| Licence | CC BY 4.0 | CC BY 4.0 |
+
+The hashes and manifests are in `packages/tilawa-core/src/models-v3.json`, which the SDK bundles and checks every download against.
+
+### Architecture
+
+- **Streaming Zipformer2 with 10 output heads** (`zipformer2-streaming-v2-multihead`).
+- **Input:** 16 kHz mono audio, as 80-bin log-mel filterbank features (25 ms window, 10 ms shift).
+- **Output:** phoneme posteriors every **40 ms** over the 38 tokens of `tilawa-atomic-v3`, plus an intermediate-layer copy (`inter1_log_probs`). Eight 20 ms auxiliary heads provide frame-level `timing_log_probs`, `gem`, `boundary`, `conf`, 3-class `speech_state` (`silence`, `speech`, `non_speech`), and articulatory heads (`tafkheem`, `ghunna`, `qalqalah`).
+- **Streaming:** windows of 45 feature frames, advancing 32 at a time (chunk 16), with doubled left context of **256 frames** (vs 128 in v2). The encoder carries its state between windows.
+- **Quantization:** int8 (`onnx-int8-full`). Runs on onnxruntime-web, onnxruntime-node and onnxruntime-react-native.
+
+### Training
+
+- **Audio.** Same clean-room open-licensed sources as v2 (listed in each manifest's `trainingSources`, plus `tarteel-ai/tlog:reclaimed-v3`, ~104 h of phone/learner audio reclaimed from `tarteel-ai/tlog`), distilled with a 2-stage student recipe (Stage 1 clean + phone-augmented pretraining, Stage 2 learner-tuned fine-tuning).
+- **Excluded.** Quran-Lab / Muno459 models and data (NPL), `QUD-Technologies/quranic-universal-ayahs`, and non-commercial sets, as listed in the [bench-v2 licensing firewall](benchmarks/bench-v2.md#44-strict-clean-room-licensing-firewall-hard-blocked-sources).
+- **Leakage controls.** All Phase 5 evaluation sets were held out from training, checkpoint selection and threshold tuning.
+- **Quran Lab benchmark reciter disclosure.** The three EveryAyah reciters held out by Quran Lab's `quranic-asr-benchmark` (Sahl Yassin, Akram AlAlaqimy, Abdul Muhsin Al-Qasim) were blocked from all v3 student training data, pseudo-label targets and checkpoint selection. They were still present in the earlier Phase 1 teacher training run whose frozen pseudo-labels trained Stage 1, so secondary transfer on those three EveryAyah voices cannot be ruled out; external comparisons on that benchmark should note this.
+- **Reference text.** `ref-v3` (updated in `@tilawa/core` 2.2 with 6 ayah transcription fixes; sha256 `9e9cdfa8e6cf394306b0980d9a0db33040aa187fbb1ad2c797271eaf555ed077`), Hafs riwayah Uthmani text from Tanzil.
+
+### Evaluation
+
+Held-out Phase 5 run `p5-tilawa-v3-final` (sealed `results.json` sha256 `df81d58b`, engine `4029ec77`), compared with v2 (`p5-tilawa-v2-final`):
+
+| Measure | v3 `full` | v3 `lite` | v2 `full` | v2 `lite` |
+|---|---|---|---|---|
+| 388 held-out learner clips (`help`, declared): precision / recall | **98.3% / 81.4%** (1 FP, 0 cleanW) | **98.3% / 82.9%** (1 FP, 0 cleanW) | 91.9% / 81.4% (5 FP) | 93.3% / 80.0% (4 FP) |
+| Same (`help`, free recitation): precision | **100.0%** (0 FP, 0 cleanW) | **100.0%** (0 FP, 0 cleanW) | — | — |
+| `gold-per-v1` (233 clips): overall / phone / tlog PER | **7.04% / 15.44% / 3.91%** | **7.35% / 16.06% / 4.11%** | 8.13% / 19.13% / 4.44% | 7.77% / 19.01% / 4.14% |
+| `qdat-bench` (159 learner clips): PER | **2.39%** | **2.68%** | 3.17% | 3.55% |
+| `qud-alignment` (197.5 min): overall / studio / noisy PER | **10.83% / 6.38% / 5.89%** | **10.97% / 6.37% / 6.13%** | 11.98% / 7.05% / 8.49% | — |
+| Word-start timing (QDC studio, 9 reciters × 6 surahs): median / offset / ≤100 ms / ≤250 ms | **68 ms / +20 ms / 66.0% / 86.7%** | **70 ms / +20 ms / 65.5% / 86.7%** | 243 ms / +240 ms / 14.0% / — | — |
+| `lab-exam` (20 unseen sessions): phone PER / false jumps / lock p90 | **2.55% / 2 / 0.145 s** | **3.03% / 2 / 0.215 s** | 2.84% / 4 / 0.655 s | — |
+| 7.5 h continuous clean (`juz-1-13`): raw warnings | 34 (21 without skip-burst bug*) | 23 (0.256 / 5m) | 28 | 21 |
+| 84 unseen WebRTC users (`field-eval-v2`): surviving denied / missed-mistake recall | 3 / 49 (1 skip-burst*) | 3 / 49, **6 / 27** | 1 / 49 | 1 / 49, 1 / 27 |
+
+*\*Two engine fixes landed after the locked holdout run (in `a014a90a`, shipped in `@tilawa/core` 2.2): deduplicating overlapping `skipped_passage` suspicions (which caused 13 of `full`'s 34 warnings on `juz-1-13` and 1 of 3 on `field-eval-v2` in a single burst) and adding a 160 ms minimum gap guard on the short-omission `speech_state` gate (restoring smooth-transition omission recall without raising clean false warnings; dev calibration on `field-dev-v2`: 0/49 denied, `help-train`: 98.8% P / 91.2% R on `full` and 97.7% P / 92.3% R on `lite`).*
 
 ## v2 models
 
-`tilawa-v2-full-c16-l128-int8@1` and `tilawa-v2-lite-c16-l128-int8@1`, the default from `@tilawa/core` 2.0.
+`tilawa-v2-full-c16-l128-int8@1` and `tilawa-v2-lite-c16-l128-int8@1`, the default in `@tilawa/core` 2.0–2.1. Load them in 2.2+ with `models: "v2"`.
 
 ### At a glance
 
@@ -136,7 +189,7 @@ Not measured yet: latency and memory on phones and in browsers, long sessions wi
 
 ## Licence
 
-The model weights (v2 and 1.0) are released under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Credit "Tilawa (tilawa.dev)" and the sources above when you redistribute them.
+The model weights (v3, v2 and 1.0) are released under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Credit "Tilawa (tilawa.dev)" and the sources above when you redistribute them.
 
 The SDK code is MIT.
 

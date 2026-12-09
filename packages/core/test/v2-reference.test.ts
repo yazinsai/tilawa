@@ -19,8 +19,8 @@ describe("ref-v3 loader", () => {
     expect([...i3.tokens][0]).toBe(WORD_BOUNDARY);
     expect(i3.boundary).toBe("|");
     expect(i3.phonemes.includes("|")).toBe(false);
-    // 542,271 tokens in `p`, 71,197 of them `|`.
-    expect(i3.phonemes.length).toBe(542_271 - 71_197);
+    // 542,277 tokens in `p` (after 6-ayah ref-v3 fixes), 71,197 of them `|`.
+    expect(i3.phonemes.length).toBe(542_277 - 71_197);
   });
 
   it("aligns 1:1 with ref-v2 words, with the per-word forms and aux metadata", () => {

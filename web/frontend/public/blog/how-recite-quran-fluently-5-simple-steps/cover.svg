@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 630" role="img" aria-label="Four rows of beats. A short vowel lasts one count, a natural madd two, a connected madd four, and a necessary madd six, lighting up one count at a time.">
+<title>Four rows of beats. A short vowel lasts one count, a natural madd two, a connected madd four, and a necessary madd six, lighting up one count at a time.</title>
+<defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2536F5"/><stop offset=".5" stop-color="#1B29E0"/><stop offset="1" stop-color="#0F1899"/></linearGradient></defs>
+<style>
+text{font-family:"Bricolage Grotesque",ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;fill:#FCFBF7;font-weight:600}
+.k{font-size:16px;font-weight:600;letter-spacing:.08em;fill-opacity:.7}
+.m{fill-opacity:.7;font-weight:500}
+.c{text-anchor:middle}
+.ink{fill:#14151A}
+.ar{font-family:"IBM Plex Sans Arabic","Geeza Pro","Noto Sans Arabic",sans-serif;font-weight:500}
+.flow{fill:none;stroke-linecap:round;animation:flow 1s linear infinite}
+@keyframes flow{to{stroke-dashoffset:-16}}
+.b0{animation:b0 8s steps(1,end) infinite}@keyframes b0{0.00%,85%{fill:#FFA34D;fill-opacity:1}85.1%,100%{fill:#FCFBF7;fill-opacity:.18}}
+.b1{animation:b1 8s steps(1,end) infinite}@keyframes b1{0%,12.40%{fill:#FCFBF7;fill-opacity:.18}12.50%,85%{fill:#FFA34D;fill-opacity:1}85.1%,100%{fill:#FCFBF7;fill-opacity:.18}}
+.b2{animation:b2 8s steps(1,end) infinite}@keyframes b2{0%,24.90%{fill:#FCFBF7;fill-opacity:.18}25.00%,85%{fill:#FFA34D;fill-opacity:1}85.1%,100%{fill:#FCFBF7;fill-opacity:.18}}
+.b3{animation:b3 8s steps(1,end) infinite}@keyframes b3{0%,37.40%{fill:#FCFBF7;fill-opacity:.18}37.50%,85%{fill:#FFA34D;fill-opacity:1}85.1%,100%{fill:#FCFBF7;fill-opacity:.18}}
+.b4{animation:b4 8s steps(1,end) infinite}@keyframes b4{0%,49.90%{fill:#FCFBF7;fill-opacity:.18}50.00%,85%{fill:#FFA34D;fill-opacity:1}85.1%,100%{fill:#FCFBF7;fill-opacity:.18}}
+.b5{animation:b5 8s steps(1,end) infinite}@keyframes b5{0%,62.40%{fill:#FCFBF7;fill-opacity:.18}62.50%,85%{fill:#FFA34D;fill-opacity:1}85.1%,100%{fill:#FCFBF7;fill-opacity:.18}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}}
+</style>
+<rect width="1200" height="630" fill="url(#bg)"/>
+<text class="k" x="72" y="96" style="font-size:20px">RECITE FLUENTLY</text>
+<text x="72" y="170" style="font-size:58px;letter-spacing:-.01em">Hold every vowel for its count.</text>
+<text x="72" y="264" style="font-size:24px">Short vowel</text>
+<text class="m" x="72" y="290" style="font-size:18px">1 count</text>
+<rect class="b0" x="330" y="244" width="104" height="44" rx="14" fill="#FCFBF7" fill-opacity=".85"/>
+<rect x="447" y="245" width="102" height="42" rx="13" fill="none" stroke="#FCFBF7" stroke-opacity=".2" stroke-width="2" stroke-dasharray="6 6"/>
+<rect x="563" y="245" width="102" height="42" rx="13" fill="none" stroke="#FCFBF7" stroke-opacity=".2" stroke-width="2" stroke-dasharray="6 6"/>
+<rect x="679" y="245" width="102" height="42" rx="13" fill="none" stroke="#FCFBF7" stroke-opacity=".2" stroke-width="2" stroke-dasharray="6 6"/>
+<rect x="795" y="245" width="102" height="42" rx="13" fill="none" stroke="#FCFBF7" stroke-opacity=".2" stroke-width="2" stroke-dasharray="6 6"/>
+<rect x="911" y="245" width="102" height="42" rx="13" fill="none" stroke="#FCFBF7" stroke-opacity=".2" stroke-width="2" stroke-dasharray="6 6"/>
+<text x="72" y="340" style="font-size:24px">Natural madd</text>
+<text class="m" x="72" y="366" style="font-size:18px">2 counts</text>
+<rect class="b0" x="330" y="320" width="104" height="44" rx="14" fill="#FCFBF7" fill-opacity=".85"/>
+<rect class="b1" x="446" y="320" width="104" height="44" rx="14" fill="#FCFBF7" fill-opacity=".85"/>
+<rect x="563" y="321" width="102" height="42" rx="13" fill="none" stroke="#FCFBF7" stroke-opacity=".2" stroke-width="2" stroke-dasharray="6 6"/>
+<rect x="679" y="321" width="102" height="42" rx="13" fill="none" stroke="#FCFBF7" stroke-opacity=".2" stroke-width="2" stroke-dasharray="6 6"/>
+<rect x="795" y="321" width="102" height="42" rx="13" fill="none" stroke="#FCFBF7" stroke-opacity=".2" stroke-width="2" stroke-dasharray="6 6"/>
+<rect x="911" y="321" width="102" height="42" rx="13" fill="none" stroke="#FCFBF7" stroke-opacity=".2" stroke-width="2" stroke-dasharray="6 6"/>
+<text x="72" y="416" style="font-size:24px">Connected madd</text>
+<text class="m" x="72" y="442" style="font-size:18px">4 counts</text>
+<rect class="b0" x="330" y="396" width="104" height="44" rx="14" fill="#FCFBF7" fill-opacity=".85"/>
+<rect class="b1" x="446" y="396" width="104" height="44" rx="14" fill="#FCFBF7" fill-opacity=".85"/>
+<rect class="b2" x="562" y="396" width="104" height="44" rx="14" fill="#FCFBF7" fill-opacity=".85"/>
+<rect class="b3" x="678" y="396" width="104" height="44" rx="14" fill="#FCFBF7" fill-opacity=".85"/>
+<rect x="795" y="397" width="102" height="42" rx="13" fill="none" stroke="#FCFBF7" stroke-opacity=".2" stroke-width="2" stroke-dasharray="6 6"/>
+<rect x="911" y="397" width="102" height="42" rx="13" fill="none" stroke="#FCFBF7" stroke-opacity=".2" stroke-width="2" stroke-dasharray="6 6"/>
+<text x="72" y="492" style="font-size:24px">Necessary madd</text>
+<text class="m" x="72" y="518" style="font-size:18px">6 counts</text>
+<rect class="b0" x="330" y="472" width="104" height="44" rx="14" fill="#FCFBF7" fill-opacity=".85"/>
+<rect class="b1" x="446" y="472" width="104" height="44" rx="14" fill="#FCFBF7" fill-opacity=".85"/>
+<rect class="b2" x="562" y="472" width="104" height="44" rx="14" fill="#FCFBF7" fill-opacity=".85"/>
+<rect class="b3" x="678" y="472" width="104" height="44" rx="14" fill="#FCFBF7" fill-opacity=".85"/>
+<rect class="b4" x="794" y="472" width="104" height="44" rx="14" fill="#FCFBF7" fill-opacity=".85"/>
+<rect class="b5" x="910" y="472" width="104" height="44" rx="14" fill="#FCFBF7" fill-opacity=".85"/>
+<path class="flow" d="M72 588.0 L80 589.6 L88 591.2 L96 592.8 L104 594.2 L112 595.3 L120 596.0 L128 596.3 L136 596.2 L144 595.5 L152 594.4 L160 592.9 L168 591.0 L176 588.8 L184 586.5 L192 584.2 L200 582.0 L208 580.1 L216 578.5 L224 577.5 L232 577.0 L240 577.2 L248 577.9 L256 579.3 L264 581.2 L272 583.5 L280 586.1 L288 588.8 L296 591.6 L304 594.1 L312 596.4 L320 598.1 L328 599.4 L336 600.0 L344 599.9 L352 599.1 L360 597.8 L368 595.9 L376 593.5 L384 590.9 L392 588.2 L400 585.4 L408 582.9 L416 580.7 L424 578.9 L432 577.7 L440 577.1 L448 577.1 L456 577.7 L464 578.9 L472 580.5 L480 582.5 L488 584.7 L496 587.1 L504 589.3 L512 591.5 L520 593.3 L528 594.7 L536 595.7 L544 596.3 L552 596.3 L560 595.9 L568 595.0 L576 593.8 L584 592.4 L592 590.8 L600 589.2 L608 587.6 L616 586.2 L624 585.0 L632 584.0 L640 583.4 L648 583.0 L656 583.0 L664 583.2 L672 583.7 L680 584.4 L688 585.3 L696 586.2 L704 587.1 L712 587.9 L720 588.7 L728 589.3 L736 589.8 L744 590.1 L752 590.3 L760 590.3 L768 590.2 L776 590.0 L784 589.7 L792 589.3 L800 588.9 L808 588.5 L816 588.2 L824 587.8 L832 587.5 L840 587.3 L848 587.1 L856 586.9 L864 586.8 L872 586.8 L880 586.8 L888 586.9 L896 587.0 L904 587.2 L912 587.4 L920 587.7 L928 588.1 L936 588.4 L944 588.8 L952 589.2 L960 589.6 L968 589.9 L976 590.1 L984 590.3 L992 590.3 L1000 590.2 L1008 589.9 L1016 589.5 L1024 588.9 L1032 588.1 L1040 587.3 L1048 586.4 L1056 585.5 L1064 584.7 L1072 583.9 L1080 583.4 L1088 583.0 L1096 583.0 L1104 583.2 L1112 583.8 L1120 584.7 L1128 585.8" stroke="#FFA34D" stroke-width="4" stroke-dasharray="10 6"/>
+</svg>

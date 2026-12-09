@@ -8,7 +8,7 @@ streaming-friendly distillation targets to `tilawa-v2-data:/teacher-targets/<tag
   2. Compact fp16 intermediate hidden states (`[T_40, D_proj]` @ 40 ms, default layer 12 PCA-256 =
      512 B/frame -> 230.4 GB for 5,000h; configurable layers e.g. `12` or `12,24` & dim `128/256/512/0`)
   3. 20 ms auxiliary soft targets (`timing` aligned IDs + top-4 soft probs or full fp16, `gem_p1`,
-     `boundary_p`, `conf_p`, and optional `tafkheem`/`ghunna`/`qalqalah` uint8 soft probs)
+     `boundary_p`, `conf_p`, and optional `tafkheem`/`ghunna`/`qalqalah`/`speech_state` uint8 soft probs)
   4. Frame-accurate CTC/Viterbi `word_cuts_ms` for Phase 1.3 E3++ random-order & minimal-pair synthesis
 
 Usage:
@@ -290,6 +290,7 @@ def run_extraction_on_rows(
             tafk_b = out["tafkheem_logits"].float().cpu() if "tafkheem_logits" in out else None
             ghun_b = out["ghunna_logits"].float().cpu() if "ghunna_logits" in out else None
             qalq_b = out["qalqalah_logits"].float().cpu() if "qalqalah_logits" in out else None
+            ss_b = out["speech_state_logits"].float().cpu() if "speech_state_logits" in out else None
             hid_b = {layer: h.float().cpu() for layer, h in out["hidden_40ms"].items()}
             # Do not keep the last batch's activations live during the next forward.
             del out
@@ -330,6 +331,7 @@ def run_extraction_on_rows(
                     tafkheem_logits_20ms=tafk_b[local_i, :t20] if tafk_b is not None else None,
                     ghunna_logits_20ms=ghun_b[local_i, :t20] if ghun_b is not None else None,
                     qalqalah_logits_20ms=qalq_b[local_i, :t20] if qalq_b is not None else None,
+                    speech_state_logits_20ms=ss_b[local_i, :t20] if ss_b is not None else None,
                     timing_aligned_ids_20ms=timing_aligned,
                     projectors=projectors,
                     timing_topk=timing_topk,
@@ -944,6 +946,7 @@ def _print_dry_run(hidden_layers: str, hidden_dim: int, timing_topk: int, full_t
             hidden_dim=eff_dim,
             timing_topk=timing_topk,
             full_timing_fp16=full_timing_fp16,
+            include_speech_state=True,
         ),
         "recommended_l12_pca256_5000h": estimate_storage_budget(
             5000.0, num_hidden_layers_exported=1, hidden_dim=256, timing_topk=4, full_timing_fp16=False
@@ -953,6 +956,10 @@ def _print_dry_run(hidden_layers: str, hidden_dim: int, timing_topk: int, full_t
         ),
         "dual_l12_l24_pca256_5000h": estimate_storage_budget(
             5000.0, num_hidden_layers_exported=2, hidden_dim=256, timing_topk=4, full_timing_fp16=False
+        ),
+        "v3_l12_l24_pca256_speech_state_5000h": estimate_storage_budget(
+            5000.0, num_hidden_layers_exported=2, hidden_dim=256, timing_topk=4, full_timing_fp16=False,
+            include_speech_state=True,
         ),
         "native_l12_1024d_5000h": estimate_storage_budget(
             5000.0, num_hidden_layers_exported=1, hidden_dim=1024, timing_topk=4, full_timing_fp16=False
@@ -1021,6 +1028,7 @@ def _run_local_smoke() -> None:
                     "log_probs_shape": list(unpacked["log_probs_40ms"].shape),
                     "hidden_shapes": {str(k): list(v.shape) for k, v in unpacked["hidden_40ms"].items()},
                     "timing_ids_shape": list(unpacked["timing_ids_20ms"].shape),
+                    "speech_state_shape": list(unpacked["speech_state_p_20ms"].shape),
                     "word_cuts_ms": word_cuts,
                 },
                 indent=2,

@@ -32,12 +32,12 @@ export interface LoadProgress {
 export interface TilawaOptions {
   /** Default "auto": `full`, unless the device reports under 4 GB of memory, or is mobile without WebGPU (`lite`). */
   tier?: TierName | "auto";
-  /** Default "v2". "v1" loads the 1.0 models (`ref-v2`), with `assetBase` defaulting to `https://tilawa.dev/v1/`. */
+  /** Default "v3". "v2" loads the 2.0 models from `https://tilawa.dev/v2/`; "v1" loads the 1.0 models (`ref-v2`) from `https://tilawa.dev/v1/`. */
   models?: ModelSet;
-  /** Mirror of `https://tilawa.dev/v2/` (the default; `/v1/` with `models: "v1"`). */
+  /** Mirror of `https://tilawa.dev/v3/` (the default; `/v2/` with `models: "v2"`, `/v1/` with `models: "v1"`). */
   assetBase?: string;
   /**
-   * The reference asset for the model's inventory (`@tilawa/core/assets/ref-v3.json` for the v2 models, `ref-v2.json`
+   * The reference asset for the model's inventory (`@tilawa/core/assets/ref-v3.json` for v3 and v2 models, `ref-v2.json`
    * for v1), for offline use; otherwise fetched from `assetBase` (bundled on Node).
    */
   reference?: ReferenceAsset | ReferenceAssetV3;
@@ -168,7 +168,7 @@ async function load<O extends TilawaOptions>(platform: Platform<O>, o: O, teleme
   const signal = o.signal;
   if (signal?.aborted) throw abortError(signal);
   const set = MODEL_SETS[o.models ?? DEFAULTS.models];
-  if (!set) throw new TypeError(`Unknown models "${o.models}": use "v2" or "v1"`);
+  if (!set) throw new TypeError(`Unknown models "${o.models}": use "v3", "v2" or "v1"`);
   const assetBase = (o.assetBase ?? set.assetBase).replace(/\/?$/, "/");
   const requested = o.tier ?? DEFAULTS.tier;
   const ctx: LoadContext = {
@@ -191,7 +191,7 @@ async function load<O extends TilawaOptions>(platform: Platform<O>, o: O, teleme
   // and again if the loaded model has another (a Node `modelDir`).
   const loadReference = (inventory: string | undefined) =>
     o.reference ? Promise.resolve(o.reference) : stage("reference", async () => {
-      const ref = inventory === undefined ? undefined : REFERENCES[inventory];
+      const ref = inventory === undefined ? undefined : (set.references?.[inventory] ?? REFERENCES[inventory]);
       if (!ref) throw new Error(`No reference for model inventory ${inventory}`);
       return platform.loadReference(o, ctx, ref);
     });

@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 630" role="img" aria-label="A Mushaf page with its words hidden. As the reader recites from memory, each word appears in turn, right to left, line by line.">
+<title>A Mushaf page with its words hidden. As the reader recites from memory, each word appears in turn, right to left, line by line.</title>
+<defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2536F5"/><stop offset=".5" stop-color="#1B29E0"/><stop offset="1" stop-color="#0F1899"/></linearGradient></defs>
+<style>
+text{font-family:"Bricolage Grotesque",ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;fill:#FCFBF7;font-weight:600}
+.k{font-size:16px;font-weight:600;letter-spacing:.08em;fill-opacity:.7}
+.m{fill-opacity:.7;font-weight:500}
+.c{text-anchor:middle}
+.ink{fill:#14151A}
+.h{font-size:60px;font-weight:700;letter-spacing:-.02em}
+.sub{font-size:26px}
+.w{fill:#1B29E0;fill-opacity:.85;animation:rv 14.0s infinite both}
+@keyframes rv{0%,1%{fill:#E9E8E3;fill-opacity:1}1.5%,5%{fill:#FFA34D;fill-opacity:1}9%,58%{fill:#1B29E0;fill-opacity:.85}64%,100%{fill:#E9E8E3;fill-opacity:1}}
+.dot{animation:dot 1.4s ease-in-out infinite}@keyframes dot{50%{opacity:.35}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}}
+</style>
+<rect width="1200" height="630" fill="url(#bg)"/>
+<text class="k" x="80" y="150" font-size="18">QURAN MEMORIZATION APPS</text>
+<text class="h" x="80" y="250">Hide the page.</text>
+<text class="h" x="80" y="326">Recite it back.</text>
+<text class="sub m" x="80" y="400">Seven app types, judged on what</text>
+<text class="sub m" x="80" y="436">you still recite a month later.</text>
+<circle cx="92" cy="512" r="7" fill="#FFA34D"/><text class="m" x="110" y="518" font-size="18">Each word appears as you recite it</text>
+<rect x="640" y="80" width="480" height="470" rx="24" fill="#FCFBF7"/>
+<rect x="670" y="100" width="132" height="32" rx="16" fill="#1B29E0" fill-opacity=".08"/>
+<circle class="dot" cx="690" cy="116" r="6" fill="#FFA34D"/>
+<text class="ink" x="704" y="122" font-size="16">Listening</text>
+<text class="m ink" x="1090" y="122" font-size="16" text-anchor="end">Page 562</text>
+<rect class="w" x="1004" y="160" width="86" height="26" rx="13" style="animation-delay:0.00s"/>
+<rect class="w" x="934" y="160" width="58" height="26" rx="13" style="animation-delay:0.22s"/>
+<rect class="w" x="822" y="160" width="100" height="26" rx="13" style="animation-delay:0.44s"/>
+<rect class="w" x="766" y="160" width="44" height="26" rx="13" style="animation-delay:0.67s"/>
+<rect class="w" x="670" y="160" width="84" height="26" rx="13" style="animation-delay:0.89s"/>
+<rect class="w" x="1026" y="212" width="64" height="26" rx="13" style="animation-delay:1.11s"/>
+<rect class="w" x="922" y="212" width="92" height="26" rx="13" style="animation-delay:1.33s"/>
+<rect class="w" x="860" y="212" width="50" height="26" rx="13" style="animation-delay:1.56s"/>
+<rect class="w" x="670" y="212" width="178" height="26" rx="13" style="animation-delay:1.78s"/>
+<rect class="w" x="1024" y="264" width="66" height="26" rx="13" style="animation-delay:2.00s"/>
+<rect class="w" x="926" y="264" width="86" height="26" rx="13" style="animation-delay:2.22s"/>
+<rect class="w" x="856" y="264" width="58" height="26" rx="13" style="animation-delay:2.44s"/>
+<rect class="w" x="744" y="264" width="100" height="26" rx="13" style="animation-delay:2.67s"/>
+<rect class="w" x="670" y="264" width="62" height="26" rx="13" style="animation-delay:2.89s"/>
+<rect class="w" x="970" y="316" width="120" height="26" rx="13" style="animation-delay:3.11s"/>
+<rect class="w" x="894" y="316" width="64" height="26" rx="13" style="animation-delay:3.33s"/>
+<rect class="w" x="790" y="316" width="92" height="26" rx="13" style="animation-delay:3.56s"/>
+<rect class="w" x="670" y="316" width="108" height="26" rx="13" style="animation-delay:3.78s"/>
+<rect class="w" x="980" y="368" width="110" height="26" rx="13" style="animation-delay:4.00s"/>
+<rect class="w" x="902" y="368" width="66" height="26" rx="13" style="animation-delay:4.22s"/>
+<rect class="w" x="804" y="368" width="86" height="26" rx="13" style="animation-delay:4.44s"/>
+<rect class="w" x="670" y="368" width="122" height="26" rx="13" style="animation-delay:4.67s"/>
+<rect class="w" x="1046" y="420" width="44" height="26" rx="13" style="animation-delay:4.89s"/>
+<rect class="w" x="962" y="420" width="72" height="26" rx="13" style="animation-delay:5.11s"/>
+<rect class="w" x="830" y="420" width="120" height="26" rx="13" style="animation-delay:5.33s"/>
+<rect class="w" x="670" y="420" width="148" height="26" rx="13" style="animation-delay:5.56s"/>
+<rect class="w" x="1040" y="472" width="50" height="26" rx="13" style="animation-delay:5.78s"/>
+<rect class="w" x="948" y="472" width="80" height="26" rx="13" style="animation-delay:6.00s"/>
+</svg>

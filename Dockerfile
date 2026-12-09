@@ -1,12 +1,17 @@
-# tilawa.dev: the demo (/), /help, the server, and the immutable /v2/ (SDK 2.x, the demo's) and /v1/ (SDK 1.0) assets.
+# tilawa.dev: the demo (/), /help, the server, and the immutable /v3/ (SDK 2.2+, the demo's), /v2/ (SDK 2.0-2.1)
+# and /v1/ (SDK 1.0) assets.
 #
-#   docker build --build-arg TILAWA_ASSETS_URL=<v1 source> --build-arg TILAWA_ASSETS_V2_URL=<v2 source> -t tilawa-web .
+#   docker build --build-arg TILAWA_ASSETS_URL=<v1> --build-arg TILAWA_ASSETS_V2_URL=<v2> --build-arg TILAWA_ASSETS_V3_URL=<v3> -t tilawa-web .
 #   docker run -p 5000:5000 -v tilawa-storage:/app/storage tilawa-web
 #
-# TILAWA_ASSETS_V2_URL is where web/frontend/scripts/prepare-assets.mjs --set v2 downloads the v2 models. Default: the
-# immutable GitHub release models-v2 ({id}/{version} per tier: tilawa-v2-full-c16-l128-int8 1,
-# tilawa-v2-lite-c16-l128-int8 1). It takes the same forms as TILAWA_ASSETS_URL below, and "none" skips /v2/
-# (mount it and set ASSETS_V2_DIR).
+# TILAWA_ASSETS_V3_URL is where web/frontend/scripts/prepare-assets.mjs --set v3 downloads the v3 models. Default: the
+# immutable GitHub release models-v3 ({id}/{version} per tier: tilawa-v3-full-c16-l256-int8 1,
+# tilawa-v3-lite-c16-l256-int8 1). It takes the same forms as TILAWA_ASSETS_URL below, and "none" skips /v3/
+# (mount it and set ASSETS_V3_DIR).
+#
+# TILAWA_ASSETS_V2_URL is where web/frontend/scripts/prepare-assets.mjs --set v2 downloads the v2 models (and v2's
+# immutable ref-v3.json). Default: the immutable GitHub release models-v2 ({id}/{version} per tier:
+# tilawa-v2-full-c16-l128-int8 1, tilawa-v2-lite-c16-l128-int8 1). "none" skips /v2/ (mount it and set ASSETS_V2_DIR).
 #
 # TILAWA_ASSETS_URL is where web/frontend/scripts/prepare-assets.mjs --set v1 downloads the 1.0 models:
 #   - Default: the immutable GitHub release models-v1, i.e.
@@ -38,11 +43,12 @@ RUN npm ci
 COPY web/frontend/ ./
 RUN npm run build && npm run build:server
 
-# 3. The immutable /v1/ and /v2/ trees (models, reference, onnxruntime-web runtime for the locked version,
+# 3. The immutable /v1/, /v2/ and /v3/ trees (models, reference, onnxruntime-web runtime for the locked version,
 #    manifest.json). After `vite build`, which empties dist/.
 ARG TILAWA_ASSETS_URL=https://github.com/yazinsai/tilawa/releases/download/models-v1/{id}-{version}.onnx
 ARG TILAWA_ASSETS_V2_URL=https://github.com/yazinsai/tilawa/releases/download/models-v2/{id}-{version}.onnx
-RUN for pair in "v1 $TILAWA_ASSETS_URL" "v2 $TILAWA_ASSETS_V2_URL"; do \
+ARG TILAWA_ASSETS_V3_URL=https://github.com/yazinsai/tilawa/releases/download/models-v3/{id}-{version}.onnx
+RUN for pair in "v1 $TILAWA_ASSETS_URL" "v2 $TILAWA_ASSETS_V2_URL" "v3 $TILAWA_ASSETS_V3_URL"; do \
       set -- $pair; \
       if [ -z "$2" ]; then \
         echo "Set the $1 assets URL build arg (or =none to mount the assets at runtime)" >&2; exit 1; \
@@ -72,10 +78,11 @@ COPY --from=builder /app/web/frontend/node_modules ./node_modules
 COPY --from=builder /app/web/frontend/dist ./dist
 COPY --from=builder /app/web/frontend/dist-server ./dist-server
 
-# Static, immutable assets live under /app/dist (dist/v1 and dist/v2 are served only by the /v1 and /v2 routes). User
+# Static, immutable assets live under /app/dist (dist/v1, dist/v2 and dist/v3 are served only by /v1, /v2 and /v3). User
 # data (reports, /help submissions) lives under /app/storage, which is never served statically: mount a volume there.
 ENV ASSETS_V1_DIR=/app/dist/v1
 ENV ASSETS_V2_DIR=/app/dist/v2
+ENV ASSETS_V3_DIR=/app/dist/v3
 RUN mkdir -p /app/storage/reports /app/storage/help
 
 EXPOSE 5000

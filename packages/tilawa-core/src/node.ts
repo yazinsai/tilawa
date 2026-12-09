@@ -17,7 +17,7 @@ import type { TelemetryStore } from "./telemetry.js";
 
 export { fsStorage, loadNodeModel, readWav };
 
-/** Downloads a registry tier into `cacheDir` on first use, then loads it. `registry` defaults to `MODEL_REGISTRY` (v2). */
+/** Downloads a registry tier into `cacheDir` on first use, then loads it. `registry` defaults to `MODEL_REGISTRY` (v3). */
 export const loadNodeTier = (o: Parameters<typeof loadRuntimeNodeTier>[0]) =>
   loadRuntimeNodeTier({ ...o, registry: o.registry ?? MODEL_REGISTRY });
 export { decodeWav } from "./runtime/wav.js";

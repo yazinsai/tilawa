@@ -2,24 +2,33 @@
 
 PLAN-v2 Phase 1.3 / Ablation 4. For both the Super-Teacher and the Zipformer2 students. 16 kHz float32 in and out.
 
-    aug = PhoneAug(noises=load_bank("/student/aug/noise.npz"), rirs=load_bank("/student/aug/rir.npz"))
-    r = aug(wav, rng, times_ms=word_ms)     # r.wav, r.times_ms (warped), r.conf (20 ms frames), r.params
+    aug = PhoneAug(noises=load_bank("/student/aug/noise.npz"), rirs=load_bank("/student/aug/rir.npz"), **V3)
+    r = aug(wav, rng, times_ms=word_ms, source=bucket)  # r.wav, r.times_ms (warped), r.conf (20 ms frames), r.params
 
-Chain (each stage drawn with its own probability): speed or tempo -> RIR -> background noise (SNR vs active speech)
--> MEMS mic EQ -> WebRTC-style AGC -> soft/hard clipping -> phone band -> codec (Opus / AAC / AMR-NB / AMR-WB via
-ffmpeg, with a numpy/scipy fallback when ffmpeg or the encoder is missing). Every stage after the tempo change keeps
-sample alignment (zero-phase filters, RIR from its direct path, codec delay removed by cross-correlation), so
-`times_ms` only moves with the speed/tempo factor.
+Chain (each stage drawn with its own probability): speed or tempo -> VTLP pitch/formant warp -> mild gain -> RIR ->
+background noise (SNR vs active speech) -> MEMS mic EQ -> WebRTC NS micro-dropouts -> WebRTC-style AGC -> soft/hard
+clipping -> phone band -> codec (Opus / AAC / AMR-NB / AMR-WB via ffmpeg, with a numpy/scipy stand-in only when the
+encoder is missing). Every stage after the tempo change keeps sample alignment (VTLP length-exact, zero-phase
+filters, RIR from its direct path, codec delay removed by cross-correlation), so `times_ms` only moves with the
+speed/tempo factor.
+
+`source` picks a `SourceAugProfile` (PLAN-v3 §3.C): the full chain for clean studio audio, a lighter chain for audio
+that already came through a phone. The light chain keeps some room / device / codec degradation: with none, raw phone
+acoustics alone identified `phone_crowd` (tlog, 28% `وa`-initial) and teachers learned to emit a leading `وa` on it. `PhoneAug()` defaults are the v2 chain;
+`V3` turns on VTLP, dropouts and the v3 bitrate range.
 
 `conf` (one value per 20 ms frame, 0..1): ~1.0 for clean high-SNR audio; lowered smoothly by local SNR, clipping,
-reverberation (C50), narrowband and low-bitrate codecs. ponytail: a hand-set proxy, not a learned quality model.
+reverberation (C50), narrowband and low-bitrate codecs, and frame-exactly by NS dropouts.
+ponytail: a hand-set proxy, not a learned quality model.
 """
 
 from __future__ import annotations
 
 import hashlib
+import os
 import shutil
 import subprocess
+import tempfile
 from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
@@ -110,6 +119,18 @@ def tempo(x: np.ndarray, factor: float, times_ms=None, win: int = 512, tol: int 
     return y, t, factor
 
 
+def vtlp_warp(x: np.ndarray, alpha: float, times_ms=None):
+    """Vocal-tract length + pitch perturbation: every frequency (formants and F0) scaled by `alpha` (0.88-1.14 spans
+    adult male to child), same length and timing. `speed` by alpha, then WSOLA `tempo` back to len(x).
+    Returns (y, times_ms unchanged, exact alpha); timing holds to `tempo`'s +-10 ms."""
+    x = np.asarray(x, np.float32)
+    y, _, f = speed(x, alpha)
+    if len(x) and len(y):
+        y = tempo(y, len(y) / len(x))[0]
+    y = np.pad(y[: len(x)], (0, max(0, len(x) - len(y))))
+    return y, None if times_ms is None else np.asarray(times_ms, float), f
+
+
 # ---------------------------------------------------------------- acoustic + device chain
 
 
@@ -173,6 +194,32 @@ def agc(x: np.ndarray, rng: np.random.Generator) -> tuple[np.ndarray, dict]:
         g[i] = cur
     gs = np.interp(np.arange(len(x)), np.arange(len(g)) * n + n / 2, g)
     return (np.asarray(x, np.float64) * gs).astype(np.float32), p
+
+
+def ns_dropouts(x: np.ndarray, rng: np.random.Generator, n: tuple[int, int] = (1, 3),
+                ms: tuple[float, float] = (20.0, 60.0), depth_db: tuple[float, float] = (10.0, 30.0)):
+    """WebRTC noise-suppressor micro-dropouts: `n` soft dips of `ms` length and `depth_db` attenuation (5 ms
+    raised-cosine ramps), centred in 20 ms frames >= 10 dB below the active speech level (noise, weak unvoiced
+    sounds). Returns (y, per-sample gain, params)."""
+    x = np.asarray(x, np.float32)
+    g = np.ones(len(x))
+    if not len(x):
+        return x, g, {"dips": []}
+    p = _frames_power(x)
+    cand = np.flatnonzero(p <= active_level(x) * 0.1)
+    cand = cand if len(cand) else np.arange(len(p))
+    dips = []
+    for _ in range(int(rng.integers(n[0], n[1] + 1))):
+        c = int(cand[rng.integers(len(cand))]) * CONF_FRAME + CONF_FRAME // 2
+        w, d = int(rng.uniform(*ms) * SR / 1000), float(rng.uniform(*depth_db))
+        a0, a1 = max(0, c - w // 2), min(len(x), c + w // 2)
+        env, r = np.ones(a1 - a0), min(80, (a1 - a0) // 2)
+        if r:
+            ramp = 0.5 - 0.5 * np.cos(np.pi * (np.arange(r) + 0.5) / r)
+            env[:r], env[len(env) - r :] = ramp, ramp[::-1]
+        g[a0:a1] = np.minimum(g[a0:a1], 1 - (1 - 10 ** (-d / 20)) * env)
+        dips.append((a0 * 1000 / SR, a1 * 1000 / SR, d))
+    return (x * g).astype(np.float32), g, {"dips": dips}
 
 
 def clip_audio(x: np.ndarray, rng: np.random.Generator, mode: str | None = None) -> tuple[np.ndarray, np.ndarray, dict]:
@@ -253,8 +300,10 @@ def codec_sim(x: np.ndarray, codec: str, kbps: float) -> np.ndarray:
 def codec(x: np.ndarray, name: str, kbps: float, cache_dir: str | Path | None = None, backend: str = "auto") -> tuple[np.ndarray, str]:
     """Encode + decode through `name` at `kbps`, sample-aligned to x. Returns (y, backend used: ffmpeg | sim).
 
-    `cache_dir` memoizes results per (audio, codec, bitrate) on disk, so offline shards and repeated epochs never
-    re-run ffmpeg for the same clip setting."""
+    `auto` uses ffmpeg whenever this machine has an encoder for `name` and the numpy stand-in only when it does not;
+    an ffmpeg failure raises rather than silently switching backend. `cache_dir` memoizes results per (audio, codec,
+    bitrate, backend) on disk (atomic writes, safe across workers), so offline shards and repeated epochs never re-run
+    ffmpeg for the same clip setting."""
     if name not in CODECS:
         raise ValueError(f"unknown codec {name!r}")
     x = np.asarray(x, np.float32)
@@ -268,15 +317,12 @@ def codec(x: np.ndarray, name: str, kbps: float, cache_dir: str | Path | None = 
         path = Path(cache_dir) / f"{key}.npy"
         if path.exists():
             return np.load(path), use
-    try:
-        y = _ffmpeg(x, name, kbps) if use == "ffmpeg" else codec_sim(x, name, kbps)
-    except subprocess.CalledProcessError:
-        if backend == "ffmpeg":
-            raise
-        y, use = codec_sim(x, name, kbps), "sim"
+    y = _ffmpeg(x, name, kbps) if use == "ffmpeg" else codec_sim(x, name, kbps)
     if path is not None:
         path.parent.mkdir(parents=True, exist_ok=True)
-        np.save(path, y)
+        with tempfile.NamedTemporaryFile(dir=path.parent, suffix=".tmp", delete=False) as f:
+            np.save(f, y)
+        os.replace(f.name, path)
     return y, use
 
 
@@ -288,9 +334,10 @@ def _sigmoid(z):
 
 
 def conf_target(speech: np.ndarray, noise: np.ndarray | None, clipped: np.ndarray | None = None,
-                quality: float = 1.0) -> np.ndarray:
+                quality: float = 1.0, gain: np.ndarray | None = None) -> np.ndarray:
     """Per-20 ms-frame reliability in [0, 1]: local SNR (frame noise power vs the utterance's active speech level)
-    x clipping x a global `quality` factor (reverb, band, codec), lightly smoothed. Clean input gives 1.0."""
+    x clipping x a global `quality` factor (reverb, band, codec), lightly smoothed, then x each frame's mean
+    dropout `gain` (unsmoothed, so a dip lowers exactly its frames). Clean input gives 1.0."""
     n_frames = -(-len(speech) // CONF_FRAME)
     c = np.ones(n_frames)
     if noise is not None and np.any(noise):
@@ -302,12 +349,33 @@ def conf_target(speech: np.ndarray, noise: np.ndarray | None, clipped: np.ndarra
     c = c * quality
     if n_frames >= 3:
         c = np.convolve(np.pad(c, 1, mode="edge"), np.ones(3) / 3, "valid")
+    if gain is not None:
+        c = c * np.mean(np.pad(gain, (0, -len(gain) % CONF_FRAME), constant_values=1.0).reshape(-1, CONF_FRAME), axis=1)
     return np.clip(c, 0.0, 1.0).astype(np.float32)
 
 
 def codec_quality(name: str, kbps: float) -> float:
     q = {"amr_nb": 0.80, "amr_wb": 0.90}.get(name)
     return q if q is not None else float(np.clip(0.85 + 0.15 * (kbps - 16) / 48, 0.85, 1.0))
+
+
+@dataclass(frozen=True)
+class SourceAugProfile:
+    """Per-source multipliers on `PhoneAug`'s stage probabilities, plus an optional +-`gain_db` random gain."""
+
+    tempo: float = 1.0
+    vtlp: float = 1.0
+    room: float = 1.0    # RIR, background noise
+    device: float = 1.0  # MEMS EQ, AGC, clipping, phone band
+    codec: float = 1.0   # codec, NS dropouts
+    gain_db: float = 0.0
+
+
+_FULL = SourceAugProfile()
+_LIGHT = SourceAugProfile(room=0.35, device=0.35, codec=0.25, gain_db=6.0)  # already came through a phone mic + codec
+PROFILES = {"clean_mushaf": _FULL, "e3pp": _FULL, "broad_arabic": SourceAugProfile(room=0.5, device=0.5, codec=0.5),
+            "phone_crowd": _LIGHT, "learner_real": _LIGHT}
+V3 = {"p_vtlp": 0.3, "p_dropout": 0.15, "kbps": (12.0, 48.0), "codec_backend": "auto"}  # PLAN-v3 §3.C settings
 
 
 @dataclass
@@ -340,13 +408,21 @@ class PhoneAug:
     kbps: tuple[float, float] = (16.0, 64.0)
     cache_dir: str | None = None
     codec_backend: str = "auto"
+    p_vtlp: float = 0.0
+    vtlp_range: tuple[float, float] = (0.88, 1.14)
+    p_dropout: float = 0.0
 
-    def __call__(self, wav, rng: np.random.Generator, times_ms=None) -> AugResult:
+    def __call__(self, wav, rng: np.random.Generator, times_ms=None, source: str | None = None) -> AugResult:
+        """`source` (a `PROFILES` key) scales the stage probabilities; None runs the full chain (bit-identical to v2
+        when the v3 stages are off)."""
+        if source is not None and source not in PROFILES:
+            raise ValueError(f"unknown augmentation source {source!r}; expected one of {sorted(PROFILES)}")
+        pr = PROFILES[source] if source is not None else _FULL
         x = np.asarray(wav, np.float32).reshape(-1)
         t = None if times_ms is None else np.asarray(times_ms, float)
-        p: dict = {}
+        p: dict = {} if source is None else {"source": source}
         q = 1.0
-        if rng.random() < self.p_tempo:
+        if rng.random() < self.p_tempo * pr.tempo:
             f = float(rng.uniform(*self.tempo_range))
             if abs(f - 1.0) >= 1e-4:
                 if rng.random() < self.p_speed:
@@ -355,29 +431,37 @@ class PhoneAug:
                 else:
                     x, t, f = tempo(x, f, t)
                     p["tempo"] = f
-        if self.rirs and rng.random() < self.p_rir:
+        if self.p_vtlp and rng.random() < self.p_vtlp * pr.vtlp:
+            x, _, p["vtlp"] = vtlp_warp(x, float(rng.uniform(*self.vtlp_range)))
+        if pr.gain_db:
+            p["gain_db"] = float(rng.uniform(-pr.gain_db, pr.gain_db))
+            x = x * np.float32(10 ** (p["gain_db"] / 20))
+        if self.rirs and rng.random() < self.p_rir * pr.room:
             i = int(rng.integers(len(self.rirs)))
             x, c50 = apply_rir(x, self.rirs[i])
             p["rir"], p["c50_db"] = i, c50
             q *= float(np.clip(0.7 + 0.015 * c50, 0.7, 1.0))
         speech, noise = x, None
-        if self.noises and rng.random() < self.p_noise:
+        if self.noises and rng.random() < self.p_noise * pr.room:
             i = int(rng.integers(len(self.noises)))
             p["noise"], p["snr_db"] = i, float(rng.uniform(*self.snr_db))
             noise = noise_at_snr(x, self.noises[i], p["snr_db"], rng)
             x = x + noise
-        if rng.random() < self.p_eq:
+        if rng.random() < self.p_eq * pr.device:
             x, p["eq"] = mems_eq(x, rng)
-        if rng.random() < self.p_agc:
+        gain = None
+        if self.p_dropout and rng.random() < self.p_dropout * pr.codec:
+            x, gain, p["dropout"] = ns_dropouts(x, rng)
+        if rng.random() < self.p_agc * pr.device:
             x, p["agc"] = agc(x, rng)
         clipped = None
-        if rng.random() < self.p_clip:
+        if rng.random() < self.p_clip * pr.device:
             x, clipped, p["clip"] = clip_audio(x, rng)
-        if rng.random() < self.p_band:
+        if rng.random() < self.p_band * pr.device:
             p["band"] = "narrow" if rng.random() < self.p_narrow else "wide"
             x = bandpass(x, p["band"])
             q *= 0.85 if p["band"] == "narrow" else 0.97
-        if rng.random() < self.p_codec:
+        if rng.random() < self.p_codec * pr.codec:
             names = list(self.codec_weights)
             w = np.array([self.codec_weights[k] for k in names], float)
             name = names[int(rng.choice(len(names), p=w / w.sum()))]
@@ -388,7 +472,7 @@ class PhoneAug:
         peak = float(np.max(np.abs(x))) if len(x) else 0.0
         if peak > 1.0:  # keep float output in range without changing alignment
             x = x / peak
-        conf = conf_target(speech, noise, clipped, q)
+        conf = conf_target(speech, noise, clipped, q, gain)
         return AugResult(np.asarray(x, np.float32), t, conf, p)
 
 

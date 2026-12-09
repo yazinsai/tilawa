@@ -161,7 +161,7 @@ export async function loadEngine(onProgress: (p: LoadProgress) => void, options:
     else {
       const web = await import("@tilawa/core/web");
       const real = await web.createTilawa({
-        assetBase: new URL("/v2/", location.href).href,
+        assetBase: new URL("/v3/", location.href).href,
         telemetry: { endpoint: new URL("/api/v1/telemetry", location.href).href },
         onProgress: progress,
         signal: options.signal,
