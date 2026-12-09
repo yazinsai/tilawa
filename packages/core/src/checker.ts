@@ -2789,10 +2789,13 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
     const aux = index.aux;
     for (const s of steps) {
       if (s.op !== "diag" || ref[s.ref] !== obs[s.obs]?.p || s.obs + 1 >= obs.length) continue;
+      let nextObs = s.obs + 1;
+      while (nextObs < obs.length && (obs[nextObs].p === "|" || obs[nextObs].junk)) nextObs++;
+      if (nextObs >= obs.length) continue;
       const p = ref[s.ref];
       const token = tokenId.get(p);
       if (!token) continue;
-      const from = 2 * obs[s.obs].start, to = 2 * obs[s.obs + 1].start;
+      const from = 2 * obs[s.obs].start, to = 2 * obs[nextObs].start;
       const kind = "aiu".includes(p) && aux.madd[s.ref] === "0" ? "short" : "AIU".includes(p) && aux.madd[s.ref] !== "0" ? "madd" : aux.gem[s.ref] === "1" ? "gem" : null;
       if (kind) durations.add({ kind, ref: s.ref, token, from, to, ...(kind === "madd" ? { maddClass: Number(aux.madd[s.ref]) } : {}) });
     }
@@ -2859,7 +2862,10 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
     const edge = final ? Infinity : heads.auxEnd - 10;
     for (const s of steps) {
       if (s.op !== "diag" || ref[s.ref] !== obs[s.obs]?.p || s.obs + 1 >= obs.length) continue;
-      const from = 2 * obs[s.obs].start, to = 2 * obs[s.obs + 1].start;
+      let nextObs = s.obs + 1;
+      while (nextObs < obs.length && (obs[nextObs].p === "|" || obs[nextObs].junk)) nextObs++;
+      if (nextObs >= obs.length) continue;
+      const from = 2 * obs[s.obs].start, to = 2 * obs[nextObs].start;
       if (to > edge) continue;
       for (const head of ["tafkheem", "ghunna", "qalqalah"] as ArticulatoryHead[]) {
         const label = Number(index.aux[head][s.ref]);
