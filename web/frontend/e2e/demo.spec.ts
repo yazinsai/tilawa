@@ -23,7 +23,7 @@ async function watchAyahs(page: Page) {
 async function recite(page: Page, label: string) {
   const ortRequests: { url: string; status: number }[] = [];
   page.on("response", (r) => {
-    if (r.url().includes("/v2/runtime/ort/")) ortRequests.push({ url: new URL(r.url()).pathname, status: r.status() });
+    if (r.url().includes("/v3/runtime/ort/")) ortRequests.push({ url: new URL(r.url()).pathname, status: r.status() });
   });
   await page.goto("/");
   await expect(page.locator("#btn-start")).toBeVisible();

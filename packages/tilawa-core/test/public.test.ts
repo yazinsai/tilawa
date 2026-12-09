@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import * as root from "../src/index.js";
-import { DEFAULTS, MODEL_REGISTRY, MODEL_REGISTRY_V1, REFERENCE, REFERENCES, SDK_VERSION, TilawaLoadError, ayahsRecited, memoryStorage } from "../src/index.js";
+import { DEFAULTS, MODEL_REGISTRY, MODEL_REGISTRY_V1, MODEL_REGISTRY_V2, REFERENCE, REFERENCES, SDK_VERSION, TilawaLoadError, ayahsRecited, memoryStorage } from "../src/index.js";
 import type { EngineEvent, PositionEvent } from "../src/index.js";
 import { createTilawa } from "../src/node.js";
 import { tinyDir, tinyV2Dir } from "./helpers.js";
@@ -34,14 +34,15 @@ describe("package", () => {
     }
     expect(REFERENCE).toBe(REFERENCES["tilawa-atomic-v3"]);
     for (const t of MODEL_REGISTRY.tiers) expect(t.manifest).toMatchObject({ schema: 2, inventory: "tilawa-atomic-v3" });
+    for (const t of MODEL_REGISTRY_V2.tiers) expect(t.manifest).toMatchObject({ schema: 2, inventory: "tilawa-atomic-v3" });
     for (const t of MODEL_REGISTRY_V1.tiers) expect(t.manifest).toMatchObject({ schema: 1, inventory: "muaalem-v3_2-phonemes" });
-    for (const t of MODEL_REGISTRY.tiers) expect(t.bytes).toBe(t.manifest.bytes);
+    for (const t of [...MODEL_REGISTRY.tiers, ...MODEL_REGISTRY_V2.tiers]) expect(t.bytes).toBe(t.manifest.bytes);
   });
 
   it("exports a curated, runtime-neutral root", () => {
     expect(Object.keys(root).sort()).toEqual([
       "ALL_CLASSES", "DEFAULTS", "EVENT_SCHEMA_VERSION", "MEMORIZATION_CLASSES", "MODEL_BUDGET_BYTES", "MODEL_REGISTRY",
-      "MODEL_REGISTRY_V1", "MicrophoneError", "ModelBudgetError", "ModelIntegrityError", "REFERENCE", "REFERENCES",
+      "MODEL_REGISTRY_V1", "MODEL_REGISTRY_V2", "MicrophoneError", "ModelBudgetError", "ModelIntegrityError", "REFERENCE", "REFERENCES",
       "SDK_VERSION", "SessionEndedError",
       "TilawaLoadError", "ayahsRecited", "createEngine", "fetchModel", "loadReferenceIndex", "memoryStorage", "ortBackend", "withBase",
     ]);
@@ -81,9 +82,9 @@ describe("createTilawa (node)", () => {
     expect(fetched).toBe(0);
   });
 
-  it("reports the release and tier of a model from either shipped set", async () => {
+  it("reports the release and tier of a model from any shipped set", async () => {
     const { infoFor } = await import("../src/tilawa.js");
-    for (const r of [MODEL_REGISTRY, MODEL_REGISTRY_V1]) {
+    for (const r of [MODEL_REGISTRY, MODEL_REGISTRY_V2, MODEL_REGISTRY_V1]) {
       const t = r.tiers[0];
       const info = infoFor({ manifest: t.manifest, backend: { name: "x" } } as never, MODEL_REGISTRY);
       expect(info).toMatchObject({ id: t.id, version: t.version, tier: t.tier, sha256: t.sha256 });
@@ -111,16 +112,16 @@ describe("createTilawa (node)", () => {
     await t.dispose();
   });
 
-  it("defaults to the tilawa.dev v2 layout", () => {
-    expect(DEFAULTS.assetBase).toBe("https://tilawa.dev/v2/");
-    expect(DEFAULTS.models).toBe("v2");
+  it("defaults to the tilawa.dev v3 layout", () => {
+    expect(DEFAULTS.assetBase).toBe("https://tilawa.dev/v3/");
+    expect(DEFAULTS.models).toBe("v3");
     expect(REFERENCE.path).toBe("reference/ref-v3.json");
-    for (const r of [MODEL_REGISTRY, MODEL_REGISTRY_V1])
+    for (const r of [MODEL_REGISTRY, MODEL_REGISTRY_V2, MODEL_REGISTRY_V1])
       expect(r.tiers.map((t) => `${t.base}${t.manifest.file}`)).toEqual(r.tiers.map((t) => `models/${t.id}/${t.version}/model.onnx`));
     void memoryStorage;
   });
 
-  it("fetches the v1 tiers from tilawa.dev/v1/ with models: \"v1\"", async () => {
+  it("fetches each shipped model set from its tilawa.dev path", async () => {
     const { mkdtempSync } = await import("node:fs");
     const { tmpdir } = await import("node:os");
     const { join } = await import("node:path");
@@ -128,7 +129,7 @@ describe("createTilawa (node)", () => {
     const fetch = globalThis.fetch;
     globalThis.fetch = (async (u: string) => (urls.push(String(u)), new Response(null, { status: 404 }))) as typeof fetch;
     try {
-      for (const models of ["v1", "v2"] as const)
+      for (const models of ["v1", "v2", "v3"] as const)
         await expect(createTilawa({ models, tier: "lite", cacheDir: mkdtempSync(join(tmpdir(), "tilawa-cache-")) })).rejects.toMatchObject({ stage: "model" });
     } finally {
       globalThis.fetch = fetch;
@@ -136,7 +137,8 @@ describe("createTilawa (node)", () => {
     const lite = (r: typeof MODEL_REGISTRY) => r.tiers.find((t) => t.tier === "lite")!;
     expect(urls).toEqual([
       `https://tilawa.dev/v1/${lite(MODEL_REGISTRY_V1).base}model.onnx`,
-      `https://tilawa.dev/v2/${lite(MODEL_REGISTRY).base}model.onnx`,
+      `https://tilawa.dev/v2/${lite(MODEL_REGISTRY_V2).base}model.onnx`,
+      `https://tilawa.dev/v3/${lite(MODEL_REGISTRY).base}model.onnx`,
     ]);
   });
 });

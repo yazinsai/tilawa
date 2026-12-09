@@ -13,8 +13,8 @@ export const REFERENCES: Readonly<Record<string, Readonly<ReferenceFile>>> = Obj
   "tilawa-atomic-v3": Object.freeze({
     version: "ref-v3",
     path: "reference/ref-v3.json",
-    bytes: 8_517_218,
-    sha256: "e99a307aec4fd5d5d5bf8f3ad0d9dcb7f6f92c92f3e98c56a0ece874482d1c37",
+    bytes: 8_517_268,
+    sha256: "9e9cdfa8e6cf394306b0980d9a0db33040aa187fbb1ad2c797271eaf555ed077",
   }),
   "muaalem-v3_2-phonemes": Object.freeze({
     version: "ref-v2",
@@ -24,15 +24,15 @@ export const REFERENCES: Readonly<Record<string, Readonly<ReferenceFile>>> = Obj
   }),
 });
 
-/** The reference the default (v2) models are built against. */
+/** The reference the default (v3) models are built against. */
 export const REFERENCE = REFERENCES["tilawa-atomic-v3"];
 
 /** What `createTilawa` and sessions use when an option is left out. */
 export const DEFAULTS = Object.freeze({
   /** Models at `models/<id>/<version>/model.onnx`, the reference at `reference/ref-v3.json`, ORT wasm at `runtime/ort/<ortVersion>/`. */
-  assetBase: "https://tilawa.dev/v2/",
-  /** `"v1"` loads the 1.0 models from `https://tilawa.dev/v1/` instead. */
-  models: "v2" as "v1" | "v2",
+  assetBase: "https://tilawa.dev/v3/",
+  /** `"v2"` loads the 2.0 models from `https://tilawa.dev/v2/`; `"v1"` loads the 1.0 models from `https://tilawa.dev/v1/`. */
+  models: "v3" as "v1" | "v2" | "v3",
   tier: "auto" as "full" | "lite" | "auto",
   /** Cache API cache (web) holding model and reference bytes. */
   cacheName: "tilawa-models",

@@ -12,6 +12,7 @@ export { lexicalWords } from "./checker-lexical.js";
 export { ctcNll } from "./ctc.js";
 export * from "./multihead.js";
 export * from "./gating.js";
+export * from "./pronunciation.js";
 export * from "./duration.js";
 export * from "./hypotheses.js";
 export * from "./boundary-windows.js";

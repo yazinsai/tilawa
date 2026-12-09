@@ -72,7 +72,7 @@ import refV3 from "@tilawa/core/assets/ref-v3.json" with { type: "json" };
 import phrases from "@tilawa/core/assets/phrases-v1.json" with { type: "json" };
 import manifest from "@tilawa/core/package.json" with { type: "json" };
 
-for (const k of ["createEngine", "loadReferenceIndex", "ayahsRecited", "DEFAULTS", "MODEL_REGISTRY", "MODEL_REGISTRY_V1", "REFERENCES", "fetchModel", "withBase", "SessionEndedError", "TilawaLoadError"])
+for (const k of ["createEngine", "loadReferenceIndex", "ayahsRecited", "DEFAULTS", "MODEL_REGISTRY", "MODEL_REGISTRY_V2", "MODEL_REGISTRY_V1", "REFERENCES", "fetchModel", "withBase", "SessionEndedError", "TilawaLoadError"])
   assert.ok(k in root, "root." + k);
 for (const k of ["createTilawa", "loadWebModel", "startMicrophone", "cacheStorage", "decodeWav"]) assert.equal(typeof web[k], "function", "web." + k);
 for (const k of ["createTilawa", "loadNodeModel", "loadNodeTier", "fsStorage", "readWav"]) assert.equal(typeof node[k], "function", "node." + k);

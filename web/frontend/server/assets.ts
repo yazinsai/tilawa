@@ -1,6 +1,6 @@
-// Immutable SDK assets (models, reference corpora, runtime) under /v1/ and /v2/.
+// Immutable SDK assets (models, reference corpora, runtime) under /v1/, /v2/, and /v3/.
 // Files are never overwritten: a new version gets a new name (contract §5).
-// They come from ASSETS_V1_DIR / ASSETS_V2_DIR (default ./dist/v1, ./dist/v2),
+// They come from ASSETS_V1_DIR / ASSETS_V2_DIR / ASSETS_V3_DIR (default ./dist/v1, ./dist/v2, ./dist/v3),
 // populated at build/deploy time, never from git.
 import { createReadStream, statSync } from "node:fs";
 import { extname, join, resolve, sep } from "node:path";

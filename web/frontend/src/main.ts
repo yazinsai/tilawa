@@ -21,8 +21,8 @@ import { cleanupOldClient } from "./migrate";
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
-/** Same-origin mirror of https://tilawa.dev/v2/ (served by server/assets.ts from dist/v2). */
-const ASSET_BASE = new URL(import.meta.env.VITE_TILAWA_ASSET_BASE ?? "/v2/", location.href).href;
+/** Same-origin mirror of https://tilawa.dev/v3/ (served by server/assets.ts from dist/v3). */
+const ASSET_BASE = new URL(import.meta.env.VITE_TILAWA_ASSET_BASE ?? "/v3/", location.href).href;
 const params = new URLSearchParams(location.search);
 // Not in the UI: lets tests and developers pin a tier (?tier=lite).
 const TIER = params.get("tier") === "lite" || params.get("tier") === "full" ? (params.get("tier") as "lite" | "full") : "auto";
