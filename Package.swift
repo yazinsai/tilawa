@@ -24,11 +24,11 @@ let package = Package(
             linkerSettings: [.linkedLibrary("c++"), .linkedFramework("CoreML")]
         ),
         // ONNX Runtime 1.24.3: Microsoft's unmodified iOS/macOS archive (pod-archive-onnxruntime-c), pinned by its
-        // sha256. Microsoft's own host for it (download.onnxruntime.ai) and its Swift package went offline in Nov 2026;
-        // this URL is a re-host, and SwiftPM refuses any file whose checksum differs.
+        // sha256. Microsoft's own host for it (download.onnxruntime.ai) and its Swift package went offline in Nov 2026,
+        // so Tilawa re-hosts the same file on its own release; SwiftPM refuses any file whose checksum differs.
         .binaryTarget(
             name: "onnxruntime",
-            url: "https://github.com/a-ghorbani/pocketpal-ai/releases/download/deps-onnxruntime-c-1.24.3/pod-archive-onnxruntime-c-1.24.3.zip",
+            url: "https://github.com/yazinsai/tilawa/releases/download/deps-onnxruntime-c-1.24.3/pod-archive-onnxruntime-c-1.24.3.zip",
             checksum: "b7eedc45932bac758ffd057cac0feb3f682269e47750b159e4c865145cbf0a8e"
         ),
         .testTarget(

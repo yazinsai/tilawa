@@ -2,23 +2,18 @@
 
 Live, word-by-word Quran recitation tracking and memorization-mistake detection, on the device. This is `@tilawa/core`'s own engine (the same file npm ships as `@tilawa/core/embedded`) running in QuickJS inside your app, with ONNX Runtime for the model. You get the same sessions and events as on the web, Node and React Native. See [ADR 0002](../../docs/adr/0002-native-sdks-embed-the-js-engine.md).
 
-**Experimental.** Not yet published to Maven.
+**Experimental.** On Maven Central as `dev.tilawa:tilawa-android`.
 
 ## Install
 
 ```kotlin
-// settings.gradle.kts: until it is on Maven Central, build it from this repo
-includeBuild("path/to/tilawa/packages/tilawa-android")
-
-// app/build.gradle.kts
+// app/build.gradle.kts (with mavenCentral() in your repositories)
 dependencies {
     implementation("dev.tilawa:tilawa-android:2.3.0")
 }
 ```
 
-Building it needs the engine bundle first: `cd packages/tilawa-core && npm ci && npm run build` (see [The engine bundle](#the-engine-bundle)).
-
-`includeBuild` needs your app on the same Android Gradle plugin as this build (8.13). Otherwise, such as in a Flutter app, run `./gradlew :tilawa-android:publish` here and add `maven("path/to/tilawa/packages/tilawa-android/build/repo")` to your app's repositories.
+To build against a checkout of this repository instead, build the engine bundle first (`cd packages/tilawa-core && npm ci && npm run build`, see [The engine bundle](#the-engine-bundle)), then `includeBuild("path/to/tilawa/packages/tilawa-android")` in `settings.gradle.kts`. That needs your app on the same Android Gradle plugin as this build (8.13). Otherwise run `./gradlew :tilawa-android:publishAllPublicationsToLocalRepository` here and add `maven("path/to/tilawa/packages/tilawa-android/build/repo")` to your app's repositories.
 
 **minSdk 24.** onnxruntime-android sets that floor. QuickJS and the microphone code would run on 21.
 
