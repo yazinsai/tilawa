@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it, vi } from "vitest";
-import { ConsentError, createRecorder, ReportSendError, sendReport } from "../../src/report/index.js";
+import { ConsentError, createRecorder, ReportSendError, sendReport, TILAWA_REPORTS_ENDPOINT } from "../../src/report/index.js";
 import type { TilawaReport } from "../../src/report/index.js";
 import { CONSENT, FakeSession } from "./fake-session.js";
 
@@ -87,6 +87,26 @@ describe("sendReport", () => {
     const noConsent = { ...report, consent: { ...report.consent, send: false } } as unknown as TilawaReport;
     await expect(sendReport(noConsent, { endpoint: ENDPOINT, fetch })).rejects.toBeInstanceOf(ConsentError);
     await expect(sendReport({ ...report }, { endpoint: ENDPOINT, fetch })).rejects.toThrow(/no audio attached/);
-    await expect(sendReport(report, {} as never)).rejects.toThrow(/endpoint/);
+    await expect(sendReport(report, { endpoint: "", fetch })).rejects.toThrow(/endpoint/);
+  });
+
+  it("sends to the Tilawa team's collection when no endpoint is given", async () => {
+    const fetch = vi.fn().mockResolvedValue(reply(201, { reportId: report.reportId }));
+    await sendReport(report, { fetch });
+    expect(TILAWA_REPORTS_ENDPOINT).toBe("https://tilawa.dev/help/api/v2/reports");
+    expect(fetch.mock.calls[0][0]).toBe(TILAWA_REPORTS_ENDPOINT);
+  });
+
+  it("fails closed: an unset endpoint, or headers without an endpoint, never reach the Tilawa team's collection", async () => {
+    const fetch = vi.fn().mockResolvedValue(reply(201, { reportId: report.reportId }));
+    const headers = { Authorization: "Bearer app-secret" };
+    // An app's endpoint read from an unset environment variable.
+    await expect(sendReport(report, { endpoint: undefined, headers, fetch })).rejects.toThrow(/endpoint/);
+    await expect(sendReport(report, { endpoint: undefined, fetch })).rejects.toThrow(/endpoint/);
+    await expect(sendReport(report, { headers, fetch })).rejects.toThrow(/headers/);
+    expect(fetch).not.toHaveBeenCalled();
+    // Passing the default endpoint by name sends the headers there on purpose.
+    await sendReport(report, { endpoint: TILAWA_REPORTS_ENDPOINT, headers, fetch });
+    expect((fetch.mock.calls[0][1].headers as Record<string, string>).Authorization).toBe("Bearer app-secret");
   });
 });

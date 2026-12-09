@@ -152,15 +152,25 @@ export function audioProblems(r: unknown, wav: Uint8Array): string[] {
   return e;
 }
 
-const utf8 = new TextEncoder();
+/** UTF-8 byte length, without `TextEncoder` (the JavaScriptCore and QuickJS a native SDK embeds have none). */
+export function utf8Length(s: string): number {
+  let n = 0;
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    if (c < 0x80) n += 1;
+    else if (c < 0x800) n += 2;
+    else if (c >= 0xd800 && c < 0xdc00 && (s.charCodeAt(i + 1) & 0xfc00) === 0xdc00) (n += 4), i++;
+    else n += 3; // a lone surrogate encodes as U+FFFD
+  }
+  return n;
+}
 
 /**
  * Validates a `report.json` + `audio.wav` pair. Shared by the SDK, the server and tools/report_validate.py.
  * Never throws for bad input; `errors` lists every problem.
  */
 export async function validateReport(json: string | Uint8Array, wav: Uint8Array): Promise<ReportValidation> {
-  const bytes = typeof json === "string" ? utf8.encode(json) : json;
-  if (bytes.length > REPORT_LIMITS.maxJsonBytes) return { ok: false, errors: ["report.json is larger than 4 MiB"] };
+  if ((typeof json === "string" ? utf8Length(json) : json.length) > REPORT_LIMITS.maxJsonBytes) return { ok: false, errors: ["report.json is larger than 4 MiB"] };
   let parsed: unknown;
   try {
     parsed = JSON.parse(typeof json === "string" ? json : new TextDecoder().decode(json));

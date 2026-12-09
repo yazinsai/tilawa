@@ -1,0 +1,3 @@
+{"type":"capabilities","v":1,"modelVersion":"tiny-v2-random","referenceVersion":"ref-v3","supported":["wrong_word","omitted_word","added_word","skipped_passage"],"unsupported":["short_vowel","consonant_h_ha","consonant_ain_hamza","consonant_sad_sin","consonant_dad_dal","consonant_ta_ta","consonant_qaf_kaf","consonant_dhal_zay","consonant_tha_sin","missing_shadda","madd_natural"],"sdkVersion":"2.2.0","modelSha256":"b74a70cf3b8bf836b5d486458282e36ed3779f8b487d29c1cde7b15b979dcd6e","backend":"onnxruntime-node"}
+{"type":"position","v":1,"timeMs":640,"referenceVersion":"ref-v3","expected":null,"observed":[],"state":"lost"}
+{"type":"position","v":1,"timeMs":27720,"referenceVersion":"ref-v3","expected":null,"observed":[],"state":"lost"}

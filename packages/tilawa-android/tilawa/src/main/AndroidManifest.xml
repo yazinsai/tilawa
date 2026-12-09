@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Model and reference downloads, and telemetry. RECORD_AUDIO is the app's to declare and request. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+</manifest>

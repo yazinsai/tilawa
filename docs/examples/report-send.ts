@@ -23,7 +23,7 @@ const report = await recorder.report({ kind: "missed_mistake", claim: { answer: 
 
 const signal = AbortSignal.timeout(60_000);
 const receipt = await sendReport(report, {
-  endpoint: "https://reports.example.com/tilawa", // required; nothing is built in
+  endpoint: "https://reports.example.com/tilawa", // optional; default: the Tilawa team's endpoint
   headers: {},                                    // optional, e.g. an ingestion key from your server
   retries: 3,                                     // default 3: on network errors, 429 and 5xx
   backoffMs: 500,                                 // default 500, doubled per retry

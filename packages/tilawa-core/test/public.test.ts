@@ -46,7 +46,7 @@ describe("package", () => {
       "SDK_VERSION", "SessionEndedError",
       "TilawaLoadError", "ayahsRecited", "createEngine", "fetchModel", "loadReferenceIndex", "memoryStorage", "ortBackend", "withBase",
     ]);
-    for (const f of ["index.ts", "session.ts", "tilawa.ts", "recited.ts", "defaults.ts", "errors.ts", "registry.ts"])
+    for (const f of ["index.ts", "session.ts", "tilawa.ts", "recited.ts", "defaults.ts", "errors.ts", "registry.ts", "telemetry.ts"])
       expect(readFileSync(pkgFile(`src/${f}`), "utf8"), f).not.toMatch(/from "(node:|onnxruntime)/);
   });
 });

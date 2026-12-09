@@ -1,0 +1,27 @@
+name: tilawa_example
+description: Follows a recitation word by word with the tilawa_sdk plugin, from the microphone or a bundled clip.
+publish_to: none
+version: 1.0.0+1
+
+environment:
+  sdk: ^3.10.0
+
+dependencies:
+  flutter:
+    sdk: flutter
+  material_ui: ^1.1.0
+  tilawa_sdk:
+    path: ../
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  integration_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true
+  assets:
+    # Yā-Sīn 36:1–5, 16 kHz mono (web/frontend/e2e/fixtures/multi_036_001_005.wav, resampled).
+    - assets/yasin-16k.wav
