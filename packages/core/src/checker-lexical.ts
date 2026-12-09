@@ -1,8 +1,80 @@
-import { collapseHeld, deletionCost, insertionCost, subCost, UNIT } from "./fuzzy.js";
+import { deletionCost, insertionCost, subCost, UNIT } from "./fuzzy.js";
 import type { ReferenceIndex } from "./reference.js";
 
-const CONSONANTS = new Set("ءبتثجحخدذرزسشصضطظعغفقكلمنهوي");
-const form = (s: string) => collapseHeld([...s]).join("");
+const CONSONANT_CHARS = "ءبتثجحخدذرزسشصضطظعغفقكلمنهوي";
+const CONSONANTS = new Set(CONSONANT_CHARS);
+const CONSONANT_MASK = new Uint8Array(64);
+for (let i = 0; i < CONSONANT_CHARS.length; i++) CONSONANT_MASK[CONSONANT_CHARS.charCodeAt(i) - 0x0620] = 1;
+
+function isConsonantCode(c: number): boolean {
+  return c >= 0x0620 && c < 0x0660 && CONSONANT_MASK[c - 0x0620] === 1;
+}
+
+function isHeldCode(c: number): boolean {
+  return c === 65 || c === 73 || c === 85 || c === 0x0627 || c === 0x06e6 || c === 0x06e5 || c === 0x06ba || c === 0x06fe;
+}
+
+function isGhunnaDoubledCode(c: number): boolean {
+  return c === 0x0646 || c === 0x0645;
+}
+
+function isMarkCode(c: number): boolean {
+  return c === 0x0687 || c === 0x06dc || c === 0x0619;
+}
+
+/** Zero-allocation string equivalent of `collapseHeld([...s]).join("")` when no held run collapses. */
+function form(s: string): string {
+  const n = s.length;
+  if (n < 2) return s;
+  let needs = false;
+  for (let i = 0; i < n; ) {
+    const c = s.charCodeAt(i);
+    let j = i + 1;
+    while (j < n && s.charCodeAt(j) === c) j++;
+    const run = j - i;
+    if (run >= 2 && (isHeldCode(c) || (run >= 3 && isGhunnaDoubledCode(c)))) {
+      needs = true;
+      break;
+    }
+    i = j;
+  }
+  if (!needs) return s;
+  let out = "";
+  for (let i = 0; i < n; ) {
+    const c = s.charCodeAt(i);
+    let j = i + 1;
+    while (j < n && s.charCodeAt(j) === c) j++;
+    const run = j - i;
+    const keep = isHeldCode(c) ? 1 : isGhunnaDoubledCode(c) && run >= 3 ? 2 : run;
+    if (keep === run) out += s.slice(i, j);
+    else out += keep === 1 ? s[i] : s[i] + s[i];
+    i = j;
+  }
+  return out;
+}
+
+// Sukun and pause marks. They are not consonants; a spelled word stays the same word without them.
+function norm(s: string): string {
+  let hasMark = false;
+  for (let i = 0; i < s.length; i++) {
+    if (isMarkCode(s.charCodeAt(i))) { hasMark = true; break; }
+  }
+  if (!hasMark) return form(s);
+  let stripped = "";
+  for (let i = 0; i < s.length; i++) {
+    if (!isMarkCode(s.charCodeAt(i))) stripped += s[i];
+  }
+  return form(stripped);
+}
+
+function consonantsOf(s: string): string {
+  let out = "";
+  for (let i = 0; i < s.length; i++) {
+    if (isConsonantCode(s.charCodeAt(i))) out += s[i];
+  }
+  return out;
+}
+
 /**
  * A grammatical ending (ـما, a case vowel on top of it) stays at the tail. Longer than this, the divergence is the
  * stem and the ordinary consonant rules own it.
@@ -16,10 +88,6 @@ function residual(a: string, b: string): { stem: string; sa: string; sb: string 
   const sa = a.slice(i), sb = b.slice(i);
   if (!i || sa.length > END || sb.length > END || i <= sa.length || i <= sb.length) return null;
   return { stem: a.slice(0, i), sa, sb };
-}
-
-function consonantsOf(s: string): string {
-  return [...s].filter(c => CONSONANTS.has(c)).join("");
 }
 
 /** One side adds or drops consonants and the other side is only vowels, madd or a waqf mark. A substitution is neither. */
@@ -101,50 +169,166 @@ export function hardConsonantEdits(expected: string, observed: string): number {
 /** Shared by checker instances; only supported reference pronunciations enter the whole-word vocabulary. */
 const cache = new WeakMap<ReferenceIndex, ReturnType<typeof build>>();
 function build(index: ReferenceIndex) {
-  const forms = index.words.map((w, i) => [...new Set([
-    index.phonemes.slice(w.start, w.end), ...(index.wordForms?.[i] ?? []),
-  ].filter(Boolean).map(form))]);
-  const isolated = new Set((index.isolatedWordForms ?? []).filter(Boolean).map(form));
-  const connected = new Map<string, Set<string>>();
-  const sameAyah = (a: number, b: number) => b >= 0 && b < index.words.length &&
-    index.words[a].surah === index.words[b].surah && index.words[a].ayah === index.words[b].ayah;
-  const neighbor = (wi: number, direction: number) => {
-    let at = wi + direction;
-    while (sameAyah(wi, at) && index.words[at].start === index.words[at].end) at += direction;
-    return sameAyah(wi, at) ? at : -1;
+  const words = index.words;
+  const phonemes = index.phonemes;
+  const wordForms = index.wordForms;
+  const isolatedWordForms = index.isolatedWordForms;
+
+  const word = (wi: number) => phonemes.slice(words[wi].start, words[wi].end);
+  const formsOf = (wi: number): string[] => {
+    const w = words[wi];
+    const out: string[] = [];
+    const add = (raw: string | undefined) => {
+      if (!raw) return;
+      const f = form(raw);
+      if (f && out.indexOf(f) < 0) out.push(f);
+    };
+    add(phonemes.slice(w.start, w.end));
+    const wf = wordForms?.[wi];
+    if (wf) for (let i = 0; i < wf.length; i++) add(wf[i]);
+    return out;
   };
-  const word = (wi: number) => index.phonemes.slice(index.words[wi].start, index.words[wi].end);
-  const boundary = (text: string, before: boolean) => before ? form(text).at(-1) : form(text)[0];
+  const wordNormsOf = (wi: number, includeIso = false): string[] => {
+    const own = formsOf(wi);
+    const out: string[] = [];
+    for (let i = 0; i < own.length; i++) {
+      const n = norm(own[i]);
+      if (n && out.indexOf(n) < 0) out.push(n);
+    }
+    if (includeIso) {
+      const iso = norm(isolatedWordForms?.[wi] ?? "");
+      if (iso && out.indexOf(iso) < 0) out.push(iso);
+    }
+    return out;
+  };
+
+  // Lazy whole-Quran vocabulary tables: built only when a mismatch triggers the rule that needs them.
+  let attestedCache: Set<string> | null = null;
+  let stemCache: { byStem: Map<string, string[]>; rawByForm: Map<string, string[]> } | null = null;
+  let skelCache: Map<string, string[]> | null = null;
+  let altCache: { isolated: Set<string>; connected: Map<string, Set<string>> } | null = null;
+
+  const getAttested = (): Set<string> => {
+    if (attestedCache) return attestedCache;
+    const seenRaw = new Set<string>();
+    const attested = new Set<string>();
+    for (let i = 0; i < words.length; i++) {
+      const w = words[i];
+      if (w.end > w.start) {
+        const s = phonemes.slice(w.start, w.end);
+        if (!seenRaw.has(s)) { seenRaw.add(s); const f = form(s); if (f) attested.add(f); }
+      }
+      const wf = wordForms?.[i];
+      if (wf) {
+        for (let j = 0; j < wf.length; j++) {
+          const raw = wf[j];
+          if (raw && !seenRaw.has(raw)) { seenRaw.add(raw); const f = form(raw); if (f) attested.add(f); }
+        }
+      }
+    }
+    attestedCache = attested;
+    return attested;
+  };
+
+  const getStemTables = () => {
+    if (stemCache) return stemCache;
+    const attested = getAttested();
+    const rawByForm = new Map<string, string[]>();
+    const seenRaw = new Set<string>();
+    if (wordForms) {
+      for (let i = 0; i < wordForms.length; i++) {
+        const list = wordForms[i];
+        for (let j = 0; j < list.length; j++) {
+          const raw = list[j];
+          if (!raw || seenRaw.has(raw)) continue;
+          seenRaw.add(raw);
+          const key = form(raw);
+          const have = rawByForm.get(key);
+          if (have) have.push(raw);
+          else rawByForm.set(key, [raw]);
+        }
+      }
+    }
+    // Forms that share a stem and differ by a short tail. Queried from the written word's own tail, never from a verse.
+    const byStem = new Map<string, string[]>();
+    for (const f of attested) {
+      for (let n = 0; n <= END && n < f.length; n++) {
+        const stem = f.slice(0, f.length - n);
+        if (stem.length <= n) continue;
+        const list = byStem.get(stem);
+        if (list) list.push(f);
+        else byStem.set(stem, [f]);
+      }
+    }
+    stemCache = { byStem, rawByForm };
+    return stemCache;
+  };
+
+  const getBySkel = () => {
+    if (skelCache) return skelCache;
+    const bySkel = new Map<string, string[]>();
+    const seenNorm = new Set<string>();
+    for (const f of getAttested()) {
+      const n = norm(f);
+      if (!n || seenNorm.has(n)) continue;
+      seenNorm.add(n);
+      const sk = consonantsOf(n);
+      if (sk.length < 2) continue;
+      const have = bySkel.get(sk);
+      if (have) have.push(n);
+      else bySkel.set(sk, [n]);
+    }
+    skelCache = bySkel;
+    return bySkel;
+  };
+
+  const boundary = (text: string, before: boolean) => (text.length ? (before ? text[text.length - 1] : text[0]) : undefined);
   const contextKey = (before?: string, after?: string) => `${before ?? "^"}|${after ?? "$"}`;
-  index.words.forEach((w, wi) => {
-    if (w.start === w.end) return;
-    const before = neighbor(wi, -1), after = neighbor(wi, 1);
-    const key = contextKey(before < 0 ? undefined : boundary(word(before), true),
-      after < 0 ? undefined : boundary(word(after), false));
-    const text = form(word(wi));
-    const contexts = connected.get(text) ?? new Set<string>();
-    contexts.add(key);
-    connected.set(text, contexts);
-  });
-  const attested = new Set<string>();
-  for (const list of forms) for (const f of list) if (f) attested.add(f);
-  const rawByForm = new Map<string, string[]>();
-  for (const list of index.wordForms ?? []) for (const raw of list) if (raw) {
-    const key = form(raw);
-    const have = rawByForm.get(key);
-    if (have) { if (!have.includes(raw)) have.push(raw); }
-    else rawByForm.set(key, [raw]);
-  }
-  // Forms that share a stem and differ by a short tail. Queried from the written word's own tail, never from a verse.
-  const byStem = new Map<string, string[]>();
-  for (const f of attested) for (let n = 0; n <= END && n < f.length; n++) {
-    const stem = f.slice(0, f.length - n);
-    if (stem.length <= n) continue;
-    const list = byStem.get(stem);
-    if (list) list.push(f);
-    else byStem.set(stem, [f]);
-  }
-  const matches = (wi: number, heard: string) => forms[wi].includes(form(heard));
+
+  const getAltTables = () => {
+    if (altCache) return altCache;
+    const isolated = new Set<string>();
+    if (isolatedWordForms) {
+      const seenIso = new Set<string>();
+      for (let i = 0; i < isolatedWordForms.length; i++) {
+        const raw = isolatedWordForms[i];
+        if (!raw || seenIso.has(raw)) continue;
+        seenIso.add(raw);
+        const f = form(raw);
+        if (f) isolated.add(f);
+      }
+    }
+    const connected = new Map<string, Set<string>>();
+    const formMemo = new Map<string, string>();
+    const nWords = words.length;
+    for (let wi = 0; wi < nWords; wi++) {
+      const w = words[wi];
+      if (w.start === w.end) continue;
+      let prevIdx = wi - 1;
+      while (prevIdx >= 0 && words[prevIdx].surah === w.surah && words[prevIdx].ayah === w.ayah && words[prevIdx].start === words[prevIdx].end) prevIdx--;
+      const before = prevIdx >= 0 && words[prevIdx].surah === w.surah && words[prevIdx].ayah === w.ayah ? phonemes[words[prevIdx].end - 1] : undefined;
+      let nextIdx = wi + 1;
+      while (nextIdx < nWords && words[nextIdx].surah === w.surah && words[nextIdx].ayah === w.ayah && words[nextIdx].start === words[nextIdx].end) nextIdx++;
+      const after = nextIdx < nWords && words[nextIdx].surah === w.surah && words[nextIdx].ayah === w.ayah ? phonemes[words[nextIdx].start] : undefined;
+      const key = `${before ?? "^"}|${after ?? "$"}`;
+      const raw = phonemes.slice(w.start, w.end);
+      let text = formMemo.get(raw);
+      if (text === undefined) {
+        text = form(raw);
+        formMemo.set(raw, text);
+      }
+      let contexts = connected.get(text);
+      if (!contexts) {
+        contexts = new Set<string>();
+        connected.set(text, contexts);
+      }
+      contexts.add(key);
+    }
+    altCache = { isolated, connected };
+    return altCache;
+  };
+
+  const matches = (wi: number, heard: string) => formsOf(wi).includes(form(heard));
   /**
    * The heard word is another mushaf form that the written word reaches by adding or dropping an ending, and that
    * ending carries a consonant. Waqf and a held vowel change only vowels, tanween or a pause mark, which is one of
@@ -163,7 +347,7 @@ function build(index: ReferenceIndex) {
   };
   const ending = (wi: number, heardRaw: string): { observedConsonant: boolean } | null => {
     const heard = form(heardRaw);
-    const own = forms[wi];
+    const own = formsOf(wi);
     if (!heard || !own.length) return null;
     const ownAll = tajweedVariants(own);
     if (ownAll.includes(heard)) return null;
@@ -180,6 +364,7 @@ function build(index: ReferenceIndex) {
       if (!written || cost < written.cost) written = { f, cost };
     }
     if (!written || written.cost < UNIT) return null;
+    const { byStem } = getStemTables();
     let best = Infinity;
     const stems = new Set<string>();
     for (let n = 0; n <= END && n < written.f.length; n++) {
@@ -206,8 +391,9 @@ function build(index: ReferenceIndex) {
    */
   const droppedSuffixes = (wi: number): string[] => {
     const written = form(word(wi));
-    const own = forms[wi];
+    const own = formsOf(wi);
     if (!written || !own.length) return [];
+    const { byStem, rawByForm } = getStemTables();
     const stems = new Set<string>();
     for (let n = 0; n <= END && n < written.length; n++) {
       const stem = written.slice(0, written.length - n);
@@ -227,19 +413,6 @@ function build(index: ReferenceIndex) {
     }
     return out;
   };
-  // Sukun and pause marks. They are not consonants; a spelled word stays the same word without them.
-  const MARK = new Set(["ڇ", "ۜ", "ؙ"]);
-  const norm = (s: string) => collapseHeld([...s].filter(c => !MARK.has(c))).join("");
-  const skel = (s: string) => [...s].filter(c => CONSONANTS.has(c)).join("");
-  const wordNorms = forms.map(list => [...new Set(list.map(norm).filter(Boolean))]);
-  const bySkel = new Map<string, string[]>();
-  for (const list of wordNorms) for (const n of list) {
-    const sk = skel(n);
-    if (sk.length < 2) continue;
-    const have = bySkel.get(sk);
-    if (!have) bySkel.set(sk, [n]);
-    else if (!have.includes(n)) have.push(n);
-  };
   // Same consonants, and vowels only where the sounds differ. A shorter string is not that word.
   const same = (a: string, b: string) => {
     if (a.length !== b.length) return false;
@@ -251,10 +424,10 @@ function build(index: ReferenceIndex) {
   };
   const nearIds = (wi: number) => {
     const before: number[] = [], after: number[] = [];
-    for (let i = wi - 1; i >= 0 && before.length < 3; i--) if (index.words[i].start !== index.words[i].end) before.push(i);
-    for (let i = wi + 1; i < index.words.length && after.length < 3; i++) if (index.words[i].start !== index.words[i].end) after.push(i);
+    for (let i = wi - 1; i >= 0 && before.length < 3; i--) if (words[i].start !== words[i].end) before.push(i);
+    for (let i = wi + 1; i < words.length && after.length < 3; i++) if (words[i].start !== words[i].end) after.push(i);
     const ids = [...before.reverse(), wi, ...after];
-    return index.words[wi].start === index.words[wi].end ? ids.filter(i => i !== wi) : ids;
+    return words[wi].start === words[wi].end ? ids.filter(i => i !== wi) : ids;
   };
   /**
    * The span is a word, a prefix, or a contiguous run of words within ±3 of `wi`. Restarts and false starts
@@ -264,17 +437,15 @@ function build(index: ReferenceIndex) {
     const n = norm(heard);
     if (!n) return true;
     const ids = nearIds(wi);
-    const lists = ids.map(i => fragments ? [...new Set([
-      ...wordNorms[i], norm(index.isolatedWordForms?.[i] ?? ""),
-    ].filter(Boolean))] : wordNorms[i]);
-    const matches = (f: string) => {
+    const lists = ids.map(i => wordNormsOf(i, fragments));
+    const matchesSeam = (f: string) => {
       if (fragments) {
         for (let a = 0; a + n.length <= f.length; a++) if (same(n, f.slice(a, a + n.length))) return true;
         return false;
       }
       return same(n, f) || (n.length < f.length && same(n, f.slice(0, n.length)));
     };
-    for (const list of lists) for (const f of list) if (matches(f)) return true;
+    for (const list of lists) for (const f of list) if (matchesSeam(f)) return true;
     for (let a = 0; a < ids.length; a++) {
       let combos = [""];
       for (let b = a; b < ids.length && b < a + 4; b++) {
@@ -282,7 +453,7 @@ function build(index: ReferenceIndex) {
         for (const c of combos) for (const f of lists[b]) next.push(c + f);
         const uniq = [...new Set(next)];
         if (b > a) for (const acc of uniq) {
-          if (matches(acc)) return true;
+          if (matchesSeam(acc)) return true;
         }
         combos = uniq.slice(0, 8);
       }
@@ -295,9 +466,9 @@ function build(index: ReferenceIndex) {
    */
   const surplusWord = (wi: number, heard: string): string | null => {
     const n = norm(heard);
-    const sk = skel(n);
+    const sk = consonantsOf(n);
     if (sk.length < 2) return null;
-    for (const f of bySkel.get(sk) ?? []) if (same(n, f)) return explainsSeam(wi, heard) ? null : f;
+    for (const f of getBySkel().get(sk) ?? []) if (same(n, f)) return explainsSeam(wi, heard) ? null : f;
     return null;
   };
   return {
@@ -310,11 +481,13 @@ function build(index: ReferenceIndex) {
     fragmentOfSeam: (wi: number, heard: string) => explainsSeam(wi, heard, true),
     alternative(wi: number, heard: string, context?: { before?: string; after?: string }): boolean {
       const normalized = form(heard);
+      const { isolated, connected } = getAltTables();
       const key = context && contextKey(context.before === undefined ? undefined : boundary(context.before, true),
         context.after === undefined ? undefined : boundary(context.after, false));
       const known = isolated.has(normalized) || (key !== undefined && connected.get(normalized)?.has(key));
-      return !!known && !matches(wi, heard) &&
-        forms[wi].length > 0 && forms[wi].every(expected => hardConsonantEdits(expected, normalized) >= 2);
+      if (!known || matches(wi, heard)) return false;
+      const own = formsOf(wi);
+      return own.length > 0 && own.every(expected => hardConsonantEdits(expected, normalized) >= 2);
     },
   };
 }
