@@ -2803,6 +2803,7 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
   };
 
   const pronunciationCfg = options.mode === "pronunciation" ? (options.pronunciation ?? {}) : null;
+  const allowedPronunciation = pronunciationCfg?.classes ? new Set(pronunciationCfg.classes) : null;
   /** Sites already judged, per occurrence: a word, a duration site, or a tajweed site. */
   const judgedSites = new Set<string>();
   /**
@@ -2816,7 +2817,7 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
       if (judgedSites.has(key) || open.has(wi) || decided.has(wi)) return;
       judgedSites.add(key);
       const j = judge();
-      if (!j) return;
+      if (!j || (allowedPronunciation && !allowedPronunciation.has(j.errorClass))) return;
       const e: CheckerEvent = {
         type: "checker", v: EVENT_SCHEMA_VERSION, id: `${words[wi].surah}:${words[wi].ayah}:${words[wi].word}#${++seq}`,
         timeMs: nowMs, state: j.state, errorClass: j.errorClass, location: toRef(wi),

@@ -2,13 +2,14 @@
 
 ## 2.2.0
 
-The Tilawa v3 models and engine (engine re-vendored at `a014a90a`). Apps that pass nothing new get the v3 models from `https://tilawa.dev/v3/`; the event schema, session API, and both v2 (`models: "v2"`) and 1.0 (`models: "v1"`) models remain supported.
+The Tilawa v3 models and engine (engine re-vendored at `c5010b95`). Apps that pass nothing new get the v3 models from `https://tilawa.dev/v3/`; the event schema, session API, and both v2 (`models: "v2"`) and 1.0 (`models: "v1"`) models remain supported.
 
 - **v3 models by default.** `createTilawa` loads the 10-head v3 models (`tilawa-v3-full-c16-l256-int8@1`, 68 MB, and `tilawa-v3-lite-c16-l256-int8@1`, 25 MB, left context 256) from `https://tilawa.dev/v3/`. On held-out Phase 5 evaluation (`p5-tilawa-v3-final`):
   - **Learner mistake detection (`help`, 388 held-out clips):** `full` 98.3% precision / 81.4% recall declared, 100.0% precision free (0 false warnings on 225 clean clips); `lite` 98.3% precision / 82.9% recall declared, 100.0% precision free (vs v2: 91.9% / 81.4% full, 93.3% / 80.0% lite).
   - **Word-start timing (QDC studio):** 68 ms median error on `full`, 70 ms on `lite` (+20 ms offset, 66% within 100 ms, 87% within 250 ms) — vs 243 ms on v2 and 97 ms on v1.
   - **Phoneme accuracy:** `gold-per-v1` phone PER cut from 19.13% to 15.44% (`full`) and 19.01% to 16.06% (`lite`); `qdat-bench` cut from 3.17% to 2.39% (`full`) and 3.55% to 2.68% (`lite`); `qud-alignment` noisy audio cut from 8.49% to 5.89% (`full`).
 - **Speech-state and skip-burst fixes.** The v3 `speech_state` head gates short omissions over speech gaps (with a 160 ms minimum gap guard so smooth transitions keep their recall) and suppresses warnings during coughs/breaths/mic bumps (`non_speech`). Overlapping `skipped_passage` suspicions are deduplicated so a single slip cannot emit a burst of skip alerts.
+- **Opt-in Pronunciation Mode (`policy.pronunciation`).** Pass `pronunciation: true` or a `PronunciationConfig` (including `classes` to select specific rules) in `SessionPolicy` to check aligned words for makharij, harakat, shadda, madd, and tajweed (`tafkheem`, `ghunna`, `qalqalah`) alongside memorization mistakes. Off by default.
 - **`ref-v3.json` updated (6 ayahs fixed).** Six reference transcription fixes ship in `@tilawa/core/assets/ref-v3.json` and under `https://tilawa.dev/v3/reference/ref-v3.json`. The immutable v2 reference stays at `https://tilawa.dev/v2/reference/ref-v3.json`.
 - **`models: "v2"` and `MODEL_REGISTRY_V2`.** Pass `models: "v2"` to keep loading the 2.0 models from `https://tilawa.dev/v2/`, or `models: "v1"` for the 1.0 models from `https://tilawa.dev/v1/`. `MODEL_REGISTRY` now lists the v3 tiers; `MODEL_REGISTRY_V2` and `MODEL_REGISTRY_V1` remain exported.
 

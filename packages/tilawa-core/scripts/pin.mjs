@@ -5,4 +5,4 @@
  * first published and becomes "github.com/yazinsai/tilawa" at the next promotion.
  */
 export const REPO = "github.com/yazinsai/tilawa";
-export const COMMIT = "a014a90ae3a4085e4250e95274dd0446d58c5f6d";
+export const COMMIT = "c5010b95a60acb1099fa03207bbfaefb438f8ed6";

@@ -8,6 +8,8 @@ import type { HeadFrames } from "./multihead.js";
  * doubtful ones it ends `uncertain`. The thresholds are starting points for calibration on the dev suites.
  */
 export interface PronunciationConfig {
+  /** Subset of pronunciation error classes to report; when omitted, all pronunciation classes are checked. */
+  classes?: readonly PronunciationErrorClass[];
   /** Mean `conf` (decoder confidence without the head) below which a found error ends `uncertain`. Default 0.75. */
   minConf?: number;
   /** Fused LLR, nats, by which the heard sound must beat the written one. Default 5. */
