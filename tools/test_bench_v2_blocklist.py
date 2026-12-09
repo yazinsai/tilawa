@@ -39,7 +39,8 @@ def test_blocklist_frozen_counts(bl: dict) -> None:
     assert c["labRecitersPractice"] == 16
     assert c["labRecitersExam"] == 16
     assert c["zaibihassanReciters"] == 15
-    assert c["totalNamedProfessionalReciters"] == 47
+    assert c["quranLabReciters"] == 3
+    assert c["totalNamedProfessionalReciters"] == 50
     assert c["qdatBenchClipIds"] == 159
     assert c["qdatBenchUniquePcmSha256"] == 158
     assert c["qdatBenchSpeakerPrefixes"] == 159
@@ -60,6 +61,7 @@ def test_blocklist_frozen_counts(bl: dict) -> None:
     # Verify list lengths match declared counts
     assert len(bl["namedReciters"]["labV1"]) == 32
     assert len(bl["namedReciters"]["zaibihassanV1"]["reciters"]) == 15
+    assert len(bl["namedReciters"]["quranLabV1"]["reciters"]) == 3
     assert len(bl["qdatBench"]["clipIds"]) == 159
     assert len(bl["goldPerV1"]["tlogKeys"]) == 191
     assert len(bl["goldPerV1"]["helpClipIds"]) == 42
@@ -160,3 +162,72 @@ def test_license_firewall_blocks_forbidden_sources(bl: dict, repo: str) -> None:
 )
 def test_license_firewall_allows_permissive_sources(bl: dict, repo: str) -> None:
     assert is_forbidden_source(bl, repo) is None
+
+
+@pytest.mark.parametrize(
+    "name_en,name_ar,reciter_id",
+    [
+        ("Sahl Yassin", "", ""),
+        ("", "سهل ياسين", ""),
+        ("Sahl Yasin (Murattal)", "", ""),
+        ("", "", "shl.ysn"),
+        ("Akram AlAlaqimy", "", ""),
+        ("Akram Al-Alaqmy", "", ""),
+        ("", "أكرم العلاقمي", ""),
+        ("", "", "akrm.alkm"),
+        ("", "", "akrm.akm"),
+        ("Abdul Muhsin Al-Qasim", "", ""),
+        ("Abdulmohsen Al-Qasim", "", ""),
+        ("", "عبدالمحسن القاسم", ""),
+        ("", "", "abtmhsn.ksm"),
+    ],
+)
+def test_quran_lab_held_out_reciters_blocked(bl: dict, name_en: str, name_ar: str, reciter_id: str) -> None:
+    hit = is_blocked_reciter(bl, name_en=name_en, name_ar=name_ar, reciter_id=reciter_id)
+    assert hit is not None, f"Expected Quran Lab reciter ({name_en!r}, {name_ar!r}, {reciter_id!r}) to be blocked"
+
+
+def test_training_data_blocklist_filters_quran_lab_corpus_ids() -> None:
+    from v2_training_data import is_blocked_entry, load_blocklist_sets
+
+    sets = load_blocklist_sets(OUT)
+    for source in ("fawazahmed0/quran-audio", "Salama1429/everyayah", "rabah2026/Quran-Ayah-Corpus", "zaibihassan/Quranic-Recitation-Data"):
+        for rid in ("shl.ysn", "akrm.alkm", "akrm.akm", "abtmhsn.ksm", "Sahl Yassin", "Akram AlAlaqimy", "Abdul Muhsin Al-Qasim"):
+            assert is_blocked_entry({"source": source, "reciter_id": rid, "uid": "u1"}, sets), (source, rid)
+
+    # Neighboring non-held-out reciters must NOT be falsely blocked.
+    for rid in ("ysn.jzr", "rn.mhsn", "mhm.hsr"):
+        assert not is_blocked_entry({"source": "fawazahmed0/quran-audio", "reciter_id": rid, "uid": "u2"}, sets), rid
+
+
+def test_apply_ref_v3_patch_refreshes_only_six_patched_ayahs() -> None:
+    from v2_training_data import REF_V3_PATCHED_AYAHS, apply_ref_v3_patch, load_ref_v3_patch
+
+    ref_path = OUT.parent.parent / "packages/core/assets/ref-v3.json"
+    patch = load_ref_v3_patch(ref_path)
+    assert set(patch) == set(REF_V3_PATCHED_AYAHS)
+
+    # Canonical single-ayah clean_mushaf entry for 4:171 gets fixed ref_v3_ids & aux.
+    stale = {
+        "uid": "u4171",
+        "bucket": "clean_mushaf",
+        "surah": 4,
+        "ayah": 171,
+        "ayah_end": 171,
+        "complete_ayah": True,
+        "waqf_final": True,
+        "ref_v3_ids": [1, 2, 3],
+        "target_ids": [1, 2, 3],
+        "aux": {"gem": "000", "madd": "000", "tafkheem": "000", "ghunna": "000", "qalqalah": "000"},
+    }
+    fixed = apply_ref_v3_patch(stale, patch)
+    exp_ids, exp_aux = patch[(4, 171)]
+    assert fixed["ref_v3_ids"] == exp_ids
+    assert fixed["target_ids"] == exp_ids
+    assert fixed["aux"] == exp_aux
+
+    # Reclaimed as-said entries and non-patched ayahs stay untouched.
+    reclaimed = {**stale, "target_kind": "ensemble_as_said_reclaimed", "bucket": "phone_crowd"}
+    assert apply_ref_v3_patch(reclaimed, patch)["ref_v3_ids"] == [1, 2, 3]
+    other = {**stale, "surah": 1, "ayah": 1, "ayah_end": 1}
+    assert apply_ref_v3_patch(other, patch)["ref_v3_ids"] == [1, 2, 3]

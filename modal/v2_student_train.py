@@ -11,7 +11,7 @@ training (5,000h / 15-20 epochs on 8x H100 DDP):
       Compares scratch, English LibriSpeech-M, and Stage 0 Arabic-pretrained initialization.
   - Ablation 2 (`--vocab ref_v3|legacy_43 --use-aux-20ms --use-inter1`):
       Compares factorized 38-token atomic `ref-v3` + `|` + 20 ms aux + `inter1` vs legacy 43-single.
-  - Ablation 3 (`--kd-mode none|posterior|posterior_hidden --kd-delays 0,1,2 --hidden-kd-weight`):
+  - Ablation 3 (`--kd-mode none|posterior|posterior_hidden --kd-delays 0 --hidden-kd-weight`):
       Full-distribution 38-class fp16 delayed monotonic posterior KD (ZERO top-5 truncation!)
       + intermediate hidden-state distillation from 600M `w2v-bert-2.0` (respecting E3++ `kd_mask`).
   - Ablation 4 (`--e3pp-word-ratio 0.0|0.10|0.20 --phone-aug on|off`):
@@ -46,6 +46,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import inspect
 import json
 import math
 import os
@@ -169,7 +170,7 @@ FORBIDDEN_HOLDOUT_SPLITS: frozenset[str] = frozenset({
 
 DEFAULTS: dict[str, Any] = {
     "name": "tilawa-v2-student",
-    "size": "full",                    # full | lite | tiny
+    "size": "full",                    # full | lite | bridge | tiny
     "stage": "finetune",               # pretrain_arabic | finetune | learner_adapt
     # Ablation 1: Initialization
     "init": "scratch",                 # scratch | librispeech | arabic_pretrain
@@ -180,12 +181,19 @@ DEFAULTS: dict[str, Any] = {
     "use_inter1": True,
     "inter1_stack_idx": 1,
     "enable_articulatory": True,
+    "enable_speech_state": True,       # 20 ms silence / speech / non_speech head (PLAN-v3 §2)
+    "articulatory_adapter": False,     # v3: residual adapter in front of tafkheem/ghunna/qalqalah
+    "detach_articulatory_backbone": False,
     "head_dropout": 0.1,
     # Ablation 3: Foundation Distillation Depth
     "kd_mode": "posterior_hidden",     # none | posterior | posterior_hidden
     "kd_weight": 0.5,
-    "kd_delays": "0,1,2",              # bounded monotonic 0 / 40 / 80 ms
-    "kd_temperature": 1.0,
+    "kd_delays": "0",                  # v3: zero slack past the teacher; Ablation E compares v2's "0,1,2"
+    "fastemit_lambda": 0.0,            # FastEmit on both CTC heads (0 = plain CTC, bit-identical to v2; swept in Ablation E)
+    "kd_temp_start": 1.0,              # KD temperature annealed start -> end over the run (v3: 2.0 -> 1.0)
+    "kd_temp_end": 1.0,
+    "kd_temp_schedule": "cosine",      # cosine | linear
+    "hard_phone_weight": 1.0,          # >1 upweights error-prone phones in KD + timing CE
     "hidden_kd_weight": 0.25,
     "teacher_targets_dir": "/data/teacher-targets/v2-r1",
     "teacher_vocab_size": 38,
@@ -193,7 +201,12 @@ DEFAULTS: dict[str, Any] = {
     "teacher_hidden_dim": "256",       # "256" or "128,128"
     # Ablation 4: E3++ Anti-LM & Phone/WebRTC Augmentation
     "e3pp_word_ratio": 0.175,          # 0.0 | 0.10 | 0.20 (random-order word stream share)
+    "e3pp_modes": "",                  # "" = v2 E3_MODES; "v3" = E3_MODES_V3; or comma-separated modes
+    "e3pp_mode_weights": None,         # optional per-mode weight dict (e.g. E3_V3_POLISH_MODE_WEIGHTS)
     "phone_aug": "on",                 # on | off
+    "phone_aug_preset": "v2",          # v2 | v3 (v3 enables VTLP, WebRTC NS dropouts, 12-48 kbps real codecs)
+    "codec_backend": "",               # "" = auto under v3 / sim under v2; or explicit "auto" | "ffmpeg" | "sim"
+    "codec_cache_dir": "",
     "phone_aug_p": 0.45,
     "noise_p": 0.50,
     "snr_db_min": 0.0,
@@ -236,6 +249,7 @@ DEFAULTS: dict[str, Any] = {
     "w_tafkheem": 0.05,
     "w_ghunna": 0.05,
     "w_qalqalah": 0.05,
+    "w_speech_state": 0.10,
     "aux_warmup_steps": 0,
     "aux_ramp_steps": 0,
     # Data & Compute
@@ -345,7 +359,7 @@ if modal is not None:
 
 from v2_training_data import (manifest_entries, full_record, read_wave, OnlineE3PP, paired_bucket_sample,
                               prepare_training_data, FORBIDDEN_DEV, parquet_row, load_blocklist_sets,
-                              is_blocked_entry)
+                              is_blocked_entry, load_ref_v3_patch, apply_ref_v3_patch)
 FORBIDDEN_HOLDOUT_SPLITS |= FORBIDDEN_DEV
 DEFAULTS.update(dev_manifests="auto", private_eval_root="/private",
                 field_split_path="", eval_each_epoch=True, phase2_dev_only=False, require_legacy_targets=False)
@@ -542,12 +556,14 @@ def resolve_config(overrides: dict[str, Any] | None = None) -> dict[str, Any]:
         raise ValueError(f"Unknown student config keys: {sorted(unknown)}")
     cfg = {**DEFAULTS, **overrides}
     for key, choices in {
-        "size": {"full", "lite", "tiny"},
+        "size": {"full", "lite", "bridge", "tiny"},
         "stage": {"pretrain_arabic", "finetune", "learner_adapt"},
         "init": {"scratch", "librispeech", "arabic_pretrain", "checkpoint"},
         "vocab": {"ref_v3", "legacy_43"},
         "kd_mode": {"none", "posterior", "posterior_hidden"},
+        "phone_aug_preset": {"v2", "v3"},
         "phone_aug": {"on", "off"},
+        "kd_temp_schedule": {"cosine", "linear"},
     }.items():
         if cfg[key] not in choices:
             raise ValueError(f"Invalid {key}: {cfg[key]!r}")
@@ -567,6 +583,8 @@ def resolve_config(overrides: dict[str, Any] | None = None) -> dict[str, Any]:
             raise ValueError(f"Invalid {key}: {cfg[key]!r}")
     if int(cfg["epochs"]) < 1 or float(cfg["max_hours"]) < 0:
         raise ValueError("epochs must be positive and max_hours nonnegative")
+    if not float(cfg["fastemit_lambda"]) >= 0.0:
+        raise ValueError(f"fastemit_lambda must be >= 0, got {cfg['fastemit_lambda']!r}")
     return cfg
 
 
@@ -664,6 +682,7 @@ def load_corpus_entries(
 ) -> tuple[list[dict[str, Any]], dict[str, list[dict[str, Any]]], dict[str, Any]]:
     """Load corpus manifest / shard scan with strict blocklist & stage filtering."""
     blocklist = load_blocklist_sets(cfg["blocklist_path"])
+    ref_v3_patch = load_ref_v3_patch(cfg.get("ref_v3_path")) if str(cfg["vocab"]).lower() == "ref_v3" else {}
     mpath = Path(cfg["manifest_path"])
     shards_root = Path(cfg["shards_root"])
     stage = str(cfg["stage"]).lower()
@@ -748,6 +767,8 @@ def load_corpus_entries(
             stats["skipped_duration"] += 1
             continue
 
+        if ref_v3_patch:
+            entry = apply_ref_v3_patch(entry, ref_v3_patch)
         ids = normalize_target_ids(entry, vocab, cfg.get("ref_v2_path"))
         if cfg.get("require_legacy_targets") and vocab != "legacy_43":
             if not normalize_target_ids(entry, "legacy_43", cfg.get("ref_v2_path")):
@@ -911,6 +932,7 @@ class StudentPhoneAugmenter:
         self.cfg = cfg
         self.enabled = str(cfg.get("phone_aug", "on")).lower() not in ("off", "false", "0", "none")
         self.v2_phone_aug = None
+        self.v2_phone_aug_source_kw: str | None = None
         self.noise_bank = None
         self.rir_bank = None
         self.bank_counts = {"noise": 0, "rir": 0}
@@ -920,19 +942,23 @@ class StudentPhoneAugmenter:
 
         aug_dir = Path(cfg.get("aug_bank_dir", "/student/aug"))
         try:
-            from v2_phone_aug import PhoneAug, load_bank  # type: ignore
+            from v2_phone_aug import PhoneAug, V3 as PHONE_AUG_V3, load_bank  # type: ignore
 
             noises = load_bank(aug_dir / "noise.npz") if (aug_dir / "noise.npz").exists() else []
             rirs = load_bank(aug_dir / "rir.npz") if (aug_dir / "rir.npz").exists() else []
-            self.v2_phone_aug = PhoneAug(
-                noises,
-                rirs,
-                tempo_range=(float(cfg.get("tempo_min", 0.85)), float(cfg.get("tempo_max", 1.25))),
-                snr_db=(float(cfg.get("snr_db_min", 0.0)), float(cfg.get("snr_db_max", 25.0))),
-                kbps=(16, 64),
-                codec_backend=str(cfg.get("codec_backend", "sim")),
-            )
+            is_v3 = str(cfg.get("phone_aug_preset", "v2")).lower() == "v3"
+            extra = dict(PHONE_AUG_V3) if is_v3 else {"kbps": (16, 64)}
+            backend = str(cfg.get("codec_backend") or "").strip() or ("auto" if is_v3 else "sim")
+            extra["tempo_range"] = (float(cfg.get("tempo_min", 0.85)), float(cfg.get("tempo_max", 1.25)))
+            extra["snr_db"] = (float(cfg.get("snr_db_min", 0.0)), float(cfg.get("snr_db_max", 25.0)))
+            extra["codec_backend"] = backend
+            if cfg.get("codec_cache_dir"):
+                extra["cache_dir"] = str(cfg["codec_cache_dir"])
+            self.v2_phone_aug = PhoneAug(noises, rirs, **extra)
             self.bank_counts = {"noise": len(noises), "rir": len(rirs)}
+            # Source-aware augmentation (light chain on already-degraded buckets) when PhoneAug offers it.
+            sig_params = inspect.signature(self.v2_phone_aug.__call__).parameters
+            self.v2_phone_aug_source_kw = "source" if "source" in sig_params else ("bucket" if "bucket" in sig_params else None)
             return
         except ImportError:
             pass
@@ -970,7 +996,8 @@ class StudentPhoneAugmenter:
             return np.ascontiguousarray(wave, dtype=np.float32), t_in, c, {"phone_aug": False}
 
         if self.v2_phone_aug is not None:
-            res = self.v2_phone_aug(wave, rng, t_in)
+            kw = {self.v2_phone_aug_source_kw: bucket} if self.v2_phone_aug_source_kw else {}
+            res = self.v2_phone_aug(wave, rng, t_in, **kw)
             return (
                 np.ascontiguousarray(res.wav, dtype=np.float32),
                 list(res.times_ms) if res.times_ms is not None else t_in,
@@ -1146,6 +1173,7 @@ class BucketBalancedBatchSampler:
         entries: list[dict[str, Any]],
         *,
         bucket_weights: dict[str, float],
+        e3pp_mode_weights: dict[str, float] | None = None,
         max_batch_s: float = 600.0,
         epoch_size: int | None = None,
         rank: int = 0,
@@ -1158,6 +1186,7 @@ class BucketBalancedBatchSampler:
     ):
         self.entries = entries
         self.bucket_weights = dict(bucket_weights)
+        self.e3pp_mode_weights = dict(e3pp_mode_weights) if e3pp_mode_weights else None
         self.max_batch_s = float(max_batch_s)
         # Budget train-time silence padding: the dataset may pad a clip by up to this much (capped at
         # max_clip_s), and the collate pads every clip to the batch's longest padded clip.
@@ -1201,7 +1230,8 @@ class BucketBalancedBatchSampler:
         sampled: list[int] = []
         for b in present:
             target_n = max(1, int(round(self.epoch_size * probs[b])))
-            sampled.extend(paired_bucket_sample(self.entries, self.by_bucket[b], target_n, rng))
+            mw = self.e3pp_mode_weights if b == "e3pp" else None
+            sampled.extend(paired_bucket_sample(self.entries, self.by_bucket[b], target_n, rng, mode_weights=mw))
         rng.shuffle(sampled)
         return sampled
 
@@ -1315,6 +1345,8 @@ def pad_teacher_targets(t: dict[str, Any], lead_40: int, trail_40: int) -> dict[
         if key in t:
             out[key] = pad(t[key], 2)
     out["conf_p_20ms"] = pad(t["conf_p_20ms"], 2, "edge")
+    if "speech_state_p_20ms" in t:  # padding is silence
+        out["speech_state_p_20ms"] = pad(t["speech_state_p_20ms"], 2, np.eye(3, dtype=np.float32)[0])
     if "timing_log_probs_20ms" in t:
         out["timing_log_probs_20ms"] = pad(t["timing_log_probs_20ms"], 2, blank_row(t["timing_log_probs_20ms"].shape[-1]))
     if "timing_topk_ids_20ms" in t:
@@ -1326,7 +1358,8 @@ def pad_teacher_targets(t: dict[str, Any], lead_40: int, trail_40: int) -> dict[
 
 _WARP_NEAREST = ("log_probs_40ms", "timing_ids_20ms", "timing_log_probs_20ms", "timing_topk_ids_20ms",
                  "timing_topk_p_20ms", "boundary_p_20ms")
-_WARP_LINEAR = ("gem_p1_20ms", "conf_p_20ms", "tafkheem_p_20ms", "ghunna_p_20ms", "qalqalah_p_20ms")
+_WARP_LINEAR = ("gem_p1_20ms", "conf_p_20ms", "tafkheem_p_20ms", "ghunna_p_20ms", "qalqalah_p_20ms",
+                "speech_state_p_20ms")
 
 
 def _warp_teacher_targets(t_rec: dict[str, Any], target_t40: int, target_t20: int) -> dict[str, Any]:
@@ -1389,6 +1422,7 @@ class StudentV2Dataset:
         self.kd_augmenter = (StudentPhoneAugmenter({**cfg, "tempo_min": 1., "tempo_max": 1.})
                              if train and teacher_store and not self.kd_warp_tempo else None)
         self.e3pp = OnlineE3PP(entries, cfg) if any(e.get("_e3pp") for e in entries) else None
+        self.ref_v3_patch = load_ref_v3_patch(cfg.get("ref_v3_path")) if str(cfg.get("vocab", "ref_v3")).lower() == "ref_v3" else {}
 
     def __len__(self) -> int:
         return len(self.entries)
@@ -1424,10 +1458,12 @@ class StudentV2Dataset:
         import numpy as np
         import torch
         from v2_student_model import build_kd_mask_from_seam_spans_ms
-        from v2_teacher_model import AUX_FIELDS, parse_aux_sequence, snr_to_conf_target
+        from v2_teacher_model import AUX_FIELDS, conf_to_frames, parse_aux_sequence, snr_to_conf_target
 
         entry = self.entries[idx]
         entry = self.e3pp.generate(entry) if entry.get("_e3pp") and not entry.get("_online_generated") else full_record(entry)
+        if self.ref_v3_patch:
+            entry = apply_ref_v3_patch(entry, self.ref_v3_patch)
         wave = self._read_waveform(entry)
         bucket = entry.get("bucket_canonical") or canonical_bucket(str(entry.get("bucket", "clean_mushaf")))
 
@@ -1484,12 +1520,8 @@ class StudentV2Dataset:
             kd_mask[:lead_f] = 0.0
             kd_mask[max(0, T40 - trail_f):] = 0.0
 
-        # Normalize scalar vs per-20ms-frame conf from PhoneAug
-        if isinstance(conf_val, (float, int)):
-            conf_scalar = float(conf_val)
-        else:
-            conf_arr = np.asarray(conf_val, dtype=np.float32)
-            conf_scalar = float(conf_arr.mean()) if conf_arr.size > 0 else 0.90
+        # Post-augmentation reliability on the student's 20 ms grid (scalar or PhoneAug per-frame array)
+        conf_20ms = conf_to_frames(conf_val, T20)
 
         target_ids = entry["target_ids"]
         raw_aux = (entry.get("aux") or {}) if self.cfg["vocab"] == "ref_v3" else {}
@@ -1501,7 +1533,7 @@ class StudentV2Dataset:
             "feats": feats,
             "target_ids": target_ids,
             "aux": aux_parsed,
-            "conf": conf_scalar,
+            "conf_20ms": torch.from_numpy(conf_20ms),
             "kd_mask_40ms": torch.from_numpy(kd_mask),
             "teacher": t_rec,
             "canonical_ids": entry.get("canonical_ref_v3_ids"),
@@ -1528,7 +1560,7 @@ def collate_student_batch(items: list[dict[str, Any]]) -> dict[str, Any]:
         "ctc_target_lens": ctc_target_lens,
         "targets_list": targets_list,
         "aux_list": [x["aux"] for x in items],
-        "conf_scalars": [x["conf"] for x in items],
+        "conf_20ms": pad_sequence([x["conf_20ms"] for x in items], batch_first=True, padding_value=0.0),
         "kd_mask_40ms": kd_mask_40ms,
         "canonical_ids": [x["canonical_ids"] for x in items],
         "teacher_batch": None,
@@ -1596,7 +1628,7 @@ def collate_student_batch(items: list[dict[str, Any]]) -> dict[str, Any]:
                 for layer in sorted(common_layers)
             }
 
-        for art in ("tafkheem", "ghunna", "qalqalah"):
+        for art in ("tafkheem", "ghunna", "qalqalah", "speech_state"):
             k = f"{art}_p_20ms"
             if all(k in t for t in teachers):
                 tb[k] = pad_sequence(
@@ -1851,7 +1883,8 @@ def apply_init_weights(model, cfg: dict[str, Any]) -> dict[str, Any]:
         # In learner_adapt stage, load the full model (encoder + every trained head); in finetune from
         # arabic_pretrain, encoder only. Causal-teacher projectors depend on that run's teacher.
         prefixes = (("encoder_embed.", "encoder.", "ctc_output.", "inter1_", "aux_", "timing_", "gem_", "boundary_",
-                     "conf_", "tafkheem_", "ghunna_", "qalqalah_", "hidden_projectors.")
+                     "conf_", "speech_state_", "articulatory_adapter.", "tafkheem_", "ghunna_", "qalqalah_",
+                     "hidden_projectors.")
                     if cfg.get("stage") == "learner_adapt" else ("encoder_embed.", "encoder."))
         info = load_encoder_weights_from_state_dict(model, sd, prefixes=prefixes)
         return {"init": init_mode, "source": ckpt_path, **info}
@@ -1927,6 +1960,9 @@ def build_student_and_criterion(cfg: dict[str, Any], *, causal_teacher=None):
         inter1_stack_idx=int(cfg.get("inter1_stack_idx", 1)),
         use_aux_20ms=use_aux,
         enable_articulatory_heads=bool(cfg.get("enable_articulatory", True)) and use_aux,
+        enable_speech_state=bool(cfg.get("enable_speech_state", True)) and use_aux,
+        articulatory_adapter=bool(cfg.get("articulatory_adapter", False)),
+        detach_articulatory_backbone=bool(cfg.get("detach_articulatory_backbone", False)),
         head_dropout=float(cfg.get("head_dropout", 0.1)),
         warmup_batches=float(cfg.get("warmup_batches", 4000.0)),
         teacher_hidden_spec=teacher_hidden_spec,
@@ -1937,10 +1973,12 @@ def build_student_and_criterion(cfg: dict[str, Any], *, causal_teacher=None):
     lw = StudentLossWeights(
         ctc=float(cfg.get("w_ctc", 1.0)),
         inter1_ctc=float(cfg.get("w_inter1", 0.3)) if scfg.use_inter1 else 0.0,
+        fastemit_lambda=float(cfg.get("fastemit_lambda", 0.0)),
         kd_mode=kd_mode,
         kd_weight=float(cfg.get("kd_weight", 0.5)) if kd_mode != "none" else 0.0,
-        kd_delays=parse_int_tuple(cfg.get("kd_delays", "0,1,2")),
-        kd_temperature=float(cfg.get("kd_temperature", 1.0)),
+        kd_delays=parse_int_tuple(cfg.get("kd_delays", "0")),
+        kd_temperature=float(cfg.get("kd_temp_start", 1.0)),
+        hard_phone_weight=float(cfg.get("hard_phone_weight", 1.0)),
         hidden_kd_weight=float(cfg.get("hidden_kd_weight", 0.25)) if kd_mode == "posterior_hidden" else 0.0,
         timing=float(cfg.get("w_timing", 0.25)),
         gem=float(cfg.get("w_gem", 0.15)),
@@ -1949,6 +1987,7 @@ def build_student_and_criterion(cfg: dict[str, Any], *, causal_teacher=None):
         tafkheem=float(cfg.get("w_tafkheem", 0.05)),
         ghunna=float(cfg.get("w_ghunna", 0.05)),
         qalqalah=float(cfg.get("w_qalqalah", 0.05)),
+        speech_state=float(cfg.get("w_speech_state", 0.10)),
         causal_kd_weight=float(cfg.get("causal_kd_weight", 0.5)),
         causal_inter1_kd_weight=float(cfg.get("causal_inter1_kd_weight", 0.25)),
         causal_hidden_kd_weight=float(cfg.get("causal_hidden_kd_weight", 0.25)),
@@ -2023,7 +2062,7 @@ def run_ddp_worker(cfg: dict[str, Any]) -> dict[str, Any]:
     import torch
     import torch.distributed as dist
     from torch.nn.parallel import DistributedDataParallel as DDP
-    from v2_student_model import load_student_checkpoint, parse_int_tuple
+    from v2_student_model import kd_temperature_at, load_student_checkpoint, parse_int_tuple
     from v2_teacher_model import verify_ref_v3_json
 
     world_size = int(os.environ.get("WORLD_SIZE", "1"))
@@ -2052,19 +2091,18 @@ def run_ddp_worker(cfg: dict[str, Any]) -> dict[str, Any]:
     random.seed(int(cfg["seed"]) + rank)
 
     run_dir = Path(cfg["out_root"]) / cfg["name"]
-    log_f = None
+    log_path = run_dir / "log.jsonl"
     if is_main:
         run_dir.mkdir(parents=True, exist_ok=True)
-        log_f = open(run_dir / "log.jsonl", "a", encoding="utf-8")
 
     def emit(event: str, **kw: Any) -> None:
         if not is_main:
             return
         rec = {"event": event, "t": round(time.time(), 3), **kw}
-        print(json.dumps(rec, ensure_ascii=False), flush=True)
-        if log_f is not None:
-            log_f.write(json.dumps(rec, ensure_ascii=False) + "\n")
-            log_f.flush()
+        line = json.dumps(rec, ensure_ascii=False)
+        print(line, flush=True)
+        with open(log_path, "a", encoding="utf-8") as lf:
+            lf.write(line + "\n")
 
     if cfg.get("vocab", "ref_v3") == "ref_v3" and Path(cfg.get("ref_v3_path", "")).exists():
         verify_ref_v3_json(cfg["ref_v3_path"])
@@ -2125,19 +2163,22 @@ def run_ddp_worker(cfg: dict[str, Any]) -> dict[str, Any]:
     training_sources = collect_training_sources(train_entries, cfg, inherited=inherited_sources)
     emit("training_sources", count=len(training_sources), sources=training_sources)
 
-    # Optional extracted 600M Super-Teacher target store
+    # Optional extracted Super-Teacher target store(s): comma-separated dirs combine clean + reclaimed targets.
     teacher_store = None
     if str(cfg["stage"]).lower() != "pretrain_arabic" and str(cfg["kd_mode"]).lower() != "none":
-        tdir = cfg.get("teacher_targets_dir", "")
-        if tdir and Path(tdir).exists():
+        raw_tdirs = [d.strip() for d in str(cfg.get("teacher_targets_dir") or "").split(",") if d.strip()]
+        tdirs = [d for d in raw_tdirs if Path(d).exists()]
+        if tdirs:
             ldir = str(cfg.get("learner_targets_dir") or "")
-            extra = [ldir] if str(cfg["stage"]).lower() == "learner_adapt" and ldir and Path(ldir).exists() else []
-            teacher_store = TeacherTargetStore(tdir, extra_dirs=extra)
+            extra = list(tdirs[1:])
+            if str(cfg["stage"]).lower() == "learner_adapt" and ldir and Path(ldir).exists():
+                extra.append(ldir)
+            teacher_store = TeacherTargetStore(tdirs[0], extra_dirs=extra)
             # Collation drops KD for any batch with one uncovered row, so a UID gap
             # (e.g. corpus regenerated after extraction) silently disables KD.
             cached = [e for e in train_entries if not e.get("_e3pp")]
             covered = sum(str(e.get("uid", "")) in teacher_store for e in cached)
-            emit("teacher_targets", dir=tdir, extra_dirs=extra, indexed_uids=len(teacher_store),
+            emit("teacher_targets", dir=tdirs[0], extra_dirs=extra, indexed_uids=len(teacher_store),
                  train_rows=len(cached), covered_rows=covered, coverage=round(covered / max(1, len(cached)), 4))
 
     raw_model, criterion = build_student_and_criterion(cfg, causal_teacher=causal_teacher)
@@ -2150,6 +2191,7 @@ def run_ddp_worker(cfg: dict[str, Any]) -> dict[str, Any]:
     sampler = BucketBalancedBatchSampler(
         train_entries,
         bucket_weights=bucket_weights,
+        e3pp_mode_weights=cfg.get("e3pp_mode_weights"),
         max_batch_s=float(cfg["max_batch_s_per_gpu"]),
         rank=rank,
         world_size=world_size,
@@ -2289,13 +2331,17 @@ def run_ddp_worker(cfg: dict[str, Any]) -> dict[str, Any]:
             with torch.autocast("cuda", dtype=torch.bfloat16, enabled=use_bf16):
                 outputs = model(feats, feat_lens, return_hidden_states=need_hidden)
 
+            criterion.w.kd_temperature = kd_temperature_at(
+                state["step"], planned_steps, float(cfg["kd_temp_start"]), float(cfg["kd_temp_end"]),
+                str(cfg["kd_temp_schedule"]),
+            )
             loss_dict = criterion(
                 outputs,
                 batch["ctc_targets_concat"],
                 batch["ctc_target_lens"],
                 targets_list=batch["targets_list"],
                 aux_list=batch["aux_list"],
-                conf_scalars=batch["conf_scalars"],
+                conf_20ms=batch["conf_20ms"],
                 teacher_batch=batch["teacher_batch"],
                 causal_teacher_outputs=ct_out,
                 kd_mask_40ms=batch["kd_mask_40ms"],
@@ -2337,6 +2383,7 @@ def run_ddp_worker(cfg: dict[str, Any]) -> dict[str, Any]:
                         chunk=cs,
                         left=lf,
                         lr=round(float(lr_now), 7),
+                        kd_temp=round(criterion.w.kd_temperature, 4),
                         audio_x_rt=round(seen_s / el, 1),
                         **{k: round(float(v.detach()), 5) for k, v in loss_dict.items() if k != "frames_40ms"},
                     )
@@ -2382,8 +2429,6 @@ def run_ddp_worker(cfg: dict[str, Any]) -> dict[str, Any]:
     }
     if is_main:
         emit("done", **summary)
-        if log_f is not None:
-            log_f.close()
 
     if is_distributed:
         dist.destroy_process_group()
@@ -2421,12 +2466,17 @@ if modal is not None:
         data_vol.reload()
         student_vol.reload()
         cfg = dict(cfg)
-        # Stage once per warm container onto local SSD (reused across sequential Phase 2/3 runs).
+        # Stage once per warm container onto local SSD (supports comma-separated clean + reclaimed stores).
         if (str(cfg.get("stage", "")).lower() != "pretrain_arabic" and
                 str(cfg.get("kd_mode", "none")).lower() != "none" and
-                cfg.get("teacher_targets_dir") and Path(cfg["teacher_targets_dir"]).exists()):
-            cfg["teacher_targets_dir"] = _stage_targets_once(
-                Path(cfg["teacher_targets_dir"]), Path("/tmp/tilawa-teacher-targets-cache"), "teacher_targets")
+                cfg.get("teacher_targets_dir")):
+            raw_tdirs = [d.strip() for d in str(cfg["teacher_targets_dir"]).split(",") if d.strip()]
+            staged_tdirs = [
+                _stage_targets_once(Path(d), Path(f"/tmp/tilawa-teacher-targets-cache-{i}"), f"teacher_targets_{i}")
+                if Path(d).exists() else d
+                for i, d in enumerate(raw_tdirs)
+            ]
+            cfg["teacher_targets_dir"] = ",".join(staged_tdirs)
         # Learner targets get their own cache root, so they never evict the primary cache.
         if (str(cfg.get("stage", "")).lower() == "learner_adapt" and
                 cfg.get("learner_targets_dir") and Path(cfg["learner_targets_dir"]).exists()):
@@ -2463,6 +2513,19 @@ if modal is not None:
         return _launch_torchrun(cfg, nproc=8)
 
     @app.function(
+        gpu=["H200:4", "H100:4", "B200:4", "A100-80GB:4"],
+        cpu=24,
+        memory=131072,
+        volumes={"/data": data_vol, "/student": student_vol, "/cache": cache_vol, "/private": private_vol},
+        secrets=[hf_secret],
+        timeout=24 * 60 * 60,
+    )
+    def train_ddp_4gpu(args: dict[str, Any]) -> dict[str, Any]:
+        """4-GPU DDP student training (allows 2 Phase 2 ablations in parallel inside a 10-GPU quota)."""
+        cfg = {**DEFAULTS, "grad_accum": 2, **args}
+        return _launch_torchrun(cfg, nproc=4)
+
+    @app.function(
         gpu="H100:1",
         cpu=16,
         memory=131072,
@@ -2486,7 +2549,14 @@ if modal is not None:
         use_inter1: bool = True,
         kd_mode: str = "posterior_hidden",
         kd_weight: float = 0.5,
-        kd_delays: str = "0,1,2",
+        kd_delays: str = DEFAULTS["kd_delays"],
+        fastemit_lambda: float = 0.0,
+        kd_temp_start: float = 1.0,
+        kd_temp_end: float = 1.0,
+        hard_phone_weight: float = 1.0,
+        enable_speech_state: bool = True,
+        articulatory_adapter: bool = False,
+        detach_articulatory_backbone: bool = False,
         hidden_kd_weight: float = 0.25,
         teacher_targets_dir: str = "/data/teacher-targets/v2-r1",
         learner_targets_dir: str = "",
@@ -2523,6 +2593,13 @@ if modal is not None:
             "kd_mode": kd_mode,
             "kd_weight": kd_weight,
             "kd_delays": kd_delays,
+            "fastemit_lambda": fastemit_lambda,
+            "kd_temp_start": kd_temp_start,
+            "kd_temp_end": kd_temp_end,
+            "hard_phone_weight": hard_phone_weight,
+            "enable_speech_state": enable_speech_state,
+            "articulatory_adapter": articulatory_adapter,
+            "detach_articulatory_backbone": detach_articulatory_backbone,
             "hidden_kd_weight": hidden_kd_weight,
             "teacher_targets_dir": teacher_targets_dir,
             "learner_targets_dir": learner_targets_dir,
@@ -2560,7 +2637,7 @@ def _build_arg_parser() -> argparse.ArgumentParser:
     p.add_argument("--dry-run", action="store_true")
     p.add_argument("--local-smoke", action="store_true")
     p.add_argument("--name", type=str, default=DEFAULTS["name"])
-    p.add_argument("--size", choices=["full", "lite", "tiny"], default=DEFAULTS["size"])
+    p.add_argument("--size", choices=["full", "lite", "bridge", "tiny"], default=DEFAULTS["size"])
     p.add_argument("--stage", choices=["pretrain_arabic", "finetune", "learner_adapt"], default=DEFAULTS["stage"])
     p.add_argument("--init", choices=["scratch", "librispeech", "arabic_pretrain", "checkpoint"], default=DEFAULTS["init"])
     p.add_argument("--init-ckpt", type=str, default=DEFAULTS["init_ckpt"])
@@ -2571,6 +2648,14 @@ def _build_arg_parser() -> argparse.ArgumentParser:
     p.add_argument("--kd-mode", choices=["none", "posterior", "posterior_hidden"], default=DEFAULTS["kd_mode"])
     p.add_argument("--kd-weight", type=float, default=DEFAULTS["kd_weight"])
     p.add_argument("--kd-delays", type=str, default=DEFAULTS["kd_delays"])
+    p.add_argument("--fastemit-lambda", type=float, default=DEFAULTS["fastemit_lambda"])
+    p.add_argument("--kd-temp-start", type=float, default=DEFAULTS["kd_temp_start"])
+    p.add_argument("--kd-temp-end", type=float, default=DEFAULTS["kd_temp_end"])
+    p.add_argument("--kd-temp-schedule", choices=["cosine", "linear"], default=DEFAULTS["kd_temp_schedule"])
+    p.add_argument("--hard-phone-weight", type=float, default=DEFAULTS["hard_phone_weight"])
+    p.add_argument("--enable-speech-state", action=argparse.BooleanOptionalAction, default=True)
+    p.add_argument("--articulatory-adapter", action=argparse.BooleanOptionalAction, default=False)
+    p.add_argument("--detach-articulatory-backbone", action=argparse.BooleanOptionalAction, default=False)
     p.add_argument("--hidden-kd-weight", type=float, default=DEFAULTS["hidden_kd_weight"])
     p.add_argument("--teacher-targets-dir", type=str, default=DEFAULTS["teacher_targets_dir"])
     p.add_argument("--learner-targets-dir", type=str, default=DEFAULTS["learner_targets_dir"])
@@ -2600,7 +2685,9 @@ def _cli() -> None:
     cfg = {**DEFAULTS}
     for k in (
         "name", "size", "stage", "init", "init_ckpt", "vocab", "use_aux_20ms", "use_inter1",
-        "enable_articulatory", "kd_mode", "kd_weight", "kd_delays", "hidden_kd_weight",
+        "enable_articulatory", "kd_mode", "kd_weight", "kd_delays", "fastemit_lambda", "hidden_kd_weight",
+        "kd_temp_start", "kd_temp_end", "kd_temp_schedule", "hard_phone_weight", "enable_speech_state",
+        "articulatory_adapter", "detach_articulatory_backbone",
         "teacher_targets_dir", "learner_targets_dir", "teacher_hidden_layers", "teacher_hidden_dim",
         "e3pp_word_ratio", "phone_aug", "dynamic_chunks", "dynamic_left", "eval_chunks",
         "causal_teacher_ckpt", "max_hours", "epochs", "base_lr", "avg_last_k", "dev_manifests",

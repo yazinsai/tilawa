@@ -25,7 +25,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
-import importlib
+import inspect
 import json
 import math
 import os
@@ -124,15 +124,18 @@ FORBIDDEN_HOLDOUT_SPLITS |= FORBIDDEN_DEV
 DEFAULTS: dict[str, Any] = {
     "name": "super-teacher-v2",
     "pretrained_name": "facebook/w2v-bert-2.0",
+    # Warm start (polish): a checkpoint whose "model" weights seed a fresh run (new optimizer, LR schedule from
+    # step 0). Ignored once the run has its own ckpt.pt, so a crashed polish resumes from that.
+    "init_from": "",
     "manifest_path": "/data/manifests/corpus-v2.json",
     "shards_root": "/data/shards",
     "out_root": "/teacher/runs",
     "blocklist_path": "/root/tools/bench_v2_blocklist.json",
     "ref_v3_path": "/root/ref-v3.json",
     "aug_bank_dir": "/student/aug",  # tilawa-student:/aug/{noise,rir}.npz
-    "aug_module": "",  # Optional Phase 1.3 hook module (e.g. 'v2_phone_augment')
     "distill_layers": [12, 24],
     "enable_articulatory_heads": True,
+    "enable_speech_state": True,
     "head_dropout": 0.1,
     "max_clip_s": 30.0,
     "min_clip_s": 0.4,
@@ -161,12 +164,18 @@ DEFAULTS: dict[str, Any] = {
     "w_tafkheem": 0.05,
     "w_ghunna": 0.05,
     "w_qalqalah": 0.05,
+    "w_speech_state": 0.10,
     # SpecAugment & phone augmentation
     "spec_aug": True,
     "spec_aug_time_prob": 0.05,
     "spec_aug_time_len": 10,
     "spec_aug_feat_prob": 0.02,
     "spec_aug_feat_len": 16,
+    "phone_aug_preset": "v2",
+    "codec_backend": "auto",
+    "codec_cache_dir": "",
+    "e3pp_modes": "",
+    "e3pp_mode_weights": None,
     "phone_aug_p": 0.45,
     "noise_p": 0.50,
     "snr_db_min": 0.0,
@@ -279,6 +288,16 @@ def load_blocklist_sets(blocklist_path: str | Path) -> dict[str, set[str]]:
         for key in ("nameEn", "folder"):
             if r.get(key):
                 reciters.add(str(r[key]).strip().lower())
+    for r in (named.get("quranLabV1") or {}).get("reciters", []):
+        for key in ("nameEn", "nameAr", "readId"):
+            if r.get(key) is not None:
+                reciters.add(str(r[key]).strip().lower())
+        if r.get("readId") is not None:
+            reciters.add(f"lab:{r['readId']}".lower())
+        for list_key in ("reciterIds", "aliases"):
+            for val in r.get(list_key) or []:
+                if val:
+                    reciters.add(str(val).strip().lower())
     for spk in (doc.get("helpV1Eval") or {}).get("speakersAll", []):
         reciters.add(str(spk).strip().lower())
     for spk in (doc.get("qdatBench") or {}).get("speakerPrefixes", []):
@@ -463,6 +482,7 @@ class BucketBalancedBatchSampler:
         entries: list[dict[str, Any]],
         *,
         bucket_weights: dict[str, float] = DEFAULT_BUCKET_WEIGHTS,
+        e3pp_mode_weights: dict[str, float] | None = None,
         max_batch_s: float = 160.0,
         epoch_size: int | None = None,
         rank: int = 0,
@@ -473,6 +493,7 @@ class BucketBalancedBatchSampler:
     ):
         self.entries = entries
         self.bucket_weights = dict(bucket_weights)
+        self.e3pp_mode_weights = dict(e3pp_mode_weights) if e3pp_mode_weights else None
         self.max_batch_s = float(max_batch_s)
         default_epoch_size = sum(1 for e in entries if not e.get("_e3pp")) or len(entries)
         self.epoch_size = epoch_size or default_epoch_size
@@ -513,7 +534,8 @@ class BucketBalancedBatchSampler:
         sampled: list[int] = []
         for b in present:
             target_n = max(1, int(round(self.epoch_size * probs[b])))
-            sampled.extend(paired_bucket_sample(self.entries, self.by_bucket[b], target_n, rng))
+            mw = self.e3pp_mode_weights if b == "e3pp" else None
+            sampled.extend(paired_bucket_sample(self.entries, self.by_bucket[b], target_n, rng, mode_weights=mw))
         rng.shuffle(sampled)
         return sampled
 
@@ -566,73 +588,60 @@ class BucketBalancedBatchSampler:
 # ---------------------------------------------------------------------------
 
 class TeacherAugmenter:
-    """Pluggable waveform augmentation pipeline returning `(wave, conf_target, meta)`.
+    """Waveform augmentation returning `(wave, conf_target, meta)`.
 
-    Automatically loads a Phase 1.3 augmentation module if specified via `aug_module` or
-    present on `PYTHONPATH` (`v2_phone_augment`), otherwise applies clean built-in phone/SNR
-    augmentations (bandpass, noise, clipping, RIR, gain) with exact `conf` supervision.
+    Pads leading/trailing silence or room tone, then runs `tools/v2_phone_aug.PhoneAug` (MEMS EQ, AGC,
+    codecs, tempo, noise, RIR, clipping) whose `conf` is one float per 20 ms frame. Falls back to the
+    built-in bandpass / noise / RIR / clipping chain with a scalar `conf` when `v2_phone_aug` is missing.
     """
 
     def __init__(self, cfg: dict[str, Any]):
         import numpy as np
 
         self.cfg = cfg
-        self.external_fn = None
-        mod_name = cfg.get("aug_module") or ""
-        for candidate in ([mod_name] if mod_name else ["v2_phone_augment"]):
-            if not candidate:
-                continue
-            try:
-                mod = importlib.import_module(candidate)
-                fn = getattr(mod, "augment_waveform", None) or getattr(mod, "apply_phone_augment", None)
-                if callable(fn):
-                    self.external_fn = fn
-                    break
-            except ImportError:
-                continue
-
+        self.phone_aug = None
+        self.phone_aug_source_kw: str | None = None
         self.noise_bank = None
         self.rir_bank = None
         aug_dir = Path(cfg.get("aug_bank_dir", "/student/aug"))
+        try:
+            from v2_phone_aug import PhoneAug, V3 as PHONE_AUG_V3, load_bank  # type: ignore
+
+            extra = dict(PHONE_AUG_V3) if str(cfg.get("phone_aug_preset", "v2")).lower() == "v3" else {}
+            extra["snr_db"] = (float(cfg["snr_db_min"]), float(cfg["snr_db_max"]))
+            extra["codec_backend"] = str(cfg.get("codec_backend", extra.get("codec_backend", "auto")))
+            if cfg.get("codec_cache_dir"):
+                extra["cache_dir"] = str(cfg["codec_cache_dir"])
+            self.phone_aug = PhoneAug(
+                load_bank(aug_dir / "noise.npz") if (aug_dir / "noise.npz").exists() else [],
+                load_bank(aug_dir / "rir.npz") if (aug_dir / "rir.npz").exists() else [],
+                **extra,
+            )
+            # Source-aware augmentation (light chain on already-degraded buckets) when PhoneAug offers it.
+            sig_params = inspect.signature(self.phone_aug.__call__).parameters
+            self.phone_aug_source_kw = "source" if "source" in sig_params else ("bucket" if "bucket" in sig_params else None)
+            self.bank_counts = {"noise": len(self.phone_aug.noises), "rir": len(self.phone_aug.rirs)}
+            return
+        except ImportError:
+            pass
+
         if (aug_dir / "noise.npz").exists():
             self.noise_bank = dict(np.load(aug_dir / "noise.npz"))
         if (aug_dir / "rir.npz").exists():
             self.rir_bank = dict(np.load(aug_dir / "rir.npz"))
+        self.bank_counts = {k: len(b["offsets"]) - 1 if b else 0
+                            for k, b in (("noise", self.noise_bank), ("rir", self.rir_bank))}
 
     @staticmethod
     def _pick(bank: dict[str, Any], rng) -> Any:
         k = int(rng.integers(len(bank["offsets"]) - 1))
         return bank["data"][bank["offsets"][k] : bank["offsets"][k + 1]].astype("float32")
 
-    def __call__(self, wave, bucket: str, rng) -> tuple[Any, float, dict[str, Any]]:
+    def _pad_silence(self, w, rng):
+        """Optional leading/trailing silence or low room tone (real phone recordings start with 0.5-2.0 s
+        of silence; this prevents frame-0 CTC onset hallucinations)."""
         import numpy as np
-        from scipy.signal import butter, fftconvolve, sosfilt
-        from v2_teacher_model import snr_to_conf_target
 
-        is_clean = bucket in ("clean_mushaf", "e3pp")
-
-        if self.external_fn is not None:
-            res = self.external_fn(wave, sr=SR, bucket=bucket, rng=rng)
-            if isinstance(res, tuple) and len(res) == 3:
-                return res
-            if isinstance(res, tuple) and len(res) == 2:
-                aug_w, meta = res
-                conf = snr_to_conf_target(
-                    meta.get("snr_db"),
-                    clipped_frac=float(meta.get("clipped_frac", 0.0)),
-                    codec_kbps=meta.get("codec_kbps"),
-                    is_clean_source=is_clean,
-                )
-                return aug_w, conf, meta
-            return res, snr_to_conf_target(None, is_clean_source=is_clean), {"hook": "external"}
-
-        w = np.asarray(wave, dtype=np.float32).copy()
-        snr_db: float | None = None
-        clipped_frac = 0.0
-        codec_kbps: float | None = None
-
-        # Optional leading/trailing silence or low room-tone padding (matches real phone recordings
-        # with 0.5-2.0s pre-speech silence, preventing frame-0 CTC onset hallucinations).
         sil_p = float(self.cfg.get("lead_trail_sil_p", 0.35))
         sil_max_s = float(self.cfg.get("lead_trail_sil_max_s", 1.5))
         max_samples = int(float(self.cfg.get("max_clip_s", 30.0)) * SR)
@@ -642,9 +651,28 @@ class TeacherAugmenter:
             lead_n = min(int(float(rng.uniform(0.15, sil_max_s)) * SR), headroom) if rng.random() < 0.85 else 0
             trail_n = min(int(float(rng.uniform(0.15, sil_max_s)) * SR), max(0, headroom - lead_n)) if rng.random() < 0.65 else 0
             if lead_n > 0 or trail_n > 0:
-                lead = (rng.standard_normal(lead_n) * room_std).astype(np.float32) if lead_n > 0 else np.zeros(0, np.float32)
-                trail = (rng.standard_normal(trail_n) * room_std).astype(np.float32) if trail_n > 0 else np.zeros(0, np.float32)
+                lead = (rng.standard_normal(lead_n) * room_std).astype(np.float32)
+                trail = (rng.standard_normal(trail_n) * room_std).astype(np.float32)
                 w = np.concatenate([lead, w, trail])
+        return w
+
+    def __call__(self, wave, bucket: str, rng) -> tuple[Any, Any, dict[str, Any]]:
+        import numpy as np
+        from scipy.signal import butter, fftconvolve, sosfilt
+        from v2_teacher_model import snr_to_conf_target
+
+        is_clean = bucket in ("clean_mushaf", "e3pp")
+        # Pad before phone aug so room tone gets the same RIR / noise / EQ / codec as speech.
+        w = self._pad_silence(np.asarray(wave, dtype=np.float32).copy(), rng)
+
+        if self.phone_aug is not None:
+            kw = {self.phone_aug_source_kw: bucket} if self.phone_aug_source_kw else {}
+            res = self.phone_aug(w, rng, None, **kw)
+            return np.ascontiguousarray(res.wav, dtype=np.float32), res.conf, {"hook": "v2_phone_aug", **res.params}
+
+        snr_db: float | None = None
+        clipped_frac = 0.0
+        codec_kbps: float | None = None
 
         # Optional RIR reverb
         if self.rir_bank is not None and rng.random() < self.cfg["rir_p"]:
@@ -712,6 +740,8 @@ class CorpusV2Dataset:
         self.synthetic = synthetic
         self.augmenter = TeacherAugmenter(cfg) if train else None
         self.e3pp = OnlineE3PP(entries, cfg) if any(e.get("_e3pp") for e in entries) else None
+        from v2_training_data import load_ref_v3_patch
+        self.ref_v3_patch = load_ref_v3_patch(cfg.get("ref_v3_path"))
 
     def __len__(self) -> int:
         return len(self.entries)
@@ -752,6 +782,9 @@ class CorpusV2Dataset:
 
         entry = self.entries[idx]
         entry = self.e3pp.generate(entry) if entry.get("_e3pp") and not entry.get("_online_generated") else full_record(entry)
+        if getattr(self, "ref_v3_patch", None):
+            from v2_training_data import apply_ref_v3_patch
+            entry = apply_ref_v3_patch(entry, self.ref_v3_patch)
         wave = self._read_waveform(entry)
         bucket = entry.get("bucket_canonical") or canonical_bucket(str(entry.get("bucket", "clean_mushaf")))
 
@@ -772,7 +805,7 @@ class CorpusV2Dataset:
             "wave": wave,
             "ref_ids": ref_ids,
             "aux": aux_parsed,
-            "conf": float(conf_val),
+            "conf": conf_val,  # scalar, or one float per 20 ms frame from v2_phone_aug
             "canonical_ids": entry.get("canonical_ref_v3_ids"),
             "edit_span": entry.get("edit_span"),
         }
@@ -788,7 +821,13 @@ class SuperTeacherCollator:
         import torch
 
         waves = [x["wave"] for x in items]
+        from v2_teacher_model import conf_to_frames
+
         enc = self.feature_extractor(waves, sampling_rate=SR, return_tensors="pt", padding=True)
+        mask = enc["attention_mask"]
+        conf_20ms = torch.zeros(mask.shape, dtype=torch.float32)
+        for i, (x, n) in enumerate(zip(items, mask.sum(dim=1).tolist())):
+            conf_20ms[i, : int(n)] = torch.from_numpy(conf_to_frames(x["conf"], int(n)))
         targets_list = [x["ref_ids"] for x in items]
         ctc_targets_concat = torch.tensor([t for seq in targets_list for t in seq], dtype=torch.long)
         ctc_target_lens = torch.tensor([len(seq) for seq in targets_list], dtype=torch.long)
@@ -801,7 +840,7 @@ class SuperTeacherCollator:
             "ctc_target_lens": ctc_target_lens,
             "targets_list": targets_list,
             "aux_list": [x["aux"] for x in items],
-            "conf_scalars": [x["conf"] for x in items],
+            "conf_20ms": conf_20ms,
             "canonical_ids": [x["canonical_ids"] for x in items],
             "edit_spans": [x["edit_span"] for x in items],
         }
@@ -966,6 +1005,27 @@ def build_optimizer_and_scheduler(model, cfg: dict[str, Any], total_steps: int, 
     return opt, sched
 
 
+def restore_or_init(raw_model, opt, sched, latest_ckpt: Path, cfg: dict[str, Any], emit) -> tuple[dict, list[Path]]:
+    """Resume model + optimizer + schedule from the run's own `latest_ckpt`; else warm-start the model weights from
+    `cfg["init_from"]` (strict) with the fresh optimizer and schedule. Returns (state, rolling checkpoints)."""
+    import torch
+
+    state: dict[str, Any] = {"epoch": 0, "step": 0, "skipped_nonfinite": 0}
+    if latest_ckpt.exists():
+        ck = torch.load(latest_ckpt, map_location="cpu", weights_only=False)
+        raw_model.load_state_dict(ck["model"])
+        opt.load_state_dict(ck["opt"])
+        sched.load_state_dict(ck["sched"])
+        rolling = [Path(p) for p in ck.get("rolling_ckpts", []) if Path(p).exists()]
+        emit("resume", **ck["state"], rolling_ckpts=[p.name for p in rolling])
+        return ck["state"], rolling
+    if cfg.get("init_from"):
+        ck = torch.load(cfg["init_from"], map_location="cpu", weights_only=False)
+        raw_model.load_state_dict(ck["model"], strict=True)
+        emit("init_from", path=str(cfg["init_from"]), source_step=(ck.get("state") or {}).get("step"))
+    return state, []
+
+
 def average_last_k_checkpoints(ckpt_paths: list[Path], out_path: Path) -> Path:
     import torch
     from v2_teacher_model import average_state_dicts
@@ -1086,11 +1146,9 @@ def run_ddp_worker(cfg: dict[str, Any]) -> dict[str, Any]:
     random.seed(int(cfg["seed"]) + rank)
 
     run_dir = Path(cfg["out_root"]) / cfg["name"]
+    log_path = run_dir / "log.jsonl"
     if is_main:
         run_dir.mkdir(parents=True, exist_ok=True)
-        log_f = open(run_dir / "log.jsonl", "a", encoding="utf-8")
-    else:
-        log_f = None
 
     wandb_run = None
     if is_main and cfg.get("wandb_project") and os.environ.get("WANDB_API_KEY"):
@@ -1111,10 +1169,10 @@ def run_ddp_worker(cfg: dict[str, Any]) -> dict[str, Any]:
         if not is_main:
             return
         rec = {"event": event, "t": round(time.time(), 3), **kw}
-        print(json.dumps(rec, ensure_ascii=False), flush=True)
-        if log_f is not None:
-            log_f.write(json.dumps(rec, ensure_ascii=False) + "\n")
-            log_f.flush()
+        line = json.dumps(rec, ensure_ascii=False)
+        print(line, flush=True)
+        with open(log_path, "a", encoding="utf-8") as lf:
+            lf.write(line + "\n")
         if wandb_run is not None and event in ("train", "eval"):
             prefix = f"{event}/"
             wandb_run.log({f"{prefix}{k}": v for k, v in kw.items() if isinstance(v, (int, float))})
@@ -1164,6 +1222,7 @@ def run_ddp_worker(cfg: dict[str, Any]) -> dict[str, Any]:
         head_dropout=float(cfg["head_dropout"]),
         distill_layers=tuple(int(x) for x in cfg["distill_layers"]),
         enable_articulatory_heads=bool(cfg["enable_articulatory_heads"]),
+        enable_speech_state=bool(cfg.get("enable_speech_state", True)),
         spec_aug_time_prob=float(cfg["spec_aug_time_prob"]) if cfg["spec_aug"] else 0.0,
         spec_aug_time_len=int(cfg["spec_aug_time_len"]),
         spec_aug_feat_prob=float(cfg["spec_aug_feat_prob"]) if cfg["spec_aug"] else 0.0,
@@ -1198,6 +1257,7 @@ def run_ddp_worker(cfg: dict[str, Any]) -> dict[str, Any]:
     sampler = BucketBalancedBatchSampler(
         train_entries,
         bucket_weights=cfg["bucket_weights"],
+        e3pp_mode_weights=cfg.get("e3pp_mode_weights"),
         max_batch_s=float(cfg["max_batch_s_per_gpu"]),
         rank=rank,
         world_size=world_size,
@@ -1219,22 +1279,14 @@ def run_ddp_worker(cfg: dict[str, Any]) -> dict[str, Any]:
             tafkheem=float(cfg["w_tafkheem"]),
             ghunna=float(cfg["w_ghunna"]),
             qalqalah=float(cfg["w_qalqalah"]),
+            speech_state=float(cfg.get("w_speech_state", 0.10)),
             aux_warmup_steps=int(cfg["aux_warmup_steps"]),
             aux_ramp_steps=int(cfg["aux_ramp_steps"]),
         )
     )
 
-    state = {"epoch": 0, "step": 0, "skipped_nonfinite": 0}
-    rolling_ckpts: list[Path] = []
     latest_ckpt = run_dir / "ckpt.pt"
-    if latest_ckpt.exists():
-        ck = torch.load(latest_ckpt, map_location="cpu", weights_only=False)
-        raw_model.load_state_dict(ck["model"])
-        opt.load_state_dict(ck["opt"])
-        sched.load_state_dict(ck["sched"])
-        state = ck["state"]
-        rolling_ckpts = [Path(p) for p in ck.get("rolling_ckpts", []) if Path(p).exists()]
-        emit("resume", **state, rolling_ckpts=[p.name for p in rolling_ckpts])
+    state, rolling_ckpts = restore_or_init(raw_model, opt, sched, latest_ckpt, cfg, emit)
 
     def commit_vol() -> None:
         if modal is not None and not modal.is_local():
@@ -1282,9 +1334,8 @@ def run_ddp_worker(cfg: dict[str, Any]) -> dict[str, Any]:
         emit("ckpt", step=state["step"], path=str(latest_ckpt), kept=[p.name for p in rolling_ckpts])
 
     ds = CorpusV2Dataset(train_entries, cfg, train=True, synthetic=use_synthetic)
-    emit("aug", bank_dir=cfg.get("aug_bank_dir"), hook=getattr(ds.augmenter.external_fn, "__module__", None),
-         noise_clips=len(ds.augmenter.noise_bank["offsets"]) - 1 if ds.augmenter.noise_bank else 0,
-         rir_clips=len(ds.augmenter.rir_bank["offsets"]) - 1 if ds.augmenter.rir_bank else 0)
+    emit("aug", bank_dir=cfg.get("aug_bank_dir"), hook="v2_phone_aug" if ds.augmenter.phone_aug is not None else "builtin",
+         source_aware=ds.augmenter.phone_aug_source_kw is not None, **ds.augmenter.bank_counts)
     collate_fn = make_collate_fn(feature_extractor)
     use_bf16 = device.type == "cuda"
     freeze_steps = int(cfg["freeze_backbone_steps"])
@@ -1337,7 +1388,7 @@ def run_ddp_worker(cfg: dict[str, Any]) -> dict[str, Any]:
                     batch["ctc_target_lens"],
                     batch["targets_list"],
                     aux_list=batch["aux_list"],
-                    conf_scalars=batch["conf_scalars"],
+                    conf_20ms=batch["conf_20ms"],
                     step=state["step"],
                 )
                 loss_scaled = losses["loss"] / grad_accum
@@ -1430,8 +1481,6 @@ def run_ddp_worker(cfg: dict[str, Any]) -> dict[str, Any]:
         (run_dir / "summary.json").write_text(json.dumps(summary, indent=2, ensure_ascii=False), encoding="utf-8")
         commit_vol()
         emit("final", **summary)
-        if log_f is not None:
-            log_f.close()
         if wandb_run is not None:
             wandb_run.finish()
     else:
@@ -1498,6 +1547,22 @@ if modal is not None:
         return _launch_torchrun(cfg, nproc=8)
 
     @app.function(
+        gpu=["H200:4", "H100:4", "B200:4", "A100-80GB:4"],
+        cpu=24,
+        memory=131072,
+        volumes={"/data": data_vol, "/teacher": teacher_vol, "/cache": cache_vol, "/private": private_vol,
+                 "/student": student_vol},
+        secrets=[hf_secret],
+        timeout=24 * 60 * 60,
+    )
+    def train_ddp_4gpu(args: dict[str, Any]) -> dict[str, Any]:
+        """4-GPU DDP Super-Teacher training (allows Teacher 1 + Teacher 2 in parallel under a 10-GPU quota)."""
+        data_vol.reload()
+        teacher_vol.reload()
+        cfg = {**DEFAULTS, "grad_accum": 4, **args}
+        return _launch_torchrun(cfg, nproc=4)
+
+    @app.function(
         gpu=["L40S", "L4", "A100-80GB"],  # Fallbacks: a single scarce type can queue for minutes.
         cpu=8,
         memory=32768,
@@ -1544,6 +1609,7 @@ if modal is not None:
         wandb_project: str = "",
         dev_manifests: str = "auto",
         manifest_path: str = DEFAULTS["manifest_path"],
+        init_from: str = "",
     ):
         cfg = {
             **DEFAULTS,
@@ -1559,6 +1625,7 @@ if modal is not None:
             "aux_warmup_steps": aux_warmup_steps,
             "wandb_project": wandb_project,
             "dev_manifests": dev_manifests,
+            "init_from": init_from,
         }
         if dry_run:
             _print_dry_run(cfg)
@@ -1576,6 +1643,7 @@ def _print_dry_run(cfg: dict[str, Any]) -> None:
         "mode": "dry-run",
         "name": cfg["name"],
         "backbone": cfg["pretrained_name"],
+        "init_from": cfg.get("init_from") or None,
         "gpus": "1x L40S/L4 (smoke)" if cfg.get("smoke") else "8x H100 DDP (torchrun)",
         "precision": "bf16 + gradient_checkpointing",
         "bucket_weights": cfg["bucket_weights"],
@@ -1583,6 +1651,8 @@ def _print_dry_run(cfg: dict[str, Any]) -> None:
         "stage_a_ctc_only_steps": cfg["aux_warmup_steps"],
         "stage_b_aux_ramp_steps": cfg["aux_ramp_steps"],
         "checkpoint_averaging_last_k": cfg["avg_last_k"],
+        "phone_aug": f"v2_phone_aug.PhoneAug (codec_backend={cfg['codec_backend']}), built-in chain if missing",
+        "speech_state_head": bool(cfg["enable_speech_state"]),
         "storage_budget_5000h_default_l12_256d": estimate_storage_budget(
             5000.0, num_hidden_layers_exported=1, hidden_dim=256
         ),

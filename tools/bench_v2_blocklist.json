@@ -7,7 +7,8 @@
     "labRecitersPractice": 16,
     "labRecitersExam": 16,
     "zaibihassanReciters": 15,
-    "totalNamedProfessionalReciters": 47,
+    "quranLabReciters": 3,
+    "totalNamedProfessionalReciters": 50,
     "qdatBenchClipIds": 159,
     "qdatBenchUniquePcmSha256": 158,
     "qdatBenchSpeakerPrefixes": 159,
@@ -519,6 +520,70 @@
           ],
           "source": "zaibihassan/Quranic-Recitation-Data",
           "split": "eval"
+        }
+      ]
+    },
+    "quranLabV1": {
+      "benchmark": "Quran Lab PER benchmark (tarteel-ai/everyayah held-out test reciters)",
+      "policy": "Exclude Sahl Yassin, Akram AlAlaqimy, and Abdul Muhsin Al-Qasim across EVERY source and reciter_id spelling from all training, distillation, and checkpoint selection.",
+      "reciters": [
+        {
+          "readId": 32,
+          "nameEn": "Sahl Yassin",
+          "nameAr": "سهل ياسين",
+          "reciterIds": [
+            "shl.ysn"
+          ],
+          "aliases": [
+            "Sahl Yasin",
+            "Sahl Yaseen",
+            "Sahl_Yassin_128kbps",
+            "Sahl Yasin (Murattal)",
+            "sahl_yassin_mp3quran"
+          ],
+          "source": "tarteel-ai/everyayah (Quran Lab PER benchmark)",
+          "split": "external_eval"
+        },
+        {
+          "readId": 10,
+          "nameEn": "Akram AlAlaqimy",
+          "nameAr": "أكرم العلاقمي",
+          "reciterIds": [
+            "akrm.alkm",
+            "akrm.akm"
+          ],
+          "aliases": [
+            "Akram Alalaqmi",
+            "Akram Al-Alaqmy",
+            "Akram Al-Alaqimy",
+            "Akram Al Alaqimy",
+            "Akram_AlAlaqimy_128kbps",
+            "Akram Al-Alaqimy (Murattal)",
+            "akram_al_alaqmi_qdc"
+          ],
+          "source": "tarteel-ai/everyayah (Quran Lab PER benchmark)",
+          "split": "external_eval"
+        },
+        {
+          "readId": 67,
+          "nameEn": "Abdul Muhsin Al-Qasim",
+          "nameAr": "عبدالمحسن القاسم",
+          "reciterIds": [
+            "abtmhsn.ksm"
+          ],
+          "aliases": [
+            "Abdulmohsen Al-Qasim",
+            "Abdulmuhsin Al-Qasim",
+            "Abdul Mohsen Al-Qasim",
+            "Abdelmohsen Al-Qasim",
+            "Abdul Muhsin Al Qasim",
+            "AbdulMuhsin al-Qasim (Murattal)",
+            "Abdul_Muhsin_Al_Qasim_192kbps",
+            "Muhsin_Al_Qasim_192kbps",
+            "abdulmohsin_al_qasim_qdc"
+          ],
+          "source": "tarteel-ai/everyayah (Quran Lab PER benchmark)",
+          "split": "external_eval"
         }
       ]
     }

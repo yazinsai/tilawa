@@ -1,7 +1,7 @@
 """Single-Graph Streaming ONNX Exporter & Selective Int8 Quantizer for `Tilawa-v2`.
 
 Exports `log_probs`, `inter1_log_probs`, `timing_log_probs`, `gem`, `boundary`, `conf`
-(+ optional articulatory heads `tafkheem`, `ghunna`, `qalqalah`) in ONE streaming ONNX graph
+(+ optional `speech_state` and articulatory heads `tafkheem`, `ghunna`, `qalqalah`) in ONE streaming ONNX graph
 with all Zipformer2 streaming cache tensors — cleanly discarding training-only hidden-state
 projectors!
 
@@ -63,6 +63,8 @@ SENSITIVE_NODE_PATTERNS: tuple[str, ...] = (
     "gem_head",
     "boundary_head",
     "conf_head",
+    "speech_state_head",
+    "articulatory_adapter",
     "tafkheem_head",
     "ghunna_head",
     "qalqalah_head",
@@ -109,6 +111,7 @@ def build_streaming_export_wrapper(
     left: int = 128,
     primary_only: bool = False,
     export_articulatory: bool = False,
+    export_speech_state: bool = False,
 ):
     """Wrap `TilawaV2Student` for single-graph streaming ONNX export.
 
@@ -118,6 +121,8 @@ def build_streaming_export_wrapper(
     import torch
     import torch.nn as nn
     import torch.nn.functional as F
+    from v2_student_model import aux_heads_20ms
+    from v2_teacher_model import SPEECH_STATE_LABELS
 
     model.eval()
     model.streaming_eval(chunk=chunk, left=left)
@@ -125,6 +130,7 @@ def build_streaming_export_wrapper(
     use_inter1 = (not primary_only) and bool(model.config.use_inter1) and (model.inter1_head is not None)
     use_aux = (not primary_only) and bool(model.config.use_aux_20ms) and (model.aux_norm is not None)
     use_art = use_aux and export_articulatory and (model.tafkheem_head is not None)
+    use_ss = use_aux and export_speech_state and (model.speech_state_head is not None)
 
     head_specs: list[dict[str, Any]] = [
         {"name": "log_probs", "shape": [1, chunk // 2, model.vocab_size], "dtype": "float32", "frameMs": 40, "kind": "log_probs"},
@@ -140,6 +146,11 @@ def build_streaming_export_wrapper(
             {"name": "boundary", "shape": [1, chunk], "dtype": "float32", "frameMs": 20, "kind": "logit"},
             {"name": "conf", "shape": [1, chunk], "dtype": "float32", "frameMs": 20, "kind": "logit"},
         ])
+    if use_ss:
+        head_specs.append(
+            {"name": "speech_state", "shape": [1, chunk, 3], "dtype": "float32", "frameMs": 20, "kind": "logits",
+             "labels": list(SPEECH_STATE_LABELS)}
+        )
     if use_art:
         head_specs.extend([
             {"name": "tafkheem", "shape": [1, chunk, 3], "dtype": "float32", "frameMs": 20, "kind": "logits"},
@@ -173,9 +184,11 @@ def build_streaming_export_wrapper(
                 self.gem_head = model.gem_head
                 self.boundary_head = model.boundary_head
                 self.conf_head = model.conf_head
+                self.speech_state_head = model.speech_state_head if use_ss else None
 
             self.use_art = use_art
             if use_art:
+                self.articulatory_adapter = model.articulatory_adapter
                 self.tafkheem_head = model.tafkheem_head
                 self.ghunna_head = model.ghunna_head
                 self.qalqalah_head = model.qalqalah_head
@@ -230,16 +243,7 @@ def build_streaming_export_wrapper(
                 )
 
             if self.use_aux:
-                h_aux = self.aux_drop(self.aux_norm(h_50_tbc.permute(1, 0, 2)))
-                head_tensors.append(F.log_softmax(self.timing_head(h_aux), dim=-1))
-                head_tensors.append(self.gem_head(h_aux))
-                head_tensors.append(self.boundary_head(h_aux).squeeze(-1))
-                head_tensors.append(self.conf_head(h_aux).squeeze(-1))
-
-            if self.use_art:
-                head_tensors.append(self.tafkheem_head(h_aux))
-                head_tensors.append(self.ghunna_head(h_aux))
-                head_tensors.append(self.qalqalah_head(h_aux))
+                head_tensors.extend(aux_heads_20ms(self, h_50_tbc.permute(1, 0, 2), articulatory=self.use_art).values())
 
             new_states = new_enc_states + [new_pad, processed + x_lens]
             return tuple(head_tensors + new_states)
@@ -255,6 +259,7 @@ def export_v2_onnx(
     left: int = 128,
     primary_only: bool = False,
     export_articulatory: bool = False,
+    export_speech_state: bool = False,
     opset_version: int = 17,
 ) -> dict[str, Any]:
     """Export `TilawaV2Student` to a single-graph streaming ONNX file.
@@ -274,6 +279,7 @@ def export_v2_onnx(
         left=left,
         primary_only=primary_only,
         export_articulatory=export_articulatory,
+        export_speech_state=export_speech_state,
     )
     init_states = model.get_init_states(batch_size=1, device="cpu", left=left)
     state_names = model.state_names()
@@ -317,6 +323,7 @@ def export_v2_onnx(
         "states": state_specs,
         "primary_only": primary_only,
         "export_articulatory": export_articulatory,
+        "export_speech_state": export_speech_state,
     }
 
 
@@ -879,6 +886,7 @@ if modal is not None:
         chunk: int = 16,
         left: int = 128,
         export_articulatory: bool = False,
+        export_speech_state: bool = False,
         quantize: str = "auto",
         max_per_delta: float = 0.0005,
         eval_wavs: list[tuple[str, bytes]] | None = None,
@@ -900,7 +908,8 @@ if modal is not None:
         mid = model_id or f"{Path(ckpt).parent.name}-c{chunk}-l{left}"
 
         fp32_path = out_root / "model.onnx"
-        exp = export_v2_onnx(model, fp32_path, chunk=chunk, left=left, export_articulatory=export_articulatory)
+        exp = export_v2_onnx(model, fp32_path, chunk=chunk, left=left, export_articulatory=export_articulatory,
+                             export_speech_state=export_speech_state)
 
         # Build evaluation fbank inputs (real clips or deterministic synthetic)
         feats_list: list[tuple[str, Any]] = []
@@ -989,6 +998,7 @@ if modal is not None:
         chunk: int = 16,
         left: int = 128,
         export_articulatory: bool = False,
+        export_speech_state: bool = False,
         quantize: str = "auto",
         max_per_delta: float = 0.0005,
         corpus_manifest: str = "",
@@ -1001,6 +1011,7 @@ if modal is not None:
             chunk=chunk,
             left=left,
             export_articulatory=export_articulatory,
+            export_speech_state=export_speech_state,
             quantize=quantize,
             max_per_delta=max_per_delta,
             corpus_manifest=corpus_manifest,
@@ -1008,7 +1019,8 @@ if modal is not None:
         print(json.dumps(res, indent=2))
 
 
-def _run_local_smoke(chunk: int, left: int, export_articulatory: bool) -> None:
+def _run_local_smoke(chunk: int, left: int, export_articulatory: bool, export_speech_state: bool = False,
+                     articulatory_adapter: bool = False) -> None:
     import numpy as np
     import torch
     from v2_student_model import StudentConfig, TilawaV2Student
@@ -1021,9 +1033,12 @@ def _run_local_smoke(chunk: int, left: int, export_articulatory: bool) -> None:
         use_inter1=True,
         use_aux_20ms=True,
         enable_articulatory_heads=True,
+        articulatory_adapter=articulatory_adapter,
         teacher_hidden_spec={12: 32},
     )
     model = TilawaV2Student(cfg).eval()
+    if articulatory_adapter:  # a fresh adapter is the identity; perturb it so parity covers its weights
+        torch.nn.init.normal_(model.articulatory_adapter.up.weight, std=0.05)
     rng = np.random.default_rng(0)
     feats = compute_kaldi_fbank(rng.standard_normal(int(1.8 * SR)).astype(np.float32) * 0.1)
 
@@ -1032,7 +1047,8 @@ def _run_local_smoke(chunk: int, left: int, export_articulatory: bool) -> None:
         po_path = Path(tmp) / "primary_only.onnx"
         q_path = Path(tmp) / "model-int8.onnx"
 
-        exp = export_v2_onnx(model, fp32_path, chunk=chunk, left=left, export_articulatory=export_articulatory)
+        exp = export_v2_onnx(model, fp32_path, chunk=chunk, left=left, export_articulatory=export_articulatory,
+                             export_speech_state=export_speech_state)
         export_v2_onnx(model, po_path, chunk=chunk, left=left, primary_only=True)
         parity = verify_streaming_parity(
             model, fp32_path, [("smoke-0", feats)], exp["states"], exp["head_names"],
@@ -1061,6 +1077,7 @@ def _run_local_smoke(chunk: int, left: int, export_articulatory: bool) -> None:
                     "num_states": len(exp["states"]),
                     "per_onnx_vs_torch": parity["per_onnx_vs_torch"],
                     "max_abs_diff_overall": parity["max_abs_diff_overall"],
+                    "worst_abs_diff_by_head": parity["worst_abs_diff_by_head"],
                     "quant": {k: v for k, v in quant.items() if k != "excluded_nodes"},
                     "rtf": rtf,
                     "manifest_vocab": manifest["vocab"],
@@ -1077,9 +1094,12 @@ def _cli() -> None:
     p.add_argument("--chunk", type=int, default=16)
     p.add_argument("--left", type=int, default=64)
     p.add_argument("--export-articulatory", action="store_true")
+    p.add_argument("--export-speech-state", action="store_true")
+    p.add_argument("--articulatory-adapter", action="store_true")
     args = p.parse_args()
     if args.local_smoke:
-        _run_local_smoke(args.chunk, args.left, args.export_articulatory)
+        _run_local_smoke(args.chunk, args.left, args.export_articulatory, args.export_speech_state,
+                         args.articulatory_adapter)
     else:
         p.print_help()
 

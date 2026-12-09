@@ -12,6 +12,7 @@ Architecture contract (`PLAN-v2.md` Section 3 & Phase 1.2):
       * `boundary_logits`:  [B, T_20]     — phonetic unit onset detector (1-logit focal/pos-weight BCE)
       * `conf_logits`:      [B, T_20]     — frame acoustic reliability / SNR proxy target (1-logit BCE)
       * Optional articulatory heads (`tafkheem` 3-class, `ghunna` 3-class, `qalqalah` 3-class @ 20 ms)
+      * Optional `speech_state_logits`: [B, T_20, 3] — silence / speech / non_speech (`PLAN-v3.md` §2)
   - Intermediate hidden states (`hidden_40ms`):
       Selected Conformer layers (default layers 12 & 24) downsampled consistently to T_40 via
       mask-aware 2-frame average pooling for Phase 2 Ablation 3 hidden-state distillation.
@@ -48,6 +49,8 @@ NUM_MADD = 8
 NUM_TAFKHEEM = 3
 NUM_GHUNNA = 3
 NUM_QALQALAH = 3
+NUM_SPEECH_STATE = 3
+SPEECH_STATE_LABELS: tuple[str, ...] = ("silence", "speech", "non_speech")
 
 FRAME_MS_20 = 20.0
 FRAME_MS_40 = 40.0
@@ -178,6 +181,7 @@ class SuperTeacherConfig:
     head_dropout: float = 0.1
     distill_layers: tuple[int, ...] = (12, 24)
     enable_articulatory_heads: bool = True
+    enable_speech_state: bool = True
     hidden_proj_dim: int = 0
     spec_aug_time_prob: float = 0.05
     spec_aug_time_len: int = 10
@@ -191,7 +195,8 @@ class SuperTeacherConfig:
 
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> "SuperTeacherConfig":
-        data = dict(d)
+        # Configs saved before `speech_state` existed describe checkpoints without that head.
+        data = {"enable_speech_state": False, **d}
         if "distill_layers" in data:
             data["distill_layers"] = tuple(int(x) for x in data["distill_layers"])
         return cls(**data)
@@ -350,6 +355,8 @@ class SuperTeacherModel(nn.Module):
             self.ghunna_head = None
             self.qalqalah_head = None
 
+        self.speech_state_head = nn.Linear(hidden_size, NUM_SPEECH_STATE) if self.config.enable_speech_state else None
+
         # Optional learned linear projector for intermediate hidden states
         if self.config.hidden_proj_dim > 0:
             self.hidden_projectors = nn.ModuleDict(
@@ -436,6 +443,7 @@ class SuperTeacherModel(nn.Module):
               - `tafkheem_logits`:  [B, T_20, 3] (if enabled)
               - `ghunna_logits`:    [B, T_20, 3] (if enabled)
               - `qalqalah_logits`:  [B, T_20, 3] (if enabled)
+              - `speech_state_logits`: [B, T_20, 3] (if enabled)
               - `hidden_40ms`:      dict[int, Tensor[B, T_40, D_out]] (if return_hidden_states)
         """
         B, T20, _ = input_features.shape
@@ -493,6 +501,8 @@ class SuperTeacherModel(nn.Module):
             out["tafkheem_logits"] = self.tafkheem_head(h_aux)
             out["ghunna_logits"] = self.ghunna_head(h_aux)
             out["qalqalah_logits"] = self.qalqalah_head(h_aux)
+        if self.speech_state_head is not None:
+            out["speech_state_logits"] = self.speech_state_head(h_aux)
 
         if return_hidden_states:
             # hidden_states[0] is post-feature-projection; hidden_states[k] is output of layer k (1..L).
@@ -812,6 +822,31 @@ def snr_to_conf_target(
     return float(max(0.05, min(0.98, base)))
 
 
+def speech_state_from_timing_ids(ids: np.ndarray | torch.Tensor) -> np.ndarray | torch.Tensor:
+    """Map 20 ms phone-occupancy IDs to `speech_state` classes (0=silence, 1=speech, 2=non_speech).
+
+    `blank` (outside every aligned span) -> silence, `foreign` -> non_speech, phones and `|` -> speech.
+    Negative (ignored) frames pass through unchanged.
+    """
+    xp = torch if isinstance(ids, torch.Tensor) else np
+    state = xp.where(ids == BLANK_ID, 0, xp.where(ids == FOREIGN_ID, 2, 1))
+    return xp.where(ids < 0, ids, state)
+
+
+def conf_to_frames(conf: float | np.ndarray | list[float] | None, n_frames: int, default: float = 0.90) -> np.ndarray:
+    """Per-frame `conf` target `[n_frames]` from a scalar or a per-20 ms array on a nearby grid.
+
+    `v2_phone_aug` emits one value per 320 samples of the augmented wave; feature front ends give a
+    frame count within a frame or two of that, so the array is linearly resampled onto `n_frames`.
+    """
+    n = max(0, int(n_frames))
+    arr = np.asarray(default if conf is None else conf, dtype=np.float32).reshape(-1)
+    if arr.size <= 1:
+        return np.full(n, float(arr[0]) if arr.size else default, dtype=np.float32)
+    pos = np.clip((np.arange(n) + 0.5) * (arr.size / max(1, n)) - 0.5, 0, arr.size - 1)
+    return np.interp(pos, np.arange(arr.size), arr).astype(np.float32)
+
+
 def build_online_20ms_targets(
     log_probs_40ms: torch.Tensor,
     lengths_40ms: torch.Tensor,
@@ -842,6 +877,7 @@ def build_online_20ms_targets(
           - `boundary`: [B, T_20_max] float32 (`1.0` at phone onsets, `0.0` elsewhere)
           - `conf`:     [B, T_20_max] float32 (in [0, 1])
           - `valid_20`: [B, T_20_max] bool
+          - `speech_state`: [B, T_20_max] int64 (0=silence, 1=speech, 2=non_speech; `ignore_index` on pad)
           - `gem`, `tafkheem`, `ghunna`, `qalqalah`: [B, T_20_max] int64 (`ignore_index` when padded or aux absent)
     """
     device = log_probs_40ms.device
@@ -896,6 +932,7 @@ def build_online_20ms_targets(
         "boundary": torch.from_numpy(boundary_np).to(device),
         "conf": torch.from_numpy(conf_np).to(device),
         "valid_20": torch.from_numpy(valid_np).to(device),
+        "speech_state": torch.from_numpy(speech_state_from_timing_ids(timing_np)).to(device),
     }
     for f in AUX_FIELDS:
         out[f] = torch.from_numpy(aux_np[f]).to(device)
@@ -916,6 +953,7 @@ class LossWeights:
     tafkheem: float = 0.05
     ghunna: float = 0.05
     qalqalah: float = 0.05
+    speech_state: float = 0.10
     boundary_pos_weight: float = 4.0
     boundary_focal_gamma: float = 1.5
     gem_pos_weight: float = 3.0
@@ -1013,9 +1051,11 @@ class SuperTeacherCriterion(nn.Module):
         *,
         aux_list: list[dict[str, list[int] | None]] | None = None,
         conf_scalars: list[float] | None = None,
+        conf_20ms: torch.Tensor | None = None,
         step: int = 0,
         precomputed_20ms_targets: dict[str, torch.Tensor] | None = None,
     ) -> dict[str, torch.Tensor]:
+        """`conf_20ms` ([B, T_20], post-augmentation per-frame reliability) wins over `conf_scalars`."""
         log_probs = outputs["log_probs"].float()          # [B, T40, V]
         lengths_40ms = outputs["lengths_40ms"].long()
         lengths_20ms = outputs["lengths_20ms"].long()
@@ -1042,6 +1082,8 @@ class SuperTeacherCriterion(nn.Module):
         # `conf` head needs no forced alignment; supervise from step 0!
         if precomputed_20ms_targets is not None and "conf" in precomputed_20ms_targets:
             conf_tgt = precomputed_20ms_targets["conf"].to(log_probs.device, dtype=torch.float32)
+        elif conf_20ms is not None:
+            conf_tgt = conf_20ms.to(log_probs.device, dtype=torch.float32)[:, :T20]
         else:
             c_vals = conf_scalars if conf_scalars is not None else [0.90] * B
             conf_tgt = torch.tensor(c_vals, device=log_probs.device, dtype=torch.float32).unsqueeze(1).expand(B, T20)
@@ -1087,7 +1129,7 @@ class SuperTeacherCriterion(nn.Module):
             )
 
             art_losses: dict[str, torch.Tensor] = {}
-            for field in ("tafkheem", "ghunna", "qalqalah"):
+            for field in ("tafkheem", "ghunna", "qalqalah", "speech_state"):
                 key = f"{field}_logits"
                 if key in outputs:
                     art_losses[field] = masked_ce_loss(outputs[key], t20_targets[field])
@@ -1097,7 +1139,7 @@ class SuperTeacherCriterion(nn.Module):
             gem_loss = outputs["gem_logits"].sum() * 0.0
             boundary_loss = outputs["boundary_logits"].sum() * 0.0
             art_losses = {}
-            for field in ("tafkheem", "ghunna", "qalqalah"):
+            for field in ("tafkheem", "ghunna", "qalqalah", "speech_state"):
                 key = f"{field}_logits"
                 if key in outputs:
                     art_losses[field] = outputs[key].sum() * 0.0
@@ -1113,6 +1155,7 @@ class SuperTeacherCriterion(nn.Module):
                 + self.w.tafkheem * art_losses.get("tafkheem", 0.0)
                 + self.w.ghunna * art_losses.get("ghunna", 0.0)
                 + self.w.qalqalah * art_losses.get("qalqalah", 0.0)
+                + self.w.speech_state * art_losses.get("speech_state", 0.0)
             )
         )
 
@@ -1237,6 +1280,7 @@ def pack_teacher_targets(
     tafkheem_logits_20ms: np.ndarray | torch.Tensor | None = None,
     ghunna_logits_20ms: np.ndarray | torch.Tensor | None = None,
     qalqalah_logits_20ms: np.ndarray | torch.Tensor | None = None,
+    speech_state_logits_20ms: np.ndarray | torch.Tensor | None = None,
     timing_aligned_ids_20ms: np.ndarray | None = None,
     projectors: dict[int, HiddenStateProjector] | None = None,
     timing_topk: int = 4,
@@ -1320,6 +1364,7 @@ def pack_teacher_targets(
         ("tafkheem", tafkheem_logits_20ms),
         ("ghunna", ghunna_logits_20ms),
         ("qalqalah", qalqalah_logits_20ms),
+        ("speech_state", speech_state_logits_20ms),
     ):
         if logits_opt is not None:
             lg = _to_np(logits_opt)
@@ -1366,7 +1411,7 @@ def unpack_teacher_targets(rec: dict[str, Any]) -> dict[str, Any]:
             )
     out["hidden_40ms"] = hidden_40ms
 
-    for name in ("tafkheem", "ghunna", "qalqalah"):
+    for name in ("tafkheem", "ghunna", "qalqalah", "speech_state"):
         key = f"{name}_p_u8"
         if key in rec and rec[key] is not None:
             out[f"{name}_p_20ms"] = (
@@ -1389,6 +1434,7 @@ def estimate_storage_budget(
     timing_topk: int = 4,
     full_timing_fp16: bool = False,
     include_articulatory: bool = True,
+    include_speech_state: bool = False,
     avg_clip_seconds: float = 6.0,
     metadata_bytes_per_clip: int = 300,
 ) -> dict[str, Any]:
@@ -1410,6 +1456,7 @@ def estimate_storage_budget(
     b_timing = (vocab_size * 2 if full_timing_fp16 else timing_topk * (1 + 2)) + 1  # +1 uint8 aligned id
     b_scalar_aux = 2 + 2 + 2  # gem_p1 (fp16) + boundary_p (fp16) + conf_p (fp16)
     b_art = (3 + 3 + 3) if include_articulatory else 0  # uint8 3-class probs
+    b_art += 3 if include_speech_state else 0
     b_per_frame_aux20 = b_timing + b_scalar_aux + b_art
     bytes_aux20 = frames_20ms * b_per_frame_aux20
 
