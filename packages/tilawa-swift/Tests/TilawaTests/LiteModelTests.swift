@@ -2,12 +2,12 @@ import AVFoundation
 import XCTest
 @testable import Tilawa
 
-/// The real v2 lite model on Yā-Sīn 36:1–5. It reads the model from the host's `~/.cache/tilawa` (where any
+/// The real v3 lite model (the default) on Yā-Sīn 36:1–5. It reads the model from the host's `~/.cache/tilawa` (where any
 /// `@tilawa/core/node` lite session downloads it) and skips when it isn't there: tests never download.
 final class LiteModelTests: XCTestCase {
     func testLiteModelMatchesNodeAndMeasure() async throws {
         let home = ProcessInfo.processInfo.environment["SIMULATOR_HOST_HOME"] ?? NSHomeDirectory()
-        let key = "tilawa-v2-lite-c16-l128-int8@1/model.onnx"
+        let key = "tilawa-v3-lite-c16-l256-int8@1/model.onnx"
         let model = URL(fileURLWithPath: home).appendingPathComponent(".cache/tilawa/\(key)")
         try XCTSkipUnless(FileManager.default.fileExists(atPath: model.path), "no lite model at \(model.path)")
 
@@ -20,7 +20,7 @@ final class LiteModelTests: XCTestCase {
         let clock = Date()
         let tilawa = try await Tilawa.create(options)
         let create = Date().timeIntervalSince(clock)
-        XCTAssertEqual(tilawa.model.id, "tilawa-v2-lite-c16-l128-int8")
+        XCTAssertEqual(tilawa.model.id, "tilawa-v3-lite-c16-l256-int8")
 
         // The clip as Node got it (44.1 kHz floats, resampled by the engine): the same events.
         let clip = try readClip(yasinClip)

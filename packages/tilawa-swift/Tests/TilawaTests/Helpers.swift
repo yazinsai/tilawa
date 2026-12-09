@@ -11,7 +11,7 @@ let quietClip = repo.appendingPathComponent("packages/tilawa-core/test/fixtures/
 /// Yā-Sīn 36:1–5, one reciter, 28.6 s at 44.1 kHz.
 let yasinClip = repo.appendingPathComponent("web/frontend/e2e/fixtures/multi_036_001_005.wav")
 
-/// A cache directory holding the v2 reference, so nothing is downloaded.
+/// A cache directory holding the default (v3) reference, so nothing is downloaded.
 func seededCache() throws -> URL {
     let dir = FileManager.default.temporaryDirectory.appendingPathComponent("tilawa-test-\(UUID().uuidString)")
     try FileManager.default.createDirectory(at: dir.appendingPathComponent("reference"), withIntermediateDirectories: true)

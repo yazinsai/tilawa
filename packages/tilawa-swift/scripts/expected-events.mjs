@@ -3,7 +3,7 @@
  * Writes what `@tilawa/core/node` produces for the Swift tests to match:
  * - tiny-v2-events.json, tiny-v2-evidence.json: the tiny v2 fixture model (random weights, extra heads) on the
  *   tilawa-core fixture clip, events and evidence, so every model output the engine reads is compared;
- * - lite-events.json: the real v2 lite model (from ~/.cache/tilawa, or the registry) on Yā-Sīn 36:1–5.
+ * - lite-events.json: the real v3 lite model (the default) (from ~/.cache/tilawa, or the registry) on Yā-Sīn 36:1–5.
  * Both push the clip in 100 ms chunks at its own rate, as the Swift tests do. Build packages/tilawa-core first.
  */
 import { writeFileSync } from "node:fs";

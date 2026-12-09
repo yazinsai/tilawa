@@ -17,7 +17,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * The real v2 lite model through the AAR's own path (assets, QuickJS, onnxruntime-android) on a device: @tilawa/core/node's
+ * The real v3 lite model (the default) through the AAR's own path (assets, QuickJS, onnxruntime-android) on a device: @tilawa/core/node's
  * events (scripts/expected-events.mjs), with the scores within 0.05 (see [sameEvents]). The model and the reference are
  * served from a registry on the device as file:// URLs, so the host downloads, verifies and caches them like any registry file.
  */
@@ -30,7 +30,7 @@ class TilawaDeviceTest {
 
     @Test
     fun liteModelYieldsNodeEvents() = runBlocking<Unit> {
-        val model = "registry/models/tilawa-v2-lite-c16-l128-int8/1/model.onnx"
+        val model = "registry/models/tilawa-v3-lite-c16-l256-int8/1/model.onnx"
         assumeTrue("build with the lite model in tilawa.modelsDir", assets.list(model.substringBeforeLast('/'))?.isNotEmpty() == true)
         for (path in listOf(model, "registry/reference/ref-v3.json")) {
             val to = File(context.cacheDir, path).apply { parentFile!!.mkdirs() }

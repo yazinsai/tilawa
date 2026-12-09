@@ -12,7 +12,7 @@ includeBuild("path/to/tilawa/packages/tilawa-android")
 
 // app/build.gradle.kts
 dependencies {
-    implementation("dev.tilawa:tilawa-android:2.1.0")
+    implementation("dev.tilawa:tilawa-android:2.3.0")
 }
 ```
 
@@ -83,7 +83,7 @@ Pushes run one at a time, in call order. Never call into the session from an aud
 | `session.dispose()`, `session.isEnded` | `dispose()`, `state` |
 | `session.listen(): Microphone`, `suspend microphone.stop()` | `tilawa.listen(session)` (web) |
 
-`SessionPolicy(confirm, minConfidence, countSelfCorrections, evidenceMs, extra)` mirrors [`SessionPolicy`](../../docs/api.md#sessionpolicy). `extra` on the options and the policy passes any other field through as JSON, so options a later engine adds need no release of this library.
+`SessionPolicy(confirm, minConfidence, countSelfCorrections, evidenceMs, pronunciation, extra)` mirrors [`SessionPolicy`](../../docs/api.md#sessionpolicy). `extra` on the options and the policy passes any other field through as JSON, so options a later engine adds need no release of this library. `pronunciation = SessionPolicy.Pronunciation.All` (or `Only(listOf("madd_natural"))`) turns on Pronunciation Mode.
 
 **Events** are schema v1, as in [the API reference](../../docs/api.md#events-schema-v1): `TilawaEvent.Capabilities`, `Position` and `Checker` type the fields an app reads, and every event keeps `json`, the event exactly as the engine wrote it, with any field this version doesn't type. An event type this version doesn't know arrives as `TilawaEvent.Other(type, json)`. A Flutter plugin can forward `event.json` over an event channel unchanged.
 
@@ -170,11 +170,11 @@ The AAR ships `packages/tilawa-core/dist/embedded/tilawa-embedded.js` as the ass
 cd packages/tilawa-core && npm ci && npm run build     # the engine bundle
 cd ../tilawa-android
 ./gradlew test                                          # JVM, no network: QuickJS and ONNX Runtime on the build machine
-./gradlew connectedDebugAndroidTest                     # a device or emulator: the real v2 lite model
+./gradlew connectedDebugAndroidTest                     # a device or emulator: the real v3 lite model
 ```
 
-- **`./gradlew test`** builds libtilawa for the build machine as well (task `hostJni`, the same CMake project) and runs the engine with ONNX Runtime's desktop build. On the tiny fixture models in `packages/tilawa-core/test/fixtures` (one of them with extra output heads) it recites the Yā-Sīn test clip and expects exactly the events `@tilawa/core/node` produces (`src/sharedTest/fixtures/expected/`). With the v2 lite model in `~/.cache/tilawa` it runs the three lite scenarios below and gets Node's events byte for byte; without it that test is skipped. The model and the reference are served from a folder as `file://` URLs, so download, verification and the cache run too. Telemetry is checked against a server on localhost: on by default with `platform: "android"` and the app id, nothing sent with `telemetry = false`. Nothing reaches the network.
-- **`connectedDebugAndroidTest`** packs the v2 lite model from `~/.cache/tilawa` (where `@tilawa/core/node` caches it, or `-Ptilawa.modelsDir=...`) into the test APK. On the device it expects `@tilawa/core/node`'s events for the near-silent fixture clip, for Yā-Sīn 36:1–5 in free recitation, and for a memorization of 36:1–5 with ayah 3 cut out (a `skipped_passage`, suspected then confirmed). Every field must match, except the scores (`confidence`, `cost`, `per`), which may differ by 0.05: ONNX Runtime's int8 kernels on arm64 return log-probabilities up to 0.23 apart from the macOS build Node uses, on identical inputs. On the emulator the first two scenarios are byte-identical and the third differs only in its scores. It also logs the timings under [Measured](#measured) (`adb logcat -s TilawaBench`). It is skipped when the model isn't there.
+- **`./gradlew test`** builds libtilawa for the build machine as well (task `hostJni`, the same CMake project) and runs the engine with ONNX Runtime's desktop build. On the tiny fixture models in `packages/tilawa-core/test/fixtures` (one of them with extra output heads) it recites the Yā-Sīn test clip and expects exactly the events `@tilawa/core/node` produces (`src/sharedTest/fixtures/expected/`). With the v3 lite model in `~/.cache/tilawa` it runs the three lite scenarios below and gets Node's events byte for byte; without it that test is skipped. The model and the reference are served from a folder as `file://` URLs, so download, verification and the cache run too. Telemetry is checked against a server on localhost: on by default with `platform: "android"` and the app id, nothing sent with `telemetry = false`. Nothing reaches the network.
+- **`connectedDebugAndroidTest`** packs the v3 lite model from `~/.cache/tilawa` (where `@tilawa/core/node` caches it, or `-Ptilawa.modelsDir=...`) into the test APK. On the device it expects `@tilawa/core/node`'s events for the near-silent fixture clip, for Yā-Sīn 36:1–5 in free recitation, and for a memorization of 36:1–5 with ayah 3 cut out (a `skipped_passage`, suspected then confirmed). Every field must match, except the scores (`confidence`, `cost`, `per`), which may differ by 0.05: ONNX Runtime's int8 kernels on arm64 return log-probabilities up to 0.23 apart from the macOS build Node uses, on identical inputs. On the emulator the first two scenarios are byte-identical and the third differs only in its scores. It also logs the timings under [Measured](#measured) (`adb logcat -s TilawaBench`). It is skipped when the model isn't there.
 - `node scripts/expected-events.mjs` regenerates the expected events from `@tilawa/core/node`.
 
 ## Example app

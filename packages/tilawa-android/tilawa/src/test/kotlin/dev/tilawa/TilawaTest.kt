@@ -60,17 +60,22 @@ class TilawaTest {
     @Test fun `the AAR ships the built @tilawa core embedded bundle`() =
         assertArrayEquals(File(core, "dist/embedded/tilawa-embedded.js").readBytes(), bundle.readBytes())
 
+    @Test fun `pronunciation mode goes to the engine as its policy JSON`() {
+        assertEquals("true", SessionPolicy(pronunciation = SessionPolicy.Pronunciation.All).toJson().get("pronunciation").toString())
+        assertEquals("""{"classes":["madd_natural"]}""", SessionPolicy(pronunciation = SessionPolicy.Pronunciation.Only(listOf("madd_natural"))).toJson().get("pronunciation").toString())
+    }
+
     @Test fun `a v1 tiny model session yields @tilawa core node's events`() = parity("tiny", "tiny-yasin-free")
 
     // A schema-2 model with extra heads (gem, boundary, conf): outputs the host doesn't know reach the engine.
     @Test fun `a multi-head tiny model session yields @tilawa core node's events`() = parity("tiny-v2", "tiny-v2-yasin-free")
 
     // ONNX Runtime's desktop build runs the same kernels as Node's on this machine, so even the scores match exactly.
-    @Test fun `the v2 lite model yields @tilawa core node's events byte for byte`() = runBlocking {
-        val model = File(System.getProperty("tilawa.modelsDir")!!, "tilawa-v2-lite-c16-l128-int8@1/model.onnx")
+    @Test fun `the v3 lite model yields @tilawa core node's events byte for byte`() = runBlocking {
+        val model = File(System.getProperty("tilawa.modelsDir")!!, "tilawa-v3-lite-c16-l256-int8@1/model.onnx")
         assumeTrue("needs the lite model in tilawa.modelsDir", model.isFile)
         val registry = tmp.newFolder("registry-lite")
-        model.copyTo(File(registry, "models/tilawa-v2-lite-c16-l128-int8/1/model.onnx"))
+        model.copyTo(File(registry, "models/tilawa-v3-lite-c16-l256-int8/1/model.onnx"))
         File(core, "assets/ref-v3.json").copyTo(File(registry, "reference/ref-v3.json"))
         val tilawa = Tilawa.create(bundle.readBytes(), tmp.newFolder(), "dev.tilawa.test", null, TilawaOptions(assetBase = registry.toURI().toString(), telemetry = false))
         val silence = Clip.wav(File(core, "test/fixtures/tlog-clean-00010-630.wav").readBytes())

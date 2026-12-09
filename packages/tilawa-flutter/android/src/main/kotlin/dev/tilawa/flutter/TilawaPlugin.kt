@@ -126,7 +126,7 @@ class TilawaPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventChanne
                 tilawas.remove(id)?.let(::drop)?.dispose()
                 val t = Tilawa.create(context, TilawaOptions(
                     tier = o["tier"] as String,
-                    models = o["models"] as String? ?: "v2",
+                    models = o["models"] as String?,
                     assetBase = o["assetBase"] as String?,
                     threads = o["threads"] as Int?,
                     telemetry = o["telemetry"] as Boolean,

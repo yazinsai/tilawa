@@ -72,7 +72,7 @@ Ship per-ABI APKs or an App Bundle: ONNX Runtime adds about 38 MB per ABI, and `
 
 ### Web
 
-Nothing to add. The plugin ships `@tilawa/core/web` as one ES module (`assets/tilawa-web.js`, 1.1 MB, bundled into web builds only) and imports it when you call `Tilawa.create`. The model, the Quran reference and ONNX Runtime's WebAssembly files download from `https://tilawa.dev/v2/` (or your `assetBase`), as on any Tilawa web app.
+Nothing to add. The plugin ships `@tilawa/core/web` as one ES module (`assets/tilawa-web.js`, 1.1 MB, bundled into web builds only) and imports it when you call `Tilawa.create`. The model, the Quran reference and ONNX Runtime's WebAssembly files download from `https://tilawa.dev/v3/` (or your `assetBase`), as on any Tilawa web app.
 
 - The microphone needs `https` or `localhost`. Call `listen` from a tap.
 - With a Content Security Policy, allow `connect-src https://tilawa.dev` and `script-src 'wasm-unsafe-eval'`.
@@ -107,7 +107,7 @@ await session.dispose();
 await tilawa.dispose();
 ```
 
-`startFreeRecitation()` starts a session that finds the place anywhere in the Quran. Both take an optional `SessionPolicy(confirm: Confirm.nextWord, minConfidence: 0.6, countSelfCorrections: false)`.
+`startFreeRecitation()` starts a session that finds the place anywhere in the Quran. Both take an optional `SessionPolicy(confirm: Confirm.nextWord, minConfidence: 0.6, countSelfCorrections: false)`. `pronunciation: Pronunciation.all` (or `Pronunciation.only(['madd_natural'])`) turns on Pronunciation Mode.
 
 The engine returns positions, not text. Show the words from your own Quran text: `word` indexes an ayah's Uthmani words as the reference lists them.
 
@@ -139,8 +139,8 @@ Every error is a `TilawaException` with a `name`, a `message` and, for some, a `
 | `TilawaOptions` | Default | Meaning |
 |---|---|---|
 | `tier` | `TilawaTier.auto` | `lite`, `full`, or `auto`: lite on phones, full on a Mac, the browser's best guess on the web. |
-| `models` | `v2` | `v1` loads the 1.0 models. |
-| `assetBase` | `https://tilawa.dev/v2/` | A mirror for the models, the reference and (on the web) ONNX Runtime. |
+| `models` | `v3` | `v2` loads the 2.0 models, `v1` the 1.0 models. |
+| `assetBase` | `https://tilawa.dev/v3/` | A mirror for the models, the reference and (on the web) ONNX Runtime. |
 | `threads` | `1` | ONNX Runtime threads. |
 | `telemetry` | `true` | See [Telemetry](#telemetry). |
 | `onProgress` | none | Download progress of the model and the reference. |
@@ -193,6 +193,6 @@ The example downloads the lite model, listens to the microphone, and has two deb
 
 `assets/tilawa-web.js` is a build of `packages/tilawa-core`'s web entry with ONNX Runtime inside. After changing the engine or bumping its pin, run `npm run sync-flutter` in `packages/tilawa-core`; its vitest suite fails while the copy is stale.
 
-In this repository the plugin builds against the Swift SDK in the same checkout (`darwin/tilawa_sdk/Package.swift` looks for it); from a release it would use `https://github.com/yazinsai/tilawa` from 3.0.0.
+In this repository the plugin builds against the Swift SDK in the same checkout (`darwin/tilawa_sdk/Package.swift` looks for it); from a release it would use `https://github.com/yazinsai/tilawa` from 2.3.0 (tag `v2.3.0`).
 
 The package is `tilawa_sdk`, not `tilawa`: Flutter names a plugin's Swift module after the package, and Xcode compares module names without case, so a module `tilawa` can't import the Swift SDK's `Tilawa`.

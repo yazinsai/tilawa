@@ -98,14 +98,18 @@ void main() {
   test('pushes go as float32 samples; memorization sends the passage and the policy', () async {
     final tilawa = await Tilawa.create();
     final session = await tilawa.startMemorization(const Passage(surah: 36, fromAyah: 1, toAyah: 5),
-        policy: const SessionPolicy(confirm: Confirm.nextWord, minConfidence: 0.7));
+        policy: const SessionPolicy(confirm: Confirm.nextWord, minConfidence: 0.7, pronunciation: Pronunciation.only(['madd_natural'])));
     await session.pushAudio(Float32List.fromList([0.5, -0.25]));
     final drained = await session.end();
     final mistakes = await session.mistakes();
 
     final started = calls[1].arguments as Map;
     expect(started['passage'], {'surah': 36, 'fromAyah': 1, 'toAyah': 5});
-    expect(started['policy'], {'confirm': {'after': 'next-word'}, 'minConfidence': 0.7});
+    expect(started['policy'], {
+      'confirm': {'after': 'next-word'},
+      'minConfidence': 0.7,
+      'pronunciation': {'classes': ['madd_natural']},
+    });
     expect(session.mode, 'memorization');
     final push = calls[2].arguments as Map;
     expect([push['session'], push['samples'], push['sampleRate']], [session.id, [0.5, -0.25], 16000]);
