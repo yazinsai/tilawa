@@ -64,9 +64,9 @@ public struct TilawaOptions: Sendable {
 
     /// `auto` is `lite` on iPhone and iPad and `full` on a Mac.
     public var tier: Tier = .auto
-    /// `"v2"` (default) or `"v1"`.
+    /// `"v3"` (default), `"v2"` or `"v1"`.
     public var models: String?
-    /// Mirror for the models and the reference. Default `https://tilawa.dev/v2/`.
+    /// Mirror for the models and the reference. Default `https://tilawa.dev/v3/`.
     public var assetBase: URL?
     /// ONNX Runtime intra-op threads. Default 1.
     public var threads: Int?
@@ -154,11 +154,45 @@ public struct SessionPolicy: Codable, Sendable, Equatable {
     public var minConfidence: Double?
     /// Whether `resolved` mistakes count in `mistakes()`. Default false.
     public var countSelfCorrections: Bool?
+    /// Opt-in Pronunciation Mode (v3 models). Default off.
+    public var pronunciation: Pronunciation?
 
-    public init(confirm: Confirm? = nil, minConfidence: Double? = nil, countSelfCorrections: Bool? = nil) {
+    /// Pronunciation Mode: check aligned words for makharij, harakat, shadda, madd and tajweed too.
+    public enum Pronunciation: Codable, Sendable, Equatable {
+        /// Every pronunciation class.
+        case all
+        /// Only these classes.
+        case only([ErrorClass])
+
+        public init(from decoder: Decoder) throws {
+            struct C: Decodable { var classes: [ErrorClass]? }
+            if let on = try? decoder.singleValueContainer().decode(Bool.self) {
+                guard on else { throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "pronunciation: false is no policy; leave it out")) }
+                self = .all
+            } else {
+                self = try C(from: decoder).classes.map(Self.only) ?? .all
+            }
+        }
+
+        public func encode(to encoder: Encoder) throws {
+            switch self {
+            case .all:
+                var c = encoder.singleValueContainer()
+                try c.encode(true)
+            case .only(let classes):
+                var c = encoder.container(keyedBy: Keys.self)
+                try c.encode(classes, forKey: .classes)
+            }
+        }
+
+        private enum Keys: String, CodingKey { case classes }
+    }
+
+    public init(confirm: Confirm? = nil, minConfidence: Double? = nil, countSelfCorrections: Bool? = nil, pronunciation: Pronunciation? = nil) {
         self.confirm = confirm
         self.minConfidence = minConfidence
         self.countSelfCorrections = countSelfCorrections
+        self.pronunciation = pronunciation
     }
 }
 

@@ -32,10 +32,10 @@ class TilawaOptions {
   /// [TilawaTier.auto] is `lite` on phones and the web's own choice in a browser, `full` on a Mac.
   final TilawaTier tier;
 
-  /// `v2` (default) or `v1`.
+  /// `v3` (default), `v2` or `v1`.
   final String? models;
 
-  /// Mirror for the models and the reference. Default `https://tilawa.dev/v2/`.
+  /// Mirror for the models and the reference. Default `https://tilawa.dev/v3/`.
   final String? assetBase;
 
   /// ONNX Runtime intra-op threads. Default 1.
@@ -97,7 +97,7 @@ class Passage {
 
 /// docs/api.md#sessionpolicy. Null fields take the engine's defaults.
 class SessionPolicy {
-  const SessionPolicy({this.confirm, this.minConfidence, this.countSelfCorrections});
+  const SessionPolicy({this.confirm, this.minConfidence, this.countSelfCorrections, this.pronunciation});
 
   final Confirm? confirm;
 
@@ -107,11 +107,28 @@ class SessionPolicy {
   /// Whether `resolved` mistakes count in `mistakes()`. Default false.
   final bool? countSelfCorrections;
 
+  /// Opt-in Pronunciation Mode (v3 models). Null is off.
+  final Pronunciation? pronunciation;
+
   Map<String, Object?> _toMap() => {
         if (confirm case final c?) 'confirm': {'after': c._after, 'ms': ?c._ms},
         'minConfidence': ?minConfidence,
         'countSelfCorrections': ?countSelfCorrections,
+        if (pronunciation case final p?) 'pronunciation': p._classes == null ? true : {'classes': p._classes},
       };
+}
+
+/// Pronunciation Mode: check aligned words for makharij, harakat, shadda, madd and tajweed too.
+final class Pronunciation {
+  /// Only these classes (`short_vowel`, `madd_natural`, ...).
+  const Pronunciation.only(List<String> classes) : _classes = classes;
+
+  const Pronunciation._() : _classes = null;
+
+  /// Every pronunciation class.
+  static const all = Pronunciation._();
+
+  final List<String>? _classes;
 }
 
 /// When a suspected mistake is confirmed.

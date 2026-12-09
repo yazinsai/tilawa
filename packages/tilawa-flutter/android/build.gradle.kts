@@ -1,5 +1,5 @@
 group = "dev.tilawa.flutter"
-version = "3.0.0"
+version = "2.3.0"
 
 buildscript {
     repositories {
@@ -35,5 +35,5 @@ kotlin {
 
 dependencies {
     // @tilawa/core's version: the Android SDK is versioned with the engine it carries. See README.md, Android.
-    implementation("dev.tilawa:tilawa-android:2.1.0")
+    implementation("dev.tilawa:tilawa-android:2.2.0")
 }

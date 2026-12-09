@@ -1,6 +1,6 @@
 // The events @tilawa/core/node produces for the fixture clips, one JSON line per event: what the Android SDK must reproduce.
 //   node scripts/expected-events.mjs            # after `npm run build` in packages/tilawa-core
-// tiny: the tiny fixture models. lite: the registry's v2 lite model, from ~/.cache/tilawa.
+// tiny: the tiny fixture models. lite: the registry's v3 lite model (the default), from ~/.cache/tilawa.
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";

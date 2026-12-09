@@ -14,9 +14,9 @@ import org.json.JSONObject
 data class TilawaOptions(
     /** `"auto"` (lite, on phones), `"lite"` or `"full"`. */
     val tier: String = "auto",
-    /** `"v2"` or `"v1"`. */
-    val models: String = "v2",
-    /** Where models and the reference are fetched from. Default `https://tilawa.dev/v2/`. */
+    /** `"v3"` (default), `"v2"` or `"v1"`. Null takes @tilawa/core's default. */
+    val models: String? = null,
+    /** Where models and the reference are fetched from. Default `https://tilawa.dev/v3/`. */
     val assetBase: String? = null,
     /** ONNX Runtime intra-op threads. Default 1. */
     val threads: Int? = null,
@@ -44,6 +44,8 @@ data class SessionPolicy(
     val minConfidence: Double? = null,
     val countSelfCorrections: Boolean? = null,
     val evidenceMs: Int? = null,
+    /** Opt-in Pronunciation Mode (v3 models). Null is off. */
+    val pronunciation: Pronunciation? = null,
     /** Fields a later engine adds, passed through as JSON. */
     val extra: Map<String, Any?> = emptyMap(),
 ) {
@@ -51,6 +53,14 @@ data class SessionPolicy(
     sealed interface Confirm {
         data class AfterDelay(val ms: Long) : Confirm
         data object AfterNextWord : Confirm
+    }
+
+    /** Pronunciation Mode: check aligned words for makharij, harakat, shadda, madd and tajweed too. */
+    sealed interface Pronunciation {
+        /** Every pronunciation class. */
+        data object All : Pronunciation
+        /** Only these classes. */
+        data class Only(val classes: List<String>) : Pronunciation
     }
 
     internal fun toJson() = JSONObject(extra).apply {
@@ -62,6 +72,11 @@ data class SessionPolicy(
         putOpt("minConfidence", minConfidence)
         putOpt("countSelfCorrections", countSelfCorrections)
         putOpt("evidenceMs", evidenceMs)
+        when (pronunciation) {
+            Pronunciation.All -> put("pronunciation", true)
+            is Pronunciation.Only -> put("pronunciation", JSONObject().put("classes", JSONArray(pronunciation.classes)))
+            null -> {}
+        }
     }
 }
 
@@ -148,7 +163,7 @@ class Tilawa private constructor(
             val engine = Engine(cacheDir, store, options.onProgress)
             try {
                 engine.boot(bundle)
-                val o = JSONObject(options.extra).put("tier", options.tier).put("models", options.models).put("recordEvidence", options.recordEvidence)
+                val o = JSONObject(options.extra).put("tier", options.tier).putOpt("models", options.models).put("recordEvidence", options.recordEvidence)
                     .putOpt("assetBase", options.assetBase).putOpt("threads", options.threads).putOpt("providers", options.providers?.let(::JSONArray))
                 if (!options.telemetry) o.put("telemetry", false)
                 val (model, capabilities) = engine.call("create", JSONObject().put("options", o).put("app", app).putOpt("platform", options.telemetryPlatform))

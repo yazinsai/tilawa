@@ -33,6 +33,15 @@ final class EventTests: XCTestCase {
         XCTAssertTrue(json.contains(#""after":"next-word""#))
         XCTAssertEqual(try JSONDecoder().decode(SessionPolicy.self, from: Data(json.utf8)).confirm, .nextWord)
     }
+
+    func testPronunciationEncodesAsTheEngineReadsIt() throws {
+        for (policy, expected) in [(SessionPolicy.Pronunciation.all, #"{"pronunciation":true}"#),
+                                   (.only(["madd_natural"]), #"{"pronunciation":{"classes":["madd_natural"]}}"#)] {
+            let encoded = try JSONEncoder().encode(SessionPolicy(pronunciation: policy))
+            XCTAssertEqual(String(decoding: encoded, as: UTF8.self), expected)
+            XCTAssertEqual(try JSONDecoder().decode(SessionPolicy.self, from: encoded).pronunciation, policy)
+        }
+    }
 }
 
 final class FileCacheTests: XCTestCase {

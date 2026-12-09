@@ -9,7 +9,7 @@ iOS 15.4+ and macOS 14+. One dependency: ONNX Runtime 1.24.3, which SwiftPM fetc
 In Xcode, choose **File > Add Package Dependencies** and enter `https://github.com/yazinsai/tilawa`. Or, in `Package.swift`:
 
 ```swift
-.package(url: "https://github.com/yazinsai/tilawa", from: "3.0.0"),
+.package(url: "https://github.com/yazinsai/tilawa", from: "2.3.0"),
 // and in your target:
 .product(name: "Tilawa", package: "tilawa"),
 ```
@@ -55,7 +55,7 @@ print(try await session.mistakes())
 await tilawa.dispose()
 ```
 
-`startMemorization(Passage(surah: 18, fromAyah: 60, toAyah: 70), policy: SessionPolicy(confirm: .nextWord))` starts a session for a declared passage. The engine returns positions, not text. Show words from your own Quran text. The reference the SDK downloads, `<cacheDirectory>/reference/ref-v3.json`, lists each ayah's Uthmani words under `ayahs[].w`, as the example app does.
+`startMemorization(Passage(surah: 18, fromAyah: 60, toAyah: 70), policy: SessionPolicy(confirm: .nextWord))` starts a session for a declared passage. `SessionPolicy(pronunciation: .all)` (or `.only(["madd_natural"])`) turns on Pronunciation Mode. The engine returns positions, not text. Show words from your own Quran text. The reference the SDK downloads, `<cacheDirectory>/reference/ref-v3.json`, lists each ayah's Uthmani words under `ayahs[].w`, as the example app does.
 
 `tier: .auto` (the default) loads the `lite` model on iPhone and iPad and `full` (68 MB) on a Mac.
 
@@ -131,8 +131,8 @@ A session's start is sent as it starts, so a session cut off mid-way still count
 | `TilawaOptions` | Default | Meaning |
 |---|---|---|
 | `tier` | `.auto` | `.lite`, `.full`, or `.auto` (lite on iPhone and iPad, full on a Mac). |
-| `models` | `"v2"` | `"v1"` loads the 1.0 models. |
-| `assetBase` | `https://tilawa.dev/v2/` | A mirror for the models and the reference. |
+| `models` | `"v3"` | `"v2"` loads the 2.0 models, `"v1"` the 1.0 models. |
+| `assetBase` | `https://tilawa.dev/v3/` | A mirror for the models and the reference. |
 | `threads` | `1` | ONNX Runtime intra-op threads. |
 | `recordEvidence` | `false` | Keep each session's phoneme evidence for `session.evidenceJSON()`. |
 | `telemetry` | `true` | See [Telemetry](#telemetry). |
@@ -168,6 +168,6 @@ swift test                                                                     #
 xcodebuild test -scheme Tilawa -destination 'platform=iOS Simulator,name=iPhone 17'
 ```
 
-`LiteModelTests` runs the real v2 lite model on Yā-Sīn 36:1–5 and checks that the events equal `@tilawa/core/node`'s. It reads the model from `~/.cache/tilawa`, where any `@tilawa/core/node` lite session puts it, and is skipped without it. To regenerate the expected events, build `packages/tilawa-core` and run `node packages/tilawa-swift/scripts/expected-events.mjs`.
+`LiteModelTests` runs the real v3 lite model on Yā-Sīn 36:1–5 and checks that the events equal `@tilawa/core/node`'s. It reads the model from `~/.cache/tilawa`, where any `@tilawa/core/node` lite session puts it, and is skipped without it. To regenerate the expected events, build `packages/tilawa-core` and run `node packages/tilawa-swift/scripts/expected-events.mjs`.
 
 The example app is in `Example/`. Open `TilawaExample.xcodeproj`, or regenerate it with `xcodegen` from `project.yml`. Its **Play sample** button recites the Yā-Sīn clip into a session in real time, for the simulator, whose microphone is unreliable.
