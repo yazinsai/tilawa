@@ -15,8 +15,9 @@ import "./mushaf.css";
 import { fetchFieldData } from "./field";
 import { AR } from "./i18n";
 import { ayahKey, splitDisplayWords, type QuranText } from "./lib/quran-words";
+import { surahWords } from "./lib/transliteration";
 import { BookGL, gutter, sheet, FLAT, NX, NY, type Pose, type SheetDraw } from "./mushaf/gl";
-import { arabicDigits, blank as paper, FONT, inkPage, layoutPage, measureWords, PageArt, PH, PW, type Ayah, type Lights } from "./mushaf/page";
+import { arabicDigits, blank as paper, FONT, inkPage, LATIN, layoutPage, measureWords, PageArt, PH, PW, type Ayah, type Lights } from "./mushaf/page";
 import { OPENING } from "./mushaf/opening";
 import type { PageRequest } from "./mushaf/pages.worker";
 
@@ -48,6 +49,10 @@ export interface Mushaf {
   setText(text: QuranText): void;
   /** Sets the spread an ayah is on ahead of time, so a turn to it lands sharp. */
   preload(index: number): void;
+  /** The Transliteration book switch: each word's Latin under it on the pages. Fetches the surahs it draws, and redraws the pages when they arrive. */
+  setBook(on: boolean): void;
+  /** The book's text size: how much larger than the first size the Latin is set (1: the first size). Redraws the pages when it changes. */
+  setBookZoom(zoom: number): void;
   /** Called with the page each turn lands on. */
   onTurn: ((page: number) => void) | null;
   /** Called when the reader turns a page themselves. */
@@ -104,8 +109,22 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
   for (let n = navigator.hardwareConcurrency >= 4 ? 2 : 1; pool.length < n; ) {
     try { pool.push({ worker: new Worker(new URL("./mushaf/pages.worker.ts", import.meta.url), { type: "module" }), busy: 0 }); } catch { break; }
   }
-  await document.fonts.load(`100px ${FONT}`, "بسم").catch(() => {});
+  await Promise.all([
+    document.fonts.load(`100px ${FONT}`, "بسم").catch(() => {}),
+    // The Latin font, with the marks transliteration needs (ā and ḥ are in its extended subset, ʿ too).
+    document.fonts.load(`100px ${LATIN}`, "aāḥʿ").catch(() => {}),
+  ]);
   stage.append(root);
+  // The recitation header wraps to several rows on a phone. Its measured bottom is where the book may start (--head, see mushaf.css).
+  const headRow = stage.querySelector<HTMLElement>("#recitation .place-row");
+  if (headRow) {
+    const measure = () => {
+      const h = headRow.getBoundingClientRect();
+      stage.style.setProperty("--head", h.height ? `${Math.ceil(h.bottom - stage.getBoundingClientRect().top)}px` : "0px");
+    };
+    new ResizeObserver(measure).observe(headRow);
+    measure();
+  }
   const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
 
   // ------------------------------------------------------------------------------------------- The text
@@ -134,16 +153,36 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
     const text = lines?.[i] ?? data.verses[`${s}:${a}`];
     return text ? (split[i] = splitDisplayWords(text, s, a)) : null;
   };
-  const ayahsOf = (p: number): Ayah[] | null => {
+  const ayahsOf = (p: number, lo = false): Ayah[] | null => {
     const out: Ayah[] = [];
     for (let i = pageStart[p - 1]; i < pageStart[p]; i++) {
       const words = wordsOf(i);
       if (!words) return null;
       const [surah, ayah] = ref(i);
-      out.push({ surah, ayah, index: i, words, name: meta.namesAr[surah - 1] });
+      const ayahRef: Ayah = { surah, ayah, index: i, words, name: meta.namesAr[surah - 1] };
+      const tr = bookOn ? bookLines(surah, !lo)?.[ayah - 1] : undefined;
+      if (tr?.length === words.length) ayahRef.tr = tr;
+      out.push(ayahRef);
     }
     return out;
   };
+  // The Transliteration book: lines by surah once they arrive. A page asked for while its surah is on the way is drawn
+  // without them and drawn again on arrival (forget(false) drops every page, so a redraw is the same as a first draw).
+  let bookOn = false;
+  let bookZoom = 1; // how much larger than the first size the Latin is set
+  const trLines = new Map<number, string[][]>();
+  const trAsked = new Set<number>();
+  // Blurry riffle pages (lo) use what has arrived but fetch nothing: a riffle flies past surahs nobody stops to read.
+  function bookLines(surah: number, fetchIt: boolean): string[][] | undefined {
+    const got = trLines.get(surah);
+    if (got || trAsked.has(surah) || !fetchIt) return got;
+    trAsked.add(surah); // a failure isn't retried until the switch is turned off and on again
+    surahWords(surah).then((words) => {
+      trLines.set(surah, words);
+      if (bookOn) { forget(false); wake(); }
+    }, (e) => console.warn("transliteration:", e));
+    return undefined;
+  }
   // The surah after the page's last ayah: its title can close the page.
   const nextOf = (p: number) => meta.namesAr[surahOf[pageStart[p] - 1] + 1] ?? "";
   const headOf = (p: number): [string, string] => {
@@ -179,7 +218,7 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
     const key = keyOf(p, lo);
     const a = arts.get(key);
     if (a) return a;
-    const lay = layoutPage(p, ayahsOf(p), headOf(p), data.lines?.[p - 1], nextOf(p)), { base, inked } = inkPage(lay, scaleOf(lo));
+    const lay = layoutPage(p, ayahsOf(p, lo), headOf(p), data.lines?.[p - 1], nextOf(p), bookZoom), { base, inked } = inkPage(lay, scaleOf(lo));
     return keep(key, new PageArt(lay, scaleOf(lo), base, inked));
   }
   /** The texture of page p, drawn with this take's lights. */
@@ -215,7 +254,7 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
     if (ready(p, lo) || asked.has(key)) return;
     if (!pool.length) return void (queue.some(([q, l]) => q === p && l === lo) || queue.push([p, lo]));
     asked.add(key);
-    const req: PageRequest = { id: generation, page: p, ayahs: ayahsOf(p), head: headOf(p), printed: data.lines?.[p - 1] ?? null, next: nextOf(p), scale: scaleOf(lo), bare: !lo };
+    const req: PageRequest = { id: generation, page: p, ayahs: ayahsOf(p, lo), head: headOf(p), printed: data.lines?.[p - 1] ?? null, next: nextOf(p), scale: scaleOf(lo), bare: !lo, latinZoom: bookZoom };
     const w = pool.reduce((x, y) => (y.busy < x.busy ? y : x));
     w.busy++;
     w.worker.postMessage(req);
@@ -517,7 +556,7 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
       const [wx, wy] = book.unproject(x, y, pageZ() * 0.7);
       const p = wx < 0 ? baseL : baseR, ux = (wx < 0 ? 1 + wx / pw : wx / pw) * PW, uy = ((ph / 2 - wy) / ph) * PH;
       const a = arts.get(`${p}:hi`);
-      if (a && Math.abs(wx) <= pw) for (const w of a.art.lay.words.values()) if (!w.end && ux >= w.x0 && ux <= w.x1 && Math.abs(uy - (w.y - a.art.lay.f * 0.2)) < a.art.lay.f * 0.75) { found = w.k; break; }
+      if (a && Math.abs(wx) <= pw) for (const w of a.art.lay.words.values()) if (!w.end && ux >= w.x0 && ux <= w.x1 && Math.abs(uy - (w.y - a.art.lay.u * 0.2)) < a.art.lay.u * 0.75) { found = w.k; break; }
     }
     root.style.cursor = found ? "pointer" : "";
     if (found !== lights.hover) { lights.hover = found; version++; }
@@ -752,6 +791,20 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
     preload(i) {
       const p = norm(pageOf(i));
       prepare(p, false); prepare(p + 1, false);
+    },
+    setBook(on) {
+      if (on === bookOn) return;
+      bookOn = on;
+      if (!on) trAsked.clear();
+      forget(false);
+      wake();
+    },
+    setBookZoom(zoom) {
+      if (zoom === bookZoom) return;
+      bookZoom = zoom;
+      if (!bookOn) return; // pages drawn without the book don't change
+      forget(false);
+      wake();
     },
     onTurn: null,
     onUser: null,

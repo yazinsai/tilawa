@@ -14,6 +14,7 @@ import { EXPLAIN, isShown } from "./lib/explain";
 import { ayahKey, displayIndex, indexQuran, surahList, type QuranText, type QuranVerse } from "./lib/quran-words";
 import { prepareMic } from "./lib/mic";
 import { VoiceMonitor, type VoiceInputState } from "./lib/voice-meter";
+import * as translit from "./lib/transliteration";
 import { cleanupOldClient } from "./migrate";
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -45,6 +46,8 @@ if (params.get("hero") !== "field") {
   document.body.classList.add("hero-mushaf");
   hero = createMushaf($("stage")).then((m) => {
     field = mushaf = m;
+    m.setBook(translit.isBookOn());
+    m.setBookZoom(translit.bookScale(translit.bookSize()));
     const ex = (example = createMushafExample(m, { status: $("example-status"), note: $("example-note") }));
     // Turning pages by hand: the example steps aside.
     m.onUser = () => {
@@ -208,6 +211,7 @@ async function start(passage?: MemorizationPassage) {
       startVoiceMonitor(streamPromise);
     } catch (e) {
       session.dispose();
+      current.view.close();
       showMicError(e);
       return;
     }
@@ -235,6 +239,7 @@ async function stop() {
     console.error(e);
   }
   take = null;
+  t.view.close();
   $<HTMLButtonElement>("btn-stop").disabled = false;
   const mistakes = t.session.mistakes().filter(isShown);
   $("summary").textContent = summary(t.view.quran, ayahsRecited(t.events), mistakes.length);
@@ -405,7 +410,15 @@ class RecitationView {
   private spans: HTMLSpanElement[] = [];
   private readonly marks = new Map<string, CheckerEvent>();
   private readonly ayah = $("ayah");
+  private readonly sub = $("tr-subtitle");
+  private readonly track = this.sub.firstElementChild as HTMLElement;
+  private words: HTMLSpanElement[] = [];
   readonly quran: QuranText;
+  /** Transliteration lines by surah, for the surahs fetched so far. */
+  private readonly lines = new Map<number, string[][]>();
+  private readonly fetching = new Set<number>();
+  private last: WordRef | null = null;
+  private closed = false;
 
   constructor(quran: QuranText, passage: MemorizationPassage | null) {
     this.quran = quran;
@@ -418,6 +431,46 @@ class RecitationView {
     $("hint").textContent = passage ? t("Begin the passage when you're ready.", "ابدأ المقطع متى شئت.") : t("Recite a few words. Tilawa will find your place.", "اقرأ بضع كلمات، وسيعرف تلاوة موضعك.");
     $("hint").hidden = false;
     $("live-title").textContent = t("Listening", "جارٍ الاستماع");
+    $("tr-error").hidden = true;
+    this.sub.hidden = true;
+    this.track.replaceChildren();
+    if (passage) this.fetchLines(passage.surah);
+  }
+
+  /** The take is over: late answers must not touch the next take's display. */
+  close() {
+    this.closed = true;
+    this.sub.hidden = true;
+    this.track.replaceChildren();
+  }
+
+  /** The switch changed: draw the current ayah again, with or without its transliteration. */
+  refresh() {
+    $("tr-error").hidden = true;
+    if (!this.last) return;
+    this.shown = null;
+    this.showWord(this.last);
+  }
+
+  /** Fetches a surah's lines when the switch is on. A failure shows a note, and the next ayah tries again. */
+  private fetchLines(surah: number) {
+    if (!translit.isOn() || this.lines.has(surah) || this.fetching.has(surah)) return;
+    this.fetching.add(surah);
+    translit.surahWords(surah).then(
+      (words) => {
+        this.fetching.delete(surah);
+        if (this.closed) return;
+        this.lines.set(surah, words);
+        $("tr-error").hidden = true;
+        if (this.last?.surah === surah) this.refresh();
+      },
+      (e) => {
+        this.fetching.delete(surah);
+        if (this.closed) return;
+        console.warn("transliteration:", e);
+        $("tr-error").hidden = false;
+      },
+    );
   }
 
   handle(e: EngineEvent) {
@@ -461,12 +514,23 @@ class RecitationView {
     const key = ayahKey(w.surah, w.ayah);
     const ayah = this.quran.get(key);
     if (!ayah) return;
+    this.last = w;
     if (this.shown !== key) {
       this.shown = key;
+      this.fetchLines(w.surah);
+      const latin = translit.isOn() ? this.lines.get(w.surah)?.[w.ayah - 1] : undefined;
       this.spans = ayah.words.map((text, i) => {
         const span = document.createElement("span");
         span.className = "word";
         span.textContent = text;
+        if (latin?.[i]) {
+          const tr = document.createElement("span");
+          tr.className = "tr";
+          tr.dir = "ltr";
+          tr.lang = "ar-Latn";
+          tr.textContent = latin[i];
+          span.append(tr);
+        }
         span.dataset.index = String(i);
         span.style.setProperty("--i", String(i));
         return span;
@@ -480,6 +544,7 @@ class RecitationView {
       this.ayah.append(marker);
       this.ayah.dataset.ref = key;
       $("place").textContent = `${surahLabel(ayah, ayah.surah)} ${key}`;
+      this.buildSubtitle(latin);
       for (const m of this.marks.values()) this.applyMark(m);
     }
     const at = displayIndex(w.surah, w.ayah, w.word);
@@ -491,8 +556,58 @@ class RecitationView {
       s.classList.toggle("said", i < at);
       s.classList.toggle("current", i === at);
     });
+    this.moveSubtitle(at);
     this.ayah.dataset.word = String(w.word);
     mushaf?.follow(w.surah, w.ayah, at);
+  }
+
+  /** The lyrics subtitle (mushaf stage): this ayah's transliteration words, one per display word. The old line leaves upward, the new one comes in from below. */
+  private buildSubtitle(latin: string[] | undefined) {
+    const show = !!latin && document.body.classList.contains("hero-mushaf");
+    const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (!calm && !this.sub.hidden && this.track.childElementCount) {
+      const old = this.track.cloneNode(true) as HTMLElement;
+      old.classList.add("leaving");
+      this.sub.append(old);
+      old.addEventListener("animationend", () => old.remove(), { once: true });
+    }
+    this.sub.hidden = !show;
+    this.words = show
+      ? latin!.map((text, i) => {
+          const el = document.createElement("span");
+          el.className = "tr-w";
+          el.textContent = text;
+          el.dataset.index = String(i);
+          return el;
+        })
+      : [];
+    this.track.replaceChildren(...this.words);
+    this.track.classList.add("still");
+    if (!calm) {
+      this.track.classList.remove("entering");
+      void this.track.offsetWidth;
+      this.track.classList.add("entering");
+    }
+  }
+
+  /** Fades the words by distance from the current one, and slides the track so the current word sits left of centre. */
+  private moveSubtitle(at: number) {
+    if (this.sub.hidden) return;
+    this.words.forEach((el, i) => {
+      const d = i - at;
+      el.classList.toggle("said", d < 0);
+      el.classList.toggle("current", d === 0);
+      el.classList.toggle("mark", !!this.spans[i]?.classList.contains("mark"));
+      el.style.setProperty("--o", String(d === 0 ? 1 : d < 0 ? [0, 0.45, 0.2][-d] ?? 0 : d <= 4 ? 0.35 : d === 5 ? 0.15 : 0));
+    });
+    const now = this.words[at];
+    if (!now) return;
+    const x = this.sub.clientWidth * 0.4 - (now.offsetLeft + now.offsetWidth / 2);
+    this.track.style.transform = `translateX(${x}px)`;
+    if (this.track.classList.contains("still")) {
+      void this.track.offsetWidth;
+      this.track.classList.remove("still");
+    }
   }
 
   private checker(e: CheckerEvent) {
@@ -505,6 +620,7 @@ class RecitationView {
       // A self-correction: take the note back.
       document.querySelector(`[data-note="${CSS.escape(e.id)}"]`)?.remove();
       this.spanFor(e.location)?.classList.remove("mark");
+      if (this.shown === ayahKey(e.location.surah, e.location.ayah)) this.words[displayIndex(e.location.surah, e.location.ayah, e.location.word)]?.classList.remove("mark");
       mushaf?.mark(e.location.surah, e.location.ayah, displayIndex(e.location.surah, e.location.ayah, e.location.word), false);
       $("notes-wrap").hidden = !$("notes").childElementCount;
     }
@@ -521,6 +637,7 @@ class RecitationView {
     const span = this.spanFor(e.location);
     if (!span || !isShown(e)) return;
     span.classList.add("mark");
+    this.words[displayIndex(surah, ayah, word)]?.classList.add("mark");
     span.dataset.mark = e.errorClass;
     span.title = EXPLAIN[e.errorClass].text;
   }
@@ -553,6 +670,47 @@ class RecitationView {
 }
 
 const toArabicDigits = (n: number) => String(n).replace(/\d/g, (d) => "٠١٢٣٤٥٦٧٨٩"[Number(d)]);
+
+// The transliteration switch: it starts off, and turning it on mid-recitation redraws the current ayah (the session keeps going).
+const trSwitch = $<HTMLButtonElement>("tr-switch");
+trSwitch.textContent = t("Transliteration", "الحروف اللاتينية");
+$("tr-error").textContent = t("Transliteration couldn't load.", "تعذّر تحميل الحروف اللاتينية.");
+trSwitch.setAttribute("aria-pressed", String(translit.isOn()));
+trSwitch.addEventListener("click", () => {
+  translit.setOn(!translit.isOn());
+  trSwitch.setAttribute("aria-pressed", String(translit.isOn()));
+  take?.view.refresh();
+});
+
+// The Transliteration book switch: independent of the first. It puts the Latin in place of each Arabic word on the mushaf pages.
+const trBookSwitch = $<HTMLButtonElement>("tr-book-switch");
+trBookSwitch.textContent = t("Transliteration book", "الحروف اللاتينية في المصحف");
+trBookSwitch.setAttribute("aria-pressed", String(translit.isBookOn()));
+trBookSwitch.addEventListener("click", () => {
+  translit.setBookOn(!translit.isBookOn());
+  trBookSwitch.setAttribute("aria-pressed", String(translit.isBookOn()));
+  mushaf?.setBook(translit.isBookOn());
+  showBookSize();
+});
+
+// The book's text size buttons: shown only while the book is on; the pages are drawn again at the new size.
+const trSmaller = $<HTMLButtonElement>("tr-book-smaller"), trLarger = $<HTMLButtonElement>("tr-book-larger");
+trSmaller.setAttribute("aria-label", t("Smaller text", "تصغير النص"));
+trLarger.setAttribute("aria-label", t("Larger text", "تكبير النص"));
+function showBookSize() {
+  const step = translit.bookSize();
+  trSmaller.hidden = trLarger.hidden = !translit.isBookOn();
+  trSmaller.disabled = step <= 1;
+  trLarger.disabled = step >= translit.BOOK_MAX_STEP;
+}
+function stepBookSize(by: number) {
+  translit.setBookSize(translit.bookSize() + by);
+  mushaf?.setBookZoom(translit.bookScale(translit.bookSize()));
+  showBookSize();
+}
+trSmaller.addEventListener("click", () => stepBookSize(-1));
+trLarger.addEventListener("click", () => stepBookSize(1));
+showBookSize();
 
 // ---------------------------------------------------------------------------------------------------------------
 // Declared passage picker
