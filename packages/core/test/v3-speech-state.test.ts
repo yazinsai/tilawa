@@ -77,15 +77,18 @@ describe("speech_state gating", () => {
     expect(gate({ cls: "wrong_word", llrFinal: 11, llrInter1: null, need: 10, stats: {} }).pass).toBe(true);
   });
 
-  it("asks a short omission over a spoken gap for a larger margin and the early head's agreement", () => {
+  it("asks a short omission over a wide spoken gap for a larger margin, while passing smooth narrow transitions", () => {
     const spoken = { ...clean, silenceMean: 0.2, speechMean: 0.7, nonSpeechMean: 0.1 };
+    expect(gate({ ...omit, stats: spoken, shortWord: true, gapMs: 200 })).toMatchObject({ pass: false, uncertainty: 0.5, required: 15 });
     expect(gate({ ...omit, stats: spoken, shortWord: true })).toMatchObject({ pass: false, uncertainty: 0.5, required: 15 });
-    expect(gate({ ...omit, llrFinal: 20, llrInter1: 20, stats: spoken, shortWord: true }).pass).toBe(true);
+    expect(gate({ ...omit, llrFinal: 20, llrInter1: 20, stats: spoken, shortWord: true, gapMs: 200 }).pass).toBe(true);
+    // A smooth transition between two words (< 160 ms) cannot hide a spoken word, even when speechMean is high.
+    expect(gate({ ...omit, stats: { ...clean, silenceMean: 0.05, speechMean: 0.9, nonSpeechMean: 0.05 }, shortWord: true, gapMs: 80 }).pass).toBe(true);
     // A long word, a silent gap, or a substitution keeps the clean-audio cut.
-    expect(gate({ ...omit, stats: spoken, shortWord: false }).pass).toBe(true);
-    expect(gate({ ...omit, stats: { ...spoken, silenceMean: 0.9, speechMean: 0.1, nonSpeechMean: 0 }, shortWord: true }).pass).toBe(true);
-    expect(gate({ ...omit, cls: "wrong_word", llrInter1: 12, stats: spoken, shortWord: true }).pass).toBe(true);
-    expect(gate({ ...omit, stats: spoken, shortWord: true }, { shortOmissionSpeechAbove: 0.8 }).pass).toBe(true);
+    expect(gate({ ...omit, stats: spoken, shortWord: false, gapMs: 200 }).pass).toBe(true);
+    expect(gate({ ...omit, stats: { ...spoken, silenceMean: 0.9, speechMean: 0.1, nonSpeechMean: 0 }, shortWord: true, gapMs: 200 }).pass).toBe(true);
+    expect(gate({ ...omit, cls: "wrong_word", llrInter1: 12, stats: spoken, shortWord: true, gapMs: 200 }).pass).toBe(true);
+    expect(gate({ ...omit, stats: spoken, shortWord: true, gapMs: 200 }, { shortOmissionSpeechAbove: 0.8 }).pass).toBe(true);
   });
 
   it("confirms nothing over a cough, a breath or a mic bump", () => {
