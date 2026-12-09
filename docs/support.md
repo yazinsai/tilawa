@@ -90,11 +90,11 @@ Runs on the iOS simulator and the Android emulator with Expo SDK 58, React Nativ
 
 `onnxruntime-react-native` 1.24.3 needs four fixes to build and load on current React Native. They are upstream problems, not `@tilawa/core`'s. Drop each one once upstream fixes it. The Tilawa reference app applies all four from one Expo config plugin (`plugins/with-ort.js`), without patching `node_modules`. The snippets below are taken from it.
 
-**1. iOS: the `onnxruntime-c` pod archive returns 404.** The pod downloads `https://download.onnxruntime.ai/pod-archive-onnxruntime-c-<version>.zip`, and on 2026-11-30 that host served a 404 for every version (and a mismatched TLS certificate). Point the pod at a podspec whose `source` is a mirror of the unmodified 1.24.3 archive, pinned by hash. Copy the upstream `onnxruntime-c` 1.24.3 podspec as JSON and replace its `source`:
+**1. iOS: the `onnxruntime-c` pod archive returns 404.** The pod downloads `https://download.onnxruntime.ai/pod-archive-onnxruntime-c-<version>.zip`, and on 2026-11-30 that host served a 404 for every version (and a mismatched TLS certificate). Point the pod at a podspec whose `source` is Tilawa's copy of the unmodified 1.24.3 archive, pinned by hash. Copy the upstream `onnxruntime-c` 1.24.3 podspec as JSON and replace its `source`:
 
 ```json
 "source": {
-  "http": "https://github.com/a-ghorbani/pocketpal-ai/releases/download/deps-onnxruntime-c-1.24.3/pod-archive-onnxruntime-c-1.24.3.zip",
+  "http": "https://github.com/yazinsai/tilawa/releases/download/deps-onnxruntime-c-1.24.3/pod-archive-onnxruntime-c-1.24.3.zip",
   "sha256": "b7eedc45932bac758ffd057cac0feb3f682269e47750b159e4c865145cbf0a8e"
 }
 ```
