@@ -8,6 +8,7 @@ import type {
   EngineEvent,
   PhonemeEvidence,
   PhraseAsset,
+  PronunciationConfig,
   ReferenceIndex,
   TrackerRefinements,
   WordRef,
@@ -36,7 +37,15 @@ export interface SessionPolicy {
    * Refinements of the 1.0.0-rc.1 engine's rules ({@link Refinements}): all on by default unless set `false`.
    */
   refinements?: Refinements;
+  /**
+   * Opt-in Pronunciation Mode (v3 models + `ref-v3`): in addition to memorization mistakes, checks aligned words for
+   * makharij, harakat, shadda, madd and tajweed (`tafkheem`, `ghunna`, `qalqalah`). Pass `true` for calibrated
+   * defaults or a {@link PronunciationConfig} to filter classes or tune thresholds. Default `false`.
+   */
+  pronunciation?: boolean | PronunciationConfig;
 }
+
+export type { PronunciationConfig };
 
 /**
  * Refinements of the 1.0.0-rc.1 engine's rules: how it follows a reciter and what it marks. All on by default (set
@@ -121,6 +130,12 @@ export function createEngine(options: EngineOptions): Engine {
         countResolved: policy.countSelfCorrections ?? false, confirm: policy.confirm, minConfidence: policy.minConfidence, refinements: policy.refinements,
       },
       ...(passage && { passage }),
+      ...(policy.pronunciation
+        ? {
+            mode: "pronunciation" as const,
+            ...(typeof policy.pronunciation === "object" && { pronunciation: policy.pronunciation }),
+          }
+        : {}),
     };
     const checker = createChecker(index, checkerOptions);
     const listener = createListener(model, { posteriors: true, ...options.listener });
