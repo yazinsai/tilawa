@@ -69,6 +69,29 @@ export function occupancy(heads: HeadFrames, token: number, from: number, to: nu
   return n;
 }
 
+/**
+ * Spoken 20 ms span inside `[from, to)` using `speech_state`: counts frames from `from` until `to` or a silence run
+ * of 2+ consecutive frames (`P(silence) >= 0.6`). Real CTC timing heads emit 1-2 frame spikes regardless of how long a
+ * vowel is held, so measuring spoken inter-onset span gives true harakat ratios without counting trailing pauses.
+ */
+export function spokenSpan(heads: HeadFrames, from: number, to: number, silenceThreshold = 0.6): number | null {
+  let spoken = 0;
+  let silentRun = 0;
+  for (let f = from; f < to; f++) {
+    const ss = heads.speechStateAt(f);
+    if (!ss) return null;
+    if (ss[0] >= silenceThreshold) {
+      silentRun++;
+      if (silentRun >= 2) break;
+    } else {
+      if (silentRun === 1) spoken++;
+      silentRun = 0;
+      spoken++;
+    }
+  }
+  return spoken;
+}
+
 export class DelayedDurations {
   private readonly pending = new Map<string, DurationSite>();
   private readonly done = new Set<string>();
@@ -103,8 +126,10 @@ export class DelayedDurations {
     for (const [key, s] of ready) {
       this.pending.delete(key);
       this.done.add(key);
-      const frames = occupancy(this.heads, s.token, s.from, s.to);
-      if (frames === null) continue;
+      const frames = this.heads.hasSpeechState
+        ? spokenSpan(this.heads, s.from, s.to)
+        : occupancy(this.heads, s.token, s.from, s.to);
+      if (frames === null || frames <= 0) continue;
       if (s.kind === "short") {
         this.rate.push(frames);
         continue;
@@ -113,12 +138,18 @@ export class DelayedDurations {
       if (median === null) continue;
       const r: DurationRatio = { ...s, frames, ratio: frames / median };
       if (s.kind === "gem") {
-        let n = 0, sum = 0;
+        let n = 0, sum = 0, peak = 0;
         for (let f = s.from; f < s.to; f++) {
+          const ss = this.heads.speechStateAt(f);
+          if (ss && ss[0] >= 0.6 && n > 0) break;
           const g = this.heads.gemAt(f);
-          if (g !== null) (n++, (sum += g));
+          if (g !== null) {
+            n++;
+            sum += g;
+            if (g > peak) peak = g;
+          }
         }
-        if (n) r.gemProb = sum / n;
+        if (n) r.gemProb = this.heads.hasSpeechState ? peak : sum / n;
       }
       out.push(r);
       this.results.push(r);
