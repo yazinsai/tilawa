@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import type { PhonemeEvidence } from "../../src/engine/index.js";
 import { createListener } from "../../src/runtime/listener.js";
@@ -12,7 +13,7 @@ const wav = decodeWav(readFileSync(fixture("tlog-clean-00010-630.wav")));
 const VOCAB = reference.logProbs.length / reference.frames;
 
 async function run(step: number) {
-  const listener = createListener(await loadNodeModel(fixture("tiny").pathname), { posteriors: true });
+  const listener = createListener(await loadNodeModel(fileURLToPath(fixture("tiny"))), { posteriors: true });
   const out: PhonemeEvidence[] = [];
   for (let a = 0; a < wav.samples.length; a += step) {
     const e = await listener.push(wav.samples.subarray(a, a + step), wav.sampleRate);
@@ -63,7 +64,7 @@ describe("streaming listener on onnxruntime-node", () => {
   });
 
   it("holds nothing back past the last complete window: a token run still open there is returned with it, once", async () => {
-    const tiny = await loadNodeModel(fixture("tiny").pathname);
+    const tiny = await loadNodeModel(fileURLToPath(fixture("tiny")));
     const m = tiny.manifest;
     const vocab = m.tokens.length + 1;
     // Every frame is token 1: one run across every window.
@@ -90,7 +91,7 @@ describe("streaming listener on onnxruntime-node", () => {
   });
 
   it("resamples 44.1 kHz input to the model rate", async () => {
-    const listener = createListener(await loadNodeModel(fixture("tiny").pathname));
+    const listener = createListener(await loadNodeModel(fileURLToPath(fixture("tiny"))));
     const up = new Float32Array(Math.floor((wav.samples.length * 44100) / 16000));
     for (let i = 0; i < up.length; i++) up[i] = wav.samples[Math.min(wav.samples.length - 1, Math.round((i * 16000) / 44100))];
     let frames = 0;

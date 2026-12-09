@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 400" role="img" aria-label="Illustration, not measured data. Two lines show how much of what you memorized you still recite cleanly from Juz 1 to Juz 30. A new-lines-only track holds for three juz, then falls sharply at Juz 4 and 5 and keeps falling to about 13 percent. A 60/40 revision-first track stays near 95 percent all the way to Juz 30.">
+<title>Illustration, not measured data. Two lines show how much of what you memorized you still recite cleanly from Juz 1 to Juz 30. A new-lines-only track holds for three juz, then falls sharply at Juz 4 and 5 and keeps falling to about 13 percent. A 60/40 revision-first track stays near 95 percent all the way to Juz 30.</title>
+<defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2536F5"/><stop offset=".5" stop-color="#1B29E0"/><stop offset="1" stop-color="#0F1899"/></linearGradient></defs>
+<style>
+text{font-family:"Bricolage Grotesque",ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;fill:#FCFBF7;font-weight:600}
+.k{font-size:16px;font-weight:600;letter-spacing:.08em;fill-opacity:.7}
+.m{fill-opacity:.7;font-weight:500}
+.c{text-anchor:middle}
+.e{text-anchor:end}
+.ink{fill:#14151A}
+.draw{fill:none;stroke-linecap:round;stroke-linejoin:round;stroke-dasharray:1 1;animation:draw 9s cubic-bezier(.3,.6,.3,1) infinite}
+@keyframes draw{0%{stroke-dashoffset:1}30%,92%{stroke-dashoffset:0}100%{stroke-dashoffset:1}}
+.d2{animation-delay:.5s}
+.wall{animation:wall 9s infinite}
+@keyframes wall{0%,14%{fill-opacity:0}22%,92%{fill-opacity:.16}100%{fill-opacity:0}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}}
+</style>
+<rect width="720" height="400" fill="url(#bg)"/>
+<text class="k" x="32" y="46">WHAT YOU STILL REMEMBER</text><text class="e m" x="688" y="46" font-size="14">Illustration</text>
+<line x1="32" x2="60" y1="80" y2="80" stroke="#FFA34D" stroke-width="4" stroke-linecap="round"/><text x="70" y="86" font-size="16">60/40 revision-first</text>
+<line x1="262" x2="290" y1="80" y2="80" stroke="#FCFBF7" stroke-opacity=".7" stroke-width="3" stroke-linecap="round"/><text x="300" y="86" font-size="16">New lines only</text>
+<rect class="wall" x="135.4" y="110" width="41.1" height="208" fill="#FFA34D" fill-opacity=".16"/>
+<line x1="84" x2="680" y1="118.0" y2="118.0" stroke="#FCFBF7" stroke-opacity=".18"/><text class="e m" x="74" y="123.0" font-size="14">100%</text><line x1="84" x2="680" y1="218.0" y2="218.0" stroke="#FCFBF7" stroke-opacity=".18"/><text class="e m" x="74" y="223.0" font-size="14">50%</text><line x1="84" x2="680" y1="318.0" y2="318.0" stroke="#FCFBF7" stroke-opacity=".18"/><text class="e m" x="74" y="323.0" font-size="14">0%</text>
+<text class="m" x="84.0" y="344" font-size="14">Juz 1</text><text class="c m" x="166.2" y="344" font-size="14">Juz 5</text><text class="c m" x="269.0" y="344" font-size="14">Juz 10</text><text class="c m" x="474.5" y="344" font-size="14">Juz 20</text><text class="e m" x="680.0" y="344" font-size="14">Juz 30</text>
+<path class="draw" pathLength="1" d="M84.0 118.0 L104.6 124.0 L125.1 134.0 L145.7 170.0 L166.2 214.0 L186.8 232.0 L207.3 244.0 L227.9 252.0 L269.0 262.0 L310.1 268.0 L371.7 274.0 L474.5 282.0 L577.2 288.0 L680.0 292.0" stroke="#FCFBF7" stroke-opacity=".75" stroke-width="3"/>
+<path class="draw d2" pathLength="1" d="M84.0 118.0 L125.1 124.0 L166.2 128.0 L227.9 126.0 L269.0 130.0 L371.7 128.0 L474.5 130.0 L577.2 128.0 L680.0 130.0" stroke="#FFA34D" stroke-width="4.5"/>
+<text x="195.0" y="212.0" font-size="16">The Juz 4-5 wall</text><text class="m" x="195.0" y="234.0" font-size="14">Old juz fade as new ones arrive</text>
+<text class="m" x="32" y="380" font-size="14">Share of memorized pages still recited cleanly, as the number of juz grows.</text>
+</svg>

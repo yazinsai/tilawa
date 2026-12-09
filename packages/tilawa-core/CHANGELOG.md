@@ -1,5 +1,26 @@
 # Changelog
 
+## 2.1.0
+
+Engine re-vendored at `9ac9e4a0`: the PR #47 refinements that measured better on the v2 models, on by default.
+
+- **About twice as fast.** The engine uses about half the CPU per second of audio, with the same results.
+- **Declared passages lock sooner.** On /help recordings the first lock in a declared passage comes at 2.1 s instead of 3.0 s (median), and 99.3% of takes lock instead of 97.7%. When the reciter starts at another ayah than the declared one, the tracker moves there and `position` events can carry `withdrawn`, words shown earlier that should go dark again.
+- **Fewer false jumps.** The tracker needs more of a word heard before it moves on (one to three fewer false jumps per lab variant).
+- **Omissions shown earlier.** In a declared passage, a suspected omission the reciter has read past is sent again with `due: true`, about 1.1 s sooner than confirmation (23 of 23 confirmed later). Apps may show it as a word still owed and must take it down if it ends `resolved` or `uncertain`.
+- **`policy.refinements`** (type `Refinements`): set any of `declaredStart`, `declaredLeadIn`, `declaredMove`, `noLostBeforeLock`, `passageWindow`, `consonantConfirm`, `rivalHold`, `restartNoEntry` or `omissionDue` to `false` to get 2.0's behaviour for that rule.
+
+## 2.0.2
+
+Engine re-vendored at `22ceb063`.
+
+- **A declared passage locks from its first words.** `startMemorization` passed the passage only to the checker, so position tracking searched the whole Quran and an opening shared with other ayahs stayed `ambiguous`, listing places outside the passage. Al-Fatiha declared as 1:1–7 first locked at 1:3 (12–13 s in) on the v2 models. The passage now wins any tie it is part of, and a passage that starts at 1:1 keeps the basmala as its first ayah instead of skipping it, so al-Fatiha locks in the basmala (about 2 s in, on full, lite and v1) and no candidate outside the passage is shown. A reciter who clearly recites somewhere else is still followed. Free recitation is unchanged.
+- **`fsStorage().keys()` on Windows** returns `/`-separated keys, so cached models are found there.
+
+## 2.0.1
+
+- **Android phones get the lite model.** `tier: "auto"` gave the full model to Android phones that expose WebGPU, a rule from when the web ran on WebGPU. Since 2.0.0 it runs on WASM, where the full model is slow and heavy on a phone, so every phone and tablet now gets `lite`. Passing `tier` still overrides this.
+
 ## 2.0.0
 
 The Tilawa v2 engine and models (engine re-vendored at `a9065643`). Apps that pass nothing new get the v2 models; the event schema, session API and the 1.0 models are unchanged and still load.

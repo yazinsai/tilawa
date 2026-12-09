@@ -102,7 +102,7 @@ The event schema is versioned (`v: 1`). Every session sends three kinds of event
 | Tier | Model | Size | Picked when |
 |---|---|---|---|
 | `full` | `tilawa-v2-full-c16-l128-int8@1` | 68 MB | default |
-| `lite` | `tilawa-v2-lite-c16-l128-int8@1` | 25 MB | `tier: "auto"` on a device reporting under 4 GB of memory, on iPhone and iPad, or on other mobiles without WebGPU |
+| `lite` | `tilawa-v2-lite-c16-l128-int8@1` | 25 MB | `tier: "auto"` on a device reporting under 4 GB of memory, on iPhone and iPad, or on another phone or tablet |
 
 By default the browser entry loads from `https://tilawa.dev/v2/`: models from `models/<id>/<version>/model.onnx`, the reference from `reference/ref-v3.json`, and the onnxruntime-web WASM files from `runtime/ort/<version>/`. These files are immutable; a new model or reference gets a new path. Downloads are checked against the sha256 in the bundled registry.
 
@@ -134,6 +134,10 @@ Load failures reject `createTilawa` with `TilawaLoadError` (`stage`: `model` or 
 - [Migrating from 0.x](https://github.com/yazinsai/tilawa/blob/main/docs/migration-0.x-to-1.0.md)
 - [Model card](https://github.com/yazinsai/tilawa/blob/main/docs/model-card.md)
 - Contributors: [recite at tilawa.dev/help](https://github.com/yazinsai/tilawa/blob/main/docs/contributing-recordings.md), [privacy](https://github.com/yazinsai/tilawa/blob/main/docs/privacy.md)
+
+## Built with Tilawa
+
+- [Tilawa Hifz (تلاوة)](https://0br19n.github.io/tilawa-web/): a free Quran memorization app for Android and the web. A mushaf page follows your recitation and turns itself; a daily hifz plan counts repetitions of new pages and schedules near and far revision; verses can be hidden, or the page layout removed entirely, while you recite. Runs offline. Source: [0Br19n/tilawa-web](https://github.com/0Br19n/tilawa-web) (CC BY-NC-SA 4.0).
 
 ## Licence and credits
 

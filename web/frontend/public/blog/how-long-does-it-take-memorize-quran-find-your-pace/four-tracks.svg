@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 400" role="img" aria-label="Four schedules. Intensive, one page a day six days a week: about 2 years, about 100 minutes a day at the end. Student, half a page a day: about 4 years, 70 minutes a day at the end. Working adult or parent, 5 lines a day: 6 to 7 years, 60 minutes. Juz Amma starter, 5 lines a day five days a week: 3 to 4 months, about 21 minutes.">
+<title>Four schedules. Intensive, one page a day six days a week: about 2 years, about 100 minutes a day at the end. Student, half a page a day: about 4 years, 70 minutes a day at the end. Working adult or parent, 5 lines a day: 6 to 7 years, 60 minutes. Juz Amma starter, 5 lines a day five days a week: 3 to 4 months, about 21 minutes.</title>
+<defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2536F5"/><stop offset=".5" stop-color="#1B29E0"/><stop offset="1" stop-color="#0F1899"/></linearGradient></defs>
+<style>
+text{font-family:"Bricolage Grotesque",ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;fill:#FCFBF7;font-weight:600}.k{font-size:16px;letter-spacing:.08em;fill-opacity:.7}.m{fill-opacity:.7;font-weight:500}.blue{fill:#1B29E0}.c{text-anchor:middle}.e{text-anchor:end}.ink{fill:#14151A}
+.b0{transform-box:fill-box;transform-origin:left;animation:b0 9s cubic-bezier(.2,.7,.2,1) infinite}@keyframes b0{0%,6%{transform:scaleX(0)}20%,94%{transform:scaleX(1)}100%{transform:scaleX(0)}}
+.m0{animation:m0 9s infinite}@keyframes m0{0%,18%{opacity:0}22%,94%{opacity:1}100%{opacity:0}}
+.b1{transform-box:fill-box;transform-origin:left;animation:b1 9s cubic-bezier(.2,.7,.2,1) infinite}@keyframes b1{0%,18%{transform:scaleX(0)}32%,94%{transform:scaleX(1)}100%{transform:scaleX(0)}}
+.m1{animation:m1 9s infinite}@keyframes m1{0%,30%{opacity:0}34%,94%{opacity:1}100%{opacity:0}}
+.b2{transform-box:fill-box;transform-origin:left;animation:b2 9s cubic-bezier(.2,.7,.2,1) infinite}@keyframes b2{0%,30%{transform:scaleX(0)}44%,94%{transform:scaleX(1)}100%{transform:scaleX(0)}}
+.m2{animation:m2 9s infinite}@keyframes m2{0%,42%{opacity:0}46%,94%{opacity:1}100%{opacity:0}}
+.b3{transform-box:fill-box;transform-origin:left;animation:b3 9s cubic-bezier(.2,.7,.2,1) infinite}@keyframes b3{0%,42%{transform:scaleX(0)}56%,94%{transform:scaleX(1)}100%{transform:scaleX(0)}}
+.m3{animation:m3 9s infinite}@keyframes m3{0%,54%{opacity:0}58%,94%{opacity:1}100%{opacity:0}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}}
+</style>
+<rect width="720" height="400" fill="url(#bg)"/>
+<text class="k" x="32" y="46">FOUR REAL SCHEDULES, FULL QURAN UNLESS NOTED</text>
+<text class="m" x="330" y="88" font-size="15">Finish in</text>
+<text class="m c" x="640" y="88" font-size="15">Day at the end</text>
+<text x="32" y="126" font-size="18">Intensive</text>
+<text class="m" x="32" y="150" font-size="15">1 page a day, 6 days a week</text>
+<text x="330" y="126" font-size="17">About 2 years</text>
+<rect x="330" y="136" width="238" height="14" rx="7" fill="#FCFBF7" fill-opacity=".1"/>
+<g class="b0"><g><rect x="330" y="136" width="75.5" height="14" rx="7" fill="#FCFBF7"/><rect x="330" y="136" width="75.5" height="14" rx="7" fill="#FFA34D" fill-opacity="0.5"/></g><rect x="330" y="136" width="65.6" height="14" rx="7" fill="#FFA34D"/></g>
+<g class="m0"><rect x="596" y="112" width="88" height="38" rx="19" fill="#FFA34D" fill-opacity="1"/><text class="ink c" x="640" y="137" font-size="17">100 min</text></g>
+<text x="32" y="192" font-size="18">Student</text>
+<text class="m" x="32" y="216" font-size="15">Half a page a day, 6 days a week</text>
+<text x="330" y="192" font-size="17">About 4 years</text>
+<rect x="330" y="202" width="238" height="14" rx="7" fill="#FCFBF7" fill-opacity=".1"/>
+<g class="b1"><g><rect x="330" y="202" width="151.0" height="14" rx="7" fill="#FCFBF7"/><rect x="330" y="202" width="151.0" height="14" rx="7" fill="#FFA34D" fill-opacity="0.5"/></g><rect x="330" y="202" width="131.2" height="14" rx="7" fill="#FFA34D"/></g>
+<g class="m1"><rect x="596" y="178" width="88" height="38" rx="19" fill="#FCFBF7" fill-opacity="0.9"/><text class="ink c" x="640" y="203" font-size="17">70 min</text></g>
+<text x="32" y="258" font-size="18">Working adult or parent</text>
+<text class="m" x="32" y="282" font-size="15">5 lines a day, 6 days a week</text>
+<text x="330" y="258" font-size="17">6 to 7 years</text>
+<rect x="330" y="268" width="238" height="14" rx="7" fill="#FCFBF7" fill-opacity=".1"/>
+<g class="b2"><g><rect x="330" y="268" width="226.4" height="14" rx="7" fill="#FCFBF7"/><rect x="330" y="268" width="226.4" height="14" rx="7" fill="#FFA34D" fill-opacity="0.5"/></g><rect x="330" y="268" width="196.9" height="14" rx="7" fill="#FFA34D"/></g>
+<g class="m2"><rect x="596" y="244" width="88" height="38" rx="19" fill="#FCFBF7" fill-opacity="0.9"/><text class="ink c" x="640" y="269" font-size="17">60 min</text></g>
+<text x="32" y="324" font-size="18">Juz Amma starter</text>
+<text class="m" x="32" y="348" font-size="15">5 lines a day, 5 days a week</text>
+<text x="330" y="324" font-size="17">3 to 4 months</text>
+<rect x="330" y="334" width="238" height="14" rx="7" fill="#FCFBF7" fill-opacity=".1"/>
+<g class="b3"><g><rect x="330" y="334" width="10.2" height="14" rx="7" fill="#FCFBF7"/><rect x="330" y="334" width="10.2" height="14" rx="7" fill="#FFA34D" fill-opacity="0.5"/></g><rect x="330" y="334" width="8.8" height="14" rx="7" fill="#FFA34D"/></g>
+<g class="m3"><rect x="596" y="310" width="88" height="38" rx="19" fill="#FCFBF7" fill-opacity="0.9"/><text class="ink c" x="640" y="335" font-size="17">21 min</text></g>
+<line x1="32" x2="688" y1="364" y2="364" stroke="#FCFBF7" stroke-opacity=".25"/>
+<text class="m" x="32" y="388" font-size="14">Solid bar: no missed days. Light bar: with a 15% life buffer. Minutes include revision.</text>
+</svg>

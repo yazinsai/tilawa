@@ -18,7 +18,7 @@ The listener models behind `@tilawa/core`. They turn recitation audio into a str
 | sha256 | `755f72bd74d7a1867823ad1a5849c04439454a0fbf571713a49168a01c157f8a` | `46a9eb19dd20174dd7236364202f98d6f35027c6aba9e1c550d4ad69f34557af` |
 | Quantized from (fp32 sha256) | `f004240242a8fa24d901ce61b11d2b5ee9f1eba82a6fc2a43256c92e0f7e3be1` | `f9157f92866206d1117cf5bb19af3316411c7b7839545efd07a4cb8c1cfa356e` |
 | Reference | `ref-v3` (inventory `tilawa-atomic-v3`) | `ref-v3` |
-| Default for | browsers and Node | low-memory devices, iPhone and iPad, other mobile browsers without WebGPU, React Native |
+| Default for | browsers and Node | low-memory devices, iPhone and iPad, other mobile browsers, React Native |
 | Licence | CC BY 4.0 | CC BY 4.0 |
 
 The hashes and manifests are in `packages/tilawa-core/src/models-v2.json`, which the SDK bundles and checks every download against.
@@ -51,6 +51,7 @@ The hashes and manifests are in `packages/tilawa-core/src/models-v2.json`, which
 
 - **Excluded.** Quran-Lab / Muno459 models and data (NPL), `QUD-Technologies/quranic-universal-ayahs`, and non-commercial sets, as listed in the [bench-v2 licensing firewall](benchmarks/bench-v2.md#44-strict-clean-room-licensing-firewall-hard-blocked-sources).
 - **Leakage controls.** The Phase 5 evaluation sets below were held out from training, checkpoint selection and threshold tuning ([bench-v2](benchmarks/bench-v2.md)).
+- **Known leak.** Three reciters held out by Quran Lab's `quranic-asr-benchmark` (Sahl Yassin, Akram AlAlaqimy, Abdul Muhsin Al-Qasim) were not blocked and are in the v2 training data: about 70 hours, mostly from `zaibihassan/Quranic-Recitation-Data` and `rabah2026/Quran-Ayah-Corpus`, plus small amounts from `fawazahmed0/quran-audio` and `Salama1429/tarteel-ai-everyayah-Quran`. v2 scores on that benchmark's EveryAyah clips are inflated. They are blocked from later models.
 - **Reference text.** `ref-v3` is the Hafs riwayah, Uthmani text from Tanzil, phonemized with quran-transcript 0.6.4 (MIT). It splits the text into the same words as `ref-v2`.
 
 ### Evaluation

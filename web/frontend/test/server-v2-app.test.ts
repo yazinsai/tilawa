@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { gunzipSync } from "node:zlib";
 import { makeReport, makeWav, reportForm } from "./help-v2-fixture";
 
 const root = await mkdtemp(join(tmpdir(), "tilawa-app-"));
@@ -35,6 +36,7 @@ await writeFile(join(assets, "manifest.json"), "{}");
 const assetsV2 = join(root, "assets-v2");
 await mkdir(join(assetsV2, "reference"), { recursive: true });
 await writeFile(join(assetsV2, "reference", "ref-v3.json"), '{"version":"ref-v3"}');
+await writeFile(join(assetsV2, "reference", "big.json"), JSON.stringify({ pad: "x".repeat(4096) }));
 
 const { createApp } = await import("../server/app");
 const { app } = createApp({ ...process.env, ASSETS_V1_DIR: assets, ASSETS_V2_DIR: assetsV2 });
@@ -128,6 +130,27 @@ test("/v2 assets come from ASSETS_V2_DIR, with the same headers", async () => {
   expect(r.headers.get("access-control-allow-origin")).toBe("*");
   expect(r.headers.get("cross-origin-embedder-policy")).toBeNull();
   expect((await app.request("/v2/models/m.onnx")).status).toBe(404);
+});
+
+test("the hero's data goes out gzipped and cached for a day; SDK assets go as they are", async () => {
+  const gzip = { "accept-encoding": "gzip, br" };
+  const field = await app.request("/field.json", { headers: gzip }); // from dist/ (npm run build)
+  expect(field.status).toBe(200);
+  expect(field.headers.get("content-encoding")).toBe("gzip");
+  expect(field.headers.get("cache-control")).toBe("public, max-age=86400, stale-while-revalidate=604800");
+  expect(JSON.parse(gunzipSync(Buffer.from(await field.arrayBuffer())).toString()).ayahs).toHaveLength(114);
+  const asset = await app.request("/v2/reference/big.json", { headers: gzip });
+  expect(asset.headers.get("content-encoding")).toBeNull();
+  expect(asset.headers.get("cache-control")).toBe("public, max-age=31536000, immutable");
+  const home = await app.request("/", { headers: gzip });
+  expect(home.headers.get("cache-control")).toBe("no-cache, no-store, must-revalidate");
+});
+
+test("the blog widget script is served from dist/, not taken for a post slug", async () => {
+  const r = await app.request("/blog/widgets.js"); // from dist/ (npm run build)
+  expect(r.status).toBe(200);
+  expect(r.headers.get("content-type")).toMatch(/javascript/);
+  expect(await r.text()).toContain("data-widget");
 });
 
 test("/v1 assets: immutable, CORS *, CORP cross-origin, MIME, Range", async () => {

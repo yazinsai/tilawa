@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 400" role="img" aria-label="The word kataba, he wrote, is built from kaf, ta and ba. Joined right to left, kaf takes its start shape, ta its middle shape and ba its end shape. Six letters, alif, dal, dhal, ra, zay and waw, never join the letter after them, so in rabbi the ba starts fresh after ra.">
+<title>How Arabic letters join right to left, and the 6 letters that break the chain</title>
+<defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2536F5"/><stop offset=".5" stop-color="#1B29E0"/><stop offset="1" stop-color="#0F1899"/></linearGradient></defs>
+<style>
+text{font-family:"Bricolage Grotesque",ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;fill:#FCFBF7;font-weight:600}
+.ar{font-family:"IBM Plex Sans Arabic","Geeza Pro","Noto Naskh Arabic","Segoe UI",Tahoma,sans-serif;font-weight:500}
+.k{font-size:16px;font-weight:600;letter-spacing:.08em;fill-opacity:.7}
+.m{fill-opacity:.7;font-weight:500}
+.c{text-anchor:middle}
+.e{text-anchor:end}
+.ink{fill:#14151A}
+.flow{fill:none;stroke-linecap:round;stroke-dasharray:8 8;animation:flow 1s linear infinite}
+@keyframes flow{to{stroke-dashoffset:16}}
+.brk{animation:brk 2s ease-in-out infinite}
+@keyframes brk{0%,100%{stroke-opacity:.4}50%{stroke-opacity:1}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}}
+</style>
+<rect width="720" height="400" fill="url(#bg)"/>
+<text class="k" x="32" y="46">HOW LETTERS JOIN, RIGHT TO LEFT</text>
+<text class="m e" x="700" y="110" font-size="15">Alone</text>
+<text class="m e" x="700" y="190" font-size="15">Joined</text>
+<rect x="562" y="72" width="76" height="64" rx="14" fill="#FCFBF7" fill-opacity=".14"/>
+<rect x="472" y="72" width="76" height="64" rx="14" fill="#FCFBF7" fill-opacity=".14"/>
+<rect x="382" y="72" width="76" height="64" rx="14" fill="#FCFBF7" fill-opacity=".14"/>
+<text class="ar c" x="600" y="118" font-size="40">ك</text>
+<text class="ar c" x="510" y="118" font-size="40">ت</text>
+<text class="ar c" x="420" y="118" font-size="40">ب</text>
+<rect x="562" y="152" width="76" height="64" rx="14" fill="#FCFBF7"/>
+<rect x="472" y="152" width="76" height="64" rx="14" fill="#FCFBF7"/>
+<rect x="382" y="152" width="76" height="64" rx="14" fill="#FCFBF7"/>
+<text class="ar c ink" x="600" y="198" font-size="40">كـ</text>
+<text class="ar c ink" x="510" y="198" font-size="40">ـتـ</text>
+<text class="ar c ink" x="420" y="198" font-size="40">ـب</text>
+<text class="m c" x="600" y="238" font-size="14">start</text>
+<text class="m c" x="510" y="238" font-size="14">middle</text>
+<text class="m c" x="420" y="238" font-size="14">end</text>
+<path class="flow" d="M370 154H330" stroke="#FFA34D" stroke-width="3"/>
+<path d="M332 145l-12 9 12 9" fill="none" stroke="#FFA34D" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="32" y="72" width="278" height="166" rx="18" fill="#FCFBF7" fill-opacity=".1" stroke="#FCFBF7" stroke-opacity=".35"/>
+<text class="ar c" x="171" y="164" font-size="64">كَتَبَ</text>
+<text class="c" x="171" y="204" font-size="20" style="fill:#FFA34D">kataba</text>
+<text class="m c" x="171" y="226" font-size="15">he wrote</text>
+<path d="M32 262H688" stroke="#FCFBF7" stroke-opacity=".25"/>
+<text class="k" x="32" y="296" font-size="14">6 LETTERS NEVER JOIN THE NEXT ONE</text>
+<text class="k" x="420" y="296" font-size="14">SO THE CHAIN BREAKS</text>
+<rect x="313" y="314" width="44" height="48" rx="12" fill="none" stroke="#FFA34D" stroke-width="2"/>
+<rect x="257" y="314" width="44" height="48" rx="12" fill="none" stroke="#FFA34D" stroke-width="2"/>
+<rect x="201" y="314" width="44" height="48" rx="12" fill="none" stroke="#FFA34D" stroke-width="2"/>
+<rect x="145" y="314" width="44" height="48" rx="12" fill="#FFA34D" stroke="#FFA34D" stroke-width="2"/>
+<rect x="89" y="314" width="44" height="48" rx="12" fill="none" stroke="#FFA34D" stroke-width="2"/>
+<rect x="33" y="314" width="44" height="48" rx="12" fill="none" stroke="#FFA34D" stroke-width="2"/>
+<text class="ar c" x="335" y="348" font-size="28">ا</text>
+<text class="ar c" x="279" y="348" font-size="28">د</text>
+<text class="ar c" x="223" y="348" font-size="28">ذ</text>
+<text class="ar c ink" x="167" y="348" font-size="28">ر</text>
+<text class="ar c" x="111" y="348" font-size="28">ز</text>
+<text class="ar c" x="55" y="348" font-size="28">و</text>
+<text class="ar c" x="610" y="346" font-size="44">رَ</text>
+<text class="ar c" x="510" y="346" font-size="44">بِّ</text>
+<path class="brk" d="M560 312V366" stroke="#FFA34D" stroke-width="2.5" stroke-dasharray="5 5" stroke-linecap="round"/>
+<text class="m c" x="560" y="388" font-size="15">rabbi, Lord</text>
+</svg>

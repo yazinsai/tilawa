@@ -7,7 +7,7 @@ import { HelpEngineError, loadEngine, prepareMic, TAKE_MAX_MS, type HelpEngine, 
 import { initialLang, numberFormat, STRINGS, type Key, type Lang } from "./i18n";
 import { dropTake, keepTake, keptTakes, type KeptTake } from "./keep";
 import { markedMoment, selectMoments, type Moment } from "./moments";
-import { loadQuran, type QuranText } from "./quran";
+import { displayIndex, loadQuran, type QuranText } from "./quran";
 import type { WordRef } from "./types";
 import { progressFetch } from "./upload";
 
@@ -144,17 +144,19 @@ function renderAyah(el: HTMLElement, at: WordRef | null, opts: { current?: numbe
   if (!at || !state.quran) return;
   const ayah = state.quran.ayah(at.surah, at.ayah);
   if (!ayah) return;
+  const currentIdx = opts.current ? displayIndex(at.surah, at.ayah, opts.current) : -1;
+  const flagIdxs = new Set<number>();
+  if (opts.flags) for (const w of opts.flags) flagIdxs.add(displayIndex(at.surah, at.ayah, w));
   ayah.words.forEach((w, i) => {
-    const n = i + 1;
     const span = document.createElement("span");
     span.className = "w";
     span.textContent = w;
-    if (opts.progress && opts.current && n < opts.current) span.classList.add("read");
-    if (opts.current === n) {
+    if (opts.progress && currentIdx >= 0 && i < currentIdx) span.classList.add("read");
+    if (currentIdx === i) {
       span.classList.add("now");
       span.setAttribute("aria-current", "true");
     }
-    if (opts.flags?.has(n)) {
+    if (flagIdxs.has(i)) {
       span.classList.add("flag");
       const sr = document.createElement("span");
       sr.className = "visually-hidden";

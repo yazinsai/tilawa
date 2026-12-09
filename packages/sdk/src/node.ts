@@ -1,6 +1,6 @@
 /** Node entry: onnxruntime-node, models from a directory, WAV input. */
 import { access, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
-import { dirname, join, relative } from "node:path";
+import { dirname, join, relative, sep } from "node:path";
 import * as ort from "onnxruntime-node";
 import { MEMORIZATION_CLASSES } from "./capabilities.js";
 import type { LoadedModel, ModelManifest } from "./model.js";
@@ -72,7 +72,7 @@ export function fsStorage(dir: string): ModelStorage {
     async keys() {
       const out: string[] = [];
       for (const e of await readdir(dir, { recursive: true, withFileTypes: true }).catch(() => [])) {
-        if (e.isFile()) out.push(relative(dir, join(e.parentPath, e.name)));
+        if (e.isFile()) out.push(relative(dir, join(e.parentPath, e.name)).split(sep).join("/"));
       }
       return out;
     },

@@ -3,7 +3,7 @@ import { EVENT_SCHEMA_VERSION } from "./events.js";
 import type { CheckerEvent, CheckerState, EngineEvent, MemorizationErrorClass, PositionEvent, WordRef } from "./events.js";
 import type { DecodedPhoneme, PhonemeEvidence } from "./evidence.js";
 import { PosteriorFrames } from "./ctc.js";
-import { UNIT, alignSubstring, collapseHeld, deletionCost, insertionCost, subCost } from "./fuzzy.js";
+import { CONSONANTS, UNIT, alignSubstring, collapseHeld, deletionCost, insertionCost, subCost } from "./fuzzy.js";
 import { channelFromCounts, spanLogP, type Channel, type ChannelCounts } from "./noisy-channel.js";
 import { LISTENER_CHANNEL } from "./listener-channel.js";
 import { insertionDropFit, issueDropFit } from "./tracker.js";
@@ -47,6 +47,27 @@ export interface CheckerPolicy {
    * recited right, as a declared session does. Default true.
    */
   finaliseFree?: boolean;
+  /**
+   * The checker's refinements of rc.1's rules ({@link CheckerRefinements}): `omissionDue` is on unless set `false`.
+   */
+  refinements?: CheckerRefinements;
+}
+
+/**
+ * Refinements of the 1.0.0-rc.1 checker's rules. `omissionDue` is on by default (set `false` to turn it off).
+ */
+export interface CheckerRefinements {
+  /**
+   * **On by default** (set `false` to turn off).
+   * Say an omission is due once the reciter has read on past it, ahead of its confirmation: its `suspected` event is
+   * sent again with `due: true` ({@link CheckerEvent.due}). In a declared passage, when it is sure, the confirmation
+   * delay has passed since it was suspected, the alignment ends after it, and two words after it were heard right,
+   * both begun after the suspicion. Free recitation sends none: it follows the tracker, whose place can still move to
+   * the other copy of a repeated passage. Confirmation keeps rc.1's rule (two ayahs on, or the end), so `confirmed`
+   * stays final: a reader who goes back and says the word before then corrected themselves, and it ends `resolved`.
+   * `false` sends no `due` event.
+   */
+  omissionDue?: boolean;
 }
 
 export interface SeamInsertionCandidate {
@@ -133,10 +154,10 @@ const PHRASE = 1 / 64;
 /** A word is wrong above this weighted cost per reference phoneme it covers, with at least `MIN_WRONG_EDITS` plain edits. */
 const WRONG = 0.3;
 /**
- * Memorization costs: a different word changes consonants. Vowels, madd and the marks for qalqalah and ghunna cost
- * `SOFT` to change; a sound held longer or shorter (beside the same sound) costs `HELD`. Consonant edits are hard.
+ * Memorization costs: a different word changes consonants (`CONSONANTS`). Vowels, madd and the marks for qalqalah and
+ * ghunna cost `SOFT` to change; a sound held longer or shorter (beside the same sound) costs `HELD`. Consonant edits
+ * are hard.
  */
-const CONSONANTS = new Set("ءبتثجحخدذرزسشصضطظعغفقكلمنهوي");
 const SOFT = 3;
 const HELD = 2;
 /** A wrong word needs this many hard edits, or one in a word with at most one consonant. */
@@ -286,11 +307,15 @@ interface Open {
   sinceMs: number;
   /** Occurrence-aware checker: the recitation pass the issue was opened in. */
   occurrence?: number;
+  /** refinements.omissionDue: the reciter read on past this omission; its `suspected` events carry `due`. */
+  due?: true;
 }
 
 export function createChecker(index: ReferenceIndex, options: CheckerOptions = {}): Checker {
   const policy = options.policy ?? {};
   const confirm = policy.confirm ?? { after: "delay", ms: 2500 };
+  const refine = policy.refinements ?? {};
+  const omissionDue = refine.omissionDue !== false;
   const minConfidence = policy.minConfidence ?? 0.6;
   const tokenId = new Map([...index.tokens].map((t, i) => [t, i + 1]));
   /** `ref-v3`: `|` is split out of the phonemes and merged into blank wherever identity is scored. */
@@ -511,9 +536,9 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
   const emitted: CheckerEvent[] = [];
   let seq = 0;
 
-  const event = (o: Open, state: CheckerState): CheckerEvent => {
+  const event = (o: Open, state: CheckerState, confidence?: number): CheckerEvent => {
     const { issue } = o;
-    const conf = clarity(issue);
+    const conf = confidence ?? clarity(issue);
     const e: CheckerEvent = {
       type: "checker",
       v: EVENT_SCHEMA_VERSION,
@@ -526,6 +551,7 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
       ...(issue.heardUnion ? { observed: issue.heardUnion.observed } : issue.observed !== undefined ? { observed: issue.observed } : {}),
       confidence: conf,
       ...(occurrencesOn ? { occurrence: o.occurrence ?? occurrence } : {}),
+      ...(o.due && state === "suspected" && { due: true as const }),
     };
     emitted.push(e);
     return e;
@@ -542,8 +568,7 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
   const decide = (o: Open, out: CheckerEvent[], state?: "uncertain") => {
     open.delete(o.issue.word);
     decided.add(o.issue.word);
-    const sure = sureOf(o);
-    const finalState = state ?? (sure ? "confirmed" : "uncertain");
+    const finalState = state ?? (sureOf(o) ? "confirmed" : "uncertain");
     if (o.issue.cls === "skipped_passage" && finalState === "confirmed") {
       confirmedSkips.push({ word: o.issue.word, last: o.issue.last });
     }
@@ -556,7 +581,7 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
    * Whether the posteriors over the error's word and a recited word either side favour what was decoded over the
    * written words by `SUPPORT`; null when there's no telling (no posteriors there, or a skipped passage).
    */
-  const supported = (issue: Issue, requireFinite = false): boolean | null => {
+  const supported = (issue: Issue, requireFinite = false, margin?: number): boolean | null => {
     // Spelled surplus is structural. A likelihood contest over the neighbours is what loses the word.
     if (issue.lexicon) return null;
     // The madd's length was already compared with this reciter's own. One vowel does not move the forward sum.
@@ -579,7 +604,7 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
       const a0 = obs[issue.obsFrom].start, b0 = obs[issue.obsTo - 1].end + 1;
       if (a0 < frames.startFrame || b0 > frames.endFrame) return null;
       const word = ref.slice(words[issue.word].start, words[issue.last].end);
-      const need = supportNeed(issue);
+      const need = margin ?? supportNeed(issue);
       const expectedNll = frames.nll(ids(word), a0, b0), observedNll = frames.nll(ids(issue.observed ?? ""), a0, b0);
       if (requireFinite && (!Number.isFinite(expectedNll) || !Number.isFinite(observedNll))) return null;
       return clears(issue, [ids(word)], [ids(issue.observed ?? "")], a0, b0, expectedNll - observedNll, need);
@@ -591,7 +616,7 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
       if (a0 < frames.startFrame || b0 > frames.endFrame) return null;
       const through = nextWord(issue.last);
       const writtenPair = ref.slice(words[issue.word].start, words[through].end);
-      const need = supportNeed(issue);
+      const need = margin ?? supportNeed(issue);
       const expectedNll = frames.nll(ids(writtenPair), a0, b0), observedNll = frames.nll(ids(issue.pair), a0, b0);
       if (requireFinite && (!Number.isFinite(expectedNll) || !Number.isFinite(observedNll))) return null;
       return clears(issue, [ids(writtenPair)], [ids(issue.pair)], a0, b0, expectedNll - observedNll, need);
@@ -616,7 +641,7 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
       issue.cls === "added_word"
         ? span(from, issue.word) + observed + span(issue.word, to + 1)
         : span(from, issue.word) + (issue.cls === "wrong_word" ? observed : "") + span(issue.last + 1, to + 1);
-    const need = supportNeed(issue);
+    const need = margin ?? supportNeed(issue);
     // A skip's written labels can outnumber the frames between its flanks: CTC cannot read them there at all.
     const nll = (labels: number[], a: number, b: number) =>
       issue.cls === "skipped_passage" && labels.length > b - a ? Infinity : frames.nll(labels, a, b);
@@ -1117,6 +1142,12 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
   let costHi = -1;
   let delCost = new Float64Array(0);
   const rowCosts = new Map<string, { sub: Float64Array; ins: Float64Array }>();
+  /** `align`'s table as the last call left it: the rows for its first `rows` heard phonemes (`heard`, `junk`). */
+  const dp = {
+    lo: -1, hi: -1, a0: -1, lead: -1, rows: 0,
+    d: new Float64Array(0), op: new Uint8Array(0), jumpFrom: new Int32Array(0),
+    heard: [] as Heard[], junk: [] as boolean[],
+  };
   const costsFor = (p: string) => {
     let c = rowCosts.get(p);
     if (!c) {
@@ -1146,34 +1177,85 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
     const n = hi - lo;
     const m = obs.length;
     const w = n + 1;
-    const d = new Float64Array((m + 1) * w).fill(INF);
-    const op = new Uint8Array((m + 1) * w);
-    const jumpFrom = new Int32Array(m + 1);
-    const starts: number[] = [];
-    for (let i = 0; i <= n; i++) if (wordStarts.has(lo + i)) starts.push(i);
+    // Row j of the table depends only on the window (lo, hi), the anchor, `lead` and the heard phonemes up to j (each
+    // phoneme's sound and junk mark, and the sound before it). The last alignment's rows are kept, and a call computes
+    // only the rows after the longest prefix that is unchanged, the same values in the same order: the window's
+    // phonemes grow by a cell at a time, so most rows are the previous call's.
+    if (dp.lo !== lo || dp.hi !== hi || dp.a0 !== a0 || dp.lead !== lead) {
+      dp.lo = lo;
+      dp.hi = hi;
+      dp.a0 = a0;
+      dp.lead = lead;
+      dp.rows = 0;
+    }
+    let kept = Math.min(dp.rows, m);
+    for (let j = 0; j < kept; j++) {
+      const h = obs[j];
+      if (dp.heard[j] !== h || dp.junk[j] !== !!h.junk) {
+        kept = j;
+        break;
+      }
+    }
+    if ((m + 1) * w > dp.d.length) {
+      const size = 2 * (m + 1) * w;
+      const d = new Float64Array(size);
+      const op = new Uint8Array(size);
+      d.set(dp.d.subarray(0, (kept + 1) * w));
+      op.set(dp.op.subarray(0, (kept + 1) * w));
+      dp.d = d;
+      dp.op = op;
+    }
+    if (m + 1 > dp.jumpFrom.length) {
+      const jumpFrom = new Int32Array(2 * (m + 1));
+      jumpFrom.set(dp.jumpFrom.subarray(0, kept + 1));
+      dp.jumpFrom = jumpFrom;
+    }
+    const { d, op, jumpFrom } = dp;
+    // Indexed loops over typed arrays, and the per-row facts read once: the app runs this in JavaScriptCore
+    // without a JIT, where every iterator, property read and call in the inner loop is paid in full.
+    let startCount = 0;
+    const starts = new Int32Array(n + 1);
     const between = new Uint8Array(n + 1);
-    for (const s of starts) between[s] = 1;
+    for (let i = 0; i <= n; i++) {
+      if (wordStarts.has(lo + i)) {
+        starts[startCount++] = i;
+        between[i] = 1;
+      }
+    }
     between[n] = 1;
     const jumps = (j: number) => {
       const row = j * w;
       let k = 0;
-      for (let i = 1; i <= n; i++) if (d[row + i] < d[row + k]) k = i;
+      let low = d[row];
+      for (let i = 1; i <= n; i++) {
+        const v = d[row + i];
+        if (v < low) {
+          low = v;
+          k = i;
+        }
+      }
       jumpFrom[j] = k;
-      for (const s of starts) {
-        if (d[row + k] + JUMP < d[row + s]) {
-          d[row + s] = d[row + k] + JUMP;
-          op[row + s] = OP_JUMP;
+      const via = low + JUMP;
+      for (let x = 0; x < startCount; x++) {
+        const at = row + starts[x];
+        if (via < d[at]) {
+          d[at] = via;
+          op[at] = OP_JUMP;
         }
       }
     };
-    d[a0] = 0;
-    op[a0] = OP_START;
-    for (let i = a0 + 1; i <= n; i++) {
-      d[i] = d[i - 1] + delCost[i - 1];
-      op[i] = OP_DEL;
+    if (dp.rows === 0 || kept === 0) {
+      d.fill(INF, 0, w);
+      op.fill(OP_START, 0, w);
+      d[a0] = 0;
+      op[a0] = OP_START;
+      for (let i = a0 + 1; i <= n; i++) {
+        d[i] = d[i - 1] + delCost[i - 1];
+        op[i] = OP_DEL;
+      }
+      jumps(0);
     }
-    jumps(0);
-    for (let j = 1; j <= m; j++) {
+    for (let j = kept + 1; j <= m; j++) {
       const p = obs[j - 1].p;
       const { sub, ins: insCost } = costsFor(p);
       // A repeated decoded sound can be lengthening even at a word edge, where the reference has no matching run.
@@ -1181,30 +1263,48 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
       const noise = p === obs[j - 2]?.p ? HELD : UNIT;
       const row = j * w;
       const prev = row - w;
-      for (let i = 0; i <= n; i++) {
-        let best = INF;
-        let o = OP_INS;
-        if (i > 0) {
-          best = d[prev + i - 1] + sub[i - 1];
-          o = OP_DIAG;
+      const junk = obs[j - 1].junk;
+      const leadAt = j <= lead ? a0 : -1;
+      // Column 0: no diagonal or deletion into it.
+      {
+        const ins = d[prev] + (junk && between[0] ? PHRASE : leadAt === 0 ? LEAD : insCost[0] < noise ? insCost[0] : noise);
+        d[row] = ins < INF ? ins : INF;
+        op[row] = ins < INF && leadAt === 0 ? OP_LEAD : OP_INS;
+      }
+      let left = d[row];
+      for (let i = 1; i <= n; i++) {
+        let best = d[prev + i - 1] + sub[i - 1];
+        let o = OP_DIAG;
+        let extra: number;
+        if (junk && between[i]) extra = PHRASE;
+        else if (i === leadAt) extra = LEAD;
+        else {
+          const c = insCost[i];
+          extra = c < noise ? c : noise;
         }
-        const ins = d[prev + i] + (obs[j - 1].junk && between[i] ? PHRASE : j <= lead && i === a0 ? LEAD : Math.min(insCost[i], noise));
+        const ins = d[prev + i] + extra;
         if (ins < best) {
           best = ins;
-          o = j <= lead && i === a0 ? OP_LEAD : OP_INS;
+          o = i === leadAt ? OP_LEAD : OP_INS;
         }
-        if (i > 0) {
-          const del = d[row + i - 1] + delCost[i - 1];
-          if (del < best) {
-            best = del;
-            o = OP_DEL;
-          }
+        const del = left + delCost[i - 1];
+        if (del < best) {
+          best = del;
+          o = OP_DEL;
         }
         d[row + i] = best;
         op[row + i] = o;
+        left = best;
       }
       jumps(j);
     }
+    dp.heard.length = m;
+    dp.junk.length = m;
+    for (let j = kept; j < m; j++) {
+      dp.heard[j] = obs[j];
+      dp.junk[j] = !!obs[j].junk;
+    }
+    dp.rows = m;
 
     let i = 0;
     for (let k = 1; k <= n; k++) if (d[m * w + k] < d[m * w + i]) i = k;
@@ -1439,22 +1539,47 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
     const width = m + 1;
     const d = new Float64Array((n + 1) * width);
     const op = new Uint8Array(d.length);
-    const ins = (at: number, j: number) => Math.min(
-      insertionCost(reference, at, obs[from + j - 1].p, n),
-      obs[from + j - 1].p === obs[from + j - 2]?.p ? HELD : UNIT,
-    );
+    // The heard phonemes' facts, read once: their sounds, the held-sound charge, and the insertion charge away from a
+    // reference run of the same sound (where `insertionCost` is the plain charge: `insertionCost("", 0, p, 0)`). Each
+    // cell reads the same costs as `Math.min(insertionCost(reference, at, p, n), noise)` and `subCost`, from tables:
+    // the app runs this in JavaScriptCore without a JIT, where a call and a string key per cell are paid in full.
+    const ps: string[] = new Array(m + 1);
+    const noise = new Float64Array(m + 1);
+    const plain = new Float64Array(m + 1);
+    for (let j = 1; j <= m; j++) {
+      const p = obs[from + j - 1].p;
+      ps[j] = p;
+      noise[j] = p === obs[from + j - 2]?.p ? HELD : UNIT;
+      const c = insertionCost("", 0, p, 0);
+      plain[j] = c < noise[j] ? c : noise[j];
+    }
+    const ins = (at: number, j: number) => {
+      const p = ps[j];
+      if (!((at > 0 && reference[at - 1] === p) || (at < n && reference[at] === p))) return plain[j];
+      return Math.min(insertionCost(reference, at, p, n), noise[j]);
+    };
     const del = (at: number) => reference[at] === reference[at - 1] || reference[at] === reference[at + 1] ? HELD : deletionCost(reference, at);
+    const subRows = new Map<string, Float64Array>();
     for (let j = 1; j <= m; j++) { d[j] = d[j - 1] + ins(0, j); op[j] = OP_INS; }
     for (let i = 1; i <= n; i++) {
       const row = i * width, prev = row - width, at = i - 1;
-      d[row] = d[prev] + del(at); op[row] = OP_DEL;
+      const r = reference[at];
+      let sub = subRows.get(r);
+      if (!sub) {
+        sub = new Float64Array(m + 1);
+        for (let j = 1; j <= m; j++) sub[j] = subCost(r, ps[j]);
+        subRows.set(r, sub);
+      }
+      const removal = del(at);
+      d[row] = d[prev] + removal; op[row] = OP_DEL;
       for (let j = 1; j <= m; j++) {
-        const p = obs[from + j - 1].p;
-        d[row + j] = d[prev + j - 1] + subCost(reference[at], p); op[row + j] = OP_DIAG;
-        const deletion = d[prev + j] + del(at);
-        if (deletion < d[row + j]) { d[row + j] = deletion; op[row + j] = OP_DEL; }
+        let best = d[prev + j - 1] + sub[j];
+        let o = OP_DIAG;
+        const deletion = d[prev + j] + removal;
+        if (deletion < best) { best = deletion; o = OP_DEL; }
         const insertion = d[row + j - 1] + ins(at + 1, j);
-        if (insertion < d[row + j]) { d[row + j] = insertion; op[row + j] = OP_INS; }
+        if (insertion < best) { best = insertion; o = OP_INS; }
+        d[row + j] = best; op[row + j] = o;
       }
     }
     const matches: { refAt: number; obs: number }[] = [];
@@ -2261,6 +2386,23 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
   };
 
   /**
+   * refinements.omissionDue: the reciter has read on past a suspected omission. The confirmation delay has passed since it
+   * was suspected, the alignment ends after the gap, two words after it were heard right and both began after the
+   * suspicion (a pause at the gap can still end in going back to say what was left out), and the omission is sure.
+   */
+  const readOnPast = (o: Open, visits: Visit[]): boolean => {
+    if (confirm.after === "delay" && nowMs - o.sinceMs < confirm.ms) return false;
+    const tail = visits.at(-1);
+    if (!tail || tail.word <= o.issue.last) return false;
+    const after = new Set<number>();
+    for (const v of visits) {
+      if (v.word <= o.issue.last || v.obsFrom < 0 || obs[v.obsFrom].start * frameMs < o.sinceMs || wrong(v)) continue;
+      after.add(v.word);
+    }
+    return after.size >= 2 && sureOf(o);
+  };
+
+  /**
    * Parallel phrases the alignment has entered and left: the written phonemes against each attested substitute,
    * over the frames from the shared entry word to the shared exit word. Suffix frames sit in that one span, so
    * they cannot be lent to a neighbour and counted again. The best path that clears `PHRASE_SWITCH` is a wrong word.
@@ -2459,10 +2601,11 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
         open.delete(wi);
         out.push(event(o, "resolved"));
         ledgerSpans.delete(wi);
-      } else if (now.cls !== o.issue.cls) {
+      } else {
+        const moved = now.cls !== o.issue.cls;
         o.issue = now;
-        out.push(event(o, "suspected"));
-      } else o.issue = now;
+        if (moved) out.push(event(o, "suspected"));
+      }
     }
     for (const [wi, issue] of issues) {
       if (open.has(wi) || decided.has(wi)) continue;
@@ -2489,6 +2632,11 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
       // The session ended first. A declared passage (or a latched free one, with `finaliseFree`) confirms once a later
       // word was recited right; otherwise it ends uncertain.
       else if (final) decide(o, out, "uncertain");
+      // refinements.omissionDue: the reciter has read on past it; say so now, ahead of the two-ayah confirmation.
+      else if (omission && omissionDue && !o.due && declared && !latched && judged && readOnPast(o, judged.visits)) {
+        o.due = true;
+        out.push(event(o, "suspected"));
+      }
     }
     if (latched && passage) {
       passage.from = Math.max(passage.from, ayahFirst[Math.max(0, ayahOf[anchor] - 1)]);
@@ -2613,7 +2761,7 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
    * Occurrence-aware: an anchor at or before words already decided starts a new recitation of them (a repeat pass,
    * a review loop in a long session). Those words are judged afresh, and their old skip spans no longer dedupe.
    */
-  const newPass = (from: number) => {
+  const newOccurrencePass = (from: number) => {
     let again = false;
     for (const wi of [...decided]) if (wi >= from) (decided.delete(wi), (again = true));
     if (!again) return;
@@ -2715,7 +2863,7 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
       fromLock = false;
       furthest = -1;
     } else if (anchor === null && next !== null) {
-      if (occurrencesOn) newPass(next);
+      if (occurrencesOn) newOccurrencePass(next);
       anchor = next;
       const end = events.filter((e): e is PositionEvent => e.type === "position").at(-1)!.observed[0].word;
       const endWord = wordIndex(end);
@@ -2770,7 +2918,8 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
     },
     end(events = []) {
       const out: CheckerEvent[] = [];
-      anchorOn(track(events, out), events);
+      const next = track(events, out);
+      anchorOn(next, events);
       const window = obs;
       evaluate(out, true);
       if (pronunciationCfg && anchor !== null && obs.length && obs === window) judgePronunciation(out, [], true);
