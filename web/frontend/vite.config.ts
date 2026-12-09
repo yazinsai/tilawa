@@ -6,10 +6,10 @@ import { defaultClientConditions, defineConfig, type Plugin } from "vite";
 const root = path.dirname(fileURLToPath(import.meta.url));
 
 /**
- * Dev server only: serve the prepared assets (`npm run assets:v2` → dist/v2, `assets:v1` → dist/v1) at /v2/ and /v1/,
- * as server/assets.ts does in production. `vite build` empties dist/, so prepare the assets after building.
+ * Dev server only: serve the prepared assets (`npm run assets:v3` → dist/v3, `assets:v2` → dist/v2, `assets:v1` → dist/v1)
+ * at /v3/, /v2/, and /v1/, as server/assets.ts does in production. `vite build` empties dist/, so prepare the assets after building.
  */
-function sdkAssets(set: "v1" | "v2"): Plugin {
+function sdkAssets(set: "v1" | "v2" | "v3"): Plugin {
   const dir = path.resolve(root, process.env[`ASSETS_${set.toUpperCase()}_DIR`] ?? `dist/${set}`);
   return {
     name: `tilawa-${set}-assets`,
@@ -58,12 +58,12 @@ function preloadFonts(): Plugin {
 }
 
 export default defineConfig({
-  plugins: [sdkAssets("v2"), sdkAssets("v1"), preloadFonts()],
+  plugins: [sdkAssets("v3"), sdkAssets("v2"), sdkAssets("v1"), preloadFonts()],
   resolve: {
     // No alias: @tilawa/core and its subpaths resolve to the built package (file:../../packages/tilawa-core → dist).
     // packages/tilawa-core has its own dev copy of onnxruntime-web: use this app's.
     dedupe: ["onnxruntime-web"],
-    // onnxruntime-web's non-bundled build: its .mjs/.wasm load from /v2/runtime/ort/<version>/ (the SDK's
+    // onnxruntime-web's non-bundled build: its .mjs/.wasm load from /v3/runtime/ort/<version>/ (the SDK's
     // wasmPaths) instead of being inlined into our bundle and copied into dist/assets.
     conditions: ["onnxruntime-web-use-extern-wasm", ...defaultClientConditions],
   },

@@ -37,9 +37,13 @@ const assetsV2 = join(root, "assets-v2");
 await mkdir(join(assetsV2, "reference"), { recursive: true });
 await writeFile(join(assetsV2, "reference", "ref-v3.json"), '{"version":"ref-v3"}');
 await writeFile(join(assetsV2, "reference", "big.json"), JSON.stringify({ pad: "x".repeat(4096) }));
+const assetsV3 = join(root, "assets-v3");
+await mkdir(join(assetsV3, "reference"), { recursive: true });
+await writeFile(join(assetsV3, "reference", "ref-v3.json"), '{"version":"ref-v3","set":"v3"}');
+await writeFile(join(assetsV3, "reference", "big.json"), JSON.stringify({ pad: "y".repeat(4096) }));
 
 const { createApp } = await import("../server/app");
-const { app } = createApp({ ...process.env, ASSETS_V1_DIR: assets, ASSETS_V2_DIR: assetsV2 });
+const { app } = createApp({ ...process.env, ASSETS_V1_DIR: assets, ASSETS_V2_DIR: assetsV2, ASSETS_V3_DIR: assetsV3 });
 const isolated = createApp({ ...process.env, ASSETS_V1_DIR: assets, HELP_ISOLATION: "1" }).app;
 const admin = { authorization: "Bearer app-admin-token" };
 
@@ -122,14 +126,22 @@ test("admin and data routes are no-store; /help isolation is opt-in", async () =
   expect(home.headers.get("cross-origin-embedder-policy")).toBe("require-corp");
 });
 
-test("/v2 assets come from ASSETS_V2_DIR, with the same headers", async () => {
-  const r = await app.request("/v2/reference/ref-v3.json");
-  expect(r.status).toBe(200);
-  expect(await r.text()).toBe('{"version":"ref-v3"}');
-  expect(r.headers.get("cache-control")).toBe("public, max-age=31536000, immutable");
-  expect(r.headers.get("access-control-allow-origin")).toBe("*");
-  expect(r.headers.get("cross-origin-embedder-policy")).toBeNull();
+test("/v2 and /v3 assets come from ASSETS_V2_DIR and ASSETS_V3_DIR, with the same headers", async () => {
+  const r2 = await app.request("/v2/reference/ref-v3.json");
+  expect(r2.status).toBe(200);
+  expect(await r2.text()).toBe('{"version":"ref-v3"}');
+  expect(r2.headers.get("cache-control")).toBe("public, max-age=31536000, immutable");
+  expect(r2.headers.get("access-control-allow-origin")).toBe("*");
+  expect(r2.headers.get("cross-origin-embedder-policy")).toBeNull();
   expect((await app.request("/v2/models/m.onnx")).status).toBe(404);
+
+  const r3 = await app.request("/v3/reference/ref-v3.json");
+  expect(r3.status).toBe(200);
+  expect(await r3.text()).toBe('{"version":"ref-v3","set":"v3"}');
+  expect(r3.headers.get("cache-control")).toBe("public, max-age=31536000, immutable");
+  expect(r3.headers.get("access-control-allow-origin")).toBe("*");
+  expect(r3.headers.get("cross-origin-embedder-policy")).toBeNull();
+  expect((await app.request("/v3/models/m.onnx")).status).toBe(404);
 });
 
 test("the hero's data goes out gzipped and cached for a day; SDK assets go as they are", async () => {
@@ -139,9 +151,11 @@ test("the hero's data goes out gzipped and cached for a day; SDK assets go as th
   expect(field.headers.get("content-encoding")).toBe("gzip");
   expect(field.headers.get("cache-control")).toBe("public, max-age=86400, stale-while-revalidate=604800");
   expect(JSON.parse(gunzipSync(Buffer.from(await field.arrayBuffer())).toString()).ayahs).toHaveLength(114);
-  const asset = await app.request("/v2/reference/big.json", { headers: gzip });
-  expect(asset.headers.get("content-encoding")).toBeNull();
-  expect(asset.headers.get("cache-control")).toBe("public, max-age=31536000, immutable");
+  for (const url of ["/v2/reference/big.json", "/v3/reference/big.json"]) {
+    const asset = await app.request(url, { headers: gzip });
+    expect(asset.headers.get("content-encoding"), url).toBeNull();
+    expect(asset.headers.get("cache-control"), url).toBe("public, max-age=31536000, immutable");
+  }
   const home = await app.request("/", { headers: gzip });
   expect(home.headers.get("cache-control")).toBe("no-cache, no-store, must-revalidate");
 });

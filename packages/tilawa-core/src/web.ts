@@ -17,7 +17,7 @@ import { autoWebTier } from "./web-device.js";
 
 export { cacheStorage };
 
-/** Loads a tier with onnxruntime-web and warms it up. `registry` defaults to `MODEL_REGISTRY` (v2). */
+/** Loads a tier with onnxruntime-web and warms it up. `registry` defaults to `MODEL_REGISTRY` (v3). */
 export const loadWebModel = (o: WebModelOptions = {}) => loadRuntimeWebModel({ ...o, registry: o.registry ?? MODEL_REGISTRY });
 export type { WebModelOptions, WebProvider } from "./runtime/web.js";
 export { decodeWav } from "./runtime/wav.js";
