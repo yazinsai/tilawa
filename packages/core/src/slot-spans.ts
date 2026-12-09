@@ -1,5 +1,6 @@
 import { deletionCost, insertionCost, subCost, UNIT } from "./fuzzy.js";
-import { letterSkeleton } from "./parallel-phrases.js";
+import { wordSkeletons } from "./parallel-phrases.js";
+import { ayahLayout } from "./reference.js";
 import type { ReferenceIndex } from "./reference.js";
 
 /**
@@ -23,17 +24,23 @@ interface Ayah {
   ayah: number;
   lo: number;
   n: number;
-  sk: string[];
 }
 
 /** Ayahs of equal length whose skeletons differ in at most one word. The differing offsets, or null. */
-function compat(ayahs: Ayah[], i: number, j: number): number[] | null {
+function compat(ayahs: Ayah[], ids: Int32Array, i: number, j: number): number[] | null {
   const a = ayahs[i];
   const b = ayahs[j];
   if (!a || !b || a.n !== b.n || a.n === 0) return null;
-  const diffs: number[] = [];
-  for (let k = 0; k < a.n; k++) if (a.sk[k] !== b.sk[k]) diffs.push(k);
-  return diffs.length <= 1 ? diffs : null;
+  const al = a.lo;
+  const bl = b.lo;
+  let diff = -1;
+  for (let k = 0; k < a.n; k++) {
+    if (ids[al + k] !== ids[bl + k]) {
+      if (diff >= 0) return null;
+      diff = k;
+    }
+  }
+  return diff >= 0 ? [diff] : [];
 }
 
 function consecutive(ayahs: Ayah[], prev: number, next: number): boolean {
@@ -59,70 +66,107 @@ export function longestSpanAt(spans: readonly SlotSpan[], word: number): SlotSpa
 export function slotSpans(index: ReferenceIndex): readonly SlotSpan[] {
   const hit = cache.get(index);
   if (hit) return hit;
-  const text = index.wordText;
-  if (!text || text.length !== index.words.length) {
+  const ws = wordSkeletons(index);
+  if (!ws) {
     cache.set(index, []);
     return [];
   }
-  const ayahs: Ayah[] = [];
-  let lo = 0;
-  for (let i = 0; i < index.words.length; ) {
-    const w = index.words[i];
-    let j = i + 1;
-    while (j < index.words.length && index.words[j].surah === w.surah && index.words[j].ayah === w.ayah) j++;
-    const sk: string[] = [];
-    for (let k = i; k < j; k++) sk.push(letterSkeleton(text[k] ?? ""));
-    ayahs.push({ surah: w.surah, ayah: w.ayah, lo, n: j - i, sk });
-    lo = j;
-    i = j;
+  const { ids } = ws;
+  const { ayahFirst, ayahLast } = ayahLayout(index);
+  const words = index.words;
+  const ayahs: Ayah[] = new Array(ayahFirst.length);
+  const lenCounts = new Map<number, number>();
+  for (let i = 0; i < ayahFirst.length; i++) {
+    const lo = ayahFirst[i];
+    const n = ayahLast[i] - lo + 1;
+    const w = words[lo];
+    ayahs[i] = { surah: w.surah, ayah: w.ayah, lo, n };
+    lenCounts.set(n, (lenCounts.get(n) ?? 0) + 1);
   }
 
+  // Two length-n ayahs differing in <= 1 word must match on either their first half [0, mid) or second half [mid, n).
   const groups = new Map<string, number[]>();
-  ayahs.forEach((a, i) => {
-    for (let k = 0; k < a.n; k++) {
-      const key = `${a.n}\0${k}\0${a.sk.slice(0, k).join("\0")}\0${a.sk.slice(k + 1).join("\0")}`;
-      const list = groups.get(key);
-      if (list) list.push(i);
-      else groups.set(key, [i]);
+  const addGroup = (key: string, idx: number) => {
+    const list = groups.get(key);
+    if (list) list.push(idx);
+    else groups.set(key, [idx]);
+  };
+  for (let i = 0; i < ayahs.length; i++) {
+    const a = ayahs[i];
+    if ((lenCounts.get(a.n) ?? 0) < 2) continue;
+    if (a.n === 1) {
+      addGroup("1", i);
+      continue;
     }
-  });
+    const mid = a.n >> 1;
+    let left = `${a.n}L`;
+    for (let k = 0; k < mid; k++) left += `,${ids[a.lo + k]}`;
+    addGroup(left, i);
+    let right = `${a.n}R`;
+    for (let k = mid; k < a.n; k++) right += `,${ids[a.lo + k]}`;
+    addGroup(right, i);
+  }
 
-  const runs = new Map<string, SlotSpan>();
+  // The list keeps the order in which grouping by every word but the differing one met each span: groups in order
+  // of (first member, differing offset), then pairs in index order. Every member of that group shares this
+  // half-group, so its first member is the first one here compatible with the pair at most at that offset.
+  const runs = new Map<string, { span: SlotSpan; rank: number }>();
+  const N = ayahs.length;
+  let maxN = 1;
+  for (let i = 0; i < N; i++) if (ayahs[i].n > maxN) maxN = ayahs[i].n;
+  const firstMember = new Map<number, number>();
   for (const idxs of groups.values()) {
-    const uniq = [...new Set(idxs)].sort((a, b) => a - b);
-    for (let a = 0; a < uniq.length; a++) {
-      for (let b = a + 1; b < uniq.length; b++) {
-        const diff = compat(ayahs, uniq[a], uniq[b]);
+    if (idxs.length < 2) continue;
+    for (let a = 0; a < idxs.length; a++) {
+      for (let b = a + 1; b < idxs.length; b++) {
+        const diff = compat(ayahs, ids, idxs[a], idxs[b]);
         if (!diff || diff.length !== 1) continue;
-        let i = uniq[a];
-        let j = uniq[b];
-        while (i > 0 && j > 0 && consecutive(ayahs, i - 1, i) && consecutive(ayahs, j - 1, j) && compat(ayahs, i - 1, j - 1)) {
+        let i = idxs[a];
+        let j = idxs[b];
+        while (i > 0 && j > 0 && consecutive(ayahs, i - 1, i) && consecutive(ayahs, j - 1, j) && compat(ayahs, ids, i - 1, j - 1)) {
           i--;
           j--;
         }
         const slots: number[] = [];
-        let words = 0;
+        let wordsN = 0;
         let ii = i;
         let jj = j;
         let ayahsN = 0;
         while (ii < ayahs.length && jj < ayahs.length) {
           if (ayahsN && (!consecutive(ayahs, ii - 1, ii) || !consecutive(ayahs, jj - 1, jj))) break;
-          const d = compat(ayahs, ii, jj);
+          const d = compat(ayahs, ids, ii, jj);
           if (!d) break;
-          for (const k of d) slots.push(words + k);
-          words += ayahs[ii].n;
+          for (let k = 0; k < d.length; k++) slots.push(wordsN + d[k]);
+          wordsN += ayahs[ii].n;
           ayahsN++;
           ii++;
           jj++;
         }
-        if (words < 4 || !slots.length) continue;
-        const starts = [ayahs[i].lo, ayahs[j].lo].sort((x, y) => x - y);
-        const span: SlotSpan = { starts, length: words, slots };
-        runs.set(spanId(span), span);
+        if (wordsN < 4 || !slots.length) continue;
+        const starts = ayahs[i].lo < ayahs[j].lo ? [ayahs[i].lo, ayahs[j].lo] : [ayahs[j].lo, ayahs[i].lo];
+        const span: SlotSpan = { starts, length: wordsN, slots };
+        const p = idxs[a];
+        const d0 = diff[0];
+        let first = firstMember.get(p * maxN + d0);
+        if (first === undefined) {
+          first = p;
+          for (let c = 0; c < a; c++) {
+            const dc = compat(ayahs, ids, idxs[c], p);
+            if (dc && (dc.length === 0 || dc[0] === d0)) {
+              first = idxs[c];
+              break;
+            }
+          }
+          firstMember.set(p * maxN + d0, first);
+        }
+        const rank = ((first * maxN + d0) * N + p) * N + idxs[b];
+        const id = spanId(span);
+        const had = runs.get(id);
+        runs.set(id, { span, rank: had && had.rank < rank ? had.rank : rank });
       }
     }
   }
-  const out = [...runs.values()];
+  const out = [...runs.values()].sort((x, y) => x.rank - y.rank).map((r) => r.span);
   cache.set(index, out);
   return out;
 }
