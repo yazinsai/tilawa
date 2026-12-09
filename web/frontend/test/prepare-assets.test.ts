@@ -70,11 +70,14 @@ it("refuses to overwrite an immutable file with different bytes", async () => {
 });
 
 it("takes each set's registry and reference from the built SDK", async () => {
+  const v3 = await defaults("v3");
+  expect(v3.reference.rel).toBe("reference/ref-v3.json");
+  expect(v3.registry.tiers.map((t: { id: string }) => t.id)).toEqual(["tilawa-v3-lite-c16-l256-int8", "tilawa-v3-full-c16-l256-int8"]);
   const v2 = await defaults("v2");
   expect(v2.reference.rel).toBe("reference/ref-v3.json");
-  expect(v2.registry.tiers.map((t: { manifest: { inventory: string } }) => t.manifest.inventory)).toEqual(["tilawa-atomic-v3", "tilawa-atomic-v3"]);
+  expect(v2.registry.tiers.map((t: { id: string }) => t.id)).toEqual(["tilawa-v2-lite-c16-l128-int8", "tilawa-v2-full-c16-l128-int8"]);
   const v1 = await defaults("v1");
   expect(v1.reference.rel).toBe("reference/ref-v2.json");
   expect(v1.registry.tiers.map((t: { id: string }) => t.id)).toEqual(["spliced-clean-lite", "spliced-clean"]);
-  await expect(defaults("v3")).rejects.toThrow(/Unknown --set/);
+  await expect(defaults("v4")).rejects.toThrow(/Unknown --set/);
 });

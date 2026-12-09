@@ -94,7 +94,7 @@ describe("@tilawa/core/embedded", () => {
     expect(frames * 40).toBeGreaterThan((clip.samples.length / clip.sampleRate) * 1000 - 1000);
     // The multi-head model's extra outputs reach the engine through the host.
     expect(evidence.some((e) => e.heads)).toBe(!!manifest.heads);
-    expect(asked()).toContainEqual({ url: `https://tilawa.dev/v2/${manifest.id}/${manifest.file}`, key: `${manifest.id}/${manifest.file}`, bytes: manifest.bytes, sha256: manifest.sha256 });
+    expect(asked()).toContainEqual({ url: `https://tilawa.dev/v3/${manifest.id}/${manifest.file}`, key: `${manifest.id}/${manifest.file}`, bytes: manifest.bytes, sha256: manifest.sha256 });
     await t.dispose();
     await node.dispose();
     expect(released()).toBe(true);
@@ -111,8 +111,8 @@ describe("@tilawa/core/embedded", () => {
     });
     const lite = MODEL_REGISTRY.tiers.find((x) => x.tier === "lite")!;
     expect(JSON.parse(JSON.stringify(asked))).toEqual([
-      { url: `https://tilawa.dev/v2/${lite.base}${lite.manifest.file}`, key: `${lite.id}@${lite.version}/${lite.manifest.file}`, bytes: lite.bytes, sha256: lite.sha256, threads: 2 },
-      { url: `https://tilawa.dev/v2/${REFERENCE.path}`, key: REFERENCE.path, bytes: REFERENCE.bytes, sha256: REFERENCE.sha256 },
+      { url: `https://tilawa.dev/v3/${lite.base}${lite.manifest.file}`, key: `${lite.id}@${lite.version}/${lite.manifest.file}`, bytes: lite.bytes, sha256: lite.sha256, threads: 2 },
+      { url: `https://tilawa.dev/v3/${REFERENCE.path}`, key: REFERENCE.path, bytes: REFERENCE.bytes, sha256: REFERENCE.sha256 },
     ]);
     expect(t.model).toMatchObject({ id: lite.id, version: lite.version, tier: "lite", backend: "onnxruntime-native" });
     const s = t.startFreeRecitation();

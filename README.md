@@ -1,11 +1,11 @@
 # Tilawa
 
 > [!IMPORTANT]
-> **2.0 is out.** It ships the Tilawa v2 engine and models (68 MB `full`, 25 MB `lite`), which follow the reciter word by word and catch memorization mistakes as you recite: wrong, missed and extra words, and skipped passages. On 388 held-out learner clips, 91.9% of `full`'s warnings were real mistakes and it caught 81.4% of them (`lite`: 93.3% / 80.0%). The API and event schema are unchanged from 1.0.
+> **2.2 is out with Tilawa v3 models.** It ships the Tilawa v3 engine and models (68 MB `full`, 25 MB `lite`), which follow the reciter word by word (68–70 ms median word-start timing) and catch memorization mistakes as you recite: wrong, missed and extra words, and skipped passages. On 388 held-out learner clips, **98.3%** of warnings were real mistakes with **0 false warnings on 225 clean clips**, catching **81.4%** (`full`) / **82.9%** (`lite`) of mistakes. The API and event schema are unchanged from 2.0.
 >
-> It flags memorization mistakes only for now (no tajweed or pronunciation grading yet, and fast hadr or kids' voices aren't supported).
+> Memorization mistakes are on by default; fast hadr and kids' voices aren't supported yet.
 >
-> **Help us get to 1.0:** recite 2–5 minutes the way you normally do at [tilawa.dev/help](https://tilawa.dev/help/), or try it live at [tilawa.dev](https://tilawa.dev).
+> **Help improve Tilawa:** recite 2–5 minutes the way you normally do at [tilawa.dev/help](https://tilawa.dev/help/), or try it live at [tilawa.dev](https://tilawa.dev).
 
 Offline, streaming Quran recitation engine. It follows a reciter word by word and flags memorization mistakes (wrong, omitted and added words, and skipped passages) as they happen, entirely on-device: in the browser, Node, and (soon) React Native. Audio never leaves the device unless your app sends a report.
 
@@ -22,7 +22,7 @@ npm i @tilawa/core onnxruntime-node  # Node
 
 `onnxruntime-web` ≥ 1.19, `onnxruntime-node` ≥ 1.20. Node ≥ 20.12.
 
-In the browser, onnxruntime-web's `.wasm` files load from `https://tilawa.dev/v2/runtime/ort/<your onnxruntime-web version>/` by default. The versions hosted there are listed in [`/v2/manifest.json`](https://tilawa.dev/v2/manifest.json) (1.30.0 at the time of writing). For any other version, pass `wasmPaths` or [self-host](https://github.com/yazinsai/tilawa/blob/main/docs/self-hosting.md).
+In the browser, onnxruntime-web's `.wasm` files load from `https://tilawa.dev/v3/runtime/ort/<your onnxruntime-web version>/` by default. The versions hosted there are listed in [`/v3/manifest.json`](https://tilawa.dev/v3/manifest.json) (1.30.0 at the time of writing). For any other version, pass `wasmPaths` or [self-host](https://github.com/yazinsai/tilawa/blob/main/docs/self-hosting.md).
 
 ## Browser
 
@@ -101,12 +101,12 @@ The event schema is versioned (`v: 1`). Every session sends three kinds of event
 
 | Tier | Model | Size | Picked when |
 |---|---|---|---|
-| `full` | `tilawa-v2-full-c16-l128-int8@1` | 68 MB | default |
-| `lite` | `tilawa-v2-lite-c16-l128-int8@1` | 25 MB | `tier: "auto"` on a device reporting under 4 GB of memory, on iPhone and iPad, or on another phone or tablet |
+| `full` | `tilawa-v3-full-c16-l256-int8@1` | 68 MB | default |
+| `lite` | `tilawa-v3-lite-c16-l256-int8@1` | 25 MB | `tier: "auto"` on a device reporting under 4 GB of memory, on iPhone and iPad, or on another phone or tablet |
 
-By default the browser entry loads from `https://tilawa.dev/v2/`: models from `models/<id>/<version>/model.onnx`, the reference from `reference/ref-v3.json`, and the onnxruntime-web WASM files from `runtime/ort/<version>/`. These files are immutable; a new model or reference gets a new path. Downloads are checked against the sha256 in the bundled registry.
+By default the browser entry loads from `https://tilawa.dev/v3/`: models from `models/<id>/<version>/model.onnx`, the reference from `reference/ref-v3.json`, and the onnxruntime-web WASM files from `runtime/ort/<version>/`. These files are immutable; a new model or reference gets a new path. Downloads are checked against the sha256 in the bundled registry.
 
-- **The 1.0 models**: pass `models: "v1"` to load `spliced-clean@1-int8` and `spliced-clean-lite@1-int8` with `ref-v2` from `https://tilawa.dev/v1/`.
+- **Earlier model sets**: pass `models: "v2"` to load the 2.0 models from `https://tilawa.dev/v2/`, or `models: "v1"` to load `spliced-clean@1-int8` and `spliced-clean-lite@1-int8` with `ref-v2` from `https://tilawa.dev/v1/`.
 - **Self-hosting**: mirror that layout and pass `assetBase`.
 - **Offline**: pass `reference` (import `@tilawa/core/assets/ref-v3.json`; `ref-v2.json` for the 1.0 models) and a `model` you loaded with `loadWebModel` / `loadNodeModel`. If you serve the WASM files yourself, pass `wasmPaths` to `loadWebModel` (with your own `model`, `createTilawa` doesn't use it).
 
@@ -152,7 +152,7 @@ Test runners and CI never send. See [telemetry](https://github.com/yazinsai/tila
 
 ## Licence and credits
 
-The code is MIT. The v2 models are trained on `tarteel-ai/tlog` (Tarteel, CC-BY-4.0); `Salama1429/tarteel-ai-everyayah-Quran`, `azizbekphd/ikhlas_recitations`, `obadx/muaalem-annotated-v3`, `obadx/qdat` and `sobolev210/quran-recitation-errors` (MIT); `fawazahmed0/quran-audio` (CC0-1.0); `rabah2026/Quran-Ayah-Corpus` and `zaibihassan/Quranic-Recitation-Data` (Apache-2.0); and consented contributor recordings (`help/v1`, `field-dev-v2`). The list is in each model's manifest (`trainingSources`). The 1.0 listener model is trained and evaluated on tlog (Tarteel, CC-BY) and Quranic Universal Ayahs / the QUD alignment benchmark (QUD Technologies, CC-BY). It is distilled from `obadx/muaalem-model-v3_2` (MIT) and uses the `quran-transcript` phoneme inventory (MIT). The architecture and export follow k2-fsa icefall (Apache-2.0). The Quran text derives from Tanzil. Full notices: [NOTICE.md](https://github.com/yazinsai/tilawa/blob/main/NOTICE.md).
+The code is MIT. The v3 and v2 models are trained on `tarteel-ai/tlog` (Tarteel, CC-BY-4.0); `Salama1429/tarteel-ai-everyayah-Quran`, `azizbekphd/ikhlas_recitations`, `obadx/muaalem-annotated-v3`, `obadx/qdat` and `sobolev210/quran-recitation-errors` (MIT); `fawazahmed0/quran-audio` (CC0-1.0); `rabah2026/Quran-Ayah-Corpus` and `zaibihassan/Quranic-Recitation-Data` (Apache-2.0); and consented contributor recordings (`help/v1`, `field-dev-v2`). The list is in each model's manifest (`trainingSources`). The 1.0 listener model is trained and evaluated on tlog (Tarteel, CC-BY) and Quranic Universal Ayahs / the QUD alignment benchmark (QUD Technologies, CC-BY). It is distilled from `obadx/muaalem-model-v3_2` (MIT) and uses the `quran-transcript` phoneme inventory (MIT). The architecture and export follow k2-fsa icefall (Apache-2.0). The Quran text derives from Tanzil. Full notices: [NOTICE.md](https://github.com/yazinsai/tilawa/blob/main/NOTICE.md).
 
 ## This repository
 

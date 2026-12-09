@@ -287,10 +287,10 @@ var Tilawa = (() => {
     let any = false;
     for (const [start, end] of repeats) {
       if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || end < start || end >= L) continue;
-      const add2 = (state) => {
-        if (state < 0 || state >= S || state === 2 * start + 1 || seen[start].has(state)) return;
-        seen[start].add(state);
-        lists[start].push(state);
+      const add2 = (state2) => {
+        if (state2 < 0 || state2 >= S || state2 === 2 * start + 1 || seen[start].has(state2)) return;
+        seen[start].add(state2);
+        lists[start].push(state2);
         any = true;
       };
       add2(2 * end + 1);
@@ -867,8 +867,8 @@ var Tilawa = (() => {
       },
       // Steps replace the arrays rather than writing into them, so a saved state can share them.
       save: () => ({ lo, cost, origin, edits, matches, consonantHits, previous, best, ayah, recent: [...recent] }),
-      restore(state) {
-        const s = state;
+      restore(state2) {
+        const s = state2;
         ({ lo, cost, origin, edits, matches, consonantHits, previous, best, ayah } = s);
         recent.splice(0, recent.length, ...s.recent);
       }
@@ -1295,6 +1295,7 @@ var Tilawa = (() => {
     for (const p of evidence.phonemes) p.p === boundary ? boundaries.push(p.start) : phonemes.push(p);
     return { evidence: { ...evidence, phonemes }, boundaries };
   }
+  var THREE_CLASS = ["speechState", "tafkheem", "ghunna", "qalqalah"];
   var HeadFrames = class {
     constructor(boundaryId) {
       this.boundaryId = boundaryId;
@@ -1306,9 +1307,10 @@ var Tilawa = (() => {
     gem = /* @__PURE__ */ new Map();
     boundary = /* @__PURE__ */ new Map();
     timing = /* @__PURE__ */ new Map();
+    three = { speechState: /* @__PURE__ */ new Map(), tafkheem: /* @__PURE__ */ new Map(), ghunna: /* @__PURE__ */ new Map(), qalqalah: /* @__PURE__ */ new Map() };
     vocab = 0;
     /** Which heads the session has carried; sticky, so dropping old rows never turns a feature off. */
-    seen = { inter1: false, conf: false, snr: false, timing: false, gem: false };
+    seen = { inter1: false, conf: false, snr: false, timing: false, gem: false, speechState: false, articulatory: false };
     /** Latest aux (20 ms) frame + 1 seen; the right edge delayed duration checks wait on. */
     auxEnd = 0;
     end = 0;
@@ -1324,6 +1326,13 @@ var Tilawa = (() => {
     get hasTiming() {
       return this.seen.timing;
     }
+    get hasSpeechState() {
+      return this.seen.speechState;
+    }
+    /** Any of the `tafkheem`, `ghunna`, `qalqalah` heads. */
+    get hasArticulatory() {
+      return this.seen.articulatory;
+    }
     get hasAny() {
       return Object.values(this.seen).some(Boolean);
     }
@@ -1336,6 +1345,8 @@ var Tilawa = (() => {
       if (h.aux?.conf?.length) this.seen.conf = true;
       if (h.aux?.timing?.length) this.seen.timing = true;
       if (h.aux?.gem?.length) this.seen.gem = true;
+      if (h.aux?.speechState?.length) this.seen.speechState = true;
+      if (h.aux?.tafkheem?.length || h.aux?.ghunna?.length || h.aux?.qalqalah?.length) this.seen.articulatory = true;
       if (h.inter1 && h.inter1.length !== h.nFrames * V) throw new EvidenceError(`inter1 holds ${h.inter1.length} values, expected nFrames x vocab = ${h.nFrames * V}`);
       for (let t = 0; t < h.nFrames; t++) {
         const f = h.startFrame + t;
@@ -1359,13 +1370,17 @@ var Tilawa = (() => {
           for (let i = 0; i < V; i++) row[i] = a.timing[t * V + i];
           this.timing.set(f, row);
         }
+        for (const k of THREE_CLASS) {
+          const v = a[k];
+          if (v && v.length >= (t + 1) * 3) this.three[k].set(f, Float32Array.of(v[3 * t], v[3 * t + 1], v[3 * t + 2]));
+        }
       }
       this.auxEnd = Math.max(this.auxEnd, a.startFrame + a.nFrames);
     }
     /** Forget 40 ms rows before `frame` (and their 20 ms rows). */
     dropBefore(frame) {
       for (const m of [this.inter1, this.snr]) for (const f of m.keys()) if (f < frame) m.delete(f);
-      for (const m of [this.conf, this.gem, this.boundary, this.timing]) for (const f of m.keys()) if (f < 2 * frame) m.delete(f);
+      for (const m of [this.conf, this.gem, this.boundary, this.timing, ...Object.values(this.three)]) for (const f of m.keys()) if (f < 2 * frame) m.delete(f);
     }
     /** Early-layer row with `|` merged into blank; null when absent. */
     inter1Row(frame) {
@@ -1386,7 +1401,37 @@ var Tilawa = (() => {
     boundaryAt(auxFrame) {
       return this.boundary.get(auxFrame) ?? null;
     }
-    /** `conf` and SNR over the 40 ms frames `[from, to)`; fields stay undefined where the head is absent. */
+    /** `[pSilence, pSpeech, pNonSpeech]` at a 20 ms frame. */
+    speechStateAt(auxFrame) {
+      return this.three.speechState.get(auxFrame) ?? null;
+    }
+    /** `ref-v3` `aux_schema` class probabilities at a 20 ms frame: tafkheem `[moraqaq, low_mofakham, mofakham]`. */
+    tafkheemAt(auxFrame) {
+      return this.three.tafkheem.get(auxFrame) ?? null;
+    }
+    /** `[none, nasal, held]`. */
+    ghunnaAt(auxFrame) {
+      return this.three.ghunna.get(auxFrame) ?? null;
+    }
+    /** `[none, sughra, kubra]`. */
+    qalqalahAt(auxFrame) {
+      return this.three.qalqalah.get(auxFrame) ?? null;
+    }
+    /**
+     * Longest run of contiguous 20 ms frames with `P(silence) >= silenceThreshold` inside the 40 ms frames
+     * `[from, to)`, in ms. A frame without a row breaks the run. Null without the `speech_state` head.
+     */
+    maxSilenceSpanMs(from, to, silenceThreshold = 0.6) {
+      if (!this.seen.speechState) return null;
+      let best = 0, run = 0;
+      for (let f = 2 * from; f < 2 * to; f++) {
+        const r = this.three.speechState.get(f);
+        run = r && r[0] >= silenceThreshold ? run + 1 : 0;
+        best = Math.max(best, run);
+      }
+      return best * 20;
+    }
+    /** `conf`, SNR and `speech_state` over the 40 ms frames `[from, to)`; fields stay undefined where the head is absent. */
     stats(from, to) {
       const out = {};
       let n = 0, sum = 0, min = Infinity;
@@ -1409,10 +1454,19 @@ var Tilawa = (() => {
         s += v;
       }
       if (m) out.snr = s / m;
+      let k = 0;
+      const ss = [0, 0, 0];
+      for (let f = 2 * from; f < 2 * to; f++) {
+        const r = this.three.speechState.get(f);
+        if (!r) continue;
+        k++;
+        for (let i = 0; i < 3; i++) ss[i] += r[i];
+      }
+      if (k) [out.silenceMean, out.speechMean, out.nonSpeechMean] = ss.map((v) => v / k);
       return out;
     }
   };
-  var AUX_WIDTH = { timing: "vocab", gem: 1, boundary: 1, conf: 1, tafkheem: 3, ghunna: 3, qalqalah: 3 };
+  var AUX_WIDTH = { timing: "vocab", gem: 1, boundary: 1, conf: 1, speechState: 3, tafkheem: 3, ghunna: 3, qalqalah: 3 };
   var HeadsBuffer = class {
     startFrame = -1;
     vocab = 0;
@@ -1970,7 +2024,7 @@ var Tilawa = (() => {
           return t.fit * t.separation;
         };
         const enough = n >= minPhonemes && top !== void 0 && lastWord(top.m) - firstWord(top.m) + 1 >= minWords && confidence(top) >= minLockConfidence;
-        const state = !top ? "lost" : !separated ? "ambiguous" : !enough ? "acquiring" : "locked";
+        const state2 = !top ? "lost" : !separated ? "ambiguous" : !enough ? "acquiring" : "locked";
         const shown = !top ? [] : separated ? [top] : pool.filter((c) => c.score - top.score < required);
         const candidates = shown.map((c) => toCandidate(c.m, confidence(c)));
         const event = {
@@ -1978,9 +2032,9 @@ var Tilawa = (() => {
           v: EVENT_SCHEMA_VERSION,
           timeMs: lastFrame * (frameMs ?? 0),
           referenceVersion: index.version,
-          expected: state === "locked" ? candidates[0].word : null,
+          expected: state2 === "locked" ? candidates[0].word : null,
           observed: candidates,
-          state
+          state: state2
         };
         const trace = (from) => ({
           shortlist: scored.map(({ m }) => ({
@@ -1991,11 +2045,11 @@ var Tilawa = (() => {
             cost: normCost(m),
             per: m.per
           })),
-          transition: { from, to: state },
+          transition: { from, to: state2 },
           path: scored[0]?.m.path ?? null,
           decision: top ? { ...terms(top), leadEdits: lead(top) / UNIT, requiredEdits: required / UNIT } : null
         });
-        return { event, lock: state === "locked" ? top.m : null, trace, top: top && n >= minPhonemes && confidence(top) > 0 ? top.m : null, state };
+        return { event, lock: state2 === "locked" ? top.m : null, trace, top: top && n >= minPhonemes && confidence(top) > 0 ? top.m : null, state: state2 };
       };
       let decision = decide(fitting);
       if (hyps) {
@@ -2092,11 +2146,11 @@ var Tilawa = (() => {
       observedConf = observedConf.slice(drop);
       observedFrames.splice(0, drop);
     };
-    const hear = (p, state, cost) => {
+    const hear = (p, state2, cost) => {
       if (!phraseList.length) return null;
       heard += p;
       heardCost.push(cost);
-      heardState.push(state);
+      heardState.push(state2);
       if (heard.length > HEARD) {
         heard = heard.slice(1);
         heardCost = heardCost.slice(1);
@@ -3223,16 +3277,16 @@ var Tilawa = (() => {
       return out;
     };
     const r = consonants2(a), o = consonants2(b), width = o.length + 1;
-    const cell = (i, j, state) => (i * width + j) * 5 + state;
+    const cell = (i, j, state2) => (i * width + j) * 5 + state2;
     const cost = new Float64Array((r.length + 1) * width * 5).fill(Infinity);
     const closed = new Float64Array(cost.length).fill(Infinity);
     cost[0] = closed[0] = 0;
-    for (let i = 0; i <= r.length; i++) for (let j = 0; j <= o.length; j++) for (let state = 0; state < 5; state++) {
-      const from = cell(i, j, state);
+    for (let i = 0; i <= r.length; i++) for (let j = 0; j <= o.length; j++) for (let state2 = 0; state2 < 5; state2++) {
+      const from = cell(i, j, state2);
       if (!Number.isFinite(cost[from])) continue;
       const step = (di, dj, charge) => {
-        let activeR = state === 1 || state >= 3, activeO = state === 2 || state >= 3;
-        let joined = state === 4;
+        let activeR = state2 === 1 || state2 >= 3, activeO = state2 === 2 || state2 >= 3;
+        let joined = state2 === 4;
         if (charge >= UNIT) {
           if (di) activeR = true;
           if (dj) activeO = true;
@@ -3738,10 +3792,14 @@ var Tilawa = (() => {
     const alpha = cfg.alpha?.[input.cls] ?? DEFAULT_ALPHA[input.cls];
     const inter1 = input.llrInter1 !== null && Number.isFinite(input.llrInter1) ? input.llrInter1 : null;
     const fused = inter1 === null || !Number.isFinite(input.llrFinal) ? input.llrFinal : alpha * input.llrFinal + (1 - alpha) * inter1;
-    const u = uncertainty(input.stats, cfg, input.cls);
+    const { speechMean, nonSpeechMean } = input.stats;
+    const wideGap = input.gapMs === void 0 || input.gapMs >= (cfg.shortOmissionMinGapMs ?? 160);
+    const spokenGap = input.cls === "omitted_word" && input.shortWord && wideGap && speechMean !== void 0 && speechMean >= (cfg.shortOmissionSpeechAbove ?? 0.55);
+    const u = spokenGap ? Math.max(uncertainty(input.stats, cfg, input.cls), 0.5) : uncertainty(input.stats, cfg, input.cls);
+    const nonSpeech = nonSpeechMean !== void 0 && nonSpeechMean >= (cfg.nonSpeechSuppressAbove ?? 0.65);
     const required = input.need * (1 + (cfg.marginGain ?? 1) * u);
     const agree = u <= (cfg.agreeAbove ?? 0.35) || inter1 === null || inter1 >= (cfg.agreeShare ?? 0.5) * input.need;
-    const pass = u < (cfg.suppressAbove ?? 0.95) && fused >= required && agree;
+    const pass = !nonSpeech && u < (cfg.suppressAbove ?? 0.95) && fused >= required && agree;
     return { pass, fused, required, uncertainty: u, agree };
   }
 
@@ -3776,6 +3834,23 @@ var Tilawa = (() => {
     }
     return n;
   }
+  function spokenSpan(heads, from, to, silenceThreshold = 0.6) {
+    let spoken = 0;
+    let silentRun = 0;
+    for (let f = from; f < to; f++) {
+      const ss = heads.speechStateAt(f);
+      if (!ss) return null;
+      if (ss[0] >= silenceThreshold) {
+        silentRun++;
+        if (silentRun >= 2) break;
+      } else {
+        if (silentRun === 1) spoken++;
+        silentRun = 0;
+        spoken++;
+      }
+    }
+    return spoken;
+  }
   var DelayedDurations = class {
     constructor(heads, cfg = {}) {
       this.heads = heads;
@@ -3808,8 +3883,8 @@ var Tilawa = (() => {
       for (const [key, s] of ready) {
         this.pending.delete(key);
         this.done.add(key);
-        const frames = occupancy(this.heads, s.token, s.from, s.to);
-        if (frames === null) continue;
+        const frames = this.heads.hasSpeechState ? spokenSpan(this.heads, s.from, s.to) : occupancy(this.heads, s.token, s.from, s.to);
+        if (frames === null || frames <= 0) continue;
         if (s.kind === "short") {
           this.rate.push(frames);
           continue;
@@ -3818,12 +3893,18 @@ var Tilawa = (() => {
         if (median === null) continue;
         const r = { ...s, frames, ratio: frames / median };
         if (s.kind === "gem") {
-          let n = 0, sum = 0;
+          let n = 0, sum = 0, peak = 0;
           for (let f = s.from; f < s.to; f++) {
+            const ss = this.heads.speechStateAt(f);
+            if (ss && ss[0] >= 0.6 && n > 0) break;
             const g = this.heads.gemAt(f);
-            if (g !== null) n++, sum += g;
+            if (g !== null) {
+              n++;
+              sum += g;
+              if (g > peak) peak = g;
+            }
           }
-          if (n) r.gemProb = sum / n;
+          if (n) r.gemProb = this.heads.hasSpeechState ? peak : sum / n;
         }
         out.push(r);
         this.results.push(r);
@@ -3834,6 +3915,95 @@ var Tilawa = (() => {
       return this.results;
     }
   };
+
+  // src/engine/pronunciation.ts
+  var MAKHARIJ_TABLE = [
+    { sounds: "\u0642\u0643", errorClass: "consonant_qaf_kaf" },
+    { sounds: "\u0635\u0633", errorClass: "consonant_sad_sin" },
+    { sounds: "\u0636\u062F", errorClass: "consonant_dad_dal" },
+    { sounds: "\u0637\u062A", errorClass: "consonant_ta_ta" },
+    { sounds: "\u062D\u0647", errorClass: "consonant_h_ha" },
+    { sounds: "\u0639\u0621", errorClass: "consonant_ain_hamza" },
+    { sounds: "\u0630\u0632\u062F", errorClass: "consonant_dhal_zay" },
+    { sounds: "\u062B\u0633\u062A", errorClass: "consonant_tha_sin" },
+    { sounds: "aiu", errorClass: "short_vowel" }
+  ];
+  var CONFUSION = new Map(
+    MAKHARIJ_TABLE.flatMap(({ sounds, errorClass }) => [...sounds].flatMap((a) => [...sounds].filter((b) => b !== a).map((b) => [a + b, errorClass])))
+  );
+  var confusionClass = (expected, heard) => CONFUSION.get(expected + heard) ?? null;
+  var MADD_HARAKAT = {
+    1: { name: "tabii", min: 2, max: 2 },
+    2: { name: "munfasil", min: 4, max: 5 },
+    3: { name: "muttasil", min: 4, max: 5 },
+    4: { name: "lazim", min: 6, max: 6 },
+    5: { name: "aarid", min: 2, max: 6 },
+    6: { name: "leen", min: 2, max: 6 },
+    7: { name: "muttasil_waqf", min: 4, max: 6 }
+  };
+  var ARTICULATORY_CLASSES = {
+    tafkheem: ["moraqaq", "low_mofakham", "mofakham"],
+    ghunna: ["none", "nasal", "held"],
+    qalqalah: ["none", "sughra", "kubra"]
+  };
+  var state = (conf, cfg) => conf !== void 0 && conf >= (cfg.minConf ?? 0.75) ? "confirmed" : "uncertain";
+  function scorePhonemeSlip(input, cfg = {}) {
+    const { expected, heard } = input;
+    if (expected.length !== heard.length) return null;
+    const at = [...expected].flatMap((p, i) => p !== heard[i] ? [i] : []);
+    if (at.length !== 1) return null;
+    const errorClass = confusionClass(expected[at[0]], heard[at[0]]);
+    if (!errorClass) return null;
+    const alpha = cfg.alpha ?? 0.5, need = cfg.slipNeed ?? 5;
+    const inter1 = input.llrInter1 !== null && Number.isFinite(input.llrInter1) ? input.llrInter1 : null;
+    const fused = inter1 === null ? input.llrFinal : alpha * input.llrFinal + (1 - alpha) * inter1;
+    if (!(fused > 0)) return null;
+    const clears = fused >= need && (inter1 === null || inter1 >= (cfg.agreeShare ?? 0.5) * need);
+    return {
+      errorClass,
+      state: clears ? state(input.conf, cfg) : "uncertain",
+      confidence: input.conf ?? 0,
+      score: fused,
+      expected,
+      observed: heard
+    };
+  }
+  function scoreDurationSlip(r, conf, cfg = {}) {
+    if (r.kind === "madd") {
+      const band = r.maddClass === void 0 ? void 0 : cfg.maddHarakat?.[r.maddClass] ?? MADD_HARAKAT[r.maddClass];
+      if (!band) return null;
+      const off = r.ratio < band.min * (cfg.maddShort ?? 0.55) || r.ratio > band.max * (cfg.maddLong ?? 1.9);
+      return off ? { errorClass: "madd_natural", state: state(conf, cfg), confidence: conf ?? 0, score: r.ratio } : null;
+    }
+    if (r.kind === "gem" && r.gemProb !== void 0) {
+      const dropped = r.gemProb < (cfg.gemProbBelow ?? 0.25) && r.ratio < (cfg.gemRatioBelow ?? 0.85);
+      return dropped ? { errorClass: "missing_shadda", state: state(conf, cfg), confidence: conf ?? 0, score: 1 - r.gemProb } : null;
+    }
+    return null;
+  }
+  function scoreArticulatorySite(heads, head, expected, from20, to20, cfg = {}) {
+    if (to20 <= from20) return null;
+    const at = { tafkheem: heads.tafkheemAt, ghunna: heads.ghunnaAt, qalqalah: heads.qalqalahAt }[head].bind(heads);
+    const mean = [0, 0, 0];
+    let active = 0;
+    let peak = 0;
+    for (let f = from20; f < to20; f++) {
+      const row = at(f);
+      if (!row) return null;
+      const ss = heads.speechStateAt(f);
+      if (ss && ss[0] >= 0.6 && active > 0) break;
+      active++;
+      if (row[expected] > peak) peak = row[expected];
+      for (let i = 0; i < 3; i++) mean[i] += row[i];
+    }
+    if (!active) return null;
+    for (let i = 0; i < 3; i++) mean[i] /= active;
+    if (peak >= (cfg.articulatoryBelow ?? 0.2)) return null;
+    const heard = mean.indexOf(Math.max(...mean));
+    const conf = heads.stats(from20 >> 1, to20 + 1 >> 1).confMean;
+    const names = ARTICULATORY_CLASSES[head];
+    return { errorClass: head, state: state(conf, cfg), confidence: conf ?? 0, score: 1 - peak, expected: names[expected], observed: names[heard] };
+  }
 
   // src/engine/checker.ts
   var JUMP = 2 * UNIT;
@@ -4064,7 +4234,7 @@ var Tilawa = (() => {
     const overlapsConfirmedSkip = (word, last) => confirmedSkips.some((s) => word <= s.last && s.word <= last);
     const emitted = [];
     let seq = 0;
-    const event = (o, state, confidence) => {
+    const event = (o, state2, confidence) => {
       const { issue } = o;
       const conf = confidence ?? clarity(issue);
       const e = {
@@ -4072,14 +4242,14 @@ var Tilawa = (() => {
         v: EVENT_SCHEMA_VERSION,
         id: o.id,
         timeMs: nowMs,
-        state,
+        state: state2,
         errorClass: issue.cls,
         location: toRef(issue.word),
         expected: ref.slice(words[issue.word].start, words[issue.last].end),
         ...issue.heardUnion ? { observed: issue.heardUnion.observed } : issue.observed !== void 0 ? { observed: issue.observed } : {},
         confidence: conf,
         ...occurrencesOn ? { occurrence: o.occurrence ?? occurrence } : {},
-        ...o.due && state === "suspected" && { due: true }
+        ...o.due && state2 === "suspected" && { due: true }
       };
       emitted.push(e);
       return e;
@@ -4090,10 +4260,14 @@ var Tilawa = (() => {
       const span = issue.cls === "omitted_word" || issue.cls === "skipped_passage" ? obs.slice(Math.max(0, from - 3), to + 3) : obs.slice(from, to);
       return span.length ? span.reduce((a, p) => a + p.conf, 0) / span.length : 0;
     };
-    const decide = (o, out, state) => {
+    const decide = (o, out, state2) => {
       open.delete(o.issue.word);
       decided.add(o.issue.word);
-      const finalState = state ?? (sureOf(o) ? "confirmed" : "uncertain");
+      if (o.issue.cls === "skipped_passage" && overlapsConfirmedSkip(o.issue.word, o.issue.last)) {
+        out.push(event(o, "resolved"));
+        return;
+      }
+      const finalState = state2 ?? (sureOf(o) ? "confirmed" : "uncertain");
       if (o.issue.cls === "skipped_passage" && finalState === "confirmed") {
         confirmedSkips.push({ word: o.issue.word, last: o.issue.last });
       }
@@ -4188,8 +4362,15 @@ var Tilawa = (() => {
       };
       const w = best(written), d = best(decoded);
       const llrInter1 = w !== null && d !== null ? w - d : null;
-      const stats = { ...heads.stats(f0, f1), entropy: meanEntropy(f0, f1) };
-      return gate({ cls: issue.cls, llrFinal: llr, llrInter1, need, stats }, gating).pass;
+      const absent = issue.cls === "omitted_word" || issue.cls === "skipped_passage";
+      const a = obs[absent ? issue.obsFrom - 1 : issue.obsFrom], b = obs[absent ? issue.obsFrom : issue.obsTo - 1];
+      const gapFrom = a && b ? absent ? a.end + 1 : a.start : 0;
+      const gapTo = a && b ? absent ? b.start : b.end + 1 : 0;
+      const { silenceMean, speechMean, nonSpeechMean } = a && b ? heads.stats(gapFrom, gapTo) : {};
+      const stats = { ...heads.stats(f0, f1), entropy: meanEntropy(f0, f1), silenceMean, speechMean, nonSpeechMean };
+      const shortWord = issue.cls === "omitted_word" && words[issue.last].end - words[issue.word].start <= 3;
+      const gapMs = absent && a && b && frameMs > 0 ? Math.max(0, gapTo - gapFrom) * frameMs : void 0;
+      return gate({ cls: issue.cls, llrFinal: llr, llrInter1, need, stats, shortWord, gapMs }, gating).pass;
     };
     const flankHeld = (issue) => {
       if (!flankAnchor || trackerLocked || !declared || !passage) return true;
@@ -4613,7 +4794,14 @@ var Tilawa = (() => {
       const { d, op, jumpFrom } = dp;
       let startCount = 0;
       const starts = new Int32Array(n + 1);
-      for (let i2 = 0; i2 <= n; i2++) if (wordStarts.has(lo + i2)) starts[startCount++] = i2;
+      const between = new Uint8Array(n + 1);
+      for (let i2 = 0; i2 <= n; i2++) {
+        if (wordStarts.has(lo + i2)) {
+          starts[startCount++] = i2;
+          between[i2] = 1;
+        }
+      }
+      between[n] = 1;
       const jumps = (j2) => {
         const row = j2 * w;
         let k = 0;
@@ -4655,7 +4843,7 @@ var Tilawa = (() => {
         const junk = obs[j2 - 1].junk;
         const leadAt = j2 <= lead ? a0 : -1;
         {
-          const ins = d[prev] + (junk ? PHRASE2 : leadAt === 0 ? LEAD : insCost[0] < noise ? insCost[0] : noise);
+          const ins = d[prev] + (junk && between[0] ? PHRASE2 : leadAt === 0 ? LEAD : insCost[0] < noise ? insCost[0] : noise);
           d[row] = ins < INF2 ? ins : INF2;
           op[row] = ins < INF2 && leadAt === 0 ? OP_LEAD : OP_INS;
         }
@@ -4664,7 +4852,7 @@ var Tilawa = (() => {
           let best = d[prev + i2 - 1] + sub[i2 - 1];
           let o = OP_DIAG;
           let extra;
-          if (junk) extra = PHRASE2;
+          if (junk && between[i2]) extra = PHRASE2;
           else if (i2 === leadAt) extra = LEAD;
           else {
             const c = insCost[i2];
@@ -5943,7 +6131,9 @@ var Tilawa = (() => {
       }
       for (const [wi, issue] of issues) {
         if (open.has(wi) || decided.has(wi)) continue;
-        if (issue.cls === "skipped_passage" && overlapsConfirmedSkip(issue.word, issue.last)) continue;
+        if (issue.cls === "skipped_passage" && (overlapsConfirmedSkip(issue.word, issue.last) || [...open.values()].some((o2) => o2.issue.cls === "skipped_passage" && issue.word <= o2.issue.last && o2.issue.word <= issue.last))) {
+          continue;
+        }
         const o = { id: `${words[wi].surah}:${words[wi].ayah}:${words[wi].word}#${++seq}`, issue, sinceMs: nowMs, ...occurrencesOn ? { occurrence } : {} };
         open.set(wi, o);
         out.push(event(o, "suspected"));
@@ -6081,18 +6271,94 @@ var Tilawa = (() => {
       for (const a of [...ledgerDone]) if (a >= ayahOf[from]) ledgerDone.delete(a);
     };
     const measureDurations = () => {
-      if (!durations || !heads.hasTiming || !index.aux) return;
+      if (!durations || !heads.hasTiming || !index.aux) return [];
       const aux = index.aux;
       for (const s of steps) {
         if (s.op !== "diag" || ref[s.ref] !== obs[s.obs]?.p || s.obs + 1 >= obs.length) continue;
+        let nextObs = s.obs + 1;
+        while (nextObs < obs.length && (obs[nextObs].p === "|" || obs[nextObs].junk)) nextObs++;
+        if (nextObs >= obs.length) continue;
         const p = ref[s.ref];
         const token = tokenId.get(p);
         if (!token) continue;
-        const from = 2 * obs[s.obs].start, to = 2 * obs[s.obs + 1].start;
+        const from = 2 * obs[s.obs].start, to = 2 * obs[nextObs].start;
         const kind = "aiu".includes(p) && aux.madd[s.ref] === "0" ? "short" : "AIU".includes(p) && aux.madd[s.ref] !== "0" ? "madd" : aux.gem[s.ref] === "1" ? "gem" : null;
         if (kind) durations.add({ kind, ref: s.ref, token, from, to, ...kind === "madd" ? { maddClass: Number(aux.madd[s.ref]) } : {} });
       }
-      durations.flush();
+      return durations.flush();
+    };
+    const pronunciationCfg = options.mode === "pronunciation" ? options.pronunciation ?? {} : null;
+    const allowedPronunciation = pronunciationCfg?.classes ? new Set(pronunciationCfg.classes) : null;
+    const judgedSites = /* @__PURE__ */ new Set();
+    const judgePronunciation = (out, measured, final) => {
+      const cfg = pronunciationCfg;
+      const report = (wi, key, judge2) => {
+        key = `${occurrence}:${key}`;
+        if (judgedSites.has(key) || open.has(wi) || decided.has(wi)) return;
+        judgedSites.add(key);
+        const j = judge2();
+        if (!j || allowedPronunciation && !allowedPronunciation.has(j.errorClass)) return;
+        const e = {
+          type: "checker",
+          v: EVENT_SCHEMA_VERSION,
+          id: `${words[wi].surah}:${words[wi].ayah}:${words[wi].word}#${++seq}`,
+          timeMs: nowMs,
+          state: j.state,
+          errorClass: j.errorClass,
+          location: toRef(wi),
+          expected: j.expected ?? ref.slice(words[wi].start, words[wi].end),
+          ...j.observed !== void 0 ? { observed: j.observed } : {},
+          confidence: j.confidence,
+          ...occurrencesOn ? { occurrence } : {}
+        };
+        emitted.push(e);
+        out.push(e);
+      };
+      for (const r of measured) report(index.wordAt(r.ref), `d${r.ref}@${r.from}`, () => scoreDurationSlip(r, heads.stats(r.from >> 1, r.to + 1 >> 1).confMean, cfg));
+      const heardAt = /* @__PURE__ */ new Map();
+      const broken = /* @__PURE__ */ new Set();
+      let reached = -1;
+      for (const s of steps) {
+        if (s.op === "diag") {
+          const wi = index.wordAt(s.ref);
+          (heardAt.get(wi) ?? heardAt.set(wi, []).get(wi)).push(s.obs);
+          reached = Math.max(reached, s.ref);
+        } else if (s.op === "del") broken.add(index.wordAt(s.ref));
+        else if (s.op === "ins" && s.at < ref.length && words[index.wordAt(s.at)].start < s.at) broken.add(index.wordAt(s.at));
+      }
+      const ids = (t) => [...t].map((p) => tokenId.get(p) ?? 0);
+      for (const [wi, at] of heardAt) {
+        const expected = ref.slice(words[wi].start, words[wi].end);
+        const heard = at.map((k) => obs[k].p).join("");
+        if (!frames || heard === expected || broken.has(wi) || at.length !== expected.length || !(final || reached >= words[wi].end)) continue;
+        const f0 = obs[at[0]].start, f1 = obs[at.at(-1) + 1]?.start ?? obs[at.at(-1)].end + 1;
+        if (f0 < frames.startFrame || f1 > frames.endFrame) continue;
+        report(wi, `w${wi}`, () => {
+          const e = heads.inter1Nll(ids(expected), f0, f1), h = heads.inter1Nll(ids(heard), f0, f1);
+          const conf = heads.stats(f0, f1).confMean ?? at.reduce((a, k) => a + obs[k].conf, 0) / at.length;
+          return scorePhonemeSlip({
+            expected,
+            heard,
+            conf,
+            llrFinal: frames.nll(ids(expected), f0, f1) - frames.nll(ids(heard), f0, f1),
+            llrInter1: e !== null && h !== null ? e - h : null
+          }, cfg);
+        });
+      }
+      if (!heads.hasArticulatory || !index.aux) return;
+      const edge = final ? Infinity : heads.auxEnd - 10;
+      for (const s of steps) {
+        if (s.op !== "diag" || ref[s.ref] !== obs[s.obs]?.p || s.obs + 1 >= obs.length) continue;
+        let nextObs = s.obs + 1;
+        while (nextObs < obs.length && (obs[nextObs].p === "|" || obs[nextObs].junk)) nextObs++;
+        if (nextObs >= obs.length) continue;
+        const from = 2 * obs[s.obs].start, to = 2 * obs[nextObs].start;
+        if (to > edge) continue;
+        for (const head of ["tafkheem", "ghunna", "qalqalah"]) {
+          const label = Number(index.aux[head][s.ref]);
+          if (label) report(index.wordAt(s.ref), `${head}${s.ref}`, () => scoreArticulatorySite(heads, head, label, from, to, cfg));
+        }
+      }
     };
     const anchorOn = (next, events) => {
       if (anchor === null && next === null && declared && obs.length) {
@@ -6139,8 +6405,10 @@ var Tilawa = (() => {
         if (anchor === null) {
           if (obs.length > HISTORY) obs = obs.slice(-HISTORY);
         } else {
+          const window = obs;
           evaluate(out, false);
-          measureDurations();
+          const measured = measureDurations();
+          if (pronunciationCfg && obs === window) judgePronunciation(out, measured, false);
         }
         if (frames && obs.length) {
           const floor = ledgerFloor();
@@ -6153,7 +6421,9 @@ var Tilawa = (() => {
         const out = [];
         const next = track(events, out);
         anchorOn(next, events);
+        const window = obs;
         evaluate(out, true);
+        if (pronunciationCfg && anchor !== null && obs.length && obs === window) judgePronunciation(out, [], true);
         return out;
       },
       mistakes() {
@@ -6174,7 +6444,7 @@ var Tilawa = (() => {
     const labels = [0];
     const arcs = [];
     const seen = /* @__PURE__ */ new Set();
-    const state = (label) => {
+    const state2 = (label) => {
       labels.push(label);
       return labels.length - 1;
     };
@@ -6191,15 +6461,15 @@ var Tilawa = (() => {
       }
     };
     const word = (forms, sources, inserted = false) => {
-      const blank = state(0), first = [], last = [];
+      const blank = state2(0), first = [], last = [];
       const unique = new Map(forms.map((f) => [JSON.stringify(f), f]));
       for (const form2 of unique.values()) {
         let prev = -1;
         for (let i = 0; i < form2.length; i++) {
-          const current = state(form2[i]);
+          const current = state2(form2[i]);
           if (!i) first.push(current);
           else {
-            const between = state(0);
+            const between = state2(0);
             arc(prev, between);
             arc(between, current);
             if (labels[prev] !== labels[current]) arc(prev, current);
@@ -10035,10 +10305,2151 @@ var Tilawa = (() => {
     ]
   };
 
+  // src/models-v3.json
+  var models_v3_default = {
+    schema: 1,
+    tiers: [
+      {
+        tier: "lite",
+        id: "tilawa-v3-lite-c16-l256-int8",
+        version: "1",
+        base: "models/tilawa-v3-lite-c16-l256-int8/1/",
+        bytes: 24869045,
+        sha256: "532f6195f75e4801ce4f99797de891debc5dc6bde27d9cfc4d9a8ab87409533a",
+        supported: [
+          "wrong_word",
+          "omitted_word",
+          "added_word",
+          "skipped_passage"
+        ],
+        manifest: {
+          schema: 2,
+          id: "tilawa-v3-lite-c16-l256-int8",
+          profile: "lite",
+          format: "onnx-int8-full",
+          arch: "zipformer2-streaming-v2-multihead",
+          vocab: "tilawa-atomic-v3",
+          inventory: "tilawa-atomic-v3",
+          vocabSize: 38,
+          tokens: "|\u0621\u0628\u062A\u062B\u062C\u062D\u062E\u062F\u0630\u0631\u0632\u0633\u0634\u0635\u0636\u0637\u0638\u0639\u063A\u0641\u0642\u0643\u0644\u0645\u0646\u0647\u0648\u064A\u06BAaiuAIU~",
+          symbols: [
+            "blank",
+            "|",
+            "\u0621",
+            "\u0628",
+            "\u062A",
+            "\u062B",
+            "\u062C",
+            "\u062D",
+            "\u062E",
+            "\u062F",
+            "\u0630",
+            "\u0631",
+            "\u0632",
+            "\u0633",
+            "\u0634",
+            "\u0635",
+            "\u0636",
+            "\u0637",
+            "\u0638",
+            "\u0639",
+            "\u063A",
+            "\u0641",
+            "\u0642",
+            "\u0643",
+            "\u0644",
+            "\u0645",
+            "\u0646",
+            "\u0647",
+            "\u0648",
+            "\u064A",
+            "\u06BA",
+            "a",
+            "i",
+            "u",
+            "aa",
+            "ii",
+            "uu",
+            "foreign"
+          ],
+          blank: 0,
+          wordBoundary: 1,
+          sampleRate: 16e3,
+          frameMs: 40,
+          auxFrameMs: 20,
+          fbank: {
+            mels: 80,
+            frameShiftMs: 10,
+            frameLengthMs: 25,
+            highFreq: -400,
+            snipEdges: true,
+            padValue: -23.0259
+          },
+          window: 45,
+          shift: 32,
+          chunkSize: 16,
+          chunk: 16,
+          leftContext: 256,
+          heads: {
+            log_probs: {
+              name: "log_probs",
+              shape: [
+                1,
+                8,
+                38
+              ],
+              dtype: "float32",
+              frameMs: 40,
+              kind: "log_probs"
+            },
+            inter1_log_probs: {
+              name: "inter1_log_probs",
+              shape: [
+                1,
+                8,
+                38
+              ],
+              dtype: "float32",
+              frameMs: 40,
+              kind: "log_probs"
+            },
+            timing_log_probs: {
+              name: "timing_log_probs",
+              shape: [
+                1,
+                16,
+                38
+              ],
+              dtype: "float32",
+              frameMs: 20,
+              kind: "log_probs"
+            },
+            gem: {
+              name: "gem",
+              shape: [
+                1,
+                16,
+                2
+              ],
+              dtype: "float32",
+              frameMs: 20,
+              kind: "logits"
+            },
+            boundary: {
+              name: "boundary",
+              shape: [
+                1,
+                16
+              ],
+              dtype: "float32",
+              frameMs: 20,
+              kind: "logit"
+            },
+            conf: {
+              name: "conf",
+              shape: [
+                1,
+                16
+              ],
+              dtype: "float32",
+              frameMs: 20,
+              kind: "logit"
+            },
+            speech_state: {
+              name: "speech_state",
+              shape: [
+                1,
+                16,
+                3
+              ],
+              dtype: "float32",
+              frameMs: 20,
+              kind: "logits",
+              labels: [
+                "silence",
+                "speech",
+                "non_speech"
+              ]
+            },
+            tafkheem: {
+              name: "tafkheem",
+              shape: [
+                1,
+                16,
+                3
+              ],
+              dtype: "float32",
+              frameMs: 20,
+              kind: "logits"
+            },
+            ghunna: {
+              name: "ghunna",
+              shape: [
+                1,
+                16,
+                3
+              ],
+              dtype: "float32",
+              frameMs: 20,
+              kind: "logits"
+            },
+            qalqalah: {
+              name: "qalqalah",
+              shape: [
+                1,
+                16,
+                3
+              ],
+              dtype: "float32",
+              frameMs: 20,
+              kind: "logits"
+            }
+          },
+          states: [
+            {
+              name: "cached_key_0",
+              shape: [
+                256,
+                1,
+                128
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_nonlin_attn_0",
+              shape: [
+                1,
+                1,
+                256,
+                144
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_val1_0",
+              shape: [
+                256,
+                1,
+                48
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_val2_0",
+              shape: [
+                256,
+                1,
+                48
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_conv1_0",
+              shape: [
+                1,
+                192,
+                15
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_conv2_0",
+              shape: [
+                1,
+                192,
+                15
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_key_1",
+              shape: [
+                256,
+                1,
+                128
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_nonlin_attn_1",
+              shape: [
+                1,
+                1,
+                256,
+                144
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_val1_1",
+              shape: [
+                256,
+                1,
+                48
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_val2_1",
+              shape: [
+                256,
+                1,
+                48
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_conv1_1",
+              shape: [
+                1,
+                192,
+                15
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_conv2_1",
+              shape: [
+                1,
+                192,
+                15
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_key_2",
+              shape: [
+                128,
+                1,
+                128
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_nonlin_attn_2",
+              shape: [
+                1,
+                1,
+                128,
+                192
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_val1_2",
+              shape: [
+                128,
+                1,
+                48
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_val2_2",
+              shape: [
+                128,
+                1,
+                48
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_conv1_2",
+              shape: [
+                1,
+                256,
+                15
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_conv2_2",
+              shape: [
+                1,
+                256,
+                15
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_key_3",
+              shape: [
+                128,
+                1,
+                128
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_nonlin_attn_3",
+              shape: [
+                1,
+                1,
+                128,
+                192
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_val1_3",
+              shape: [
+                128,
+                1,
+                48
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_val2_3",
+              shape: [
+                128,
+                1,
+                48
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_conv1_3",
+              shape: [
+                1,
+                256,
+                15
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_conv2_3",
+              shape: [
+                1,
+                256,
+                15
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_key_4",
+              shape: [
+                64,
+                1,
+                128
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_nonlin_attn_4",
+              shape: [
+                1,
+                1,
+                64,
+                192
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_val1_4",
+              shape: [
+                64,
+                1,
+                48
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_val2_4",
+              shape: [
+                64,
+                1,
+                48
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_conv1_4",
+              shape: [
+                1,
+                256,
+                7
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_conv2_4",
+              shape: [
+                1,
+                256,
+                7
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_key_5",
+              shape: [
+                64,
+                1,
+                128
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_nonlin_attn_5",
+              shape: [
+                1,
+                1,
+                64,
+                192
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_val1_5",
+              shape: [
+                64,
+                1,
+                48
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_val2_5",
+              shape: [
+                64,
+                1,
+                48
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_conv1_5",
+              shape: [
+                1,
+                256,
+                7
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_conv2_5",
+              shape: [
+                1,
+                256,
+                7
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_key_6",
+              shape: [
+                32,
+                1,
+                256
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_nonlin_attn_6",
+              shape: [
+                1,
+                1,
+                32,
+                192
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_val1_6",
+              shape: [
+                32,
+                1,
+                96
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_val2_6",
+              shape: [
+                32,
+                1,
+                96
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_conv1_6",
+              shape: [
+                1,
+                256,
+                7
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_conv2_6",
+              shape: [
+                1,
+                256,
+                7
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_key_7",
+              shape: [
+                32,
+                1,
+                256
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_nonlin_attn_7",
+              shape: [
+                1,
+                1,
+                32,
+                192
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_val1_7",
+              shape: [
+                32,
+                1,
+                96
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_val2_7",
+              shape: [
+                32,
+                1,
+                96
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_conv1_7",
+              shape: [
+                1,
+                256,
+                7
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_conv2_7",
+              shape: [
+                1,
+                256,
+                7
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_key_8",
+              shape: [
+                64,
+                1,
+                128
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_nonlin_attn_8",
+              shape: [
+                1,
+                1,
+                64,
+                192
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_val1_8",
+              shape: [
+                64,
+                1,
+                48
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_val2_8",
+              shape: [
+                64,
+                1,
+                48
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_conv1_8",
+              shape: [
+                1,
+                256,
+                7
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_conv2_8",
+              shape: [
+                1,
+                256,
+                7
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_key_9",
+              shape: [
+                64,
+                1,
+                128
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_nonlin_attn_9",
+              shape: [
+                1,
+                1,
+                64,
+                192
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_val1_9",
+              shape: [
+                64,
+                1,
+                48
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_val2_9",
+              shape: [
+                64,
+                1,
+                48
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_conv1_9",
+              shape: [
+                1,
+                256,
+                7
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_conv2_9",
+              shape: [
+                1,
+                256,
+                7
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_key_10",
+              shape: [
+                128,
+                1,
+                128
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_nonlin_attn_10",
+              shape: [
+                1,
+                1,
+                128,
+                192
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_val1_10",
+              shape: [
+                128,
+                1,
+                48
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_val2_10",
+              shape: [
+                128,
+                1,
+                48
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_conv1_10",
+              shape: [
+                1,
+                256,
+                15
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_conv2_10",
+              shape: [
+                1,
+                256,
+                15
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_key_11",
+              shape: [
+                128,
+                1,
+                128
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_nonlin_attn_11",
+              shape: [
+                1,
+                1,
+                128,
+                192
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_val1_11",
+              shape: [
+                128,
+                1,
+                48
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_val2_11",
+              shape: [
+                128,
+                1,
+                48
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_conv1_11",
+              shape: [
+                1,
+                256,
+                15
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_conv2_11",
+              shape: [
+                1,
+                256,
+                15
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "embed_states",
+              shape: [
+                1,
+                128,
+                3,
+                19
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "processed_lens",
+              shape: [
+                1
+              ],
+              dtype: "int64"
+            }
+          ],
+          file: "model.onnx",
+          bytes: 24869045,
+          sha256: "532f6195f75e4801ce4f99797de891debc5dc6bde27d9cfc4d9a8ab87409533a",
+          trainStep: 4303,
+          supported: [
+            "wrong_word",
+            "omitted_word",
+            "added_word",
+            "skipped_passage"
+          ],
+          trainingSources: [
+            {
+              id: "Salama1429/tarteel-ai-everyayah-Quran",
+              license: "mit",
+              manifestSha256: "ac11af68c10428cf377991e43eeaca8c348fbb343f072e151fced267f5d72ab9"
+            },
+            {
+              id: "azizbekphd/ikhlas_recitations",
+              license: "mit",
+              manifestSha256: "ac11af68c10428cf377991e43eeaca8c348fbb343f072e151fced267f5d72ab9"
+            },
+            {
+              id: "fawazahmed0/quran-audio",
+              license: "cc0-1.0",
+              manifestSha256: "ac11af68c10428cf377991e43eeaca8c348fbb343f072e151fced267f5d72ab9"
+            },
+            {
+              id: "field-dev-v2",
+              license: "consented",
+              manifestSha256: "ac11af68c10428cf377991e43eeaca8c348fbb343f072e151fced267f5d72ab9"
+            },
+            {
+              id: "help/v1",
+              license: "consented",
+              manifestSha256: "ac11af68c10428cf377991e43eeaca8c348fbb343f072e151fced267f5d72ab9"
+            },
+            {
+              id: "obadx/muaalem-annotated-v3",
+              license: "mit",
+              manifestSha256: "ac11af68c10428cf377991e43eeaca8c348fbb343f072e151fced267f5d72ab9"
+            },
+            {
+              id: "obadx/qdat",
+              license: "mit",
+              manifestSha256: "ac11af68c10428cf377991e43eeaca8c348fbb343f072e151fced267f5d72ab9"
+            },
+            {
+              id: "rabah2026/Quran-Ayah-Corpus",
+              license: "apache-2.0",
+              manifestSha256: "ac11af68c10428cf377991e43eeaca8c348fbb343f072e151fced267f5d72ab9"
+            },
+            {
+              id: "sobolev210/quran-recitation-errors",
+              license: "mit",
+              manifestSha256: "ac11af68c10428cf377991e43eeaca8c348fbb343f072e151fced267f5d72ab9"
+            },
+            {
+              id: "tarteel-ai/tlog",
+              license: "cc-by-4.0",
+              manifestSha256: "ac11af68c10428cf377991e43eeaca8c348fbb343f072e151fced267f5d72ab9"
+            },
+            {
+              id: "tarteel-ai/tlog:reclaimed-v3",
+              license: "cc-by-4.0",
+              manifestSha256: "ac11af68c10428cf377991e43eeaca8c348fbb343f072e151fced267f5d72ab9"
+            },
+            {
+              id: "zaibihassan/Quranic-Recitation-Data",
+              license: "apache-2.0",
+              manifestSha256: "ac11af68c10428cf377991e43eeaca8c348fbb343f072e151fced267f5d72ab9"
+            }
+          ],
+          quantizedFrom: "89766f821f2e43e410e5edf9b8513fb5075783d04aa1c04ed6504a40a48911cd",
+          excludedNodes: []
+        },
+        note: "Tilawa v3 lite, 16-frame chunks, left context 256, 10 heads, dynamic int8. Phase 5 holdout (p5-tilawa-v3-final)."
+      },
+      {
+        tier: "full",
+        id: "tilawa-v3-full-c16-l256-int8",
+        version: "1",
+        base: "models/tilawa-v3-full-c16-l256-int8/1/",
+        bytes: 68114094,
+        sha256: "411d8e8b2767953c456bb0fe1daa937b7de8631f8e88e8fbed647c3b09c4f6b0",
+        supported: [
+          "wrong_word",
+          "omitted_word",
+          "added_word",
+          "skipped_passage"
+        ],
+        manifest: {
+          schema: 2,
+          id: "tilawa-v3-full-c16-l256-int8",
+          profile: "full",
+          format: "onnx-int8-full",
+          arch: "zipformer2-streaming-v2-multihead",
+          vocab: "tilawa-atomic-v3",
+          inventory: "tilawa-atomic-v3",
+          vocabSize: 38,
+          tokens: "|\u0621\u0628\u062A\u062B\u062C\u062D\u062E\u062F\u0630\u0631\u0632\u0633\u0634\u0635\u0636\u0637\u0638\u0639\u063A\u0641\u0642\u0643\u0644\u0645\u0646\u0647\u0648\u064A\u06BAaiuAIU~",
+          symbols: [
+            "blank",
+            "|",
+            "\u0621",
+            "\u0628",
+            "\u062A",
+            "\u062B",
+            "\u062C",
+            "\u062D",
+            "\u062E",
+            "\u062F",
+            "\u0630",
+            "\u0631",
+            "\u0632",
+            "\u0633",
+            "\u0634",
+            "\u0635",
+            "\u0636",
+            "\u0637",
+            "\u0638",
+            "\u0639",
+            "\u063A",
+            "\u0641",
+            "\u0642",
+            "\u0643",
+            "\u0644",
+            "\u0645",
+            "\u0646",
+            "\u0647",
+            "\u0648",
+            "\u064A",
+            "\u06BA",
+            "a",
+            "i",
+            "u",
+            "aa",
+            "ii",
+            "uu",
+            "foreign"
+          ],
+          blank: 0,
+          wordBoundary: 1,
+          sampleRate: 16e3,
+          frameMs: 40,
+          auxFrameMs: 20,
+          fbank: {
+            mels: 80,
+            frameShiftMs: 10,
+            frameLengthMs: 25,
+            highFreq: -400,
+            snipEdges: true,
+            padValue: -23.0259
+          },
+          window: 45,
+          shift: 32,
+          chunkSize: 16,
+          chunk: 16,
+          leftContext: 256,
+          heads: {
+            log_probs: {
+              name: "log_probs",
+              shape: [
+                1,
+                8,
+                38
+              ],
+              dtype: "float32",
+              frameMs: 40,
+              kind: "log_probs"
+            },
+            inter1_log_probs: {
+              name: "inter1_log_probs",
+              shape: [
+                1,
+                8,
+                38
+              ],
+              dtype: "float32",
+              frameMs: 40,
+              kind: "log_probs"
+            },
+            timing_log_probs: {
+              name: "timing_log_probs",
+              shape: [
+                1,
+                16,
+                38
+              ],
+              dtype: "float32",
+              frameMs: 20,
+              kind: "log_probs"
+            },
+            gem: {
+              name: "gem",
+              shape: [
+                1,
+                16,
+                2
+              ],
+              dtype: "float32",
+              frameMs: 20,
+              kind: "logits"
+            },
+            boundary: {
+              name: "boundary",
+              shape: [
+                1,
+                16
+              ],
+              dtype: "float32",
+              frameMs: 20,
+              kind: "logit"
+            },
+            conf: {
+              name: "conf",
+              shape: [
+                1,
+                16
+              ],
+              dtype: "float32",
+              frameMs: 20,
+              kind: "logit"
+            },
+            speech_state: {
+              name: "speech_state",
+              shape: [
+                1,
+                16,
+                3
+              ],
+              dtype: "float32",
+              frameMs: 20,
+              kind: "logits",
+              labels: [
+                "silence",
+                "speech",
+                "non_speech"
+              ]
+            },
+            tafkheem: {
+              name: "tafkheem",
+              shape: [
+                1,
+                16,
+                3
+              ],
+              dtype: "float32",
+              frameMs: 20,
+              kind: "logits"
+            },
+            ghunna: {
+              name: "ghunna",
+              shape: [
+                1,
+                16,
+                3
+              ],
+              dtype: "float32",
+              frameMs: 20,
+              kind: "logits"
+            },
+            qalqalah: {
+              name: "qalqalah",
+              shape: [
+                1,
+                16,
+                3
+              ],
+              dtype: "float32",
+              frameMs: 20,
+              kind: "logits"
+            }
+          },
+          states: [
+            {
+              name: "cached_key_0",
+              shape: [
+                256,
+                1,
+                128
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_nonlin_attn_0",
+              shape: [
+                1,
+                1,
+                256,
+                144
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_val1_0",
+              shape: [
+                256,
+                1,
+                48
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_val2_0",
+              shape: [
+                256,
+                1,
+                48
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_conv1_0",
+              shape: [
+                1,
+                192,
+                15
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_conv2_0",
+              shape: [
+                1,
+                192,
+                15
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_key_1",
+              shape: [
+                256,
+                1,
+                128
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_nonlin_attn_1",
+              shape: [
+                1,
+                1,
+                256,
+                144
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_val1_1",
+              shape: [
+                256,
+                1,
+                48
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_val2_1",
+              shape: [
+                256,
+                1,
+                48
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_conv1_1",
+              shape: [
+                1,
+                192,
+                15
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_conv2_1",
+              shape: [
+                1,
+                192,
+                15
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_key_2",
+              shape: [
+                128,
+                1,
+                128
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_nonlin_attn_2",
+              shape: [
+                1,
+                1,
+                128,
+                192
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_val1_2",
+              shape: [
+                128,
+                1,
+                48
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_val2_2",
+              shape: [
+                128,
+                1,
+                48
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_conv1_2",
+              shape: [
+                1,
+                256,
+                15
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_conv2_2",
+              shape: [
+                1,
+                256,
+                15
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_key_3",
+              shape: [
+                128,
+                1,
+                128
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_nonlin_attn_3",
+              shape: [
+                1,
+                1,
+                128,
+                192
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_val1_3",
+              shape: [
+                128,
+                1,
+                48
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_val2_3",
+              shape: [
+                128,
+                1,
+                48
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_conv1_3",
+              shape: [
+                1,
+                256,
+                15
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_conv2_3",
+              shape: [
+                1,
+                256,
+                15
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_key_4",
+              shape: [
+                64,
+                1,
+                128
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_nonlin_attn_4",
+              shape: [
+                1,
+                1,
+                64,
+                288
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_val1_4",
+              shape: [
+                64,
+                1,
+                48
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_val2_4",
+              shape: [
+                64,
+                1,
+                48
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_conv1_4",
+              shape: [
+                1,
+                384,
+                7
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_conv2_4",
+              shape: [
+                1,
+                384,
+                7
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_key_5",
+              shape: [
+                64,
+                1,
+                128
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_nonlin_attn_5",
+              shape: [
+                1,
+                1,
+                64,
+                288
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_val1_5",
+              shape: [
+                64,
+                1,
+                48
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_val2_5",
+              shape: [
+                64,
+                1,
+                48
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_conv1_5",
+              shape: [
+                1,
+                384,
+                7
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_conv2_5",
+              shape: [
+                1,
+                384,
+                7
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_key_6",
+              shape: [
+                64,
+                1,
+                128
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_nonlin_attn_6",
+              shape: [
+                1,
+                1,
+                64,
+                288
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_val1_6",
+              shape: [
+                64,
+                1,
+                48
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_val2_6",
+              shape: [
+                64,
+                1,
+                48
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_conv1_6",
+              shape: [
+                1,
+                384,
+                7
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_conv2_6",
+              shape: [
+                1,
+                384,
+                7
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_key_7",
+              shape: [
+                32,
+                1,
+                256
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_nonlin_attn_7",
+              shape: [
+                1,
+                1,
+                32,
+                384
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_val1_7",
+              shape: [
+                32,
+                1,
+                96
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_val2_7",
+              shape: [
+                32,
+                1,
+                96
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_conv1_7",
+              shape: [
+                1,
+                512,
+                7
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_conv2_7",
+              shape: [
+                1,
+                512,
+                7
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_key_8",
+              shape: [
+                32,
+                1,
+                256
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_nonlin_attn_8",
+              shape: [
+                1,
+                1,
+                32,
+                384
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_val1_8",
+              shape: [
+                32,
+                1,
+                96
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_val2_8",
+              shape: [
+                32,
+                1,
+                96
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_conv1_8",
+              shape: [
+                1,
+                512,
+                7
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_conv2_8",
+              shape: [
+                1,
+                512,
+                7
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_key_9",
+              shape: [
+                32,
+                1,
+                256
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_nonlin_attn_9",
+              shape: [
+                1,
+                1,
+                32,
+                384
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_val1_9",
+              shape: [
+                32,
+                1,
+                96
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_val2_9",
+              shape: [
+                32,
+                1,
+                96
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_conv1_9",
+              shape: [
+                1,
+                512,
+                7
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_conv2_9",
+              shape: [
+                1,
+                512,
+                7
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_key_10",
+              shape: [
+                32,
+                1,
+                256
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_nonlin_attn_10",
+              shape: [
+                1,
+                1,
+                32,
+                384
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_val1_10",
+              shape: [
+                32,
+                1,
+                96
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_val2_10",
+              shape: [
+                32,
+                1,
+                96
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_conv1_10",
+              shape: [
+                1,
+                512,
+                7
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_conv2_10",
+              shape: [
+                1,
+                512,
+                7
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_key_11",
+              shape: [
+                64,
+                1,
+                128
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_nonlin_attn_11",
+              shape: [
+                1,
+                1,
+                64,
+                288
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_val1_11",
+              shape: [
+                64,
+                1,
+                48
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_val2_11",
+              shape: [
+                64,
+                1,
+                48
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_conv1_11",
+              shape: [
+                1,
+                384,
+                7
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_conv2_11",
+              shape: [
+                1,
+                384,
+                7
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_key_12",
+              shape: [
+                64,
+                1,
+                128
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_nonlin_attn_12",
+              shape: [
+                1,
+                1,
+                64,
+                288
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_val1_12",
+              shape: [
+                64,
+                1,
+                48
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_val2_12",
+              shape: [
+                64,
+                1,
+                48
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_conv1_12",
+              shape: [
+                1,
+                384,
+                7
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_conv2_12",
+              shape: [
+                1,
+                384,
+                7
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_key_13",
+              shape: [
+                64,
+                1,
+                128
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_nonlin_attn_13",
+              shape: [
+                1,
+                1,
+                64,
+                288
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_val1_13",
+              shape: [
+                64,
+                1,
+                48
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_val2_13",
+              shape: [
+                64,
+                1,
+                48
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_conv1_13",
+              shape: [
+                1,
+                384,
+                7
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_conv2_13",
+              shape: [
+                1,
+                384,
+                7
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_key_14",
+              shape: [
+                128,
+                1,
+                128
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_nonlin_attn_14",
+              shape: [
+                1,
+                1,
+                128,
+                192
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_val1_14",
+              shape: [
+                128,
+                1,
+                48
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_val2_14",
+              shape: [
+                128,
+                1,
+                48
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_conv1_14",
+              shape: [
+                1,
+                256,
+                15
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_conv2_14",
+              shape: [
+                1,
+                256,
+                15
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_key_15",
+              shape: [
+                128,
+                1,
+                128
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_nonlin_attn_15",
+              shape: [
+                1,
+                1,
+                128,
+                192
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_val1_15",
+              shape: [
+                128,
+                1,
+                48
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_val2_15",
+              shape: [
+                128,
+                1,
+                48
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_conv1_15",
+              shape: [
+                1,
+                256,
+                15
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "cached_conv2_15",
+              shape: [
+                1,
+                256,
+                15
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "embed_states",
+              shape: [
+                1,
+                128,
+                3,
+                19
+              ],
+              dtype: "float32"
+            },
+            {
+              name: "processed_lens",
+              shape: [
+                1
+              ],
+              dtype: "int64"
+            }
+          ],
+          file: "model.onnx",
+          bytes: 68114094,
+          sha256: "411d8e8b2767953c456bb0fe1daa937b7de8631f8e88e8fbed647c3b09c4f6b0",
+          trainStep: 4303,
+          supported: [
+            "wrong_word",
+            "omitted_word",
+            "added_word",
+            "skipped_passage"
+          ],
+          trainingSources: [
+            {
+              id: "Salama1429/tarteel-ai-everyayah-Quran",
+              license: "mit",
+              manifestSha256: "ac11af68c10428cf377991e43eeaca8c348fbb343f072e151fced267f5d72ab9"
+            },
+            {
+              id: "azizbekphd/ikhlas_recitations",
+              license: "mit",
+              manifestSha256: "ac11af68c10428cf377991e43eeaca8c348fbb343f072e151fced267f5d72ab9"
+            },
+            {
+              id: "fawazahmed0/quran-audio",
+              license: "cc0-1.0",
+              manifestSha256: "ac11af68c10428cf377991e43eeaca8c348fbb343f072e151fced267f5d72ab9"
+            },
+            {
+              id: "field-dev-v2",
+              license: "consented",
+              manifestSha256: "ac11af68c10428cf377991e43eeaca8c348fbb343f072e151fced267f5d72ab9"
+            },
+            {
+              id: "help/v1",
+              license: "consented",
+              manifestSha256: "ac11af68c10428cf377991e43eeaca8c348fbb343f072e151fced267f5d72ab9"
+            },
+            {
+              id: "obadx/muaalem-annotated-v3",
+              license: "mit",
+              manifestSha256: "ac11af68c10428cf377991e43eeaca8c348fbb343f072e151fced267f5d72ab9"
+            },
+            {
+              id: "obadx/qdat",
+              license: "mit",
+              manifestSha256: "ac11af68c10428cf377991e43eeaca8c348fbb343f072e151fced267f5d72ab9"
+            },
+            {
+              id: "rabah2026/Quran-Ayah-Corpus",
+              license: "apache-2.0",
+              manifestSha256: "ac11af68c10428cf377991e43eeaca8c348fbb343f072e151fced267f5d72ab9"
+            },
+            {
+              id: "sobolev210/quran-recitation-errors",
+              license: "mit",
+              manifestSha256: "ac11af68c10428cf377991e43eeaca8c348fbb343f072e151fced267f5d72ab9"
+            },
+            {
+              id: "tarteel-ai/tlog",
+              license: "cc-by-4.0",
+              manifestSha256: "ac11af68c10428cf377991e43eeaca8c348fbb343f072e151fced267f5d72ab9"
+            },
+            {
+              id: "tarteel-ai/tlog:reclaimed-v3",
+              license: "cc-by-4.0",
+              manifestSha256: "ac11af68c10428cf377991e43eeaca8c348fbb343f072e151fced267f5d72ab9"
+            },
+            {
+              id: "zaibihassan/Quranic-Recitation-Data",
+              license: "apache-2.0",
+              manifestSha256: "ac11af68c10428cf377991e43eeaca8c348fbb343f072e151fced267f5d72ab9"
+            }
+          ],
+          quantizedFrom: "d8bd1bc46a0372ae32bbf92a030a0e391c676582088673deecebaf6107ec903c",
+          excludedNodes: []
+        },
+        note: "Tilawa v3 full, 16-frame chunks, left context 256, 10 heads, dynamic int8. Phase 5 holdout (p5-tilawa-v3-final)."
+      }
+    ]
+  };
+
   // src/registry.ts
-  var MODEL_REGISTRY2 = models_v2_default;
+  var MODEL_REGISTRY2 = models_v3_default;
+  var MODEL_REGISTRY_V2 = models_v2_default;
+  var V2_REFERENCES = Object.freeze({
+    "tilawa-atomic-v3": Object.freeze({
+      version: "ref-v3",
+      path: "reference/ref-v3.json",
+      bytes: 8517218,
+      sha256: "e99a307aec4fd5d5d5bf8f3ad0d9dcb7f6f92c92f3e98c56a0ece874482d1c37"
+    })
+  });
   var MODEL_SETS = Object.freeze({
-    v2: { registry: MODEL_REGISTRY2, assetBase: "https://tilawa.dev/v2/" },
+    v3: { registry: MODEL_REGISTRY2, assetBase: "https://tilawa.dev/v3/" },
+    v2: { registry: MODEL_REGISTRY_V2, assetBase: "https://tilawa.dev/v2/", references: V2_REFERENCES },
     v1: { registry: MODEL_REGISTRY, assetBase: "https://tilawa.dev/v1/" }
   });
 
@@ -10047,8 +12458,8 @@ var Tilawa = (() => {
     "tilawa-atomic-v3": Object.freeze({
       version: "ref-v3",
       path: "reference/ref-v3.json",
-      bytes: 8517218,
-      sha256: "e99a307aec4fd5d5d5bf8f3ad0d9dcb7f6f92c92f3e98c56a0ece874482d1c37"
+      bytes: 8517268,
+      sha256: "9e9cdfa8e6cf394306b0980d9a0db33040aa187fbb1ad2c797271eaf555ed077"
     }),
     "muaalem-v3_2-phonemes": Object.freeze({
       version: "ref-v2",
@@ -10060,9 +12471,9 @@ var Tilawa = (() => {
   var REFERENCE = REFERENCES["tilawa-atomic-v3"];
   var DEFAULTS = Object.freeze({
     /** Models at `models/<id>/<version>/model.onnx`, the reference at `reference/ref-v3.json`, ORT wasm at `runtime/ort/<ortVersion>/`. */
-    assetBase: "https://tilawa.dev/v2/",
-    /** `"v1"` loads the 1.0 models from `https://tilawa.dev/v1/` instead. */
-    models: "v2",
+    assetBase: "https://tilawa.dev/v3/",
+    /** `"v2"` loads the 2.0 models from `https://tilawa.dev/v2/`; `"v1"` loads the 1.0 models from `https://tilawa.dev/v1/`. */
+    models: "v3",
     tier: "auto",
     /** Cache API cache (web) holding model and reference bytes. */
     cacheName: "tilawa-models",
@@ -10424,7 +12835,7 @@ var Tilawa = (() => {
   };
 
   // src/runtime/listener.ts
-  var V2_HEADS = ["inter1_log_probs", "timing_log_probs", "gem", "boundary", "conf", "tafkheem", "ghunna", "qalqalah"];
+  var V2_HEADS = ["inter1_log_probs", "timing_log_probs", "gem", "boundary", "conf", "speech_state", "tafkheem", "ghunna", "qalqalah"];
   var isMultiHead = (outputs) => V2_HEADS.some((h) => h in outputs);
   var sigmoid = (x) => 1 / (1 + Math.exp(-x));
   var round4 = (x) => Math.round(x * 1e4) / 1e4;
@@ -10493,6 +12904,7 @@ var Tilawa = (() => {
       });
       aux.boundary = rows("boundary", 1, nAux, (d) => Array.from(d, sigmoid));
       aux.conf = rows("conf", 1, nAux, (d) => Array.from(d, sigmoid));
+      aux.speechState = rows("speech_state", 3, nAux, softmax3);
       aux.tafkheem = rows("tafkheem", 3, nAux, softmax3);
       aux.ghunna = rows("ghunna", 3, nAux, softmax3);
       aux.qalqalah = rows("qalqalah", 3, nAux, softmax3);
@@ -10782,7 +13194,11 @@ var Tilawa = (() => {
           minConfidence: policy.minConfidence,
           refinements: policy.refinements
         },
-        ...passage && { passage }
+        ...passage && { passage },
+        ...policy.pronunciation ? {
+          mode: "pronunciation",
+          ...typeof policy.pronunciation === "object" && { pronunciation: policy.pronunciation }
+        } : {}
       };
       const checker = createChecker(index, checkerOptions);
       const listener = createListener(model, { posteriors: true, ...options.listener });
@@ -10971,7 +13387,7 @@ var Tilawa = (() => {
   }
 
   // src/version.ts
-  var SDK_VERSION = "2.1.0";
+  var SDK_VERSION = "2.2.0";
 
   // src/session.ts
   var internals = /* @__PURE__ */ new WeakMap();
@@ -11021,7 +13437,7 @@ var Tilawa = (() => {
   });
   function wrap(research, passage, policy, capabilities2, rate) {
     let inner = research;
-    let state = "active";
+    let state2 = "active";
     let failed = false;
     let vad = false;
     let startedAt = null;
@@ -11098,7 +13514,7 @@ var Tilawa = (() => {
       policy: Object.freeze(policy),
       capabilities: capabilities2,
       get state() {
-        return state;
+        return state2;
       },
       get startedAt() {
         return startedAt;
@@ -11108,20 +13524,20 @@ var Tilawa = (() => {
       },
       now: () => delivered * 1e3 / rate,
       subscribe(fn) {
-        if (state === "disposed") return () => {
+        if (state2 === "disposed") return () => {
         };
         subscribers.add(fn);
         fn(capabilities2);
         return () => void subscribers.delete(fn);
       },
       onAudio(fn) {
-        if (state === "disposed") return () => {
+        if (state2 === "disposed") return () => {
         };
         taps.add(fn);
         return () => void taps.delete(fn);
       },
       pushAudio(samples, sampleRate) {
-        if (state !== "active") return Promise.reject(ended(`pushAudio after the session ${state === "disposed" ? "was disposed" : "ended"}`));
+        if (state2 !== "active") return Promise.reject(ended(`pushAudio after the session ${state2 === "disposed" ? "was disposed" : "ended"}`));
         if (startedAt === null && samples.length) startedAt = (/* @__PURE__ */ new Date()).toISOString();
         return enqueue(async () => {
           if (failed || !inner) throw ended("The session ended after an earlier inference failure");
@@ -11130,7 +13546,7 @@ var Tilawa = (() => {
             return await inner.pushAudio(samples, sampleRate);
           } catch (e) {
             failed = true;
-            if (state !== "disposed") state = "ended";
+            if (state2 !== "disposed") state2 = "ended";
             onFail(e);
             close();
             throw e;
@@ -11139,9 +13555,9 @@ var Tilawa = (() => {
       },
       end() {
         if (ending) return ending;
-        if (state === "disposed") return Promise.reject(ended("end() after the session was disposed"));
-        if (state === "ended") return ending = Promise.resolve([]);
-        state = "ending";
+        if (state2 === "disposed") return Promise.reject(ended("end() after the session was disposed"));
+        if (state2 === "ended") return ending = Promise.resolve([]);
+        state2 = "ending";
         ending = enqueue(async () => {
           if (failed || !inner) return [];
           if (resampler) deliver(resampler.flush());
@@ -11154,19 +13570,19 @@ var Tilawa = (() => {
         });
         ending.then(
           () => {
-            if (state !== "disposed") state = "ended";
+            if (state2 !== "disposed") state2 = "ended";
             close();
           },
           () => {
-            if (state !== "disposed") state = "ended";
+            if (state2 !== "disposed") state2 = "ended";
             close();
           }
         );
         return ending;
       },
       dispose() {
-        if (state === "disposed") return;
-        state = "disposed";
+        if (state2 === "disposed") return;
+        state2 = "disposed";
         subscribers.clear();
         taps.clear();
         for (const job of jobs.splice(0)) job.reject(ended("The session was disposed"));
@@ -11175,20 +13591,20 @@ var Tilawa = (() => {
         close();
       },
       pushEvidence(e) {
-        if (state !== "active" || !inner) throw ended("pushEvidence after the session ended");
+        if (state2 !== "active" || !inner) throw ended("pushEvidence after the session ended");
         return inner.pushEvidence(e);
       },
       endEvidence() {
-        if (state !== "active" || !inner) throw ended("endEvidence after the session ended");
+        if (state2 !== "active" || !inner) throw ended("endEvidence after the session ended");
         const events = inner.endEvidence();
-        state = "ended";
+        state2 = "ended";
         ending = Promise.resolve(events);
         close();
         return events;
       },
       idle: () => running || jobs.length ? new Promise((r) => void idlers.push(r)) : Promise.resolve(),
       onEnded(fn) {
-        if (state === "ended" || state === "disposed") {
+        if (state2 === "ended" || state2 === "disposed") {
           fn();
           return () => {
           };
@@ -11202,7 +13618,7 @@ var Tilawa = (() => {
     };
     internals.set(session, {
       setVad: (on) => void (vad = on),
-      onClose: (fn) => state === "ended" || state === "disposed" ? fn() : void closers.push(fn),
+      onClose: (fn) => state2 === "ended" || state2 === "disposed" ? fn() : void closers.push(fn),
       onFail: (fn) => void (onFail = fn)
     });
     return session;
@@ -11362,7 +13778,7 @@ var Tilawa = (() => {
     const signal = o.signal;
     if (signal?.aborted) throw abortError(signal);
     const set = MODEL_SETS[o.models ?? DEFAULTS.models];
-    if (!set) throw new TypeError(`Unknown models "${o.models}": use "v2" or "v1"`);
+    if (!set) throw new TypeError(`Unknown models "${o.models}": use "v3", "v2" or "v1"`);
     const assetBase = (o.assetBase ?? set.assetBase).replace(/\/?$/, "/");
     const requested = o.tier ?? DEFAULTS.tier;
     const ctx = {
@@ -11381,7 +13797,7 @@ var Tilawa = (() => {
       }
     };
     const loadReference = (inventory) => o.reference ? Promise.resolve(o.reference) : stage("reference", async () => {
-      const ref = inventory === void 0 ? void 0 : REFERENCES[inventory];
+      const ref = inventory === void 0 ? void 0 : set.references?.[inventory] ?? REFERENCES[inventory];
       if (!ref) throw new Error(`No reference for model inventory ${inventory}`);
       return platform2.loadReference(o, ctx, ref);
     });
@@ -11882,7 +14298,7 @@ var Tilawa = (() => {
     const capacityMs = take ? maxMs : beforeMs + afterMs + SLACK_MS;
     const capacity = Math.ceil(capacityMs * PER_MS);
     let store = new PcmStore(take ? "take" : "ring", capacity);
-    let state = "recording";
+    let state2 = "recording";
     let error = null;
     let seq = 0;
     let capabilities2 = session.capabilities;
@@ -11904,7 +14320,7 @@ var Tilawa = (() => {
     }
     if (session.state === "ended" || session.state === "disposed") sessionEnded();
     function onAudio(pcm, startMs, sampleRate) {
-      if (state !== "recording" || !store) return;
+      if (state2 !== "recording" || !store) return;
       try {
         if (sampleRate !== void 0 && sampleRate !== RATE)
           throw new RecorderError(`The audio tap delivered ${sampleRate} Hz; it must deliver 16 kHz`, "misuse");
@@ -11925,7 +14341,7 @@ var Tilawa = (() => {
       }
     }
     function onEvent(event) {
-      if (state === "disposed" || state === "expired" || state === "failed") return;
+      if (state2 === "disposed" || state2 === "expired" || state2 === "failed") return;
       if (event.type === "capabilities") {
         capabilities2 = event;
         return;
@@ -11963,8 +14379,8 @@ var Tilawa = (() => {
       for (const w of ws) w.reject(e);
     }
     function sessionEnded() {
-      if (state !== "recording") return;
-      state = "ended";
+      if (state2 !== "recording") return;
+      state2 = "ended";
       stopWatching();
       offAudio();
       flushWaiters(true);
@@ -11984,15 +14400,15 @@ var Tilawa = (() => {
       timedEvents = [];
     }
     function expire() {
-      if (state !== "ended") return;
-      state = "expired";
+      if (state2 !== "ended") return;
+      state2 = "expired";
       offEvents();
       release();
       rejectWaiters(new RecorderError("The recorder's retention after session end expired", "expired"));
     }
     function fail(e) {
-      if (state !== "recording") return;
-      state = "failed";
+      if (state2 !== "recording") return;
+      state2 = "failed";
       error = e;
       stopWatching();
       offAudio();
@@ -12001,9 +14417,9 @@ var Tilawa = (() => {
       rejectWaiters(new RecorderError(`The recorder stopped: ${e.message}`, "failed", { cause: e }));
     }
     function unusable() {
-      if (state === "disposed") return new RecorderError("The recorder is disposed", "disposed");
-      if (state === "expired") return new RecorderError("The recorder's retention after session end expired", "expired");
-      if (state === "failed") return new RecorderError(`The recorder stopped: ${error?.message}`, "failed", { cause: error });
+      if (state2 === "disposed") return new RecorderError("The recorder is disposed", "disposed");
+      if (state2 === "expired") return new RecorderError("The recorder's retention after session end expired", "expired");
+      if (state2 === "failed") return new RecorderError(`The recorder stopped: ${error?.message}`, "failed", { cause: error });
       return null;
     }
     function wallMs() {
@@ -12072,11 +14488,11 @@ var Tilawa = (() => {
       const bad = unusable();
       if (bad) return Promise.reject(bad);
       const end = store ? store.range.end : 0;
-      if (state !== "recording" || end >= untilSample || store?.full) return Promise.resolve();
+      if (state2 !== "recording" || end >= untilSample || store?.full) return Promise.resolve();
       return new Promise((resolve, reject) => waiters.push({ untilSample, resolve, reject }));
     }
     async function settle() {
-      if (session.idle && state === "recording") await session.idle();
+      if (session.idle && state2 === "recording") await session.idle();
     }
     async function build2(requested, incidents, consent) {
       const bad = unusable();
@@ -12141,7 +14557,7 @@ var Tilawa = (() => {
     }
     const recorder = {
       get state() {
-        return state;
+        return state2;
       },
       get error() {
         return error;
@@ -12192,7 +14608,7 @@ var Tilawa = (() => {
       stats() {
         const range = store?.range ?? { start: 0, end: 0 };
         return {
-          state,
+          state: state2,
           capacityBytes: store?.bytes ?? 0,
           boundBytes: capacity * 2,
           retainedFromMs: range.start / PER_MS,
@@ -12201,9 +14617,9 @@ var Tilawa = (() => {
         };
       },
       dispose() {
-        if (state === "disposed") return;
-        const wasRecording = state === "recording";
-        state = "disposed";
+        if (state2 === "disposed") return;
+        const wasRecording = state2 === "recording";
+        state2 = "disposed";
         stopWatching();
         if (wasRecording) offAudio();
         offEvents();

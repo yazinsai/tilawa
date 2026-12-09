@@ -57,8 +57,8 @@ jobs:
       - run: npx vitest run
         working-directory: web/frontend
 
-  # Opt-in: builds the demo, prepares /v2 from the real models, and recites a recording into headless Chromium
-  # (web/frontend/e2e). Runs on manual dispatch when the repository variable TILAWA_MODELS_URL is set (a /v2 mirror
+  # Opt-in: builds the demo, prepares /v3 from the real models, and recites a recording into headless Chromium
+  # (web/frontend/e2e). Runs on manual dispatch when the repository variable TILAWA_MODELS_URL is set (a /v3 mirror
   # or a {id}/{version} template, see web/frontend/scripts/prepare-assets.mjs). The models are cached.
   demo-e2e:
     if: github.event_name == 'workflow_dispatch' && vars.TILAWA_MODELS_URL != ''
@@ -80,12 +80,12 @@ jobs:
       - uses: actions/cache@v4
         id: models
         with:
-          path: ${{ runner.temp }}/tilawa-v2
-          key: tilawa-v2-${{ hashFiles('packages/tilawa-core/src/models-v2.json', 'web/frontend/package-lock.json') }}
+          path: ${{ runner.temp }}/tilawa-v3
+          key: tilawa-v3-${{ hashFiles('packages/tilawa-core/src/models-v3.json', 'web/frontend/package-lock.json') }}
       - if: steps.models.outputs.cache-hit != 'true'
-        run: node scripts/prepare-assets.mjs --set v2 --models-url "${{ vars.TILAWA_MODELS_URL }}" --out ${{ runner.temp }}/tilawa-v2
+        run: node scripts/prepare-assets.mjs --set v3 --models-url "${{ vars.TILAWA_MODELS_URL }}" --out ${{ runner.temp }}/tilawa-v3
         working-directory: web/frontend
       - run: npx playwright test
         working-directory: web/frontend
         env:
-          TILAWA_MODELS_DIR: ${{ runner.temp }}/tilawa-v2/models
+          TILAWA_MODELS_DIR: ${{ runner.temp }}/tilawa-v3/models

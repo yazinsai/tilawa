@@ -5,7 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc -p tsconfig.app.json && vite build",
+    "build": "tsc -p tsconfig.app.json && vite build && npm run build:widgets",
+    "build:widgets": "npx esbuild src/blog-widgets/index.ts --bundle --format=esm --minify --outfile=dist/blog/widgets.js",
     "build:server": "npx esbuild server/index.ts --bundle --platform=node --format=esm --outfile=dist-server/index.mjs --packages=external",
     "start": "node dist-server/index.mjs",
     "preview": "vite preview",
@@ -13,6 +14,7 @@
     "test": "vitest run",
     "assets:v1": "node scripts/prepare-assets.mjs --set v1",
     "assets:v2": "node scripts/prepare-assets.mjs --set v2",
+    "assets:v3": "node scripts/prepare-assets.mjs --set v3",
     "test:e2e": "playwright test",
     "typecheck:help": "tsc -p tsconfig.help.json --noEmit",
     "test:help-e2e": "BUILD_ONLY=help vite build && node test/help-e2e/flow.mjs"

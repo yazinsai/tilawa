@@ -25,6 +25,8 @@ import { gate } from "./gating.js";
 import type { GatingConfig } from "./gating.js";
 import { DelayedDurations } from "./duration.js";
 import type { DurationConfig, DurationRatio } from "./duration.js";
+import { scoreArticulatorySite, scoreDurationSlip, scorePhonemeSlip } from "./pronunciation.js";
+import type { ArticulatoryHead, PronunciationConfig, PronunciationJudgment } from "./pronunciation.js";
 
 export interface CheckerPolicy {
   /** When a suspected wrong or added word is confirmed: after `ms` (2–3 s), or once the next word has begun. Default 2500 ms. */
@@ -120,6 +122,12 @@ export interface CheckerOptions {
    * build uses {@link LISTENER_CHANNEL}. An empty phone list leaves the channel decisions off.
    */
   channel?: ChannelCounts;
+  /**
+   * `"memorization"` (default) reports word-level mistakes only. `"pronunciation"` also judges each aligned word the
+   * memorization checks left alone for makharij, harakat, shadda, madd and tajweed (`ref-v3` with the v3 heads).
+   */
+  mode?: "memorization" | "pronunciation";
+  pronunciation?: PronunciationConfig;
 }
 
 export interface Checker {
@@ -140,6 +148,7 @@ const LEAD = 1;
 /**
  * Per phoneme of a non-Quran phrase, far below any edit: where the written words fit the same phonemes as well, they
  * are the words. A waqf ending like ٱلْعَـٰلَمِينَ passes for آمين, and a free phrase there lets a skip take the word.
+ * Only between words: a phrase inside a word would let a false start and a clipped retake share one visit around it.
  */
 const PHRASE = 1 / 64;
 /** A word is wrong above this weighted cost per reference phoneme it covers, with at least `MIN_WRONG_EDITS` plain edits. */
@@ -559,6 +568,10 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
   const decide = (o: Open, out: CheckerEvent[], state?: "uncertain") => {
     open.delete(o.issue.word);
     decided.add(o.issue.word);
+    if (o.issue.cls === "skipped_passage" && overlapsConfirmedSkip(o.issue.word, o.issue.last)) {
+      out.push(event(o, "resolved"));
+      return;
+    }
     const finalState = state ?? (sureOf(o) ? "confirmed" : "uncertain");
     if (o.issue.cls === "skipped_passage" && finalState === "confirmed") {
       confirmedSkips.push({ word: o.issue.word, last: o.issue.last });
@@ -682,8 +695,16 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
     };
     const w = best(written), d = best(decoded);
     const llrInter1 = w !== null && d !== null ? w - d : null;
-    const stats = { ...heads.stats(f0, f1), entropy: meanEntropy(f0, f1) };
-    return gate({ cls: issue.cls, llrFinal: llr, llrInter1, need, stats }, gating).pass;
+    // `speech_state` is read where the error is: an absence's gap between heard phonemes, or the heard phonemes.
+    const absent = issue.cls === "omitted_word" || issue.cls === "skipped_passage";
+    const a = obs[absent ? issue.obsFrom - 1 : issue.obsFrom], b = obs[absent ? issue.obsFrom : issue.obsTo - 1];
+    const gapFrom = a && b ? (absent ? a.end + 1 : a.start) : 0;
+    const gapTo = a && b ? (absent ? b.start : b.end + 1) : 0;
+    const { silenceMean, speechMean, nonSpeechMean } = a && b ? heads.stats(gapFrom, gapTo) : {};
+    const stats = { ...heads.stats(f0, f1), entropy: meanEntropy(f0, f1), silenceMean, speechMean, nonSpeechMean };
+    const shortWord = issue.cls === "omitted_word" && words[issue.last].end - words[issue.word].start <= 3;
+    const gapMs = absent && a && b && frameMs > 0 ? Math.max(0, gapTo - gapFrom) * frameMs : undefined;
+    return gate({ cls: issue.cls, llrFinal: llr, llrInter1, need, stats, shortWord, gapMs }, gating).pass;
   };
 
   /**
@@ -1201,7 +1222,14 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
     // without a JIT, where every iterator, property read and call in the inner loop is paid in full.
     let startCount = 0;
     const starts = new Int32Array(n + 1);
-    for (let i = 0; i <= n; i++) if (wordStarts.has(lo + i)) starts[startCount++] = i;
+    const between = new Uint8Array(n + 1);
+    for (let i = 0; i <= n; i++) {
+      if (wordStarts.has(lo + i)) {
+        starts[startCount++] = i;
+        between[i] = 1;
+      }
+    }
+    between[n] = 1;
     const jumps = (j: number) => {
       const row = j * w;
       let k = 0;
@@ -1246,7 +1274,7 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
       const leadAt = j <= lead ? a0 : -1;
       // Column 0: no diagonal or deletion into it.
       {
-        const ins = d[prev] + (junk ? PHRASE : leadAt === 0 ? LEAD : insCost[0] < noise ? insCost[0] : noise);
+        const ins = d[prev] + (junk && between[0] ? PHRASE : leadAt === 0 ? LEAD : insCost[0] < noise ? insCost[0] : noise);
         d[row] = ins < INF ? ins : INF;
         op[row] = ins < INF && leadAt === 0 ? OP_LEAD : OP_INS;
       }
@@ -1255,7 +1283,7 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
         let best = d[prev + i - 1] + sub[i - 1];
         let o = OP_DIAG;
         let extra: number;
-        if (junk) extra = PHRASE;
+        if (junk && between[i]) extra = PHRASE;
         else if (i === leadAt) extra = LEAD;
         else {
           const c = insCost[i];
@@ -2588,7 +2616,13 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
     }
     for (const [wi, issue] of issues) {
       if (open.has(wi) || decided.has(wi)) continue;
-      if (issue.cls === "skipped_passage" && overlapsConfirmedSkip(issue.word, issue.last)) continue;
+      if (
+        issue.cls === "skipped_passage" &&
+        (overlapsConfirmedSkip(issue.word, issue.last) ||
+          [...open.values()].some((o) => o.issue.cls === "skipped_passage" && issue.word <= o.issue.last && o.issue.word <= issue.last))
+      ) {
+        continue;
+      }
       const o: Open = { id: `${words[wi].surah}:${words[wi].ayah}:${words[wi].word}#${++seq}`, issue, sinceMs: nowMs, ...(occurrencesOn ? { occurrence } : {}) };
       open.set(wi, o);
       out.push(event(o, "suspected"));
@@ -2750,19 +2784,95 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
   };
 
   /** Queue the aligned phones' duration sites; measure those whose right context has landed. */
-  const measureDurations = () => {
-    if (!durations || !heads.hasTiming || !index.aux) return;
+  const measureDurations = (): DurationRatio[] => {
+    if (!durations || !heads.hasTiming || !index.aux) return [];
     const aux = index.aux;
     for (const s of steps) {
       if (s.op !== "diag" || ref[s.ref] !== obs[s.obs]?.p || s.obs + 1 >= obs.length) continue;
+      let nextObs = s.obs + 1;
+      while (nextObs < obs.length && (obs[nextObs].p === "|" || obs[nextObs].junk)) nextObs++;
+      if (nextObs >= obs.length) continue;
       const p = ref[s.ref];
       const token = tokenId.get(p);
       if (!token) continue;
-      const from = 2 * obs[s.obs].start, to = 2 * obs[s.obs + 1].start;
+      const from = 2 * obs[s.obs].start, to = 2 * obs[nextObs].start;
       const kind = "aiu".includes(p) && aux.madd[s.ref] === "0" ? "short" : "AIU".includes(p) && aux.madd[s.ref] !== "0" ? "madd" : aux.gem[s.ref] === "1" ? "gem" : null;
       if (kind) durations.add({ kind, ref: s.ref, token, from, to, ...(kind === "madd" ? { maddClass: Number(aux.madd[s.ref]) } : {}) });
     }
-    durations.flush();
+    return durations.flush();
+  };
+
+  const pronunciationCfg = options.mode === "pronunciation" ? (options.pronunciation ?? {}) : null;
+  const allowedPronunciation = pronunciationCfg?.classes ? new Set(pronunciationCfg.classes) : null;
+  /** Sites already judged, per occurrence: a word, a duration site, or a tajweed site. */
+  const judgedSites = new Set<string>();
+  /**
+   * Pronunciation Mode: judge the aligned words without a memorization issue, once each, after their right context
+   * landed. Duration sites come from `measured`; slips and tajweed sites from the window's latest alignment.
+   */
+  const judgePronunciation = (out: CheckerEvent[], measured: readonly DurationRatio[], final: boolean) => {
+    const cfg = pronunciationCfg!;
+    const report = (wi: number, key: string, judge: () => PronunciationJudgment | null) => {
+      key = `${occurrence}:${key}`;
+      if (judgedSites.has(key) || open.has(wi) || decided.has(wi)) return;
+      judgedSites.add(key);
+      const j = judge();
+      if (!j || (allowedPronunciation && !allowedPronunciation.has(j.errorClass))) return;
+      const e: CheckerEvent = {
+        type: "checker", v: EVENT_SCHEMA_VERSION, id: `${words[wi].surah}:${words[wi].ayah}:${words[wi].word}#${++seq}`,
+        timeMs: nowMs, state: j.state, errorClass: j.errorClass, location: toRef(wi),
+        expected: j.expected ?? ref.slice(words[wi].start, words[wi].end),
+        ...(j.observed !== undefined ? { observed: j.observed } : {}),
+        confidence: j.confidence, ...(occurrencesOn ? { occurrence } : {}),
+      };
+      emitted.push(e);
+      out.push(e);
+    };
+    for (const r of measured) report(index.wordAt(r.ref), `d${r.ref}@${r.from}`, () => scoreDurationSlip(r, heads.stats(r.from >> 1, (r.to + 1) >> 1).confMean, cfg));
+    // A word is read once every phone of it was heard, with no insertion or deletion inside it.
+    const heardAt = new Map<number, number[]>();
+    const broken = new Set<number>();
+    let reached = -1;
+    for (const s of steps) {
+      if (s.op === "diag") {
+        const wi = index.wordAt(s.ref);
+        (heardAt.get(wi) ?? heardAt.set(wi, []).get(wi)!).push(s.obs);
+        reached = Math.max(reached, s.ref);
+      } else if (s.op === "del") broken.add(index.wordAt(s.ref));
+      else if (s.op === "ins" && s.at < ref.length && words[index.wordAt(s.at)].start < s.at) broken.add(index.wordAt(s.at));
+    }
+    const ids = (t: string) => [...t].map((p) => tokenId.get(p) ?? 0);
+    for (const [wi, at] of heardAt) {
+      const expected = ref.slice(words[wi].start, words[wi].end);
+      const heard = at.map((k) => obs[k].p).join("");
+      if (!frames || heard === expected || broken.has(wi) || at.length !== expected.length || !(final || reached >= words[wi].end)) continue;
+      const f0 = obs[at[0]].start, f1 = obs[at.at(-1)! + 1]?.start ?? obs[at.at(-1)!].end + 1;
+      if (f0 < frames.startFrame || f1 > frames.endFrame) continue;
+      report(wi, `w${wi}`, () => {
+        const e = heads.inter1Nll(ids(expected), f0, f1), h = heads.inter1Nll(ids(heard), f0, f1);
+        const conf = heads.stats(f0, f1).confMean ?? at.reduce((a, k) => a + obs[k].conf, 0) / at.length;
+        return scorePhonemeSlip({
+          expected, heard, conf,
+          llrFinal: frames.nll(ids(expected), f0, f1) - frames.nll(ids(heard), f0, f1),
+          llrInter1: e !== null && h !== null ? e - h : null,
+        }, cfg);
+      });
+    }
+    if (!heads.hasArticulatory || !index.aux) return;
+    // Same right context as the delayed durations: a site is scored once 200 ms past its end has landed.
+    const edge = final ? Infinity : heads.auxEnd - 10;
+    for (const s of steps) {
+      if (s.op !== "diag" || ref[s.ref] !== obs[s.obs]?.p || s.obs + 1 >= obs.length) continue;
+      let nextObs = s.obs + 1;
+      while (nextObs < obs.length && (obs[nextObs].p === "|" || obs[nextObs].junk)) nextObs++;
+      if (nextObs >= obs.length) continue;
+      const from = 2 * obs[s.obs].start, to = 2 * obs[nextObs].start;
+      if (to > edge) continue;
+      for (const head of ["tafkheem", "ghunna", "qalqalah"] as ArticulatoryHead[]) {
+        const label = Number(index.aux[head][s.ref]);
+        if (label) report(index.wordAt(s.ref), `${head}${s.ref}`, () => scoreArticulatorySite(heads, head, label, from, to, cfg));
+      }
+    }
   };
 
   /** Start aligning: from the declared passage, or where the tracker locked. */
@@ -2813,8 +2923,11 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
       if (anchor === null) {
         if (obs.length > HISTORY) obs = obs.slice(-HISTORY);
       } else {
+        const window = obs;
         evaluate(out, false);
-        measureDurations();
+        const measured = measureDurations();
+        // A commit re-cuts `obs` under the alignment's indices; the next push realigns.
+        if (pronunciationCfg && obs === window) judgePronunciation(out, measured, false);
       }
       if (frames && obs.length) {
         const floor = ledgerFloor();
@@ -2827,7 +2940,9 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
       const out: CheckerEvent[] = [];
       const next = track(events, out);
       anchorOn(next, events);
+      const window = obs;
       evaluate(out, true);
+      if (pronunciationCfg && anchor !== null && obs.length && obs === window) judgePronunciation(out, [], true);
       return out;
     },
     mistakes() {

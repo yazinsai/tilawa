@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 350" role="img" aria-label="A two-tool stack. A teacher, once a week, hears how you say each letter, corrects makharij and madd, and keeps you accountable. A tracker on your device, every day, follows each word you recite, flags skipped and swapped words, and stays private and offline.">
+<title>A two-tool stack. A teacher, once a week, hears how you say each letter, corrects makharij and madd, and keeps you accountable. A tracker on your device, every day, follows each word you recite, flags skipped and swapped words, and stays private and offline.</title>
+<defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2536F5"/><stop offset=".5" stop-color="#1B29E0"/><stop offset="1" stop-color="#0F1899"/></linearGradient></defs>
+<style>
+text{font-family:"Bricolage Grotesque",ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;fill:#FCFBF7;font-weight:600}
+.k{font-size:16px;font-weight:600;letter-spacing:.08em;fill-opacity:.7}
+.m{fill-opacity:.7;font-weight:500}
+.c{text-anchor:middle}
+.ink{fill:#14151A}
+.pulse{fill:none;stroke:#FCFBF7;stroke-width:3;stroke-linecap:round;animation:pulse 2.4s ease-out infinite}
+@keyframes pulse{0%{stroke-opacity:0}30%{stroke-opacity:.9}100%{stroke-opacity:0}}
+.p1{animation-delay:.4s}
+.t0{animation:t0 6s infinite}@keyframes t0{0%,8%{fill-opacity:.25;fill:#FCFBF7}12%{fill-opacity:1;fill:#FFA34D}20%,90%{fill-opacity:.85;fill:#FCFBF7}100%{fill-opacity:.25}}
+.t1{animation:t1 6s infinite}@keyframes t1{0%,20%{fill-opacity:.25;fill:#FCFBF7}24%{fill-opacity:1;fill:#FFA34D}32%,90%{fill-opacity:.85;fill:#FCFBF7}100%{fill-opacity:.25}}
+.t2{animation:t2 6s infinite}@keyframes t2{0%,32%{fill-opacity:.25;fill:#FCFBF7}36%{fill-opacity:1;fill:#FFA34D}44%,90%{fill-opacity:.85;fill:#FCFBF7}100%{fill-opacity:.25}}
+.t3{animation:t3 6s infinite}@keyframes t3{0%,44%{fill-opacity:.25;fill:#FCFBF7}48%{fill-opacity:1;fill:#FFA34D}56%,90%{fill-opacity:.85;fill:#FCFBF7}100%{fill-opacity:.25}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}}
+</style>
+<rect width="720" height="350" fill="url(#bg)"/>
+
+<rect x="32" y="32" width="304" height="286" rx="22" fill="#FCFBF7" fill-opacity=".08" stroke="#FCFBF7" stroke-opacity=".3" stroke-width="1.5"/>
+<circle cx="80" cy="84" r="14" fill="#FCFBF7"/><path d="M56 122c0-16 11-24 24-24s24 8 24 24z" fill="#FCFBF7"/>
+<path class="pulse" d="M114 74a14 14 0 0 1 0 20"/><path class="pulse p1" d="M124 66a26 26 0 0 1 0 36"/>
+<text class="k" x="148" y="80">A TEACHER</text><text x="148" y="106" font-size="18">Once a week</text>
+<text x="56" y="172" font-size="16">Hears how you say each letter</text>
+<text x="56" y="204" font-size="16">Corrects makharij and madd</text>
+<text x="56" y="236" font-size="16">Keeps you accountable</text>
+<text class="m" x="56" y="292" font-size="15">Fixes how you recite</text>
+
+<circle cx="360" cy="175" r="20" fill="#FFA34D"/><path d="M360 165v20M350 175h20" stroke="#14151A" stroke-width="3" stroke-linecap="round"/>
+
+<rect x="384" y="32" width="304" height="286" rx="22" fill="#FCFBF7" fill-opacity=".08" stroke="#FCFBF7" stroke-opacity=".3" stroke-width="1.5"/>
+<rect x="410" y="58" width="44" height="70" rx="9" fill="none" stroke="#FCFBF7" stroke-width="2.5"/>
+<rect class="t0" x="430" y="72" width="16" height="7" rx="3.5" fill="#FCFBF7" fill-opacity=".85"/>
+<rect class="t1" x="418" y="72" width="9" height="7" rx="3.5" fill="#FCFBF7" fill-opacity=".85"/>
+<rect class="t2" x="424" y="86" width="22" height="7" rx="3.5" fill="#FCFBF7" fill-opacity=".85"/>
+<rect class="t3" x="418" y="100" width="28" height="7" rx="3.5" fill="#FCFBF7" fill-opacity=".85"/>
+<text class="k" x="470" y="80">A TRACKER</text><text x="470" y="106" font-size="18">Every day</text>
+<text x="408" y="172" font-size="16">Follows each word you recite</text>
+<text x="408" y="204" font-size="16">Flags skipped and swapped words</text>
+<text x="408" y="236" font-size="16">Private and offline</text>
+<text class="m" x="408" y="292" font-size="15">Keeps what you memorized</text>
+</svg>
