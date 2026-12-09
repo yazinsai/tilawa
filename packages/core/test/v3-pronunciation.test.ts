@@ -163,7 +163,7 @@ describe("the checker's Pronunciation Mode", () => {
   });
 
   /** Al-Fatiha with timing rows; long vowels held `held` times a short vowel. */
-  const recite = (held: number, mode: CheckerOptions["mode"]) => {
+  const recite = (held: number, mode: CheckerOptions["mode"], pronunciation?: CheckerOptions["pronunciation"]) => {
     const W = i3.tokens.size + 1;
     const id = (p: string) => [...i3.tokens].indexOf(p) + 1;
     const f = syntheticFixture(i3, { id: "d", from: w(1, 1, 1), to: w(1, 7, 9) });
@@ -188,7 +188,7 @@ describe("the checker's Pronunciation Mode", () => {
     const heads: MultiHeadPosteriors = { startFrame: 0, nFrames: n, vocab: W, aux: { startFrame: 0, nFrames: 2 * n, timing, gem: Array(2 * n).fill(0.7), conf: Array(2 * n).fill(0.95) } };
     const e: PhonemeEvidence = { ...whole, heads };
     const tracker = createTracker(i3);
-    const checker = createChecker(i3, { mode });
+    const checker = createChecker(i3, { mode, ...(pronunciation ? { pronunciation } : {}) });
     return [...checker.push(e, tracker.push(e)), ...checker.end(tracker.end())];
   };
 
@@ -198,5 +198,10 @@ describe("the checker's Pronunciation Mode", () => {
     expect(short.length).toBeGreaterThan(3);
     for (const e of short) expect(e).toMatchObject({ state: "confirmed", errorClass: "madd_natural" });
     expect(recite(1, "memorization")).toEqual([]);
+  });
+
+  it("filters pronunciation findings when classes is specified", () => {
+    expect(recite(2, "pronunciation", { classes: ["short_vowel"] })).toEqual([]);
+    expect(recite(2, "pronunciation", { classes: ["madd_natural"] }).map((e) => e.errorClass)).toEqual(["madd_natural"]);
   });
 });
