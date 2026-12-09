@@ -1,9 +1,17 @@
 name: Publish
 
-# Publishes @tilawa/core to npm with trusted publishing (OIDC): no npm token is stored anywhere.
-# One-time setup on npmjs.com: @tilawa/core > Settings > Trusted Publisher > GitHub Actions,
-# repository yazinsai/tilawa, workflow publish.yml.
-# Release: bump the version, push a `v<version>` tag (or run this workflow on that tag).
+# Publishes one version everywhere from a `v<version>` tag:
+# - npm: @tilawa/core, with trusted publishing (OIDC), no token stored. Set up on npmjs.com:
+#   @tilawa/core > Settings > Trusted Publisher > GitHub Actions, repository yazinsai/tilawa, workflow publish.yml.
+# - Maven Central: dev.tilawa:tilawa-android, with the secrets MAVEN_CENTRAL_USERNAME and MAVEN_CENTRAL_PASSWORD
+#   (a Central Portal user token for the dev.tilawa namespace) and SIGNING_KEY and SIGNING_KEY_PASSWORD (the
+#   "Tilawa Release Signing" OpenPGP key, DA7BABEA918BCF270812812A7E8A6BDDB54B288E, on keyserver.ubuntu.com).
+# - pub.dev: tilawa_sdk, with automated publishing (OIDC), no token stored. Set up on pub.dev: tilawa_sdk > Admin >
+#   Automated publishing > GitHub Actions, repository yazinsai/tilawa, tag pattern v{{version}}. pub.dev only takes
+#   a tag push, so this job skips a manual run.
+# - The Swift package needs nothing here: SwiftPM resolves the tag itself.
+# Release: bump the version in packages/tilawa-core (package.json, src/version.ts), and in packages/tilawa-flutter
+# (pubspec.yaml, android/build.gradle.kts), run sync-swift and sync-flutter, then push the `v<version>` tag.
 
 on:
   push:
@@ -37,3 +45,46 @@ jobs:
       - run: npm run test:pack
       - run: npm run sync-engine -- --check
       - run: npm publish --access public
+
+  maven:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Tag matches package version
+        run: test "v$(node -p 'require("./packages/tilawa-core/package.json").version')" = "$GITHUB_REF_NAME"
+      - name: Build the engine bundle the AAR carries
+        working-directory: packages/tilawa-core
+        run: npm ci && npm run build
+      - name: Publish to Maven Central
+        working-directory: packages/tilawa-android
+        env:
+          ORG_GRADLE_PROJECT_mavenCentralUsername: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
+          ORG_GRADLE_PROJECT_mavenCentralPassword: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
+          ORG_GRADLE_PROJECT_signingInMemoryKey: ${{ secrets.SIGNING_KEY }}
+          ORG_GRADLE_PROJECT_signingInMemoryKeyPassword: ${{ secrets.SIGNING_KEY_PASSWORD }}
+        run: ./gradlew :tilawa-android:publishToMavenCentral --no-configuration-cache
+
+  pub:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: packages/tilawa-flutter
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dart-lang/setup-dart@v1 # the OIDC token pub.dev accepts
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+      - name: Tag matches package version
+        run: test "v$(grep '^version:' pubspec.yaml | cut -d' ' -f2)" = "$GITHUB_REF_NAME"
+      - run: flutter pub get
+      - run: flutter test
+      - run: flutter pub publish --force

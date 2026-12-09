@@ -1,10 +1,10 @@
 allprojects {
     repositories {
+        // The Tilawa Android SDK built from this checkout (`./gradlew :tilawa-android:publishAllPublicationsToLocalRepository`
+        // there), ahead of Maven Central's copy. See README.md, Develop.
+        maven(rootDir.resolve("../../../tilawa-android/build/repo"))
         google()
         mavenCentral()
-        // The Tilawa Android SDK from this repository (`./gradlew :tilawa-android:publish` there), until
-        // dev.tilawa:tilawa-android is on Maven Central. See README.md, Develop.
-        maven(rootDir.resolve("../../../tilawa-android/build/repo"))
     }
 }
 

@@ -2,7 +2,7 @@
 
 Live, word-by-word Quran recitation tracking and memorization-mistake detection, fully on the device, on iOS, Android, macOS and the web. It runs the same engine as `@tilawa/core` and sends the same sessions and events. **Experimental.**
 
-The plugin adds no engine of its own. It wraps the [Swift SDK](../tilawa-swift/README.md) on iOS and macOS, the [Android SDK](../tilawa-android/README.md) and `@tilawa/core/web` in the browser.
+The plugin adds no engine of its own. It wraps the [Swift SDK](https://github.com/yazinsai/tilawa/blob/main/packages/tilawa-swift/README.md) on iOS and macOS, the [Android SDK](https://github.com/yazinsai/tilawa/blob/main/packages/tilawa-android/README.md) and `@tilawa/core/web` in the browser.
 
 | Platform | Minimum | Engine |
 |---|---|---|
@@ -15,15 +15,9 @@ Flutter 3.41 or later.
 
 ## Install
 
-```yaml
-dependencies:
-  tilawa_sdk:
-    git:
-      url: https://github.com/yazinsai/tilawa
-      path: packages/tilawa-flutter
+```bash
+flutter pub add tilawa_sdk
 ```
-
-It isn't on pub.dev yet.
 
 ### iOS and macOS
 
@@ -47,26 +41,7 @@ The plugin is a Swift package, with no CocoaPods podspec: Flutter builds plugins
   <uses-permission android:name="android.permission.RECORD_AUDIO" />
   ```
 
-- `dev.tilawa:tilawa-android` isn't on Maven Central yet. Until it is, publish it from a checkout of this repository into a Maven folder there. (`includeBuild` doesn't work: Flutter needs a newer Android Gradle plugin than the SDK's build uses.)
-
-  ```bash
-  cd path/to/tilawa/packages/tilawa-core && npm ci && npm run build   # the engine bundle the AAR carries
-  cd ../tilawa-android && ./gradlew :tilawa-android:publish           # writes build/repo
-  ```
-
-  Then add that folder to the repositories in `android/build.gradle.kts`:
-
-  ```kotlin
-  allprojects {
-      repositories {
-          google()
-          mavenCentral()
-          maven("path/to/tilawa/packages/tilawa-android/build/repo")
-      }
-  }
-  ```
-
-  Once the SDK is on Maven Central, the plugin's dependency resolves from there and the extra repository goes.
+- The Android SDK (`dev.tilawa:tilawa-android`) comes from Maven Central, which Flutter apps already list. Nothing to add.
 
 Ship per-ABI APKs or an App Bundle: ONNX Runtime adds about 38 MB per ABI, and `--target-platform` alone keeps every ABI's copy. `flutter build apk --split-per-abi` (the example's arm64 APK is 54 MB) or `flutter build appbundle`.
 
@@ -183,7 +158,7 @@ final tilawa = await Tilawa.create(const TilawaOptions(telemetry: false));
 
 ```bash
 flutter test                      # Dart API against a mocked host, no network
-(cd ../tilawa-android && ./gradlew :tilawa-android:publish)   # Android only: the SDK the example builds against
+(cd ../tilawa-android && ./gradlew :tilawa-android:publishAllPublicationsToLocalRepository)   # Android only: the SDK the example builds against
 cd example
 flutter test integration_test -d <device>   # the real lite model on Yā-Sīn 36:1–5 (downloads it the first time)
 flutter run -d <device>
