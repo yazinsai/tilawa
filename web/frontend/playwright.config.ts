@@ -1,9 +1,9 @@
-// End-to-end check of the built demo against real models (opt-in: needs the v2 model files).
+// End-to-end check of the built demo against real models (opt-in: needs the v3 model files).
 //
-//   TILAWA_MODELS_DIR=<dir with <id>/<version>/model.onnx per v2 tier> npx playwright test
+//   TILAWA_MODELS_DIR=<dir with <id>/<version>/model.onnx per v3 tier> npx playwright test
 //   TILAWA_MODELS_URL=<mirror or template, see scripts/prepare-assets.mjs>   npx playwright test
 //
-// It builds the demo and server, prepares dist/v2 from those models, starts the built server and recites a
+// It builds the demo and server, prepares dist/v3 from those models, starts the built server and recites a
 // real recording into Chromium's fake microphone. Without a models source every test is skipped.
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync } from "node:fs";
@@ -51,7 +51,7 @@ export default defineConfig({
         command: [
           "npm run build",
           "npm run build:server",
-          `node scripts/prepare-assets.mjs --set v2 ${source}`,
+          `node scripts/prepare-assets.mjs --set v3 ${source}`,
           "node dist-server/index.mjs",
         ].join(" && "),
         url: `http://localhost:${PORT}/api/health`,

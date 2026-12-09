@@ -14,7 +14,7 @@ import { MicrophoneError } from "./errors.js";
 import { createTilawaWith, fetchReference, holding, infoFor, tierKey } from "./tilawa.js";
 import type { Platform, Tilawa, TilawaOptions } from "./tilawa.js";
 
-/** Loads a tier with onnxruntime-react-native. `registry` defaults to `MODEL_REGISTRY` (v2). */
+/** Loads a tier with onnxruntime-react-native. `registry` defaults to `MODEL_REGISTRY` (v3). */
 export const loadNativeModel = (o: NativeModelOptions) => loadRuntimeNativeModel({ ...o, registry: o.registry ?? MODEL_REGISTRY });
 export type { NativeModelOptions } from "./runtime/react-native.js";
 export type { Tilawa, TilawaOptions, LoadProgress, TilawaModelInfo } from "./tilawa.js";
