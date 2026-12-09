@@ -1,7 +1,10 @@
 # Changelog
 
-## Unreleased (2.3.0)
+## 2.3.0
 
+Engine re-vendored at `2f176b4a`.
+
+- **About 9 times faster to start.** `createTilawa` builds its whole-Quran lookup tables lazily and faster: on an M4 Mac, `create` in the embedded engine went from about 3 s to 0.3 s under QuickJS and from 1.9 s to 0.2 s under JavaScriptCore without JIT, and a second session starts almost at once. It uses about half the memory. Events are unchanged (the parity golden is identical); the first mistake in a session builds the tables it needs once.
 - **Telemetry, on by default.** `createTilawa` (web, Node, React Native) sends anonymous usage counts to `https://tilawa.dev/api/v1/telemetry`: session starts, session ends with their recited time and mode, and load, inference and `listen()` errors (code, trimmed message and stack, with local paths cut to their file name and URLs to scheme, host and last segment, without query strings), plus the app id, platform, SDK and model versions and a random install id. Never audio, transcripts, Quran positions or user identity. It never throws or blocks a session. Turn it off with `telemetry: false`, or `TILAWA_TELEMETRY=0` on Node; it stays off under `CI`, `VITEST` and `NODE_ENV=test` unless `telemetry.fetch` is injected. `telemetry: { app, store, endpoint, fetch }` overrides the defaults; with `telemetry: false` the platform's defaults (working directory, home folder) are never read. See docs/telemetry.md.
 - **`sendReport` defaults to the Tilawa team.** Leaving out the `endpoint` key now sends to `TILAWA_REPORTS_ENDPOINT` (`https://tilawa.dev/help/api/v2/reports`), which accepts reports from any origin and from native apps. An `endpoint` that is present but `undefined` or empty still throws, and so do `headers` without an `endpoint`, so an app's audio and keys never reach tilawa.dev by mistake. Consent stays mandatory: the server only accepts its own consent version (`tilawa-help-report` / `2026-11-report-1`). See docs/reporting.md.
 - **`@tilawa/core/embedded`** (experimental): the engine as one script for the JS engine inside a native SDK (JavaScriptCore on iOS and macOS, QuickJS on Android). The native host loads files and runs ONNX Runtime; events are the same as every other platform's. See `docs/adr/0002-native-sdks-embed-the-js-engine.md`.

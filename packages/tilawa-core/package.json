@@ -1,6 +1,6 @@
 {
   "name": "@tilawa/core",
-  "version": "2.2.0",
+  "version": "2.3.0",
   "description": "Offline, streaming Quran recitation engine: follows the reciter word by word and flags memorization mistakes, on-device in the browser, Node and React Native.",
   "type": "module",
   "main": "./dist/index.js",

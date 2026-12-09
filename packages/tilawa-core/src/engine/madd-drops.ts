@@ -1,5 +1,5 @@
 import type { ReferenceIndex } from "./reference.js";
-import { letterSkeleton } from "./parallel-phrases.js";
+import { wordSkeletons } from "./parallel-phrases.js";
 
 /** Madd letters in the reference inventory. A run of these at a word end is the long vowel. */
 const MADD = new Set(["ا", "ۦ", "ۥ", "A", "I", "U"]);
@@ -7,10 +7,8 @@ const CONSONANTS = new Set("ءبتثجحخدذرزسشصضطظعغفقكلمنه
 
 export const isMaddLetter = (p: string): boolean => MADD.has(p);
 
-function trail(phonemes: string): number {
-  let n = 0;
-  while (n < phonemes.length && MADD.has(phonemes[phonemes.length - 1 - n]!)) n++;
-  return n;
+function isMaddCode(c: number): boolean {
+  return c === 0x0627 || c === 0x06e6 || c === 0x06e5 || c === 65 || c === 73 || c === 85;
 }
 
 /**
@@ -47,50 +45,68 @@ const cache = new WeakMap<ReferenceIndex, MaddSites>();
 export function maddSites(index: ReferenceIndex): MaddSites {
   const hit = cache.get(index);
   if (hit) return hit;
-  const text = index.wordText;
+  const ws = wordSkeletons(index);
   const empty: MaddSites = { munfasil: new Map(), drops: new Map() };
-  if (!text || text.length !== index.words.length) {
+  if (!ws) {
     cache.set(index, empty);
     return empty;
   }
-  const skel = text.map(letterSkeleton);
-  const phone = index.words.map((w) => index.phonemes.slice(w.start, w.end));
-  const attested = new Set(skel);
-  const grams = new Map<string, number[]>();
-  for (let i = 0; i + 4 <= index.words.length; i++) {
-    if (index.words[i]!.surah !== index.words[i + 3]!.surah) continue;
-    const key = skel.slice(i, i + 4).join("\0");
-    const list = grams.get(key);
-    if (list) list.push(i);
-    else grams.set(key, [i]);
-  }
+  const { skels, ids, idBySkel } = ws;
+  const words = index.words;
+  const phonemes = index.phonemes;
+  const nWords = words.length;
   const munfasil = new Map<number, number>();
   const drops = new Map<number, MaddDrop>();
-  for (let i = 0; i < index.words.length - 1; i++) {
-    const ph = phone[i]!;
-    if (!trail(ph)) continue;
-    const w = index.words[i]!;
-    const n = index.words[i + 1]!;
-    if (n.surah !== w.surah || n.ayah !== w.ayah || !phone[i + 1]!.startsWith("ء")) continue;
-    munfasil.set(i, i + 1);
-    const sk = skel[i] ?? "";
-    const last = sk.at(-1);
-    if (!last || !"اوي".includes(last)) continue;
-    const short = sk.slice(0, -1);
-    if (!short || !attested.has(short)) continue;
-    if (i + 3 >= index.words.length || index.words[i + 3]!.surah !== w.surah) continue;
-    const key = [short, ...skel.slice(i + 1, i + 4)].join("\0");
-    let alt = "";
-    for (const j of grams.get(key) ?? []) {
-      const there = index.words[j]!;
-      if (there.surah === w.surah && there.ayah === w.ayah) continue;
-      const altPh = phone[j]!;
-      if (!altPh || trail(altPh)) continue;
-      alt = altPh;
-      break;
-    }
-    if (alt) drops.set(i, { next: i + 1, alt });
+
+  interface Candidate {
+    i: number;
+    surah: number;
+    ayah: number;
+    s1: number;
+    s2: number;
+    s3: number;
   }
+  const byShortId = new Map<number, Candidate[]>();
+  let candidateCount = 0;
+
+  for (let i = 0; i < nWords - 1; i++) {
+    const w = words[i]!;
+    if (w.end <= w.start || !isMaddCode(phonemes.charCodeAt(w.end - 1))) continue;
+    const n = words[i + 1]!;
+    if (n.surah !== w.surah || n.ayah !== w.ayah || n.end <= n.start || phonemes.charCodeAt(n.start) !== 0x0621) continue;
+    munfasil.set(i, i + 1);
+    const sk = skels[i] ?? "";
+    if (sk.length < 2) continue;
+    const last = sk.charCodeAt(sk.length - 1);
+    if (last !== 0x0627 && last !== 0x0648 && last !== 0x064a) continue;
+    const shortId = idBySkel.get(sk.slice(0, -1));
+    if (shortId === undefined) continue;
+    if (i + 3 >= nWords || words[i + 3]!.surah !== w.surah) continue;
+    const cand: Candidate = { i, surah: w.surah, ayah: w.ayah, s1: ids[i + 1], s2: ids[i + 2], s3: ids[i + 3] };
+    const list = byShortId.get(shortId);
+    if (list) list.push(cand);
+    else byShortId.set(shortId, [cand]);
+    candidateCount++;
+  }
+
+  if (candidateCount > 0) {
+    for (let j = 0; j + 4 <= nWords; j++) {
+      const cands = byShortId.get(ids[j]);
+      if (!cands) continue;
+      const there = words[j]!;
+      if (there.surah !== words[j + 3]!.surah) continue;
+      if (there.end <= there.start || isMaddCode(phonemes.charCodeAt(there.end - 1))) continue;
+      const id1 = ids[j + 1], id2 = ids[j + 2], id3 = ids[j + 3];
+      for (let c = 0; c < cands.length; c++) {
+        const cand = cands[c]!;
+        if (drops.has(cand.i)) continue;
+        if (cand.s1 !== id1 || cand.s2 !== id2 || cand.s3 !== id3) continue;
+        if (there.surah === cand.surah && there.ayah === cand.ayah) continue;
+        drops.set(cand.i, { next: cand.i + 1, alt: phonemes.slice(there.start, there.end) });
+      }
+    }
+  }
+
   const sites: MaddSites = { munfasil, drops };
   cache.set(index, sites);
   return sites;

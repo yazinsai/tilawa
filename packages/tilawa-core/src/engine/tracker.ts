@@ -8,7 +8,7 @@ import { minGapFrames } from "./gap-decode.js";
 import type { DecodedPhoneme, PhonemeEvidence } from "./evidence.js";
 import { createLocalSearch } from "./local.js";
 import type { LocalPosition, LocalSearch } from "./local.js";
-import { normalizePhonemesForReference } from "./reference.js";
+import { fatihaMeta, gramLookup, normalizePhonemesForReference, wordStartFn } from "./reference.js";
 import type { AyahRef, PhraseAsset, ReferenceIndex } from "./reference.js";
 import { letterSkeleton } from "./parallel-phrases.js";
 import { continuationDecision, longestSpanAt, spanId, slotSpans } from "./slot-spans.js";
@@ -553,12 +553,9 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
    * (`LocalSearchOptions.passage`).
    */
   const boundedAt = (offset: number) => !!bounds && offset >= bounds.phonemes.from && offset <= bounds.phonemes.to;
-  const wordStarts = new Set(index.words.map((w) => w.start));
-  const isWordStart = (offset: number) => wordStarts.has(offset);
-  const fatiha = index.words.filter((w) => w.surah === 1 && w.ayah === 1);
-  const basmala = index.phonemes.slice(fatiha[0].start, fatiha.at(-1)!.end);
-  const fatihaAyah2 = index.words.find((w) => w.surah === 1 && w.ayah === 2)!.start;
-  const fatihaRabbi = index.words.findIndex((w) => w.surah === 1 && w.ayah === 2 && w.word === 3);
+  const isWordStart = wordStartFn(index);
+  const { basmala, ayah1Start: fatihaAyah1, ayah2Start: fatihaAyah2, rabbiWord: fatihaRabbi } = fatihaMeta(index);
+  let getGrams: ((gram: string) => readonly number[] | Int32Array | undefined) | null = null;
 
   let observed = "";
   let observedConf: number[] = [];
@@ -717,12 +714,13 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
 
   const fuzzyMatches = (query: string, queryConf: number[]): Match[] => {
     if (query.length < index.gramSize) return exactScan(query);
+    const lookup = (getGrams ??= gramLookup(index));
     const votes = new Map<number, number>();
     for (let q = 0; q + index.gramSize <= query.length; q++) {
-      const hits = index.grams.get(query.slice(q, q + index.gramSize));
+      const hits = lookup(query.slice(q, q + index.gramSize));
       if (!hits || hits.length > maxGramOccurrences) continue;
-      for (const pos of hits) {
-        const diagonal = Math.max(0, pos - q);
+      for (let h = 0; h < hits.length; h++) {
+        const diagonal = Math.max(0, hits[h] - q);
         votes.set(diagonal, (votes.get(diagonal) ?? 0) + 1);
       }
     }
@@ -2045,7 +2043,7 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
     return w && w.end > w.start ? w.start : -1;
   })();
   /** Phrases a reciter may say before the passage; a passage that opens al-Fatiha opens with the basmala itself. */
-  const openingPhrases = declaredOffset === fatiha[0].start ? phraseList.filter((ph) => ph.name !== "basmala") : phraseList;
+  const openingPhrases = declaredOffset === fatihaAyah1 ? phraseList.filter((ph) => ph.name !== "basmala") : phraseList;
   /** The longest of those phrases: a finished phrase can set at most this much speech aside. */
   const longestPhrase = Math.max(0, ...openingPhrases.map((ph) => ph.p.length));
   /** refinements.declaredStart: the opening of the declared passage's first ayah, which is no rival of its own. */
