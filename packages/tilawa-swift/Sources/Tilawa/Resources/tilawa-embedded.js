@@ -912,26 +912,67 @@ var Tilawa = (() => {
     const extra = run(connected) - run(iso);
     return extra > 0 ? connected.slice(extra) : void 0;
   }
+  var EMPTY_STRINGS = Object.freeze([]);
+  function dedupForms(connected, waqf, iso, wasl) {
+    const wLen = waqf ? waqf.length : 0;
+    const iLen = iso ? iso.length : 0;
+    if (connected && !wasl && wLen <= 1 && iLen <= 1) {
+      const w0 = wLen === 1 ? waqf[0] : "";
+      const i0 = iLen === 1 ? iso[0] : "";
+      if (!w0 || w0 === connected) return !i0 || i0 === connected ? [connected] : [connected, i0];
+      return !i0 || i0 === connected || i0 === w0 ? [connected, w0] : [connected, w0, i0];
+    }
+    const out = [];
+    if (connected) out.push(connected);
+    if (waqf) {
+      for (let i = 0; i < wLen; i++) {
+        const s = waqf[i];
+        if (s && out.indexOf(s) < 0) out.push(s);
+      }
+    }
+    if (iso) {
+      for (let i = 0; i < iLen; i++) {
+        const s = iso[i];
+        if (s && out.indexOf(s) < 0) out.push(s);
+      }
+    }
+    if (wasl && out.indexOf(wasl) < 0) out.push(wasl);
+    return out;
+  }
   function loadReferenceIndex(asset) {
     if (isV3(asset)) return loadV3(asset);
     const words = [];
     const wordForms = [];
     const isolatedWordForms = [];
     const wordText = [];
-    let phonemes = "";
-    for (const ayah of asset.ayahs) {
-      const base = phonemes.length;
-      ayah.w.forEach((text, i) => {
-        const end = i + 1 < ayah.o.length ? ayah.o[i + 1] : ayah.p.length;
-        words.push({ surah: ayah.s, ayah: ayah.a, word: i + 1, start: base + ayah.o[i], end: base + end });
-        const connected = ayah.p.slice(ayah.o[i], end);
-        wordForms.push([...new Set([connected, ayah.iso[i], plainOnset(connected, ayah.iso[i])].filter((p) => !!p))]);
-        isolatedWordForms.push(ayah.iso[i]);
-        wordText.push(text);
-      });
-      phonemes += ayah.p;
+    const pParts = [];
+    let offset = 0;
+    for (let ai = 0; ai < asset.ayahs.length; ai++) {
+      const ayah = asset.ayahs[ai];
+      const base = offset;
+      const w = ayah.w;
+      const o = ayah.o;
+      const p = ayah.p;
+      const iso = ayah.iso;
+      for (let i = 0; i < w.length; i++) {
+        const start = o[i];
+        const end = i + 1 < o.length ? o[i + 1] : p.length;
+        words.push({ surah: ayah.s, ayah: ayah.a, word: i + 1, start: base + start, end: base + end });
+        const connected = p.slice(start, end);
+        const isoWord = iso[i];
+        const onset = plainOnset(connected, isoWord);
+        const forms = [];
+        if (connected) forms.push(connected);
+        if (isoWord && forms.indexOf(isoWord) < 0) forms.push(isoWord);
+        if (onset && forms.indexOf(onset) < 0) forms.push(onset);
+        wordForms.push(forms);
+        isolatedWordForms.push(isoWord);
+        wordText.push(w[i]);
+      }
+      pParts.push(p);
+      offset += p.length;
     }
-    return finish(asset.version, asset.inventory.id, asset.inventory.tokens, phonemes, words, { wordForms, isolatedWordForms, wordText });
+    return finish(asset.version, asset.inventory.id, asset.inventory.tokens, pParts.join(""), words, { wordForms, isolatedWordForms, wordText });
   }
   var isV3 = (a) => "compact_tokens" in a.inventory;
   function loadV3(asset) {
@@ -941,27 +982,54 @@ var Tilawa = (() => {
     const waqfForms = [];
     const waslForms = [];
     const wordText = [];
-    const aux = { gem: "", madd: "", tafkheem: "", ghunna: "", qalqalah: "" };
-    const keys = Object.keys(aux);
-    let phonemes = "";
-    for (const ayah of asset.ayahs) {
-      ayah.w.forEach((text, i) => {
-        const end = i + 1 < ayah.o.length ? ayah.o[i + 1] - 1 : ayah.p.length;
-        const connected = ayah.p.slice(ayah.o[i], end);
-        const start = phonemes.length;
-        phonemes += connected;
-        for (const k of keys) aux[k] += ayah.aux[k].slice(ayah.o[i], end);
-        words.push({ surah: ayah.s, ayah: ayah.a, word: i + 1, start, end: phonemes.length });
-        const last = i === ayah.w.length - 1;
+    const pParts = [];
+    const auxGem = [];
+    const auxMadd = [];
+    const auxTafkheem = [];
+    const auxGhunna = [];
+    const auxQalqalah = [];
+    let offset = 0;
+    for (let ai = 0; ai < asset.ayahs.length; ai++) {
+      const ayah = asset.ayahs[ai];
+      const w = ayah.w;
+      const o = ayah.o;
+      const p = ayah.p;
+      const aWaqf = ayah.waqf;
+      const aIso = ayah.iso;
+      const aAux = ayah.aux;
+      const wLen = w.length;
+      for (let i = 0; i < wLen; i++) {
+        const oStart = o[i];
+        const oEnd = i + 1 < o.length ? o[i + 1] - 1 : p.length;
+        const connected = p.slice(oStart, oEnd);
+        const start = offset;
+        offset += connected.length;
+        pParts.push(connected);
+        auxGem.push(aAux.gem.slice(oStart, oEnd));
+        auxMadd.push(aAux.madd.slice(oStart, oEnd));
+        auxTafkheem.push(aAux.tafkheem.slice(oStart, oEnd));
+        auxGhunna.push(aAux.ghunna.slice(oStart, oEnd));
+        auxQalqalah.push(aAux.qalqalah.slice(oStart, oEnd));
+        words.push({ surah: ayah.s, ayah: ayah.a, word: i + 1, start, end: offset });
+        const last = i === wLen - 1;
         const wasl = last && ayah.we && ayah.we !== connected ? ayah.we : void 0;
-        wordForms.push([...new Set([connected, ...ayah.waqf[i] ?? [], ...ayah.iso[i] ?? [], ...wasl ? [wasl] : []].filter(Boolean))]);
-        isolatedWordForms.push(ayah.iso[i]?.[0] ?? connected);
-        waqfForms.push([...ayah.waqf[i] ?? []]);
+        const wq = aWaqf[i];
+        const is = aIso[i];
+        wordForms.push(dedupForms(connected, wq, is, wasl));
+        isolatedWordForms.push(is?.[0] ?? connected);
+        waqfForms.push(wq ?? EMPTY_STRINGS);
         waslForms.push(wasl);
-        wordText.push(text);
-      });
+        wordText.push(w[i]);
+      }
     }
-    return finish(asset.version, asset.inventory.id, asset.inventory.compact_tokens, phonemes, words, {
+    const aux = {
+      gem: auxGem.join(""),
+      madd: auxMadd.join(""),
+      tafkheem: auxTafkheem.join(""),
+      ghunna: auxGhunna.join(""),
+      qalqalah: auxQalqalah.join("")
+    };
+    return finish(asset.version, asset.inventory.id, asset.inventory.compact_tokens, pParts.join(""), words, {
       wordForms,
       isolatedWordForms,
       wordText,
@@ -971,15 +1039,20 @@ var Tilawa = (() => {
       aux
     });
   }
-  function finish(version2, inventoryId, tokens, phonemes, words, extra) {
+  var loaderBuilt = /* @__PURE__ */ new WeakSet();
+  function buildGramsMap(phonemes, gramSize) {
     const grams = /* @__PURE__ */ new Map();
-    for (let i = 0; i + GRAM_SIZE <= phonemes.length; i++) {
-      const g = phonemes.slice(i, i + GRAM_SIZE);
+    for (let i = 0; i + gramSize <= phonemes.length; i++) {
+      const g = phonemes.slice(i, i + gramSize);
       const list = grams.get(g);
       if (list) list.push(i);
       else grams.set(g, [i]);
     }
-    const starts = words.map((w) => w.start);
+    return grams;
+  }
+  function finish(version2, inventoryId, tokens, phonemes, words, extra) {
+    const starts = new Int32Array(words.length);
+    for (let i = 0; i < words.length; i++) starts[i] = words[i].start;
     const wordAt = (offset) => {
       let lo = 0;
       let hi = starts.length - 1;
@@ -990,7 +1063,225 @@ var Tilawa = (() => {
       }
       return lo;
     };
-    return { version: version2, inventoryId, tokens: new Set(tokens), phonemes, words, ...extra, gramSize: GRAM_SIZE, grams, wordAt };
+    let gramsCache;
+    const index = {
+      version: version2,
+      inventoryId,
+      tokens: new Set(tokens),
+      phonemes,
+      words,
+      ...extra,
+      gramSize: GRAM_SIZE,
+      get grams() {
+        return gramsCache ??= buildGramsMap(phonemes, GRAM_SIZE);
+      },
+      wordAt
+    };
+    loaderBuilt.add(index);
+    return index;
+  }
+  var compactGramCache = /* @__PURE__ */ new WeakMap();
+  function buildCompactGrams(phonemes) {
+    const n = phonemes.length;
+    if (n < 4) return null;
+    const charToId = new Uint8Array(2048);
+    const ids = new Uint8Array(n);
+    let nextId = 1;
+    for (let i = 0; i < n; i++) {
+      const c = phonemes.charCodeAt(i);
+      if (c >= 2048) return null;
+      let id = charToId[c];
+      if (id === 0) {
+        if (nextId >= 64) return null;
+        id = nextId++;
+        charToId[c] = id;
+      }
+      ids[i] = id;
+    }
+    let cap = 64;
+    const target = Math.min(1 << 17, n * 2);
+    while (cap < target) cap <<= 1;
+    let mask = cap - 1;
+    let keys = new Int32Array(cap);
+    let counts = new Int32Array(cap);
+    let used = 0;
+    let limit = cap * 2 / 3;
+    let grew = false;
+    const slotOf = new Int32Array(n);
+    const grow = () => {
+      grew = true;
+      const oldKeys = keys;
+      const oldCounts = counts;
+      cap <<= 1;
+      mask = cap - 1;
+      limit = cap * 2 / 3;
+      keys = new Int32Array(cap);
+      counts = new Int32Array(cap);
+      for (let s = 0; s < oldKeys.length; s++) {
+        const k2 = oldKeys[s];
+        if (k2 === 0) continue;
+        let slot = Math.imul(k2, 2654435761) & mask;
+        while (keys[slot] !== 0) slot = slot + 1 & mask;
+        keys[slot] = k2;
+        counts[slot] = oldCounts[s];
+      }
+    };
+    let k = ids[0] << 12 | ids[1] << 6 | ids[2];
+    for (let i = 3; i < n; i++) {
+      k = k << 6 & 16777215 | ids[i];
+      let slot = Math.imul(k, 2654435761) & mask;
+      for (; ; ) {
+        const cur = keys[slot];
+        if (cur === k) {
+          counts[slot]++;
+          slotOf[i] = slot;
+          break;
+        }
+        if (cur === 0) {
+          keys[slot] = k;
+          counts[slot] = 1;
+          slotOf[i] = slot;
+          if (++used >= limit) grow();
+          break;
+        }
+        slot = slot + 1 & mask;
+      }
+    }
+    const heads = new Int32Array(cap);
+    const writePos = new Int32Array(cap);
+    let total = 0;
+    for (let s = 0; s < cap; s++) {
+      if (keys[s] !== 0) {
+        heads[s] = total;
+        writePos[s] = total;
+        total += counts[s];
+      }
+    }
+    const offsets = new Int32Array(total);
+    if (!grew) {
+      for (let i = 3; i < n; i++) offsets[writePos[slotOf[i]]++] = i - 3;
+    } else {
+      k = ids[0] << 12 | ids[1] << 6 | ids[2];
+      for (let i = 3; i < n; i++) {
+        k = k << 6 & 16777215 | ids[i];
+        let slot = Math.imul(k, 2654435761) & mask;
+        while (keys[slot] !== k) slot = slot + 1 & mask;
+        offsets[writePos[slot]++] = i - 3;
+      }
+    }
+    return { charToId, mask, keys, heads, counts, offsets };
+  }
+  function gramLookup(index) {
+    if (!loaderBuilt.has(index) || index.gramSize !== 4) return (g) => index.grams.get(g);
+    let table = compactGramCache.get(index);
+    if (table === void 0) {
+      table = buildCompactGrams(index.phonemes);
+      compactGramCache.set(index, table);
+    }
+    if (!table) return (g) => index.grams.get(g);
+    const { charToId, mask, keys, heads, counts, offsets } = table;
+    return (gram) => {
+      const c0 = gram.charCodeAt(0), c1 = gram.charCodeAt(1), c2 = gram.charCodeAt(2), c3 = gram.charCodeAt(3);
+      if ((c0 | c1 | c2 | c3) >= 2048) return void 0;
+      const i0 = charToId[c0], i1 = charToId[c1], i2 = charToId[c2], i3 = charToId[c3];
+      if (i0 === 0 || i1 === 0 || i2 === 0 || i3 === 0) return void 0;
+      const k = i0 << 18 | i1 << 12 | i2 << 6 | i3;
+      let slot = Math.imul(k, 2654435761) & mask;
+      for (; ; ) {
+        const cur = keys[slot];
+        if (cur === k) {
+          const h = heads[slot];
+          return offsets.subarray(h, h + counts[slot]);
+        }
+        if (cur === 0) return void 0;
+        slot = slot + 1 & mask;
+      }
+    };
+  }
+  var wordStartCache = /* @__PURE__ */ new WeakMap();
+  function wordStartFn(index) {
+    let fn = wordStartCache.get(index);
+    if (fn) return fn;
+    const len = index.phonemes.length;
+    let inBounds = true;
+    for (let i = 0; i < index.words.length; i++) {
+      const s = index.words[i].start;
+      if (s < 0 || s > len) {
+        inBounds = false;
+        break;
+      }
+    }
+    if (inBounds) {
+      const mask = new Uint8Array(len + 1);
+      for (let i = 0; i < index.words.length; i++) mask[index.words[i].start] = 1;
+      fn = (offset) => offset >= 0 && offset <= len && mask[offset] === 1;
+    } else {
+      const set = new Set(index.words.map((w) => w.start));
+      fn = (offset) => set.has(offset);
+    }
+    wordStartCache.set(index, fn);
+    return fn;
+  }
+  var ayahLayoutCache = /* @__PURE__ */ new WeakMap();
+  function ayahLayout(index) {
+    let layout = ayahLayoutCache.get(index);
+    if (layout) return layout;
+    const words = index.words;
+    const n = words.length;
+    const ayahOf = new Int32Array(n);
+    const first = [];
+    const last = [];
+    let prevSurah = -1;
+    let prevAyah = -1;
+    let idx = -1;
+    for (let i = 0; i < n; i++) {
+      const w = words[i];
+      if (w.surah !== prevSurah || w.ayah !== prevAyah) {
+        prevSurah = w.surah;
+        prevAyah = w.ayah;
+        idx++;
+        first.push(i);
+        last.push(i);
+      } else {
+        last[idx] = i;
+      }
+      ayahOf[i] = idx;
+    }
+    layout = { ayahOf, ayahFirst: Int32Array.from(first), ayahLast: Int32Array.from(last) };
+    ayahLayoutCache.set(index, layout);
+    return layout;
+  }
+  var fatihaCache = /* @__PURE__ */ new WeakMap();
+  function fatihaMeta(index) {
+    let meta = fatihaCache.get(index);
+    if (meta) return meta;
+    const words = index.words;
+    let f1First = -1;
+    let f1Last = -1;
+    let ayah2Start = -1;
+    let rabbiWord = -1;
+    for (let i = 0; i < words.length; i++) {
+      const w = words[i];
+      if (w.surah === 1) {
+        if (w.ayah === 1) {
+          if (f1First < 0) f1First = i;
+          f1Last = i;
+        } else if (w.ayah === 2) {
+          if (ayah2Start < 0) ayah2Start = w.start;
+          if (w.word === 3 && rabbiWord < 0) rabbiWord = i;
+        }
+      } else if (f1First >= 0 && ayah2Start >= 0 && rabbiWord >= 0) {
+        break;
+      }
+    }
+    meta = {
+      basmala: f1First >= 0 ? index.phonemes.slice(words[f1First].start, words[f1Last].end) : "",
+      ayah1Start: f1First >= 0 ? words[f1First].start : -1,
+      ayah2Start,
+      rabbiWord
+    };
+    fatihaCache.set(index, meta);
+    return meta;
   }
 
   // src/engine/parallel-phrases.ts
@@ -998,60 +1289,155 @@ var Tilawa = (() => {
   var PHRASE_PEAK = 0.1;
   var PHRASE = 4;
   var MARKS = new Set("\u064E\u064F\u0650\u06EA\u06E6\u06E5\u0627\u0640\u06DC\u0619");
-  var DIACRITICS = /[\u0640\u064b-\u065f\u0670\u06d6-\u06ed]/g;
   function letterSkeleton(word) {
-    return word.replace(DIACRITICS, "").replace(/[ٱأإآى]/g, (c) => c === "\u0649" ? "\u064A" : "\u0627");
+    const n = word.length;
+    let out = "";
+    let dirty = false;
+    for (let i = 0; i < n; i++) {
+      const c = word.charCodeAt(i);
+      if (c === 1600 || c >= 1611 && c <= 1631 || c === 1648 || c >= 1750 && c <= 1773) {
+        if (!dirty) {
+          out = word.slice(0, i);
+          dirty = true;
+        }
+        continue;
+      }
+      if (c === 1649 || c === 1571 || c === 1573 || c === 1570) {
+        if (!dirty) {
+          out = word.slice(0, i);
+          dirty = true;
+        }
+        out += "\u0627";
+        continue;
+      }
+      if (c === 1609) {
+        if (!dirty) {
+          out = word.slice(0, i);
+          dirty = true;
+        }
+        out += "\u064A";
+        continue;
+      }
+      if (dirty) out += word[i];
+    }
+    return dirty ? out : word;
+  }
+  var skelCache = /* @__PURE__ */ new WeakMap();
+  function wordSkeletons(index) {
+    let hit = skelCache.get(index);
+    if (hit !== void 0) return hit;
+    const text = index.wordText;
+    if (!text || text.length !== index.words.length) {
+      skelCache.set(index, null);
+      return null;
+    }
+    const n = text.length;
+    const skels = new Array(n);
+    const ids = new Int32Array(n);
+    const idBySkel = /* @__PURE__ */ new Map();
+    const rawCache = /* @__PURE__ */ new Map();
+    let nextId = 0;
+    for (let i = 0; i < n; i++) {
+      const raw = text[i] ?? "";
+      let entry = rawCache.get(raw);
+      if (entry === void 0) {
+        const sk = letterSkeleton(raw);
+        let id = idBySkel.get(sk);
+        if (id === void 0) {
+          id = nextId++;
+          idBySkel.set(sk, id);
+        }
+        entry = { sk, id };
+        rawCache.set(raw, entry);
+      }
+      skels[i] = entry.sk;
+      ids[i] = entry.id;
+    }
+    hit = { skels, ids, uniqueCount: nextId, idBySkel };
+    skelCache.set(index, hit);
+    return hit;
   }
   function consonants(phonemes) {
     let out = "";
-    for (const c of phonemes) if (!MARKS.has(c)) out += c;
+    for (let i = 0; i < phonemes.length; i++) {
+      const ch = phonemes[i];
+      if (!MARKS.has(ch)) out += ch;
+    }
     return out;
   }
   var cache = /* @__PURE__ */ new WeakMap();
   function parallelPaths(index) {
     let hit = cache.get(index);
     if (hit) return hit;
-    const text = index.wordText;
     const map = /* @__PURE__ */ new Map();
-    if (!text || text.length !== index.words.length) {
+    const ws = wordSkeletons(index);
+    if (!ws) {
       cache.set(index, map);
       return map;
     }
-    const skel = text.map(letterSkeleton);
-    const phone = index.words.map((w) => index.phonemes.slice(w.start, w.end));
+    const { ids, uniqueCount } = ws;
+    const words = index.words;
+    const phonemes = index.phonemes;
+    const n = words.length;
+    const stride = uniqueCount;
+    const useIntKey = stride > 0 && 2 * stride * stride * stride < Number.MAX_SAFE_INTEGER;
+    const stride2 = stride * stride;
     const groups = /* @__PURE__ */ new Map();
-    for (let i = 0; i + PHRASE <= index.words.length; i++) {
-      if (index.words[i].surah !== index.words[i + PHRASE - 1].surah) continue;
-      if (phone.slice(i, i + PHRASE).some((p) => !p)) continue;
-      for (let j = 1; j < PHRASE - 1; j++) {
-        const key = `${j}\0${skel.slice(i, i + j).join("\0")}\0|\0${skel.slice(i + j + 1, i + PHRASE).join("\0")}`;
-        const list = groups.get(key);
-        if (list) list.push(i);
-        else groups.set(key, [i]);
-      }
+    const multiKeys = [];
+    for (let i = 0; i + PHRASE <= n; i++) {
+      const w0 = words[i];
+      const w3 = words[i + 3];
+      if (w0.surah !== w3.surah) continue;
+      if (w0.start === w0.end || words[i + 1].start === words[i + 1].end || words[i + 2].start === words[i + 2].end || w3.start === w3.end) continue;
+      const id0 = ids[i], id1 = ids[i + 1], id2 = ids[i + 2], id3 = ids[i + 3];
+      const k1 = useIntKey ? 2 * (id0 + stride * id2 + stride2 * id3) : `1\0${id0}\0|\0${id2}\0${id3}`;
+      const v1 = groups.get(k1);
+      if (v1 === void 0) groups.set(k1, i);
+      else if (typeof v1 === "number") {
+        const arr = [v1, i];
+        groups.set(k1, arr);
+        multiKeys.push({ j: 1, starts: arr });
+      } else v1.push(i);
+      const k2 = useIntKey ? 1 + 2 * (id0 + stride * id1 + stride2 * id3) : `2\0${id0}\0${id1}\0|\0${id3}`;
+      const v2 = groups.get(k2);
+      if (v2 === void 0) groups.set(k2, i);
+      else if (typeof v2 === "number") {
+        const arr = [v2, i];
+        groups.set(k2, arr);
+        multiKeys.push({ j: 2, starts: arr });
+      } else v2.push(i);
     }
+    const wordPhone = (wi) => phonemes.slice(words[wi].start, words[wi].end);
     const seen = /* @__PURE__ */ new Set();
-    for (const [key, starts] of groups) {
-      const j = Number(key.slice(0, key.indexOf("\0")));
+    multiKeys.sort((x, y) => x.starts[0] * 2 + x.j - (y.starts[0] * 2 + y.j));
+    for (let g = 0; g < multiKeys.length; g++) {
+      const { j, starts } = multiKeys[g];
       const by = /* @__PURE__ */ new Map();
-      for (const s of starts) {
-        const k = skel[s + j];
+      for (let si = 0; si < starts.length; si++) {
+        const s = starts[si];
+        const k = ids[s + j];
+        const p = wordPhone(s + j);
         const set = by.get(k);
-        if (set) set.add(phone[s + j]);
-        else by.set(k, /* @__PURE__ */ new Set([phone[s + j]]));
+        if (set) set.add(p);
+        else by.set(k, /* @__PURE__ */ new Set([p]));
       }
       if (by.size < 2) continue;
-      for (const s of starts) {
-        const mine = consonants(phone[s + j]);
-        const written = phone.slice(s, s + PHRASE).join("");
+      for (let si = 0; si < starts.length; si++) {
+        const s = starts[si];
+        const ownPhone = wordPhone(s + j);
+        const mine = consonants(ownPhone);
+        const written = wordPhone(s) + wordPhone(s + 1) + wordPhone(s + 2) + wordPhone(s + 3);
+        const prefix = j === 1 ? wordPhone(s) : wordPhone(s) + wordPhone(s + 1);
+        const suffix = j === 1 ? wordPhone(s + 2) + wordPhone(s + 3) : wordPhone(s + 3);
+        const ownId = ids[s + j];
         for (const [k, forms] of by) {
-          if (k === skel[s + j]) continue;
+          if (k === ownId) continue;
           for (const altWord of forms) {
-            if (consonants(altWord) === mine || altWord === phone[s + j]) continue;
+            if (consonants(altWord) === mine || altWord === ownPhone) continue;
             const id = `${s}\0${j}\0${altWord}`;
             if (seen.has(id)) continue;
             seen.add(id);
-            const alt = phone.slice(s, s + j).join("") + altWord + phone.slice(s + j + 1, s + PHRASE).join("");
+            const alt = prefix + altWord + suffix;
             const path = { start: s, word: s + j, written, alt, altWord };
             const list = map.get(path.word);
             if (list) list.push(path);
@@ -1066,13 +1452,20 @@ var Tilawa = (() => {
 
   // src/engine/slot-spans.ts
   var cache2 = /* @__PURE__ */ new WeakMap();
-  function compat(ayahs, i, j) {
+  function compat(ayahs, ids, i, j) {
     const a = ayahs[i];
     const b = ayahs[j];
     if (!a || !b || a.n !== b.n || a.n === 0) return null;
-    const diffs = [];
-    for (let k = 0; k < a.n; k++) if (a.sk[k] !== b.sk[k]) diffs.push(k);
-    return diffs.length <= 1 ? diffs : null;
+    const al = a.lo;
+    const bl = b.lo;
+    let diff = -1;
+    for (let k = 0; k < a.n; k++) {
+      if (ids[al + k] !== ids[bl + k]) {
+        if (diff >= 0) return null;
+        diff = k;
+      }
+    }
+    return diff >= 0 ? [diff] : [];
   }
   function consecutive(ayahs, prev, next) {
     const a = ayahs[prev];
@@ -1093,68 +1486,101 @@ var Tilawa = (() => {
   function slotSpans(index) {
     const hit = cache2.get(index);
     if (hit) return hit;
-    const text = index.wordText;
-    if (!text || text.length !== index.words.length) {
+    const ws = wordSkeletons(index);
+    if (!ws) {
       cache2.set(index, []);
       return [];
     }
-    const ayahs = [];
-    let lo = 0;
-    for (let i = 0; i < index.words.length; ) {
-      const w = index.words[i];
-      let j = i + 1;
-      while (j < index.words.length && index.words[j].surah === w.surah && index.words[j].ayah === w.ayah) j++;
-      const sk = [];
-      for (let k = i; k < j; k++) sk.push(letterSkeleton(text[k] ?? ""));
-      ayahs.push({ surah: w.surah, ayah: w.ayah, lo, n: j - i, sk });
-      lo = j;
-      i = j;
+    const { ids } = ws;
+    const { ayahFirst, ayahLast } = ayahLayout(index);
+    const words = index.words;
+    const ayahs = new Array(ayahFirst.length);
+    const lenCounts = /* @__PURE__ */ new Map();
+    for (let i = 0; i < ayahFirst.length; i++) {
+      const lo = ayahFirst[i];
+      const n = ayahLast[i] - lo + 1;
+      const w = words[lo];
+      ayahs[i] = { surah: w.surah, ayah: w.ayah, lo, n };
+      lenCounts.set(n, (lenCounts.get(n) ?? 0) + 1);
     }
     const groups = /* @__PURE__ */ new Map();
-    ayahs.forEach((a, i) => {
-      for (let k = 0; k < a.n; k++) {
-        const key = `${a.n}\0${k}\0${a.sk.slice(0, k).join("\0")}\0${a.sk.slice(k + 1).join("\0")}`;
-        const list = groups.get(key);
-        if (list) list.push(i);
-        else groups.set(key, [i]);
+    const addGroup = (key, idx) => {
+      const list = groups.get(key);
+      if (list) list.push(idx);
+      else groups.set(key, [idx]);
+    };
+    for (let i = 0; i < ayahs.length; i++) {
+      const a = ayahs[i];
+      if ((lenCounts.get(a.n) ?? 0) < 2) continue;
+      if (a.n === 1) {
+        addGroup("1", i);
+        continue;
       }
-    });
+      const mid = a.n >> 1;
+      let left = `${a.n}L`;
+      for (let k = 0; k < mid; k++) left += `,${ids[a.lo + k]}`;
+      addGroup(left, i);
+      let right = `${a.n}R`;
+      for (let k = mid; k < a.n; k++) right += `,${ids[a.lo + k]}`;
+      addGroup(right, i);
+    }
     const runs = /* @__PURE__ */ new Map();
+    const N = ayahs.length;
+    let maxN = 1;
+    for (let i = 0; i < N; i++) if (ayahs[i].n > maxN) maxN = ayahs[i].n;
+    const firstMember = /* @__PURE__ */ new Map();
     for (const idxs of groups.values()) {
-      const uniq = [...new Set(idxs)].sort((a, b) => a - b);
-      for (let a = 0; a < uniq.length; a++) {
-        for (let b = a + 1; b < uniq.length; b++) {
-          const diff = compat(ayahs, uniq[a], uniq[b]);
+      if (idxs.length < 2) continue;
+      for (let a = 0; a < idxs.length; a++) {
+        for (let b = a + 1; b < idxs.length; b++) {
+          const diff = compat(ayahs, ids, idxs[a], idxs[b]);
           if (!diff || diff.length !== 1) continue;
-          let i = uniq[a];
-          let j = uniq[b];
-          while (i > 0 && j > 0 && consecutive(ayahs, i - 1, i) && consecutive(ayahs, j - 1, j) && compat(ayahs, i - 1, j - 1)) {
+          let i = idxs[a];
+          let j = idxs[b];
+          while (i > 0 && j > 0 && consecutive(ayahs, i - 1, i) && consecutive(ayahs, j - 1, j) && compat(ayahs, ids, i - 1, j - 1)) {
             i--;
             j--;
           }
           const slots = [];
-          let words = 0;
+          let wordsN = 0;
           let ii = i;
           let jj = j;
           let ayahsN = 0;
           while (ii < ayahs.length && jj < ayahs.length) {
             if (ayahsN && (!consecutive(ayahs, ii - 1, ii) || !consecutive(ayahs, jj - 1, jj))) break;
-            const d = compat(ayahs, ii, jj);
+            const d = compat(ayahs, ids, ii, jj);
             if (!d) break;
-            for (const k of d) slots.push(words + k);
-            words += ayahs[ii].n;
+            for (let k = 0; k < d.length; k++) slots.push(wordsN + d[k]);
+            wordsN += ayahs[ii].n;
             ayahsN++;
             ii++;
             jj++;
           }
-          if (words < 4 || !slots.length) continue;
-          const starts = [ayahs[i].lo, ayahs[j].lo].sort((x, y) => x - y);
-          const span = { starts, length: words, slots };
-          runs.set(spanId(span), span);
+          if (wordsN < 4 || !slots.length) continue;
+          const starts = ayahs[i].lo < ayahs[j].lo ? [ayahs[i].lo, ayahs[j].lo] : [ayahs[j].lo, ayahs[i].lo];
+          const span = { starts, length: wordsN, slots };
+          const p = idxs[a];
+          const d0 = diff[0];
+          let first = firstMember.get(p * maxN + d0);
+          if (first === void 0) {
+            first = p;
+            for (let c = 0; c < a; c++) {
+              const dc = compat(ayahs, ids, idxs[c], p);
+              if (dc && (dc.length === 0 || dc[0] === d0)) {
+                first = idxs[c];
+                break;
+              }
+            }
+            firstMember.set(p * maxN + d0, first);
+          }
+          const rank = ((first * maxN + d0) * N + p) * N + idxs[b];
+          const id = spanId(span);
+          const had = runs.get(id);
+          runs.set(id, { span, rank: had && had.rank < rank ? had.rank : rank });
         }
       }
     }
-    const out = [...runs.values()];
+    const out = [...runs.values()].sort((x, y) => x.rank - y.rank).map((r) => r.span);
     cache2.set(index, out);
     return out;
   }
@@ -1660,12 +2086,9 @@ var Tilawa = (() => {
     const restartNoEntry = refine.restartNoEntry !== false;
     const bounds = passageWindow && passage && passage.from >= 0 && passage.to >= passage.from ? { from: passage.from, to: passage.to, phonemes: { from: index.words[passage.from].start, to: index.words[passage.to].end } } : null;
     const boundedAt = (offset) => !!bounds && offset >= bounds.phonemes.from && offset <= bounds.phonemes.to;
-    const wordStarts = new Set(index.words.map((w) => w.start));
-    const isWordStart = (offset) => wordStarts.has(offset);
-    const fatiha = index.words.filter((w) => w.surah === 1 && w.ayah === 1);
-    const basmala = index.phonemes.slice(fatiha[0].start, fatiha.at(-1).end);
-    const fatihaAyah2 = index.words.find((w) => w.surah === 1 && w.ayah === 2).start;
-    const fatihaRabbi = index.words.findIndex((w) => w.surah === 1 && w.ayah === 2 && w.word === 3);
+    const isWordStart = wordStartFn(index);
+    const { basmala, ayah1Start: fatihaAyah1, ayah2Start: fatihaAyah2, rabbiWord: fatihaRabbi } = fatihaMeta(index);
+    let getGrams = null;
     let observed = "";
     let observedConf = [];
     const observedFrames = [];
@@ -1766,12 +2189,13 @@ var Tilawa = (() => {
     };
     const fuzzyMatches = (query, queryConf) => {
       if (query.length < index.gramSize) return exactScan(query);
+      const lookup = getGrams ??= gramLookup(index);
       const votes = /* @__PURE__ */ new Map();
       for (let q = 0; q + index.gramSize <= query.length; q++) {
-        const hits = index.grams.get(query.slice(q, q + index.gramSize));
+        const hits = lookup(query.slice(q, q + index.gramSize));
         if (!hits || hits.length > maxGramOccurrences) continue;
-        for (const pos of hits) {
-          const diagonal = Math.max(0, pos - q);
+        for (let h = 0; h < hits.length; h++) {
+          const diagonal = Math.max(0, hits[h] - q);
           votes.set(diagonal, (votes.get(diagonal) ?? 0) + 1);
         }
       }
@@ -2852,7 +3276,7 @@ var Tilawa = (() => {
       const w = index.words.find((x) => x.surah === p.surah && x.ayah === p.ayah && x.word === p.word);
       return w && w.end > w.start ? w.start : -1;
     })();
-    const openingPhrases = declaredOffset === fatiha[0].start ? phraseList.filter((ph) => ph.name !== "basmala") : phraseList;
+    const openingPhrases = declaredOffset === fatihaAyah1 ? phraseList.filter((ph) => ph.name !== "basmala") : phraseList;
     const longestPhrase = Math.max(0, ...openingPhrases.map((ph) => ph.p.length));
     const declaredAyah = (() => {
       const p = options.passage?.from;
@@ -3229,8 +3653,73 @@ var Tilawa = (() => {
   }
 
   // src/engine/checker-lexical.ts
-  var CONSONANTS3 = new Set("\u0621\u0628\u062A\u062B\u062C\u062D\u062E\u062F\u0630\u0631\u0632\u0633\u0634\u0635\u0636\u0637\u0638\u0639\u063A\u0641\u0642\u0643\u0644\u0645\u0646\u0647\u0648\u064A");
-  var form = (s) => collapseHeld([...s]).join("");
+  var CONSONANT_CHARS = "\u0621\u0628\u062A\u062B\u062C\u062D\u062E\u062F\u0630\u0631\u0632\u0633\u0634\u0635\u0636\u0637\u0638\u0639\u063A\u0641\u0642\u0643\u0644\u0645\u0646\u0647\u0648\u064A";
+  var CONSONANTS3 = new Set(CONSONANT_CHARS);
+  var CONSONANT_MASK = new Uint8Array(64);
+  for (let i = 0; i < CONSONANT_CHARS.length; i++) CONSONANT_MASK[CONSONANT_CHARS.charCodeAt(i) - 1568] = 1;
+  function isConsonantCode(c) {
+    return c >= 1568 && c < 1632 && CONSONANT_MASK[c - 1568] === 1;
+  }
+  function isHeldCode(c) {
+    return c === 65 || c === 73 || c === 85 || c === 1575 || c === 1766 || c === 1765 || c === 1722 || c === 1790;
+  }
+  function isGhunnaDoubledCode(c) {
+    return c === 1606 || c === 1605;
+  }
+  function isMarkCode(c) {
+    return c === 1671 || c === 1756 || c === 1561;
+  }
+  function form(s) {
+    const n = s.length;
+    if (n < 2) return s;
+    let needs = false;
+    for (let i = 0; i < n; ) {
+      const c = s.charCodeAt(i);
+      let j = i + 1;
+      while (j < n && s.charCodeAt(j) === c) j++;
+      const run = j - i;
+      if (run >= 2 && (isHeldCode(c) || run >= 3 && isGhunnaDoubledCode(c))) {
+        needs = true;
+        break;
+      }
+      i = j;
+    }
+    if (!needs) return s;
+    let out = "";
+    for (let i = 0; i < n; ) {
+      const c = s.charCodeAt(i);
+      let j = i + 1;
+      while (j < n && s.charCodeAt(j) === c) j++;
+      const run = j - i;
+      const keep = isHeldCode(c) ? 1 : isGhunnaDoubledCode(c) && run >= 3 ? 2 : run;
+      if (keep === run) out += s.slice(i, j);
+      else out += keep === 1 ? s[i] : s[i] + s[i];
+      i = j;
+    }
+    return out;
+  }
+  function norm(s) {
+    let hasMark = false;
+    for (let i = 0; i < s.length; i++) {
+      if (isMarkCode(s.charCodeAt(i))) {
+        hasMark = true;
+        break;
+      }
+    }
+    if (!hasMark) return form(s);
+    let stripped = "";
+    for (let i = 0; i < s.length; i++) {
+      if (!isMarkCode(s.charCodeAt(i))) stripped += s[i];
+    }
+    return form(stripped);
+  }
+  function consonantsOf(s) {
+    let out = "";
+    for (let i = 0; i < s.length; i++) {
+      if (isConsonantCode(s.charCodeAt(i))) out += s[i];
+    }
+    return out;
+  }
   var END = 4;
   function residual(a, b) {
     let i = 0;
@@ -3238,9 +3727,6 @@ var Tilawa = (() => {
     const sa = a.slice(i), sb = b.slice(i);
     if (!i || sa.length > END || sb.length > END || i <= sa.length || i <= sb.length) return null;
     return { stem: a.slice(0, i), sa, sb };
-  }
-  function consonantsOf(s) {
-    return [...s].filter((c) => CONSONANTS3.has(c)).join("");
   }
   function endSegment(sa, sb) {
     const ca = consonantsOf(sa), cb = consonantsOf(sb);
@@ -3311,52 +3797,164 @@ var Tilawa = (() => {
   }
   var cache3 = /* @__PURE__ */ new WeakMap();
   function build(index) {
-    const forms = index.words.map((w, i) => [...new Set([
-      index.phonemes.slice(w.start, w.end),
-      ...index.wordForms?.[i] ?? []
-    ].filter(Boolean).map(form))]);
-    const isolated = new Set((index.isolatedWordForms ?? []).filter(Boolean).map(form));
-    const connected = /* @__PURE__ */ new Map();
-    const sameAyah = (a, b) => b >= 0 && b < index.words.length && index.words[a].surah === index.words[b].surah && index.words[a].ayah === index.words[b].ayah;
-    const neighbor = (wi, direction) => {
-      let at = wi + direction;
-      while (sameAyah(wi, at) && index.words[at].start === index.words[at].end) at += direction;
-      return sameAyah(wi, at) ? at : -1;
+    const words = index.words;
+    const phonemes = index.phonemes;
+    const wordForms = index.wordForms;
+    const isolatedWordForms = index.isolatedWordForms;
+    const word = (wi) => phonemes.slice(words[wi].start, words[wi].end);
+    const formsOf = (wi) => {
+      const w = words[wi];
+      const out = [];
+      const add2 = (raw) => {
+        if (!raw) return;
+        const f = form(raw);
+        if (f && out.indexOf(f) < 0) out.push(f);
+      };
+      add2(phonemes.slice(w.start, w.end));
+      const wf = wordForms?.[wi];
+      if (wf) for (let i = 0; i < wf.length; i++) add2(wf[i]);
+      return out;
     };
-    const word = (wi) => index.phonemes.slice(index.words[wi].start, index.words[wi].end);
-    const boundary = (text, before) => before ? form(text).at(-1) : form(text)[0];
+    const wordNormsOf = (wi, includeIso = false) => {
+      const own = formsOf(wi);
+      const out = [];
+      for (let i = 0; i < own.length; i++) {
+        const n = norm(own[i]);
+        if (n && out.indexOf(n) < 0) out.push(n);
+      }
+      if (includeIso) {
+        const iso = norm(isolatedWordForms?.[wi] ?? "");
+        if (iso && out.indexOf(iso) < 0) out.push(iso);
+      }
+      return out;
+    };
+    let attestedCache = null;
+    let stemCache = null;
+    let skelCache2 = null;
+    let altCache = null;
+    const getAttested = () => {
+      if (attestedCache) return attestedCache;
+      const seenRaw = /* @__PURE__ */ new Set();
+      const attested = /* @__PURE__ */ new Set();
+      for (let i = 0; i < words.length; i++) {
+        const w = words[i];
+        if (w.end > w.start) {
+          const s = phonemes.slice(w.start, w.end);
+          if (!seenRaw.has(s)) {
+            seenRaw.add(s);
+            const f = form(s);
+            if (f) attested.add(f);
+          }
+        }
+        const wf = wordForms?.[i];
+        if (wf) {
+          for (let j = 0; j < wf.length; j++) {
+            const raw = wf[j];
+            if (raw && !seenRaw.has(raw)) {
+              seenRaw.add(raw);
+              const f = form(raw);
+              if (f) attested.add(f);
+            }
+          }
+        }
+      }
+      attestedCache = attested;
+      return attested;
+    };
+    const getStemTables = () => {
+      if (stemCache) return stemCache;
+      const attested = getAttested();
+      const rawByForm = /* @__PURE__ */ new Map();
+      const seenRaw = /* @__PURE__ */ new Set();
+      if (wordForms) {
+        for (let i = 0; i < wordForms.length; i++) {
+          const list = wordForms[i];
+          for (let j = 0; j < list.length; j++) {
+            const raw = list[j];
+            if (!raw || seenRaw.has(raw)) continue;
+            seenRaw.add(raw);
+            const key = form(raw);
+            const have = rawByForm.get(key);
+            if (have) have.push(raw);
+            else rawByForm.set(key, [raw]);
+          }
+        }
+      }
+      const byStem = /* @__PURE__ */ new Map();
+      for (const f of attested) {
+        for (let n = 0; n <= END && n < f.length; n++) {
+          const stem = f.slice(0, f.length - n);
+          if (stem.length <= n) continue;
+          const list = byStem.get(stem);
+          if (list) list.push(f);
+          else byStem.set(stem, [f]);
+        }
+      }
+      stemCache = { byStem, rawByForm };
+      return stemCache;
+    };
+    const getBySkel = () => {
+      if (skelCache2) return skelCache2;
+      const bySkel = /* @__PURE__ */ new Map();
+      const seenNorm = /* @__PURE__ */ new Set();
+      for (const f of getAttested()) {
+        const n = norm(f);
+        if (!n || seenNorm.has(n)) continue;
+        seenNorm.add(n);
+        const sk = consonantsOf(n);
+        if (sk.length < 2) continue;
+        const have = bySkel.get(sk);
+        if (have) have.push(n);
+        else bySkel.set(sk, [n]);
+      }
+      skelCache2 = bySkel;
+      return bySkel;
+    };
+    const boundary = (text, before) => text.length ? before ? text[text.length - 1] : text[0] : void 0;
     const contextKey = (before, after) => `${before ?? "^"}|${after ?? "$"}`;
-    index.words.forEach((w, wi) => {
-      if (w.start === w.end) return;
-      const before = neighbor(wi, -1), after = neighbor(wi, 1);
-      const key = contextKey(
-        before < 0 ? void 0 : boundary(word(before), true),
-        after < 0 ? void 0 : boundary(word(after), false)
-      );
-      const text = form(word(wi));
-      const contexts = connected.get(text) ?? /* @__PURE__ */ new Set();
-      contexts.add(key);
-      connected.set(text, contexts);
-    });
-    const attested = /* @__PURE__ */ new Set();
-    for (const list of forms) for (const f of list) if (f) attested.add(f);
-    const rawByForm = /* @__PURE__ */ new Map();
-    for (const list of index.wordForms ?? []) for (const raw of list) if (raw) {
-      const key = form(raw);
-      const have = rawByForm.get(key);
-      if (have) {
-        if (!have.includes(raw)) have.push(raw);
-      } else rawByForm.set(key, [raw]);
-    }
-    const byStem = /* @__PURE__ */ new Map();
-    for (const f of attested) for (let n = 0; n <= END && n < f.length; n++) {
-      const stem = f.slice(0, f.length - n);
-      if (stem.length <= n) continue;
-      const list = byStem.get(stem);
-      if (list) list.push(f);
-      else byStem.set(stem, [f]);
-    }
-    const matches = (wi, heard) => forms[wi].includes(form(heard));
+    const getAltTables = () => {
+      if (altCache) return altCache;
+      const isolated = /* @__PURE__ */ new Set();
+      if (isolatedWordForms) {
+        const seenIso = /* @__PURE__ */ new Set();
+        for (let i = 0; i < isolatedWordForms.length; i++) {
+          const raw = isolatedWordForms[i];
+          if (!raw || seenIso.has(raw)) continue;
+          seenIso.add(raw);
+          const f = form(raw);
+          if (f) isolated.add(f);
+        }
+      }
+      const connected = /* @__PURE__ */ new Map();
+      const formMemo = /* @__PURE__ */ new Map();
+      const nWords = words.length;
+      for (let wi = 0; wi < nWords; wi++) {
+        const w = words[wi];
+        if (w.start === w.end) continue;
+        let prevIdx = wi - 1;
+        while (prevIdx >= 0 && words[prevIdx].surah === w.surah && words[prevIdx].ayah === w.ayah && words[prevIdx].start === words[prevIdx].end) prevIdx--;
+        const before = prevIdx >= 0 && words[prevIdx].surah === w.surah && words[prevIdx].ayah === w.ayah ? phonemes[words[prevIdx].end - 1] : void 0;
+        let nextIdx = wi + 1;
+        while (nextIdx < nWords && words[nextIdx].surah === w.surah && words[nextIdx].ayah === w.ayah && words[nextIdx].start === words[nextIdx].end) nextIdx++;
+        const after = nextIdx < nWords && words[nextIdx].surah === w.surah && words[nextIdx].ayah === w.ayah ? phonemes[words[nextIdx].start] : void 0;
+        const key = `${before ?? "^"}|${after ?? "$"}`;
+        const raw = phonemes.slice(w.start, w.end);
+        let text = formMemo.get(raw);
+        if (text === void 0) {
+          text = form(raw);
+          formMemo.set(raw, text);
+        }
+        let contexts = connected.get(text);
+        if (!contexts) {
+          contexts = /* @__PURE__ */ new Set();
+          connected.set(text, contexts);
+        }
+        contexts.add(key);
+      }
+      altCache = { isolated, connected };
+      return altCache;
+    };
+    const matches = (wi, heard) => formsOf(wi).includes(form(heard));
     const tajweedVariants = (own) => {
       const out = new Set(own);
       for (const f of own) {
@@ -3369,7 +3967,7 @@ var Tilawa = (() => {
     };
     const ending = (wi, heardRaw) => {
       const heard = form(heardRaw);
-      const own = forms[wi];
+      const own = formsOf(wi);
       if (!heard || !own.length) return null;
       const ownAll = tajweedVariants(own);
       if (ownAll.includes(heard)) return null;
@@ -3385,6 +3983,7 @@ var Tilawa = (() => {
         if (!written || cost < written.cost) written = { f, cost };
       }
       if (!written || written.cost < UNIT) return null;
+      const { byStem } = getStemTables();
       let best = Infinity;
       const stems = /* @__PURE__ */ new Set();
       for (let n = 0; n <= END && n < written.f.length; n++) {
@@ -3405,8 +4004,9 @@ var Tilawa = (() => {
     };
     const droppedSuffixes = (wi) => {
       const written = form(word(wi));
-      const own = forms[wi];
+      const own = formsOf(wi);
       if (!written || !own.length) return [];
+      const { byStem, rawByForm } = getStemTables();
       const stems = /* @__PURE__ */ new Set();
       for (let n = 0; n <= END && n < written.length; n++) {
         const stem = written.slice(0, written.length - n);
@@ -3426,19 +4026,6 @@ var Tilawa = (() => {
       }
       return out;
     };
-    const MARK = /* @__PURE__ */ new Set(["\u0687", "\u06DC", "\u0619"]);
-    const norm = (s) => collapseHeld([...s].filter((c) => !MARK.has(c))).join("");
-    const skel = (s) => [...s].filter((c) => CONSONANTS3.has(c)).join("");
-    const wordNorms = forms.map((list) => [...new Set(list.map(norm).filter(Boolean))]);
-    const bySkel = /* @__PURE__ */ new Map();
-    for (const list of wordNorms) for (const n of list) {
-      const sk = skel(n);
-      if (sk.length < 2) continue;
-      const have = bySkel.get(sk);
-      if (!have) bySkel.set(sk, [n]);
-      else if (!have.includes(n)) have.push(n);
-    }
-    ;
     const same = (a, b) => {
       if (a.length !== b.length) return false;
       for (let i = 0; i < a.length; i++) {
@@ -3449,27 +4036,24 @@ var Tilawa = (() => {
     };
     const nearIds = (wi) => {
       const before = [], after = [];
-      for (let i = wi - 1; i >= 0 && before.length < 3; i--) if (index.words[i].start !== index.words[i].end) before.push(i);
-      for (let i = wi + 1; i < index.words.length && after.length < 3; i++) if (index.words[i].start !== index.words[i].end) after.push(i);
+      for (let i = wi - 1; i >= 0 && before.length < 3; i--) if (words[i].start !== words[i].end) before.push(i);
+      for (let i = wi + 1; i < words.length && after.length < 3; i++) if (words[i].start !== words[i].end) after.push(i);
       const ids = [...before.reverse(), wi, ...after];
-      return index.words[wi].start === index.words[wi].end ? ids.filter((i) => i !== wi) : ids;
+      return words[wi].start === words[wi].end ? ids.filter((i) => i !== wi) : ids;
     };
     const explainsSeam = (wi, heard, fragments = false) => {
       const n = norm(heard);
       if (!n) return true;
       const ids = nearIds(wi);
-      const lists = ids.map((i) => fragments ? [...new Set([
-        ...wordNorms[i],
-        norm(index.isolatedWordForms?.[i] ?? "")
-      ].filter(Boolean))] : wordNorms[i]);
-      const matches2 = (f) => {
+      const lists = ids.map((i) => wordNormsOf(i, fragments));
+      const matchesSeam = (f) => {
         if (fragments) {
           for (let a = 0; a + n.length <= f.length; a++) if (same(n, f.slice(a, a + n.length))) return true;
           return false;
         }
         return same(n, f) || n.length < f.length && same(n, f.slice(0, n.length));
       };
-      for (const list of lists) for (const f of list) if (matches2(f)) return true;
+      for (const list of lists) for (const f of list) if (matchesSeam(f)) return true;
       for (let a = 0; a < ids.length; a++) {
         let combos = [""];
         for (let b = a; b < ids.length && b < a + 4; b++) {
@@ -3477,7 +4061,7 @@ var Tilawa = (() => {
           for (const c of combos) for (const f of lists[b]) next.push(c + f);
           const uniq = [...new Set(next)];
           if (b > a) for (const acc of uniq) {
-            if (matches2(acc)) return true;
+            if (matchesSeam(acc)) return true;
           }
           combos = uniq.slice(0, 8);
         }
@@ -3486,9 +4070,9 @@ var Tilawa = (() => {
     };
     const surplusWord = (wi, heard) => {
       const n = norm(heard);
-      const sk = skel(n);
+      const sk = consonantsOf(n);
       if (sk.length < 2) return null;
-      for (const f of bySkel.get(sk) ?? []) if (same(n, f)) return explainsSeam(wi, heard) ? null : f;
+      for (const f of getBySkel().get(sk) ?? []) if (same(n, f)) return explainsSeam(wi, heard) ? null : f;
       return null;
     };
     return {
@@ -3501,12 +4085,15 @@ var Tilawa = (() => {
       fragmentOfSeam: (wi, heard) => explainsSeam(wi, heard, true),
       alternative(wi, heard, context) {
         const normalized = form(heard);
+        const { isolated, connected } = getAltTables();
         const key = context && contextKey(
           context.before === void 0 ? void 0 : boundary(context.before, true),
           context.after === void 0 ? void 0 : boundary(context.after, false)
         );
         const known = isolated.has(normalized) || key !== void 0 && connected.get(normalized)?.has(key);
-        return !!known && !matches(wi, heard) && forms[wi].length > 0 && forms[wi].every((expected) => hardConsonantEdits(expected, normalized) >= 2);
+        if (!known || matches(wi, heard)) return false;
+        const own = formsOf(wi);
+        return own.length > 0 && own.every((expected) => hardConsonantEdits(expected, normalized) >= 2);
       }
     };
   }
@@ -3624,10 +4211,8 @@ var Tilawa = (() => {
   var MADD = /* @__PURE__ */ new Set(["\u0627", "\u06E6", "\u06E5", "A", "I", "U"]);
   var CONSONANTS4 = new Set("\u0621\u0628\u062A\u062B\u062C\u062D\u062E\u062F\u0630\u0631\u0632\u0633\u0634\u0635\u0636\u0637\u0638\u0639\u063A\u0641\u0642\u0643\u0644\u0645\u0646\u0647\u0648\u064A");
   var isMaddLetter = (p) => MADD.has(p);
-  function trail(phonemes) {
-    let n = 0;
-    while (n < phonemes.length && MADD.has(phonemes[phonemes.length - 1 - n])) n++;
-    return n;
+  function isMaddCode(c) {
+    return c === 1575 || c === 1766 || c === 1765 || c === 65 || c === 73 || c === 85;
   }
   function stemConsonant(phonemes, start, end) {
     let i = end - 1;
@@ -3639,49 +4224,55 @@ var Tilawa = (() => {
   function maddSites(index) {
     const hit = cache4.get(index);
     if (hit) return hit;
-    const text = index.wordText;
+    const ws = wordSkeletons(index);
     const empty = { munfasil: /* @__PURE__ */ new Map(), drops: /* @__PURE__ */ new Map() };
-    if (!text || text.length !== index.words.length) {
+    if (!ws) {
       cache4.set(index, empty);
       return empty;
     }
-    const skel = text.map(letterSkeleton);
-    const phone = index.words.map((w) => index.phonemes.slice(w.start, w.end));
-    const attested = new Set(skel);
-    const grams = /* @__PURE__ */ new Map();
-    for (let i = 0; i + 4 <= index.words.length; i++) {
-      if (index.words[i].surah !== index.words[i + 3].surah) continue;
-      const key = skel.slice(i, i + 4).join("\0");
-      const list = grams.get(key);
-      if (list) list.push(i);
-      else grams.set(key, [i]);
-    }
+    const { skels, ids, idBySkel } = ws;
+    const words = index.words;
+    const phonemes = index.phonemes;
+    const nWords = words.length;
     const munfasil = /* @__PURE__ */ new Map();
     const drops = /* @__PURE__ */ new Map();
-    for (let i = 0; i < index.words.length - 1; i++) {
-      const ph = phone[i];
-      if (!trail(ph)) continue;
-      const w = index.words[i];
-      const n = index.words[i + 1];
-      if (n.surah !== w.surah || n.ayah !== w.ayah || !phone[i + 1].startsWith("\u0621")) continue;
+    const byShortId = /* @__PURE__ */ new Map();
+    let candidateCount = 0;
+    for (let i = 0; i < nWords - 1; i++) {
+      const w = words[i];
+      if (w.end <= w.start || !isMaddCode(phonemes.charCodeAt(w.end - 1))) continue;
+      const n = words[i + 1];
+      if (n.surah !== w.surah || n.ayah !== w.ayah || n.end <= n.start || phonemes.charCodeAt(n.start) !== 1569) continue;
       munfasil.set(i, i + 1);
-      const sk = skel[i] ?? "";
-      const last = sk.at(-1);
-      if (!last || !"\u0627\u0648\u064A".includes(last)) continue;
-      const short = sk.slice(0, -1);
-      if (!short || !attested.has(short)) continue;
-      if (i + 3 >= index.words.length || index.words[i + 3].surah !== w.surah) continue;
-      const key = [short, ...skel.slice(i + 1, i + 4)].join("\0");
-      let alt = "";
-      for (const j of grams.get(key) ?? []) {
-        const there = index.words[j];
-        if (there.surah === w.surah && there.ayah === w.ayah) continue;
-        const altPh = phone[j];
-        if (!altPh || trail(altPh)) continue;
-        alt = altPh;
-        break;
+      const sk = skels[i] ?? "";
+      if (sk.length < 2) continue;
+      const last = sk.charCodeAt(sk.length - 1);
+      if (last !== 1575 && last !== 1608 && last !== 1610) continue;
+      const shortId = idBySkel.get(sk.slice(0, -1));
+      if (shortId === void 0) continue;
+      if (i + 3 >= nWords || words[i + 3].surah !== w.surah) continue;
+      const cand = { i, surah: w.surah, ayah: w.ayah, s1: ids[i + 1], s2: ids[i + 2], s3: ids[i + 3] };
+      const list = byShortId.get(shortId);
+      if (list) list.push(cand);
+      else byShortId.set(shortId, [cand]);
+      candidateCount++;
+    }
+    if (candidateCount > 0) {
+      for (let j = 0; j + 4 <= nWords; j++) {
+        const cands = byShortId.get(ids[j]);
+        if (!cands) continue;
+        const there = words[j];
+        if (there.surah !== words[j + 3].surah) continue;
+        if (there.end <= there.start || isMaddCode(phonemes.charCodeAt(there.end - 1))) continue;
+        const id1 = ids[j + 1], id2 = ids[j + 2], id3 = ids[j + 3];
+        for (let c = 0; c < cands.length; c++) {
+          const cand = cands[c];
+          if (drops.has(cand.i)) continue;
+          if (cand.s1 !== id1 || cand.s2 !== id2 || cand.s3 !== id3) continue;
+          if (there.surah === cand.surah && there.ayah === cand.ayah) continue;
+          drops.set(cand.i, { next: cand.i + 1, alt: phonemes.slice(there.start, there.end) });
+        }
       }
-      if (alt) drops.set(i, { next: i + 1, alt });
     }
     const sites = { munfasil, drops };
     cache4.set(index, sites);
@@ -3694,33 +4285,48 @@ var Tilawa = (() => {
     const hit = cache5.get(index);
     if (hit) return hit;
     const slots = /* @__PURE__ */ new Map();
-    const text = index.wordText;
-    if (!text || text.length !== index.words.length) {
+    const ws = wordSkeletons(index);
+    if (!ws) {
       cache5.set(index, slots);
       return slots;
     }
-    const skel = text.map(letterSkeleton);
+    const { ids, uniqueCount } = ws;
+    const { ayahFirst, ayahLast } = ayahLayout(index);
+    const words = index.words;
+    const phonemes = index.phonemes;
+    const stride = uniqueCount;
+    const useIntKey = stride > 0 && stride * stride < Number.MAX_SAFE_INTEGER;
     const groups = /* @__PURE__ */ new Map();
-    for (let i = 2; i < index.words.length; i++) {
-      const word = index.words[i];
-      const next = index.words[i + 1];
-      const lead = index.words[i - 2];
-      if (next && next.surah === word.surah && next.ayah === word.ayah) continue;
-      if (lead.surah !== word.surah || lead.ayah !== word.ayah) continue;
-      if (index.words.slice(i - 2, i + 1).some((w) => w.start === w.end)) continue;
-      const key = skel.slice(i - 2, i).join("\0");
-      const list = groups.get(key);
-      if (list) list.push(i);
-      else groups.set(key, [i]);
+    const multi = [];
+    for (let a = 0; a < ayahLast.length; a++) {
+      const first = ayahFirst[a];
+      const i = ayahLast[a];
+      if (i - first < 2) continue;
+      if (words[i - 2].start === words[i - 2].end || words[i - 1].start === words[i - 1].end || words[i].start === words[i].end) continue;
+      const key = useIntKey ? ids[i - 2] * stride + ids[i - 1] : `${ids[i - 2]}\0${ids[i - 1]}`;
+      const v = groups.get(key);
+      if (v === void 0) groups.set(key, i);
+      else if (typeof v === "number") {
+        const arr = [v, i];
+        groups.set(key, arr);
+        multi.push(arr);
+      } else v.push(i);
     }
-    for (const group of groups.values()) for (const i of group) {
-      const forms = /* @__PURE__ */ new Set();
-      for (const j of group) {
-        if (skel[i] === skel[j]) continue;
-        const w = index.words[j];
-        forms.add(index.phonemes.slice(w.start, w.end));
+    multi.sort((x, y) => x[0] - y[0]);
+    for (let g = 0; g < multi.length; g++) {
+      const group = multi[g];
+      for (let a = 0; a < group.length; a++) {
+        const i = group[a];
+        const ownId = ids[i];
+        const forms = /* @__PURE__ */ new Set();
+        for (let b = 0; b < group.length; b++) {
+          const j = group[b];
+          if (ownId === ids[j]) continue;
+          const w = words[j];
+          forms.add(phonemes.slice(w.start, w.end));
+        }
+        if (forms.size) slots.set(i, [...forms]);
       }
-      if (forms.size) slots.set(i, [...forms]);
     }
     cache5.set(index, slots);
     return slots;
@@ -4067,6 +4673,45 @@ var Tilawa = (() => {
   var OP_DEL = 3;
   var OP_JUMP = 4;
   var OP_LEAD = 5;
+  var copyTextCache = /* @__PURE__ */ new WeakMap();
+  function copyTextOf(index) {
+    const hit = copyTextCache.get(index);
+    if (hit) return hit;
+    const { ayahFirst, ayahLast } = ayahLayout(index);
+    const words = index.words;
+    const ref = index.phonemes;
+    const ws = wordSkeletons(index);
+    const copyText = /* @__PURE__ */ new Set();
+    const skel = new Array(ayahFirst.length);
+    const copies = /* @__PURE__ */ new Map();
+    for (let a = 0; a < ayahFirst.length; a++) {
+      const first = ayahFirst[a];
+      const last = ayahLast[a];
+      let t = "";
+      if (ws) {
+        const skels = ws.skels;
+        for (let i = first; i <= last; i++) t += `${skels[i]}\0`;
+      } else if (index.wordText) {
+        for (let i = first; i <= last; i++) t += `${letterSkeleton(index.wordText[i] ?? "")}\0`;
+      } else {
+        t = ref.slice(words[first].start, words[last].end);
+      }
+      if (!t) t = ref.slice(words[first].start, words[last].end);
+      skel[a] = t;
+      copies.set(t, (copies.get(t) ?? 0) + 1);
+    }
+    for (let a = 0; a < skel.length; a++) {
+      if ((copies.get(skel[a]) ?? 0) > 1) {
+        for (let w = ayahFirst[a]; w <= ayahLast[a]; w++) copyText.add(w);
+      }
+    }
+    for (const s of slotSpans(index)) {
+      const slot = new Set(s.slots);
+      for (const st of s.starts) for (let off = 0; off < s.length; off++) if (!slot.has(off)) copyText.add(st + off);
+    }
+    copyTextCache.set(index, copyText);
+    return copyText;
+  }
   function createChecker(index, options = {}) {
     const policy = options.policy ?? {};
     const confirm = policy.confirm ?? { after: "delay", ms: 2500 };
@@ -4119,20 +4764,12 @@ var Tilawa = (() => {
     const ledgerSpans = /* @__PURE__ */ new Map();
     let chunkFrom = 0;
     const frozen = /* @__PURE__ */ new Map();
-    const wordStarts = new Set(words.map((w) => w.start));
-    const ayahOf = [];
-    const ayahFirst = [];
-    const ayahLast = [];
-    words.forEach((w, i) => {
-      const prev = words[i - 1];
-      if (!prev || prev.surah !== w.surah || prev.ayah !== w.ayah) ayahFirst.push(i);
-      ayahOf.push(ayahFirst.length - 1);
-      ayahLast[ayahFirst.length - 1] = i;
-    });
-    const fatiha = words.filter((w) => w.surah === 1 && w.ayah === 1);
+    const isWordStart = wordStartFn(index);
+    const { ayahOf, ayahFirst, ayahLast } = ayahLayout(index);
+    const { basmala } = fatihaMeta(index);
     const phrases = [
       ...options.phrases?.phrases.map(({ p }) => normalizePhonemesForReference(p, index)) ?? [],
-      ref.slice(fatiha[0].start, fatiha.at(-1).end)
+      basmala
     ];
     const nextWord = (wi) => {
       let k = wi + 1;
@@ -4151,7 +4788,7 @@ var Tilawa = (() => {
     const offPassage = (wi) => !!passage && (ayahOf[wi] < ayahOf[passage.from] - 1 || ayahOf[wi] > ayahOf[passage.to] + 1);
     const fitsPassage = (from, to) => {
       const text = ref.slice(words[from].start, words[to].end);
-      const a = alignSubstring(ref, words[passage.from].start, words[passage.to].end, text, (o) => wordStarts.has(o));
+      const a = alignSubstring(ref, words[passage.from].start, words[passage.to].end, text, isWordStart);
       return !!a && a.cost / UNIT / text.length < FITS_PASSAGE;
     };
     let frameMs = 0;
@@ -4601,27 +5238,17 @@ var Tilawa = (() => {
       }
     };
     const ayahText = (ayah) => {
+      const ws = wordSkeletons(index);
       let s = "";
-      for (let i = ayahFirst[ayah]; i <= ayahLast[ayah]; i++) s += `${letterSkeleton(index.wordText?.[i] ?? "")}\0`;
+      if (ws) {
+        const skels = ws.skels;
+        for (let i = ayahFirst[ayah]; i <= ayahLast[ayah]; i++) s += `${skels[i]}\0`;
+      } else {
+        for (let i = ayahFirst[ayah]; i <= ayahLast[ayah]; i++) s += `${letterSkeleton(index.wordText?.[i] ?? "")}\0`;
+      }
       return s || ref.slice(words[ayahFirst[ayah]].start, words[ayahLast[ayah]].end);
     };
-    const copyText = /* @__PURE__ */ new Set();
-    {
-      const skel = [];
-      const copies = /* @__PURE__ */ new Map();
-      for (let a = 0; a < ayahFirst.length; a++) {
-        const t = ayahText(a);
-        skel.push(t);
-        copies.set(t, (copies.get(t) ?? 0) + 1);
-      }
-      for (let a = 0; a < skel.length; a++) if ((copies.get(skel[a]) ?? 0) > 1) {
-        for (let w = ayahFirst[a]; w <= ayahLast[a]; w++) copyText.add(w);
-      }
-      for (const s of allSpans) {
-        const slot = new Set(s.slots);
-        for (const st of s.starts) for (let off = 0; off < s.length; off++) if (!slot.has(off)) copyText.add(st + off);
-      }
-    }
+    const copyText = copyTextOf(index);
     const wordPhones = (from, to) => {
       const out = [];
       for (let i = from; i <= to; i++) out.push(ref.slice(words[i].start, words[i].end));
@@ -4796,7 +5423,7 @@ var Tilawa = (() => {
       const starts = new Int32Array(n + 1);
       const between = new Uint8Array(n + 1);
       for (let i2 = 0; i2 <= n; i2++) {
-        if (wordStarts.has(lo + i2)) {
+        if (isWordStart(lo + i2)) {
           starts[startCount++] = i2;
           between[i2] = 1;
         }
@@ -5209,7 +5836,7 @@ var Tilawa = (() => {
         }
         if (s.op === "lead") continue;
         if (s.op === "ins") {
-          const inside = cur && !wordStarts.has(s.at) && s.at > words[cur.word].start && s.at < words[cur.word].end;
+          const inside = cur && !isWordStart(s.at) && s.at > words[cur.word].start && s.at < words[cur.word].end;
           if (obs[s.obs].junk) continue;
           if (inside) {
             inner.push({ at: s.at, obs: s.obs });
@@ -6166,7 +6793,7 @@ var Tilawa = (() => {
         const s = steps2[k];
         if (s.op !== "diag" || s.obs >= limit) continue;
         const next = steps2[k + 1];
-        if (wordStarts.has(s.ref + 1) && next?.op === "diag" && next.ref === s.ref + 1) {
+        if (isWordStart(s.ref + 1) && next?.op === "diag" && next.ref === s.ref + 1) {
           cut = s.obs + 1;
           at = s.ref + 1;
         }
@@ -12512,15 +13139,15 @@ var Tilawa = (() => {
       for (; this.pos + taps < buf.length; this.pos += this.ratio) {
         const c = Math.floor(this.pos);
         let s = 0;
-        let norm = 0;
+        let norm2 = 0;
         for (let k = c - taps + 1; k <= c + taps; k++) {
           const x = (k - this.pos) * this.cutoff;
           const w = 0.5 + 0.5 * Math.cos(Math.PI * (k - this.pos) / (taps + 1));
           const h = (x === 0 ? 1 : Math.sin(Math.PI * x) / (Math.PI * x)) * w;
-          norm += h;
+          norm2 += h;
           if (k >= 0) s += buf[k] * h;
         }
-        out.push(s / norm);
+        out.push(s / norm2);
       }
       const keep = Math.max(0, Math.floor(this.pos) - taps);
       this.history = buf.slice(keep);
@@ -12615,9 +13242,9 @@ var Tilawa = (() => {
       const spelling = lex.surplusWord(c.word, c.said);
       if (!spelling) continue;
       const candidateForms = /* @__PURE__ */ new Set([spelling]);
-      const norm = (s) => collapseHeld([...s].filter((p) => !"\u0687\u06DC\u0619".includes(p))).join("");
+      const norm2 = (s) => collapseHeld([...s].filter((p) => !"\u0687\u06DC\u0619".includes(p))).join("");
       for (const list of index.wordForms ?? []) for (const f of list)
-        if (norm(f) === spelling) candidateForms.add(collapse(f));
+        if (norm2(f) === spelling) candidateForms.add(collapse(f));
       const candidate = [...candidateForms].map((f) => [...f].map((p) => ids.get(p)));
       const marginal = seamInsertionMarginal(
         crop.frames,
@@ -13202,9 +13829,10 @@ var Tilawa = (() => {
       };
       const checker = createChecker(index, checkerOptions);
       const listener = createListener(model, { posteriors: true, ...options.listener });
-      const wordIndex = new Map(index.words.map((w, i) => [`${w.surah}:${w.ayah}:${w.word}`, i]));
+      const wordIndex = recordLegacyGaps ? new Map(index.words.map((w, i) => [`${w.surah}:${w.ayah}:${w.word}`, i])) : null;
       const locks = [];
       const noteLocks = (events) => {
+        if (!wordIndex) return;
         for (const ev of events) {
           if (ev.type !== "position" || ev.state !== "locked" || !ev.expected) continue;
           const wi = wordIndex.get(`${ev.expected.surah}:${ev.expected.ayah}:${ev.expected.word}`);
@@ -13387,7 +14015,7 @@ var Tilawa = (() => {
   }
 
   // src/version.ts
-  var SDK_VERSION = "2.2.0";
+  var SDK_VERSION = "2.3.0";
 
   // src/session.ts
   var internals = /* @__PURE__ */ new WeakMap();

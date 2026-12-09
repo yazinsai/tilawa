@@ -7,7 +7,7 @@ import { CONSONANTS, UNIT, alignSubstring, collapseHeld, deletionCost, insertion
 import { channelFromCounts, spanLogP, type Channel, type ChannelCounts } from "./noisy-channel.js";
 import { LISTENER_CHANNEL } from "./listener-channel.js";
 import { insertionDropFit, issueDropFit } from "./tracker.js";
-import { normalizePhonemesForReference } from "./reference.js";
+import { ayahLayout, fatihaMeta, normalizePhonemesForReference, wordStartFn } from "./reference.js";
 import type { PhraseAsset, ReferenceIndex } from "./reference.js";
 import { lexicalWords } from "./checker-lexical.js";
 import { swapTailUnion } from "./checker-swap-tail.js";
@@ -15,7 +15,7 @@ import { minGapFrames } from "./gap-decode.js";
 import { procliticOnset, waqfMarked } from "./mushaf-marks.js";
 import { absenceMargin } from "./ayah-ledger.js";
 import { excisedNeighbourMargins, surplusNasal } from "./seam-excision.js";
-import { PHRASE_PEAK, PHRASE_SWITCH, letterSkeleton, parallelPaths } from "./parallel-phrases.js";
+import { PHRASE_PEAK, PHRASE_SWITCH, letterSkeleton, parallelPaths, wordSkeletons } from "./parallel-phrases.js";
 import { isMaddLetter, maddSites, stemConsonant } from "./madd-drops.js";
 import { formulaSlots } from "./formula-slots.js";
 import { spanId, slotSpans } from "./slot-spans.js";
@@ -311,6 +311,47 @@ interface Open {
   due?: true;
 }
 
+const copyTextCache = new WeakMap<ReferenceIndex, ReadonlySet<number>>();
+
+function copyTextOf(index: ReferenceIndex): ReadonlySet<number> {
+  const hit = copyTextCache.get(index);
+  if (hit) return hit;
+  const { ayahFirst, ayahLast } = ayahLayout(index);
+  const words = index.words;
+  const ref = index.phonemes;
+  const ws = wordSkeletons(index);
+  const copyText = new Set<number>();
+  const skel: string[] = new Array(ayahFirst.length);
+  const copies = new Map<string, number>();
+  for (let a = 0; a < ayahFirst.length; a++) {
+    const first = ayahFirst[a];
+    const last = ayahLast[a];
+    let t = "";
+    if (ws) {
+      const skels = ws.skels;
+      for (let i = first; i <= last; i++) t += `${skels[i]}\0`;
+    } else if (index.wordText) {
+      for (let i = first; i <= last; i++) t += `${letterSkeleton(index.wordText[i] ?? "")}\0`;
+    } else {
+      t = ref.slice(words[first].start, words[last].end);
+    }
+    if (!t) t = ref.slice(words[first].start, words[last].end);
+    skel[a] = t;
+    copies.set(t, (copies.get(t) ?? 0) + 1);
+  }
+  for (let a = 0; a < skel.length; a++) {
+    if ((copies.get(skel[a]) ?? 0) > 1) {
+      for (let w = ayahFirst[a]; w <= ayahLast[a]; w++) copyText.add(w);
+    }
+  }
+  for (const s of slotSpans(index)) {
+    const slot = new Set(s.slots);
+    for (const st of s.starts) for (let off = 0; off < s.length; off++) if (!slot.has(off)) copyText.add(st + off);
+  }
+  copyTextCache.set(index, copyText);
+  return copyText;
+}
+
 export function createChecker(index: ReferenceIndex, options: CheckerOptions = {}): Checker {
   const policy = options.policy ?? {};
   const confirm = policy.confirm ?? { after: "delay", ms: 2500 };
@@ -390,19 +431,11 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
    * for the copy. The same-copy release confirms them, a move to the other copy drops them.
    */
   const frozen = new Map<number, { o: Open; sure: boolean }>();
-  const wordStarts = new Set(words.map((w) => w.start));
-  const ayahOf: number[] = [];
-  const ayahFirst: number[] = [];
-  const ayahLast: number[] = [];
-  words.forEach((w, i) => {
-    const prev = words[i - 1];
-    if (!prev || prev.surah !== w.surah || prev.ayah !== w.ayah) ayahFirst.push(i);
-    ayahOf.push(ayahFirst.length - 1);
-    ayahLast[ayahFirst.length - 1] = i;
-  });
-  const fatiha = words.filter((w) => w.surah === 1 && w.ayah === 1);
+  const isWordStart = wordStartFn(index);
+  const { ayahOf, ayahFirst, ayahLast } = ayahLayout(index);
+  const { basmala } = fatihaMeta(index);
   const phrases = [...(options.phrases?.phrases.map(({ p }) => normalizePhonemesForReference(p, index)) ?? []),
-    ref.slice(fatiha[0].start, fatiha.at(-1)!.end)];
+    basmala];
   const nextWord = (wi: number) => {
     let k = wi + 1;
     while (k < words.length && words[k].end === words[k].start) k++;
@@ -425,7 +458,7 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
   const offPassage = (wi: number) => !!passage && (ayahOf[wi] < ayahOf[passage.from] - 1 || ayahOf[wi] > ayahOf[passage.to] + 1);
   const fitsPassage = (from: number, to: number) => {
     const text = ref.slice(words[from].start, words[to].end);
-    const a = alignSubstring(ref, words[passage!.from].start, words[passage!.to].end, text, (o) => wordStarts.has(o));
+    const a = alignSubstring(ref, words[passage!.from].start, words[passage!.to].end, text, isWordStart);
     return !!a && a.cost / UNIT / text.length < FITS_PASSAGE;
   };
 
@@ -1001,8 +1034,14 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
 
   /** Letter identity of an ayah. A refrain copy occurs among its neighbours; a skipped unique ayah does not. */
   const ayahText = (ayah: number) => {
+    const ws = wordSkeletons(index);
     let s = "";
-    for (let i = ayahFirst[ayah]; i <= ayahLast[ayah]; i++) s += `${letterSkeleton(index.wordText?.[i] ?? "")}\0`;
+    if (ws) {
+      const skels = ws.skels;
+      for (let i = ayahFirst[ayah]; i <= ayahLast[ayah]; i++) s += `${skels[i]}\0`;
+    } else {
+      for (let i = ayahFirst[ayah]; i <= ayahLast[ayah]; i++) s += `${letterSkeleton(index.wordText?.[i] ?? "")}\0`;
+    }
     return s || ref.slice(words[ayahFirst[ayah]].start, words[ayahLast[ayah]].end);
   };
 
@@ -1010,23 +1049,7 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
    * Refrain words (an ayah whose letter text occurs again) and the shared words of a near-duplicate span.
    * The word a span's members disagree on is the slot, not duplicate text.
    */
-  const copyText = new Set<number>();
-  {
-    const skel: string[] = [];
-    const copies = new Map<string, number>();
-    for (let a = 0; a < ayahFirst.length; a++) {
-      const t = ayahText(a);
-      skel.push(t);
-      copies.set(t, (copies.get(t) ?? 0) + 1);
-    }
-    for (let a = 0; a < skel.length; a++) if ((copies.get(skel[a]) ?? 0) > 1) {
-      for (let w = ayahFirst[a]; w <= ayahLast[a]; w++) copyText.add(w);
-    }
-    for (const s of allSpans) {
-      const slot = new Set(s.slots);
-      for (const st of s.starts) for (let off = 0; off < s.length; off++) if (!slot.has(off)) copyText.add(st + off);
-    }
-  }
+  const copyText = copyTextOf(index);
 
   const wordPhones = (from: number, to: number) => {
     const out: string[] = [];
@@ -1224,7 +1247,7 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
     const starts = new Int32Array(n + 1);
     const between = new Uint8Array(n + 1);
     for (let i = 0; i <= n; i++) {
-      if (wordStarts.has(lo + i)) {
+      if (isWordStart(lo + i)) {
         starts[startCount++] = i;
         between[i] = 1;
       }
@@ -1658,7 +1681,7 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
       }
       if (s.op === "lead") continue;
       if (s.op === "ins") {
-        const inside = cur && !wordStarts.has(s.at) && s.at > words[cur.word].start && s.at < words[cur.word].end;
+        const inside = cur && !isWordStart(s.at) && s.at > words[cur.word].start && s.at < words[cur.word].end;
         if (obs[s.obs].junk) continue;
         if (inside) {
           inner.push({ at: s.at, obs: s.obs });
@@ -2669,7 +2692,7 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
       const s = steps[k];
       if (s.op !== "diag" || s.obs >= limit) continue;
       const next = steps[k + 1];
-      if (wordStarts.has(s.ref + 1) && next?.op === "diag" && next.ref === s.ref + 1) {
+      if (isWordStart(s.ref + 1) && next?.op === "diag" && next.ref === s.ref + 1) {
         cut = s.obs + 1;
         at = s.ref + 1;
       }
