@@ -32,10 +32,19 @@ const followedBy = (words: string[], prev: string, next: string[]) => {
   return i !== -1 && [1, 2].some((d) => JSON.stringify(words.slice(i + d, i + d + next.length)) === JSON.stringify(next));
 };
 
-/** Words reported while locked, in order, with consecutive duplicates removed. */
-const lockedWords = (events: PositionEvent[]) => {
+/**
+ * Words reported while locked, in order, with consecutive duplicates removed; with `runs`, a new run on the same word
+ * (a repeated word) counts as a new entry.
+ */
+const lockedWords = (events: PositionEvent[], runs = false) => {
   const out: string[] = [];
-  for (const e of events) if (e.state === "locked" && key(e.observed[0].word) !== out.at(-1)) out.push(key(e.observed[0].word));
+  let last = "";
+  for (const e of events) {
+    if (e.state !== "locked") continue;
+    const at = runs ? `${key(e.observed[0].word)}<${key(e.observed[0].span.start)}` : key(e.observed[0].word);
+    if (at !== last) out.push(key(e.observed[0].word));
+    last = at;
+  }
   return out;
 };
 
@@ -89,7 +98,8 @@ describe("repeat", () => {
 
   it("keeps the position on a single repeated word", () => {
     const events = stream(from, to, [{ kind: "repeat", from: at(from, w(2, 255, 11)), to: at(from, w(2, 255, 12)) }]);
-    const words = lockedWords(events);
+    // With consonantConfirm / rivalHold no transient 12 shows on the repeat's first sound, so the repeat is told by its run.
+    const words = lockedWords(events, true);
     expect(followedBy(words, "2:255:11", ["2:255:11", "2:255:12"])).toBe(true);
     // The second 11 is a new run starting at the repeated word, not a jump elsewhere.
     const again = events.filter((e) => e.state === "locked" && key(e.observed[0].word) === "2:255:11").at(-1)!;

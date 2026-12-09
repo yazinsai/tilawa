@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 630" role="img" aria-label="Quran learning apps do two jobs. Tajweed, how each letter is made, needs a trained human ear. Hifz recall, which words you say and in what order, can be checked by word tracking on your device.">
+<title>Quran learning apps do two jobs. Tajweed, how each letter is made, needs a trained human ear. Hifz recall, which words you say and in what order, can be checked by word tracking on your device.</title>
+<defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2536F5"/><stop offset=".5" stop-color="#1B29E0"/><stop offset="1" stop-color="#0F1899"/></linearGradient></defs>
+<style>
+text{font-family:"Bricolage Grotesque",ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;fill:#FCFBF7;font-weight:600}
+.k{font-size:20px;font-weight:600;letter-spacing:.08em;fill-opacity:.7}
+.m{fill-opacity:.7;font-weight:500}
+.c{text-anchor:middle}
+.ink{fill:#14151A}
+.arc{fill:none;stroke:#FCFBF7;stroke-width:4;stroke-linecap:round;animation:arc 2.4s ease-out infinite}
+@keyframes arc{0%{stroke-opacity:0}30%{stroke-opacity:.9}100%{stroke-opacity:0}}
+.a1{animation-delay:.3s}.a2{animation-delay:.6s}
+.t0{animation:t0 8s infinite}@keyframes t0{0%,6%{fill-opacity:.2;fill:#FCFBF7}8%{fill-opacity:1;fill:#FCFBF7}14%,92%{fill-opacity:.85;fill:#FCFBF7}100%{fill-opacity:.2}}
+.t1{animation:t1 8s infinite}@keyframes t1{0%,14%{fill-opacity:.2;fill:#FCFBF7}16%{fill-opacity:1;fill:#FCFBF7}22%,92%{fill-opacity:.85;fill:#FCFBF7}100%{fill-opacity:.2}}
+.t2{animation:t2 8s infinite}@keyframes t2{0%,22%{fill-opacity:.2;fill:#FCFBF7}24%{fill-opacity:1;fill:#FCFBF7}30%,92%{fill-opacity:.85;fill:#FCFBF7}100%{fill-opacity:.2}}
+.t3{animation:t3 8s infinite}@keyframes t3{0%,30%{fill-opacity:.2;fill:#FCFBF7}32%{fill-opacity:1;fill:#FCFBF7}38%,92%{fill-opacity:.85;fill:#FCFBF7}100%{fill-opacity:.2}}
+.t4{animation:t4 8s infinite}@keyframes t4{0%,38%{fill-opacity:.2;fill:#FCFBF7}40%{fill-opacity:1;fill:#FCFBF7}46%,92%{fill-opacity:.85;fill:#FCFBF7}100%{fill-opacity:.2}}
+.t5{animation:t5 8s infinite}@keyframes t5{0%,46%{fill-opacity:.2;fill:#FCFBF7}48%{fill-opacity:1;fill:#FCFBF7}54%,92%{fill-opacity:.85;fill:#FCFBF7}100%{fill-opacity:.2}}
+.t6{animation:t6 8s infinite}@keyframes t6{0%,54%{fill-opacity:.2;fill:#FCFBF7}56%,92%{fill-opacity:1;fill:#FFA34D}100%{fill-opacity:.2;fill:#FCFBF7}}
+.t7{animation:t7 8s infinite}@keyframes t7{0%,62%{fill-opacity:.2;fill:#FCFBF7}64%{fill-opacity:1;fill:#FCFBF7}70%,92%{fill-opacity:.85;fill:#FCFBF7}100%{fill-opacity:.2}}
+.flag{animation:flag 8s infinite}@keyframes flag{0%,56%{opacity:0}60%,92%{opacity:1}100%{opacity:0}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}}
+</style>
+<rect width="1200" height="630" fill="url(#bg)"/>
+<text class="k" x="64" y="84">QURAN LEARNING APPS, COMPARED</text>
+<text x="64" y="150" font-size="52">Two jobs. Two kinds of ear.</text>
+
+<rect x="64" y="210" width="512" height="356" rx="28" fill="#FCFBF7" fill-opacity=".08" stroke="#FCFBF7" stroke-opacity=".3" stroke-width="2"/>
+<text class="k" x="104" y="262">TAJWEED</text>
+<text x="104" y="300" font-size="28">How each letter is made</text>
+<g transform="translate(110 318) scale(.8) translate(-176 -370)" fill="none" stroke="#FCFBF7" stroke-linecap="round" stroke-linejoin="round"><path d="M176 470c0-62 34-100 82-100s80 36 80 80c0 34-18 50-34 64s-22 24-22 42c0 22-16 36-38 36s-34-14-36-32" stroke-width="9"/><path d="M232 440c0-30 16-46 38-46s36 16 36 36c0 18-12 26-24 30" stroke-opacity=".6" stroke-width="8"/></g>
+<path class="arc a2" d="M300 362a40 40 0 0 0 0 56"/>
+<path class="arc a1" d="M326 344a64 64 0 0 0 0 92"/>
+<path class="arc" d="M352 326a92 92 0 0 0 0 128"/>
+<rect x="396" y="360" width="140" height="60" rx="14" fill="#FFA34D"/><text class="c ink" x="466" y="398" font-size="22">You recite</text>
+<text class="m" x="104" y="538" font-size="20">A teacher's trained ear</text>
+
+<rect x="624" y="210" width="512" height="356" rx="28" fill="#FCFBF7" fill-opacity=".08" stroke="#FCFBF7" stroke-opacity=".3" stroke-width="2"/>
+<text class="k" x="664" y="262">HIFZ RECALL</text>
+<text x="664" y="300" font-size="28">Which words, in what order</text>
+<rect class="t0" x="1004" y="340" width="92" height="28" rx="14" fill="#FCFBF7" fill-opacity=".85"/>
+<rect class="t1" x="904" y="340" width="88" height="28" rx="14" fill="#FCFBF7" fill-opacity=".85"/>
+<rect class="t2" x="812" y="340" width="80" height="28" rx="14" fill="#FCFBF7" fill-opacity=".85"/>
+<rect class="t3" x="664" y="340" width="136" height="28" rx="14" fill="#FCFBF7" fill-opacity=".85"/>
+<rect class="t4" x="1036" y="388" width="60" height="28" rx="14" fill="#FCFBF7" fill-opacity=".85"/>
+<rect class="t5" x="904" y="388" width="120" height="28" rx="14" fill="#FCFBF7" fill-opacity=".85"/>
+<rect class="t6" x="784" y="388" width="108" height="28" rx="14" fill="#FFA34D"/>
+<rect class="t7" x="664" y="388" width="108" height="28" rx="14" fill="#FCFBF7" fill-opacity=".85"/>
+<g class="flag"><path d="M838 424v18" stroke="#FFA34D" stroke-width="3" stroke-dasharray="4 6" stroke-linecap="round"/><rect x="768" y="446" width="140" height="36" rx="18" fill="#FFA34D"/><text class="c ink" x="838" y="470" font-size="18">Missed word</text></g>
+<text class="m" x="664" y="538" font-size="20">Word tracking on your device</text>
+</svg>

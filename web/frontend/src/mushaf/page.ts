@@ -42,7 +42,7 @@ function canvas(w: number, h: number): Canvas {
   c.width = w; c.height = h;
   return c;
 }
-const ctx = (c: Canvas, read = false) => c.getContext("2d", read ? { willReadFrequently: true } : undefined) as Ctx;
+const ctx = (c: Canvas) => c.getContext("2d") as Ctx;
 type Source = Canvas | ImageBitmap;
 
 // ----------------------------------------------------------------------------------------------- Setting the page
@@ -89,8 +89,8 @@ export function kashidaSlots(text: string): number[] {
  * longer half of the words that can take it (a few at most each), the rest to the spaces. Returns the new texts.
  */
 function drawOut(toks: Token[], f: number, W: number, minGap: number): string[] {
-  const texts = toks.map((t) => t.text);
-  const total = () => texts.reduce((n, t) => n + width(t) * f, 0) + minGap * (texts.length - 1);
+  const texts = toks.map((t) => t.text), ws = texts.map((t) => width(t) * f);
+  const total = () => ws.reduce((n, w) => n + w, 0) + minGap * (texts.length - 1);
   const unit = width(TATWEEL) * f;
   let budget = Math.floor(((W - total()) * 0.8) / unit);
   if (budget <= 0) return texts;
@@ -99,14 +99,18 @@ function drawOut(toks: Token[], f: number, W: number, minGap: number): string[] 
   const chosen = cands.slice(0, Math.max(1, Math.ceil(cands.length / 2))).sort((a, b) => a.i - b.i);
   const count = new Map<number, number>();
   for (let round = 0; round < 5 && budget > 0; round++) for (const c of chosen) if (budget > 0) { count.set(c.i, (count.get(c.i) ?? 0) + 1); budget--; }
-  const apply = () => chosen.forEach((c) => { const n = count.get(c.i) ?? 0, t = toks[c.i].text; texts[c.i] = t.slice(0, c.slot) + TATWEEL.repeat(n) + t.slice(c.slot); });
-  apply();
+  const apply = (c: (typeof chosen)[number]) => {
+    const n = count.get(c.i) ?? 0, t = toks[c.i].text;
+    texts[c.i] = t.slice(0, c.slot) + TATWEEL.repeat(n) + t.slice(c.slot);
+    ws[c.i] = width(texts[c.i]) * f;
+  };
+  chosen.forEach(apply);
   // Joined letters measure a little differently: draw back in if the line overshoots.
   while (total() > W) {
     const c = [...chosen].reverse().find((x) => (count.get(x.i) ?? 0) > 0);
     if (!c) break;
     count.set(c.i, count.get(c.i)! - 1);
-    apply();
+    apply(c);
   }
   return texts;
 }
@@ -262,13 +266,13 @@ function grainTile(): Canvas {
   if (grain) return grain;
   const c = (grain = canvas(256, 256));
   const g = ctx(c);
-  const img = g.createImageData(256, 256);
+  const img = g.createImageData(256, 256), px = new Uint32Array(img.data.buffer);
   let seed = 7;
   const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
-  for (let i = 0; i < img.data.length; i += 4) {
+  // Little-endian RGBA: alpha in the top byte.
+  for (let i = 0; i < px.length; i++) {
     const v = rnd();
-    img.data[i] = 120; img.data[i + 1] = 95; img.data[i + 2] = 55;
-    img.data[i + 3] = v < 0.5 ? v * 26 : 0;
+    px[i] = ((v < 0.5 ? Math.round(v * 26) : 0) << 24) | (55 << 16) | (95 << 8) | 120;
   }
   g.putImageData(img, 0, 0);
   g.strokeStyle = "rgba(140, 110, 60, 0.07)";
@@ -459,17 +463,18 @@ export interface Lights {
 const CURSOR_MS = 240, GLOW_MS = 2300, GLOW_STEP = 45;
 const easeOut = (t: number) => 1 - (1 - t) ** 3;
 
+/** Where a page's changed region is drawn for uploading into its texture: one small canvas, shared by every page. */
+const scratch = canvas(1, 1), scratchCtx = ctx(scratch);
+
 /**
- * A page at one scale with this take's lights. Until something on it is lit it is just the printed page; then it
- * gets a canvas of its own, and each draw redraws only what changed.
+ * A page at one scale with this take's lights. Its texture starts as the printed page (inked); each draw redraws only
+ * what changed since the last, as a patch for the texture.
  */
 export class PageArt {
   readonly lay: Layout;
   readonly scale: number;
   private readonly base: Source;
-  private readonly inked: Source;
-  canvas: Canvas | null = null;
-  private g: Ctx | null = null;
+  readonly inked: Source;
   private readonly w: number;
   private readonly h: number;
 
@@ -477,22 +482,6 @@ export class PageArt {
     this.lay = lay; this.scale = scale; this.base = base; this.inked = inked;
     this.w = Math.round(PW * scale); this.h = Math.round(PH * scale);
   }
-
-  /** What the page looks like now. */
-  get image(): Source { return this.canvas ?? this.inked; }
-
-  /** Gives the page its own canvas ahead of lighting it (copying a worker's bitmap takes a moment). */
-  warm() {
-    if (this.canvas) return;
-    this.canvas = canvas(this.w, this.h);
-    // Kept in memory, not on the GPU: each change is read back as just its region (pixels) for the texture.
-    this.g = ctx(this.canvas, true);
-    this.g.drawImage(this.inked, 0, 0);
-    for (const w of this.lay.words.values()) this.sigs.set(w.k, `${plainInk(w)}|0|false`);
-  }
-
-  /** The pixels of a region this page redrew, for uploading. */
-  pixels([x, y, w, h]: Rect): ImageData { return this.g!.getImageData(x, y, w, h); }
 
   /** Lets go of the worker's bitmaps. */
   close() { for (const b of [this.base, this.inked]) if (typeof ImageBitmap !== "undefined" && b instanceof ImageBitmap) b.close(); }
@@ -502,10 +491,10 @@ export class PageArt {
   private pillBox: Rect | null = null;
 
   /**
-   * Draws what changed since the last draw. Returns whether something is still moving (the cursor, a glow) and the
-   * region redrawn, in canvas pixels (null: nothing changed), so only that region needs uploading.
+   * Draws what changed since the last draw. Returns whether something is still moving (the cursor, a glow), the region
+   * redrawn in texture pixels (null: nothing changed) and its pixels (the patch, valid until the next draw).
    */
-  draw(l: Lights, now: number): { moving: boolean; dirty: Rect | null } {
+  draw(l: Lights, now: number): { moving: boolean; dirty: Rect | null; patch: Canvas } {
     const { lay } = this, f = lay.f;
     let moving = false;
     const box = (w: Word, padX = 0.12, top = 0.98, bottom = 0.6): Rect => [w.x0 - f * padX, w.y - f * top, w.x1 - w.x0 + 2 * f * padX, f * (top + bottom)];
@@ -546,20 +535,13 @@ export class PageArt {
       pill = { r: [x, y, bw, bh], alpha, heat: l.marks.has(cur.k) };
     }
 
-    // Nothing lit yet: the printed page will do.
-    if (!this.canvas) {
-      if (!pill && [...looks].every(([w, k]) => k.ink === plainInk(w) && !k.marker && !k.hover)) return { moving, dirty: null };
-      this.warm();
-    }
-    const g = this.g!;
-
     // What changed: words whose look changed, and where the pill was and is.
     let dirty: Rect | null = null;
     const add = (r: Rect) => (dirty = dirty ? union(dirty, r) : r);
     const margin = (r: Rect, m: number): Rect => [r[0] - m, r[1] - m, r[2] + 2 * m, r[3] + 2 * m];
     for (const [w, look] of looks) {
       const sig = `${look.ink}|${look.marker}|${look.hover}`;
-      if (this.sigs.get(w.k) !== sig) { this.sigs.set(w.k, sig); add(margin(box(w, 0.2), f * 0.2)); }
+      if ((this.sigs.get(w.k) ?? `${plainInk(w)}|0|false`) !== sig) { this.sigs.set(w.k, sig); add(margin(box(w, 0.2), f * 0.2)); }
     }
     const pillSig = pill ? `${pill.r.map((v) => v.toFixed(1))}|${pill.alpha.toFixed(3)}|${pill.heat}` : "";
     if (pillSig !== this.pill) {
@@ -568,19 +550,20 @@ export class PageArt {
       else this.pillBox = null;
       this.pill = pillSig;
     }
-    if (!dirty) return { moving, dirty: null };
+    if (!dirty) return { moving, dirty: null, patch: scratch };
     const d = dirty as Rect;
     const R: Rect = [Math.max(0, Math.floor(d[0] * this.scale)), Math.max(0, Math.floor(d[1] * this.scale)), 0, 0];
     R[2] = Math.min(this.w, Math.ceil((d[0] + d[2]) * this.scale)) - R[0];
     R[3] = Math.min(this.h, Math.ceil((d[1] + d[3]) * this.scale)) - R[1];
-    if (R[2] <= 0 || R[3] <= 0) return { moving, dirty: null };
+    if (R[2] <= 0 || R[3] <= 0) return { moving, dirty: null, patch: scratch };
 
-    // Redraw that region: the bare page, then markers, the pill and the words that touch it.
+    // Redraw that region on the scratch canvas: the bare page, then markers, the pill and the words that touch it.
+    if (scratch.width !== R[2] || scratch.height !== R[3]) { scratch.width = R[2]; scratch.height = R[3]; }
+    const g = scratchCtx;
     g.save();
     g.setTransform(1, 0, 0, 1, 0, 0);
-    g.beginPath(); g.rect(R[0], R[1], R[2], R[3]); g.clip();
-    g.drawImage(this.base, R[0], R[1], R[2], R[3], R[0], R[1], R[2], R[3]);
-    g.setTransform(this.scale, 0, 0, this.scale, 0, 0);
+    g.drawImage(this.base, R[0], R[1], R[2], R[3], 0, 0, R[2], R[3]);
+    g.setTransform(this.scale, 0, 0, this.scale, -R[0], -R[1]);
     g.direction = "rtl"; g.textAlign = "right"; g.textBaseline = "alphabetic";
     const inside = (r: Rect) => r[0] < d[0] + d[2] && r[0] + r[2] > d[0] && r[1] < d[1] + d[3] && r[1] + r[3] > d[1];
     // Words whose ink can reach into the region (marks stack high above Arabic letters), redrawn clipped to it.
@@ -628,7 +611,7 @@ export class PageArt {
       g.restore();
     }
     g.restore();
-    return { moving, dirty: R };
+    return { moving, dirty: R, patch: scratch };
   }
 }
 

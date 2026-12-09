@@ -1,6 +1,7 @@
 import { EVENT_SCHEMA_VERSION, HeadsBuffer, TRACKER_ACQUIRE_MS, createChecker, createTracker, trackerInput } from "../engine/index.js";
 import type {
   CapabilityEvent,
+  CheckerRefinements,
   CheckerEvent,
   CheckerPolicy,
   DecodedPhoneme,
@@ -8,6 +9,7 @@ import type {
   PhonemeEvidence,
   PhraseAsset,
   ReferenceIndex,
+  TrackerRefinements,
   WordRef,
 } from "../engine/index.js";
 import { Resampler } from "./audio.js";
@@ -30,7 +32,23 @@ export interface SessionPolicy {
    * how the caller chunks audio or evidence. Default: one CTC frame (40 ms), so a cell is passed on as soon as it is decoded.
    */
   evidenceMs?: number;
+  /**
+   * Refinements of the 1.0.0-rc.1 engine's rules ({@link Refinements}): all on by default unless set `false`.
+   */
+  refinements?: Refinements;
 }
+
+/**
+ * Refinements of the 1.0.0-rc.1 engine's rules: how it follows a reciter and what it marks. All on by default (set
+ * `false` to turn off):
+ * - Tracker declared-start (memorization): `declaredStart`, `declaredLeadIn`, `declaredMove`, `noLostBeforeLock`,
+ *   `passageWindow`.
+ * - Tracker lock: `consonantConfirm`, `rivalHold`, `restartNoEntry`.
+ * - Checker: `omissionDue`.
+ *
+ * The checker's fields are {@link CheckerRefinements}'s, the tracker's {@link TrackerRefinements}'s.
+ */
+export interface Refinements extends CheckerRefinements, TrackerRefinements {}
 
 export interface MemorizationPassage {
   surah: number;
@@ -94,11 +112,14 @@ export function createEngine(options: EngineOptions): Engine {
   }
 
   function start(mode: Session["mode"], passage: Session["passage"], policy: SessionPolicy = {}): Session {
-    const tracker = createTracker(index, { mode, phrases, acquireMs: TRACKER_ACQUIRE_MS });
+    const trackerOptions = { mode, phrases, acquireMs: TRACKER_ACQUIRE_MS, refinements: policy.refinements, ...(passage && { passage }) };
+    const tracker = createTracker(index, trackerOptions);
     const recordLegacyGaps = options.recordEvidence && !index.boundary;
     const checkerOptions = {
       phrases,
-      policy: { countResolved: policy.countSelfCorrections ?? false, confirm: policy.confirm, minConfidence: policy.minConfidence },
+      policy: {
+        countResolved: policy.countSelfCorrections ?? false, confirm: policy.confirm, minConfidence: policy.minConfidence, refinements: policy.refinements,
+      },
       ...(passage && { passage }),
     };
     const checker = createChecker(index, checkerOptions);
@@ -143,7 +164,7 @@ export function createEngine(options: EngineOptions): Engine {
     };
     const finish = () => {
       const out = tracker.end();
-      noteLocks(out);
+      if (recordLegacyGaps) noteLocks(out);
       return emit([...out, ...checker.end(out)]);
     };
     /** Audio calls run one at a time even when the caller doesn't await them (an AudioWorklet callback won't). */
@@ -192,7 +213,7 @@ export function createEngine(options: EngineOptions): Engine {
             if (model.insertionTeacher) {
               // Auxiliary replay cannot replace primary events or change the live tracker.
               // Only newly certified seam additions are published at end().
-              const reviewTracker = createTracker(index, { mode, phrases, acquireMs: TRACKER_ACQUIRE_MS });
+              const reviewTracker = createTracker(index, trackerOptions);
               const review = createChecker(index, checkerOptions);
               for (const e of insertionCells(enriched)) review.push(e, reviewTracker.push(trackerInput(e)));
               review.end(reviewTracker.end());
@@ -213,7 +234,8 @@ export function createEngine(options: EngineOptions): Engine {
         }),
       pushEvidence: (e) => {
         cells.add(e);
-        return feed(cells.ready(e.posteriors && e.posteriors.startFrame + e.posteriors.nFrames));
+        const decoded = e.posteriors && e.posteriors.startFrame + e.posteriors.nFrames;
+        return feed(cells.ready(decoded));
       },
       endEvidence: () => [...feed(cells.rest()), ...finish()],
       mistakes: () => [...checker.mistakes(), ...auxiliaryMistakes],

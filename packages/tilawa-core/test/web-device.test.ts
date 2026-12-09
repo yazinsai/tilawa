@@ -19,9 +19,10 @@ describe("web device defaults", () => {
     expect(autoWebTier(nav)).toBe("full");
   });
 
-  it("Android keeps the old rule: full with WebGPU, lite without or on low memory", () => {
-    expect(autoWebTier({ userAgent: ANDROID, gpu })).toBe("full");
+  it("Android phones get lite, WebGPU or not (the web runs on WASM)", () => {
+    expect(autoWebTier({ userAgent: ANDROID, gpu, deviceMemory: 8 })).toBe("lite");
     expect(autoWebTier({ userAgent: ANDROID })).toBe("lite");
+    expect(autoWebTier({ userAgent: "Mozilla/5.0 (X11; Linux x86_64) Chrome/142.0", userAgentData: { mobile: false }, gpu })).toBe("full");
     expect(autoWebTier({ userAgent: ANDROID, gpu, deviceMemory: 2 })).toBe("lite");
   });
 });

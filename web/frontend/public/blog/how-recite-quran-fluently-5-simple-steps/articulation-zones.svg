@@ -1,0 +1,83 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 400" role="img" aria-label="The 17 articulation points grouped into five zones: throat 3, tongue 10, lips 2, nose 1, and the open space of the mouth 1. Below, six letter pairs learners often confuse: ح and ه, ع and أ, ق and ك, ص and س, ط and ت, ض and د.">
+<title>The 17 articulation points grouped into five zones: throat 3, tongue 10, lips 2, nose 1, and the open space of the mouth 1. Below, six letter pairs learners often confuse: ح and ه, ع and أ, ق and ك, ص and س, ط and ت, ض and د.</title>
+<defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2536F5"/><stop offset=".5" stop-color="#1B29E0"/><stop offset="1" stop-color="#0F1899"/></linearGradient></defs>
+<style>
+text{font-family:"Bricolage Grotesque",ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;fill:#FCFBF7;font-weight:600}
+.k{font-size:16px;font-weight:600;letter-spacing:.08em;fill-opacity:.7}
+.m{fill-opacity:.7;font-weight:500}
+.c{text-anchor:middle}
+.ink{fill:#14151A}
+.ar{font-family:"IBM Plex Sans Arabic","Geeza Pro","Noto Sans Arabic",sans-serif;font-weight:500}
+.flow{fill:none;stroke-linecap:round;animation:flow 1s linear infinite}
+@keyframes flow{to{stroke-dashoffset:-16}}
+.z0{animation:z0 10s infinite}@keyframes z0{0%,0%{stroke:#FCFBF7;stroke-opacity:.25}2%,18%{stroke:#FFA34D;stroke-opacity:1}20%,100%{stroke:#FCFBF7;stroke-opacity:.25}}
+.z1{animation:z1 10s infinite}@keyframes z1{0%,20%{stroke:#FCFBF7;stroke-opacity:.25}22%,38%{stroke:#FFA34D;stroke-opacity:1}40%,100%{stroke:#FCFBF7;stroke-opacity:.25}}
+.z2{animation:z2 10s infinite}@keyframes z2{0%,40%{stroke:#FCFBF7;stroke-opacity:.25}42%,58%{stroke:#FFA34D;stroke-opacity:1}60%,100%{stroke:#FCFBF7;stroke-opacity:.25}}
+.z3{animation:z3 10s infinite}@keyframes z3{0%,60%{stroke:#FCFBF7;stroke-opacity:.25}62%,78%{stroke:#FFA34D;stroke-opacity:1}80%,100%{stroke:#FCFBF7;stroke-opacity:.25}}
+.z4{animation:z4 10s infinite}@keyframes z4{0%,80%{stroke:#FCFBF7;stroke-opacity:.25}82%,98%{stroke:#FFA34D;stroke-opacity:1}100%,100%{stroke:#FCFBF7;stroke-opacity:.25}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}}
+</style>
+<rect width="720" height="400" fill="url(#bg)"/>
+<text class="k" x="32" y="46">17 POINTS, 5 ZONES</text>
+<rect class="z0" x="32.0" y="66" width="122" height="184" rx="16" fill="#FCFBF7" fill-opacity=".1" stroke="#FCFBF7" stroke-opacity=".25" stroke-width="2"/>
+<text class="c" x="93.0" y="96" style="font-size:17px">Throat</text>
+<text class="c ar m" x="93.0" y="128" style="font-size:19px">الْحَلْق</text>
+<text class="c" x="93.0" y="178" style="font-size:36px;fill:#FFA34D">3</text>
+<text class="c m" x="93.0" y="198" style="font-size:13px">points</text>
+<text class="c ar" x="93.0" y="234" style="font-size:18px">ء ه ع ح غ خ</text>
+<rect class="z1" x="165.5" y="66" width="122" height="184" rx="16" fill="#FCFBF7" fill-opacity=".1" stroke="#FCFBF7" stroke-opacity=".25" stroke-width="2"/>
+<text class="c" x="226.5" y="96" style="font-size:17px">Tongue</text>
+<text class="c ar m" x="226.5" y="128" style="font-size:19px">اللِّسَان</text>
+<text class="c" x="226.5" y="178" style="font-size:36px;fill:#FFA34D">10</text>
+<text class="c m" x="226.5" y="198" style="font-size:13px">points</text>
+<text class="c m" x="226.5" y="234" style="font-size:14px">18 letters</text>
+<rect class="z2" x="299.0" y="66" width="122" height="184" rx="16" fill="#FCFBF7" fill-opacity=".1" stroke="#FCFBF7" stroke-opacity=".25" stroke-width="2"/>
+<text class="c" x="360.0" y="96" style="font-size:17px">Lips</text>
+<text class="c ar m" x="360.0" y="128" style="font-size:19px">الشَّفَتَان</text>
+<text class="c" x="360.0" y="178" style="font-size:36px;fill:#FFA34D">2</text>
+<text class="c m" x="360.0" y="198" style="font-size:13px">points</text>
+<text class="c ar" x="360.0" y="234" style="font-size:18px">ف ب م و</text>
+<rect class="z3" x="432.5" y="66" width="122" height="184" rx="16" fill="#FCFBF7" fill-opacity=".1" stroke="#FCFBF7" stroke-opacity=".25" stroke-width="2"/>
+<text class="c" x="493.5" y="96" style="font-size:17px">Nose</text>
+<text class="c ar m" x="493.5" y="128" style="font-size:19px">الْخَيْشُوم</text>
+<text class="c" x="493.5" y="178" style="font-size:36px;fill:#FFA34D">1</text>
+<text class="c m" x="493.5" y="198" style="font-size:13px">point</text>
+<text class="c ar" x="493.5" y="234" style="font-size:18px">غُنَّة</text>
+<rect class="z4" x="566.0" y="66" width="122" height="184" rx="16" fill="#FCFBF7" fill-opacity=".1" stroke="#FCFBF7" stroke-opacity=".25" stroke-width="2"/>
+<text class="c" x="627.0" y="96" style="font-size:17px">Open space</text>
+<text class="c ar m" x="627.0" y="128" style="font-size:19px">الْجَوْف</text>
+<text class="c" x="627.0" y="178" style="font-size:36px;fill:#FFA34D">1</text>
+<text class="c m" x="627.0" y="198" style="font-size:13px">point</text>
+<text class="c ar" x="627.0" y="234" style="font-size:18px">ا و ي</text>
+<text class="k" x="32" y="288">SIX PAIRS TO KEEP APART</text>
+<rect x="32.0" y="302" width="99" height="66" rx="14" fill="#FCFBF7"/>
+<text class="c ar ink" x="54.5" y="338" style="font-size:24px">ح</text>
+<text class="c ink" x="81.5" y="336" style="font-size:16px;fill-opacity:.4">/</text>
+<text class="c ar ink" x="108.5" y="338" style="font-size:24px">ه</text>
+<text class="c ink" x="81.5" y="358" style="font-size:11.5px;font-weight:500;fill-opacity:.7">middle vs deep</text>
+<rect x="143.4" y="302" width="99" height="66" rx="14" fill="#FCFBF7"/>
+<text class="c ar ink" x="165.9" y="338" style="font-size:24px">ع</text>
+<text class="c ink" x="192.9" y="336" style="font-size:16px;fill-opacity:.4">/</text>
+<text class="c ar ink" x="219.9" y="338" style="font-size:24px">أ</text>
+<text class="c ink" x="192.9" y="358" style="font-size:11.5px;font-weight:500;fill-opacity:.7">middle vs deep</text>
+<rect x="254.8" y="302" width="99" height="66" rx="14" fill="#FCFBF7"/>
+<text class="c ar ink" x="277.3" y="338" style="font-size:24px">ق</text>
+<text class="c ink" x="304.3" y="336" style="font-size:16px;fill-opacity:.4">/</text>
+<text class="c ar ink" x="331.3" y="338" style="font-size:24px">ك</text>
+<text class="c ink" x="304.3" y="358" style="font-size:11.5px;font-weight:500;fill-opacity:.7">heavy vs light</text>
+<rect x="366.2" y="302" width="99" height="66" rx="14" fill="#FCFBF7"/>
+<text class="c ar ink" x="388.7" y="338" style="font-size:24px">ص</text>
+<text class="c ink" x="415.7" y="336" style="font-size:16px;fill-opacity:.4">/</text>
+<text class="c ar ink" x="442.7" y="338" style="font-size:24px">س</text>
+<text class="c ink" x="415.7" y="358" style="font-size:11.5px;font-weight:500;fill-opacity:.7">heavy vs light</text>
+<rect x="477.6" y="302" width="99" height="66" rx="14" fill="#FCFBF7"/>
+<text class="c ar ink" x="500.1" y="338" style="font-size:24px">ط</text>
+<text class="c ink" x="527.1" y="336" style="font-size:16px;fill-opacity:.4">/</text>
+<text class="c ar ink" x="554.1" y="338" style="font-size:24px">ت</text>
+<text class="c ink" x="527.1" y="358" style="font-size:11.5px;font-weight:500;fill-opacity:.7">heavy vs light</text>
+<rect x="589.0" y="302" width="99" height="66" rx="14" fill="#FCFBF7"/>
+<text class="c ar ink" x="611.5" y="338" style="font-size:24px">ض</text>
+<text class="c ink" x="638.5" y="336" style="font-size:16px;fill-opacity:.4">/</text>
+<text class="c ar ink" x="665.5" y="338" style="font-size:24px">د</text>
+<text class="c ink" x="638.5" y="358" style="font-size:11.5px;font-weight:500;fill-opacity:.7">heavy vs light</text>
+</svg>
