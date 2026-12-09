@@ -14,7 +14,9 @@ This page explains what happens to a recording you send from [tilawa.dev/help](h
 
 ## Tilawa in an app is different
 
-The Tilawa engine that follows your recitation runs on your own device. When you use the [tilawa.dev demo](https://tilawa.dev/), or an app built with Tilawa, your audio is not uploaded. Only the contributor page at tilawa.dev/help sends recordings, and only when you choose to. Other apps that use Tilawa have their own privacy policies.
+The Tilawa engine that follows your recitation runs on your own device. When you use the [tilawa.dev demo](https://tilawa.dev/), or an app built with Tilawa, your audio is not uploaded unless you choose to send it: from the contributor page at tilawa.dev/help, or from an app that offers to report a mistake to the Tilawa team. An app that sends you here must show you the wording below and use this policy's version. Other apps that use Tilawa have their own privacy policies.
+
+The engine also sends the Tilawa team anonymous usage counts, unless the app turns them off: that a recitation session started, how long it lasted, which app and engine version ran it, and errors. They carry a random install id, never audio, words, Quran positions, names or IP addresses. See [telemetry](telemetry.md) for exactly what is sent.
 
 ## What you agree to
 

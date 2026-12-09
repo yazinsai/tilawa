@@ -10,11 +10,13 @@ import { MODEL_SETS } from "./registry.js";
 import type { ModelSet } from "./registry.js";
 import { DEFAULTS, REFERENCES } from "./defaults.js";
 import type { ReferenceFile } from "./defaults.js";
-import { ModelBudgetError, ModelIntegrityError, TilawaLoadError, abortError, isAbortError } from "./errors.js";
+import { ModelBudgetError, ModelIntegrityError, SessionEndedError, TilawaLoadError, abortError, isAbortError } from "./errors.js";
 import type { LoadStage } from "./errors.js";
 import { createEngine, internals } from "./session.js";
 import type { CapabilityEvent, EngineEvent, MemorizationPassage, SessionPolicy, TilawaSession } from "./session.js";
 import { sha256Hex } from "./util.js";
+import { createTelemetry } from "./telemetry.js";
+import type { Telemetry, TelemetryDefaults, TelemetryOptions } from "./telemetry.js";
 
 export const BUNDLED_PHRASES = phrasesV1 as PhraseAsset;
 
@@ -54,6 +56,11 @@ export interface TilawaOptions {
   signal?: AbortSignal;
   /** Keep every session's evidence for `session.evidence()` (bug reports, benchmarks). Default false. */
   recordEvidence?: boolean;
+  /**
+   * Anonymous usage counts and errors, sent to tilawa.dev (docs/telemetry.md): never audio, text or positions.
+   * On by default; `false` turns it off (or `TILAWA_TELEMETRY=0` on Node).
+   */
+  telemetry?: false | TelemetryOptions;
 }
 
 export interface TilawaModelInfo {
@@ -124,6 +131,8 @@ export interface Platform<O extends TilawaOptions> {
   loadModel(o: O, ctx: LoadContext): Promise<{ model: LoadedModel; info: TilawaModelInfo }>;
   loadReference(o: O, ctx: LoadContext, ref: ReferenceFile): Promise<ReferenceAsset | ReferenceAssetV3>;
   listen(session: TilawaSession, options?: MicrophoneOptions): Promise<Microphone>;
+  /** Telemetry's platform name and default app and store. */
+  telemetry?(o: O): TelemetryDefaults;
 }
 
 const passThrough = (e: unknown) =>
@@ -145,6 +154,17 @@ export function infoFor(model: LoadedModel, registry: ModelRegistry, fallbacks: 
 }
 
 export async function createTilawaWith<O extends TilawaOptions>(platform: Platform<O>, o: O): Promise<Tilawa> {
+  const telemetry = createTelemetry(o.telemetry, () => platform.telemetry?.(o) ?? { platform: "unknown", app: "unknown" });
+  try {
+    return await load(platform, o, telemetry);
+  } catch (e) {
+    if (!isAbortError(e)) telemetry.error(e);
+    telemetry.close();
+    throw e;
+  }
+}
+
+async function load<O extends TilawaOptions>(platform: Platform<O>, o: O, telemetry: Telemetry): Promise<Tilawa> {
   const signal = o.signal;
   if (signal?.aborted) throw abortError(signal);
   const set = MODEL_SETS[o.models ?? DEFAULTS.models];
@@ -212,11 +232,18 @@ export async function createTilawaWith<O extends TilawaOptions>(platform: Platfo
     return fail(new TilawaLoadError("reference", e));
   }
 
+  telemetry.model = { id: info.id, version: info.version };
   const sessions = new Set<TilawaSession>();
   let disposed = false;
   const track = (s: TilawaSession) => {
     sessions.add(s);
-    internals.get(s)!.onClose(() => sessions.delete(s));
+    telemetry.send({ type: "session_start", mode: s.mode });
+    const hooks = internals.get(s)!;
+    hooks.onFail((e) => telemetry.error(e));
+    hooks.onClose(() => {
+      sessions.delete(s);
+      telemetry.send({ type: "session_end", mode: s.mode, durationMs: Math.round(s.now()) });
+    });
     return s;
   };
   const live = () => {
@@ -225,7 +252,11 @@ export async function createTilawaWith<O extends TilawaOptions>(platform: Platfo
   return {
     startFreeRecitation: (policy) => (live(), track(engine.startFreeRecitation(policy))),
     startMemorization: (passage, policy) => (live(), track(engine.startMemorization(passage, policy))),
-    listen: (session, options) => platform.listen(session, options),
+    listen: (session, options) =>
+      platform.listen(session, options).catch((e) => {
+        if (!(e instanceof SessionEndedError)) telemetry.error(e);
+        throw e;
+      }),
     get capabilities() {
       return engine.capabilities;
     },
@@ -234,6 +265,7 @@ export async function createTilawaWith<O extends TilawaOptions>(platform: Platfo
       if (disposed) return;
       disposed = true;
       for (const s of [...sessions]) s.dispose();
+      telemetry.close();
       if (owned) await owned.backend.release();
     },
   };

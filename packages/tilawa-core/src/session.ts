@@ -118,7 +118,10 @@ export interface Engine {
 }
 
 /** Internal: the hooks `listen()` and the Tilawa instance use. */
-export const internals = new WeakMap<TilawaSession, { setVad(on: boolean): void; onClose(fn: () => void): void }>();
+export const internals = new WeakMap<
+  TilawaSession,
+  { setVad(on: boolean): void; onClose(fn: () => void): void; onFail(fn: (e: unknown) => void): void }
+>();
 
 export function resolvePolicy(p: SessionPolicy = {}, frameMs: number): ResolvedSessionPolicy {
   return {
@@ -196,6 +199,7 @@ function wrap(
   let running = false;
   const idlers: (() => void)[] = [];
   let ending: Promise<EngineEvent[]> | null = null;
+  let onFail: (e: unknown) => void = () => {};
 
   // The research session calls a new subscriber with its capabilities at once; ours get the V1 ones instead.
   let attached = false;
@@ -298,6 +302,7 @@ function wrap(
         } catch (e) {
           failed = true;
           if (state !== "disposed") state = "ended";
+          onFail(e);
           close();
           throw e;
         }
@@ -312,7 +317,12 @@ function wrap(
         if (failed || !inner) return [];
         // The listener flushes its resampler's tail into the model at end; so does the tap.
         if (resampler) deliver(resampler.flush());
-        return inner.end();
+        try {
+          return await inner.end();
+        } catch (e) {
+          onFail(e);
+          throw e;
+        }
       });
       ending.then(
         () => {
@@ -364,6 +374,7 @@ function wrap(
   internals.set(session, {
     setVad: (on) => void (vad = on),
     onClose: (fn) => (state === "ended" || state === "disposed" ? fn() : void closers.push(fn)),
+    onFail: (fn) => void (onFail = fn),
   });
   return session;
 }

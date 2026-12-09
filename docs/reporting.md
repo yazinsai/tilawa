@@ -54,7 +54,7 @@ stopButton.onclick = async () => {
 1. `createRecorder(session, options)` starts keeping recent audio, in memory, from the moment it is created. Create it right after starting the session.
 2. `recorder.report(...)` cuts a clip around the moment and resolves with a `TilawaReport`.
 3. `encodeReport(report)` gives you the artifact: `report.json` (text) and `audio.wav` (bytes).
-4. `sendReport(report, { endpoint })` uploads it. Use your own endpoint, or see [sending to Tilawa](#sending-reports-to-tilawa).
+4. `sendReport(report, { endpoint })` uploads it to your endpoint. Without `endpoint` it goes to the Tilawa team: see [sending to Tilawa](#sending-reports-to-tilawa).
 5. `recorder.dispose()` drops every retained sample.
 
 `source` is required: a short tag for your app (1 to 128 characters). `consent` is required to build a report; see [consent](#consent).
@@ -185,14 +185,16 @@ The recorder validates every report it builds, and `sendReport` validates again 
 
 ```ts
 const receipt = await sendReport(report, {
-  endpoint: "https://reports.example.com/tilawa", // required; nothing is built in
-  headers: {},                                    // optional, e.g. an ingestion key from your server
+  endpoint: "https://reports.example.com/tilawa", // leave the key out for TILAWA_REPORTS_ENDPOINT (the Tilawa team's)
+  headers: {},                                    // optional, e.g. an ingestion key from your server; needs endpoint
   retries: 3,                                     // default 3: on network errors, 429 and 5xx
   backoffMs: 500,                                 // default 500, doubled per retry
   signal,                                         // optional AbortSignal
 });
 // receipt: { reportId, receivedAt, deleteToken, duplicate, status }
 ```
+
+Only a missing `endpoint` key means the Tilawa team's endpoint. `endpoint: undefined` or `""` (say, an unset environment variable) throws, and so do `headers` without an `endpoint`, so your audio and keys never go to tilawa.dev by mistake.
 
 - It POSTs `multipart/form-data` with two parts: `report` (`report.json`, `application/json`) and `audio` (`audio.wav`, `audio/wav`).
 - Every retry sends the exact same bytes. Servers deduplicate on `reportId`.
@@ -261,12 +263,64 @@ Python services can use `tools/report_validate.py`, which mirrors the TypeScript
 
 ## Sending reports to Tilawa
 
-If you would like your readers' reports to help improve the Tilawa model, there are two options:
+The quickest way to tell us the model got something wrong: call `sendReport` without an `endpoint`. It posts to `TILAWA_REPORTS_ENDPOINT` (`https://tilawa.dev/help/api/v2/reports`), which takes reports from any website or app, browser or native, with no key.
+
+```ts
+import { createRecorder, sendReport } from "@tilawa/core/report";
+
+const recorder = createRecorder(session, {
+  source: "com.example.hifz", // your app id: we see which app each report came from
+  consent: { policy: "tilawa-help-report", version: "2026-11-report-1", send: true, training: false, publicDataset: false },
+});
+// The reader taps "That's not a mistake" under a warning, after agreeing to send it:
+const report = await recorder.report({ kind: "false_warning", eventId: warning.id, claim: { answer: "no" } });
+const { deleteToken } = await sendReport(report); // show the delete token to the reader once
+```
+
+- **Consent is required.** Nothing is sent without `consent.send: true`, and the server only accepts the consent versions it knows. Show your readers the wording of policy `tilawa-help-report`, version `2026-11-report-1` (see [privacy](privacy.md#what-you-agree-to)), before they send, and put that version in `consent`. Other versions get `400` with `consent.version`.
+- **`source`** names your app in our review queue. Use your bundle id, package name or domain, never anything about the reader. Without a key we can't check it, so it is recorded as `unverified:<source>`.
+- **Limits.** 20 reports per hour per network address, a shared hourly limit across all apps sending without a key, and the size limits above. A `429` is retried by `sendReport`.
+- Reports sent there are handled under the [Tilawa privacy policy](privacy.md).
+
+Other options:
 
 1. **Share from your own endpoint.** Collect with your own server as above, then share reports with the Tilawa team when your readers' consent allows it.
-2. **A scoped ingestion key.** The Tilawa team can issue a per-app key for `https://tilawa.dev/help/api/v2/reports`. It can only upload: it can't list, read or delete. Use it **only from your server**, never in browser code or a shipped app binary, where anyone could extract it. Send it as `headers: { Authorization: "Bearer <key>" }`. Ask at help@tilawa.dev.
+2. **A scoped ingestion key**, for uploads from your server (for example to lift the per-address limit). The Tilawa team can issue a per-app key for the same endpoint. It can only upload: it can't list, read or delete, and the report's `source` is recorded as the key's app. Use it **only from your server**, never in browser code or a shipped app binary, where anyone could extract it. Send it as `sendReport(report, { endpoint: TILAWA_REPORTS_ENDPOINT, headers: { Authorization: "Bearer <key>" } })`. Ask at help@tilawa.dev.
 
-The tilawa.dev endpoint only accepts consent versions on its allowlist. Apps sending there must show their readers the wording of policy `tilawa-help-report`, version `2026-11-report-1` (see [privacy](privacy.md#what-you-agree-to)), and send that version in `consent`. Reports sent there are handled under the [Tilawa privacy policy](privacy.md).
+## Native apps
+
+The Swift, Android and Flutter SDKs build the same report with the same recorder (it runs inside their embedded engine) and upload the same two files, so a server or triage tool can't tell them apart. Recording is off until you call `startRecording`. Nothing is sent until you call `sendReport`, and a report is built or sent only with consent whose `send` is true.
+
+```swift
+// Swift (iOS, macOS)
+let recorder = try await session.startRecording(source: "com.example.hifz", consent: consent) // ReportConsent(policy:version:send:)
+let report = try await recorder.report(.falseWarning, eventId: warning.id, claim: ReportClaim(answer: .no))
+let receipt = try await Tilawa.sendReport(report)          // the Tilawa team's endpoint
+// or: try await Tilawa.sendReport(report, to: URL(string: "https://reports.example.com/tilawa")!, headers: [...])
+recorder.dispose()
+```
+
+```kotlin
+// Android
+val recorder = session.startRecording("com.example.hifz", consent) // ReportConsent(policy, version, send = true)
+val report = recorder.report(IncidentKind.FalseWarning, eventId = warning.id, claim = ReportClaim(ReportClaim.Answer.No))
+val receipt = Tilawa.sendReport(report)                    // or Tilawa.sendReport(report, "https://reports.example.com/tilawa", headers)
+recorder.dispose()
+```
+
+```dart
+// Flutter (iOS, macOS, Android, web)
+final recorder = await session.startRecording(source: 'com.example.hifz', consent: consent);
+final report = await recorder.report(IncidentKind.falseWarning, eventId: warning.id, claim: const ReportClaim(answer: ClaimAnswer.no));
+final receipt = await Tilawa.sendReport(report); // or endpoint: '...', headers: {...}
+await recorder.dispose();
+```
+
+- The recorder keeps the last 45 s in memory (ring mode, 10 s before and 5 s after each moment) and drops it on `dispose()`, or 10 minutes after the session ends.
+- A report's `json` holds `report.json` and its `wav` holds `audio.wav`. To send one later, save both and rebuild it with `TilawaReport(json:wav:)` (Swift) or `TilawaReport(json, wav)` (Kotlin, Dart).
+- The upload is a multipart POST from the host (`URLSession`, `HttpURLConnection`, or `@tilawa/core/report` on the web), with the same parts and retries as `sendReport` above: the same bytes again on network errors, 429 and 5xx, so a retry never stores a report twice. Without an endpoint it goes to `TILAWA_REPORTS_ENDPOINT`. Headers go only to an endpoint you name.
+- Errors: `ConsentError` without consent, `ReportSendError` for any other 4xx or once the retries run out (the HTTP status is `reason` in Swift and `detail` in Kotlin and Dart).
+- Not yet native: take mode, `mark()`, `contribution()` and evidence. Use `@tilawa/core/report` for those.
 
 ## Consent
 

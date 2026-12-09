@@ -15,11 +15,14 @@ export interface ReportReceipt {
   status: number;
 }
 
+/** Where `sendReport` sends without an `endpoint`: the Tilawa team's private report collection (docs/reporting.md). */
+export const TILAWA_REPORTS_ENDPOINT = "https://tilawa.dev/help/api/v2/reports";
+
 export interface SendReportOptions {
-  /** The app's own collection endpoint, e.g. `https://tilawa.dev/help/api/v2/reports`. Required: nothing is built in. */
-  endpoint: string;
+  /** Your own collection endpoint. Leave the key out for `TILAWA_REPORTS_ENDPOINT`, the Tilawa team's; an empty or `undefined` value throws. */
+  endpoint?: string;
   fetch?: typeof globalThis.fetch;
-  /** Extra headers, e.g. a scoped per-app ingestion key. Never baked into the SDK. */
+  /** Extra headers, e.g. a scoped per-app ingestion key. Never baked into the SDK. Needs `endpoint`. */
   headers?: Record<string, string>;
   signal?: AbortSignal;
   /** Retries after the first attempt, on network errors, 429 and 5xx. Default 3. */
@@ -37,11 +40,17 @@ export class ReportSendError extends Error {
 }
 
 /**
- * POSTs multipart `report` (report.json) + `audio` (audio.wav) to the app's endpoint. Idempotent on `reportId`, so
+ * POSTs multipart `report` (report.json) + `audio` (audio.wav) to `endpoint` (default: the Tilawa team's). Idempotent on `reportId`, so
  * retries are safe and a 200 duplicate reply counts as success (409 does not). This is the only network I/O in @tilawa/core/report.
  */
-export async function sendReport(report: TilawaReport, options: SendReportOptions): Promise<ReportReceipt> {
-  if (!options || typeof options.endpoint !== "string" || !options.endpoint) throw new TypeError("sendReport needs options.endpoint");
+export async function sendReport(report: TilawaReport, options: SendReportOptions = {}): Promise<ReportReceipt> {
+  // The default applies only when no endpoint is named at all: an app's endpoint that came out empty (an unset
+  // environment variable) must fail, not send its audio and headers to the Tilawa team.
+  const own = "endpoint" in options;
+  const endpoint = own ? options.endpoint : TILAWA_REPORTS_ENDPOINT;
+  if (typeof endpoint !== "string" || !endpoint) throw new TypeError("sendReport: options.endpoint must be a URL");
+  if (!own && options.headers && Object.keys(options.headers).length)
+    throw new TypeError("sendReport: options.headers go only to an endpoint you name; pass options.endpoint (TILAWA_REPORTS_ENDPOINT to send them to the Tilawa team)");
   if (report?.consent?.send !== true) throw new ConsentError();
   const { json, wav } = encodeReport(report);
   const valid = await validateReport(json, wav);
@@ -62,7 +71,7 @@ export async function sendReport(report: TilawaReport, options: SendReportOption
     options.signal?.throwIfAborted?.();
     let res: Response;
     try {
-      res = await doFetch(options.endpoint, {
+      res = await doFetch(endpoint, {
         method: "POST",
         body,
         headers: { ...(options.headers ?? {}), "content-type": `multipart/form-data; boundary=${boundary}` },

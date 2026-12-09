@@ -120,6 +120,8 @@ function loadTilawa(): Promise<Tilawa> {
     ortVersion = ort.env.versions?.web ?? "";
     return web.createTilawa({
       assetBase: ASSET_BASE,
+      // The server that serves this page counts it (tilawa.dev in production; the local server in e2e runs).
+      telemetry: { endpoint: new URL("/api/v1/telemetry", location.href).href },
       tier: TIER,
       signal: abort.signal,
       onProgress: (p: LoadProgress) => {

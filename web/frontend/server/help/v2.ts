@@ -23,6 +23,15 @@ export interface HelpV2Config {
   legacyDir: string;
   consentVersions: string[];
   allowedOrigins: string[];
+  /** Origins whose reports may keep their own `source` (tilawa.dev/help). Every other unkeyed report's is marked `unverified:`. */
+  firstPartyOrigins: string[];
+  /** Global token bucket over all unkeyed uploads from outside `firstPartyOrigins`, on top of the per-IP one. */
+  publicReportsPerHour: number;
+  /**
+   * Global token bucket over unkeyed uploads whose `Origin` is in `firstPartyOrigins`. Any client can send that header,
+   * so these uploads are capped too, apart from the public bucket so a flood of either can't starve the other.
+   */
+  firstPartyReportsPerHour: number;
   /** sha256(hex) of an ingestion key -> app id recorded as the report's source. */
   ingestKeys: Map<string, string>;
   reportsPerHour: number;
@@ -49,7 +58,11 @@ export function configFromEnv(env = process.env): HelpV2Config {
     dir: resolve(env.HELP_V2_DIR ?? join(legacyDir, "v2")),
     legacyDir,
     consentVersions: list(env.HELP_REPORT_CONSENT_VERSIONS),
-    allowedOrigins: list(env.HELP_ALLOWED_ORIGINS ?? "https://tilawa.dev"),
+    // "*": any app may send (consent, the validator, the rate limit and the disk guard still apply).
+    allowedOrigins: list(env.HELP_ALLOWED_ORIGINS ?? "*"),
+    firstPartyOrigins: list(env.HELP_FIRST_PARTY_ORIGINS ?? "https://tilawa.dev"),
+    publicReportsPerHour: Number(env.HELP_PUBLIC_REPORTS_PER_HOUR ?? 200),
+    firstPartyReportsPerHour: Number(env.HELP_FIRST_PARTY_REPORTS_PER_HOUR ?? 1000),
     ingestKeys: parseIngestKeys(env.HELP_INGEST_KEY_HASHES),
     reportsPerHour: Number(env.HELP_REPORTS_PER_HOUR ?? 20),
     deleteRetentionMs: Number(env.HELP_DELETE_RETENTION_DAYS ?? 30) * 86_400_000,
@@ -64,11 +77,11 @@ export const MAX_BODY_BYTES = MAX_REPORT_JSON_BYTES + MAX_WAV_BYTES + 64 * 1024;
 const sha256 = (data: string | Uint8Array) => createHash("sha256").update(data).digest("hex");
 const safeEqualHex = (a: string, b: string) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
 
-/** In-memory token bucket per key: `capacity` tokens, refilled evenly over an hour. */
+/** In-memory token bucket per key: `capacity` tokens, refilled evenly over an hour. Returns 0, or seconds to wait. */
 export function tokenBucket(capacity: number, now: () => number) {
   const buckets = new Map<string, { tokens: number; at: number }>();
   const rate = capacity / 3_600_000;
-  return (key: string): number => {
+  return (key: string, cost = 1): number => {
     const t = now();
     if (buckets.size > 10_000) {
       for (const [k, b] of buckets) if (b.tokens + (t - b.at) * rate >= capacity) buckets.delete(k);
@@ -77,12 +90,22 @@ export function tokenBucket(capacity: number, now: () => number) {
     b.tokens = Math.min(capacity, b.tokens + (t - b.at) * rate);
     b.at = t;
     buckets.set(key, b);
-    if (b.tokens >= 1) {
-      b.tokens -= 1;
+    if (b.tokens >= cost) {
+      b.tokens -= cost;
       return 0;
     }
-    return Math.ceil((1 - b.tokens) / rate / 1000); // seconds until the next token
+    return Math.ceil((cost - b.tokens) / rate / 1000); // seconds until enough tokens
   };
+}
+
+/** Free bytes on the filesystem holding `dir`; Infinity when it can't be read. */
+export async function freeBytes(dir: string): Promise<number> {
+  try {
+    const s = await statfs(dir);
+    return s.bavail * s.bsize;
+  } catch {
+    return Infinity;
+  }
 }
 
 /** Serializes async sections within this process. */
@@ -121,7 +144,8 @@ interface StoredReceipt {
   audioSha256: string;
   deleteTokenSha256: string[];
   source: string;
-  ingest: { via: "origin"; origin: string } | { via: "key"; app: string };
+  /** `public`: no Origin header (a native app or server) under `HELP_ALLOWED_ORIGINS=*`. */
+  ingest: { via: "origin"; origin: string } | { via: "key"; app: string } | { via: "public" };
 }
 
 const MAX_TOKENS_PER_REPORT = 8;
@@ -136,6 +160,8 @@ export function createHelpV2(config: HelpV2Config = configFromEnv()) {
   const legacySubmissions = join(config.legacyDir, "submissions.jsonl");
   const locked = mutex();
   const take = tokenBucket(config.reportsPerHour, config.now);
+  const takePublic = tokenBucket(config.publicReportsPerHour, config.now);
+  const takeFirstParty = tokenBucket(config.firstPartyReportsPerHour, config.now);
   const iso = () => new Date(config.now()).toISOString();
 
   const appendIndex = async (row: Record<string, unknown>) => {
@@ -192,15 +218,6 @@ export function createHelpV2(config: HelpV2Config = configFromEnv()) {
     return { token, hash: sha256(token) };
   };
 
-  const freeBytes = async () => {
-    try {
-      const s = await statfs(config.dir);
-      return s.bavail * s.bsize;
-    } catch {
-      return Infinity;
-    }
-  };
-
   const app = new Hono();
 
   // Data responses: never cached, never embeddable cross-origin, never sniffed.
@@ -211,10 +228,11 @@ export function createHelpV2(config: HelpV2Config = configFromEnv()) {
     c.header("Cross-Origin-Resource-Policy", "same-origin");
   });
 
-  // CORS for POST/DELETE from allowlisted origins only; no credentials.
+  // CORS for POST/DELETE from allowlisted origins (or any, with "*"); no credentials.
+  const anyOrigin = config.allowedOrigins.includes("*");
   const originAllowed = (c: Context) => {
     const origin = c.req.header("origin");
-    return origin && config.allowedOrigins.includes(origin) ? origin : null;
+    return origin && (anyOrigin || config.allowedOrigins.includes(origin)) ? origin : null;
   };
   const preflight = (methods: string) => (c: Context) => {
     const origin = originAllowed(c);
@@ -257,8 +275,9 @@ export function createHelpV2(config: HelpV2Config = configFromEnv()) {
         ingest = { via: "key", app };
       } else {
         const origin = originAllowed(c);
-        if (!origin) return c.json({ error: "origin_not_allowed" }, 403);
-        ingest = { via: "origin", origin };
+        if (origin) ingest = { via: "origin", origin };
+        else if (anyOrigin && c.req.header("origin") === undefined) ingest = { via: "public" };
+        else return c.json({ error: "origin_not_allowed" }, 403);
       }
 
       let form: FormData;
@@ -305,7 +324,12 @@ export function createHelpV2(config: HelpV2Config = configFromEnv()) {
           return c.json({ reportId: id, receivedAt: existing.receivedAt, deleteToken: token }, 200);
         }
         if (existsSync(join(dirs.deleted, id))) return c.json({ error: "deleted", reportId: id }, 409);
-        if ((await freeBytes()) < config.minFreeBytes) return c.json({ error: "storage_full" }, 507);
+        if ((await freeBytes(config.dir)) < config.minFreeBytes) return c.json({ error: "storage_full" }, 507);
+        // Anyone may send, and any client can claim a first-party Origin, so many IPs together could still flood the
+        // disk: cap unkeyed uploads as a whole, first-party-origin and other ones in separate buckets. Only a key is exempt.
+        const firstParty = ingest.via === "origin" && config.firstPartyOrigins.includes(ingest.origin);
+        const wait = ingest.via === "key" ? 0 : firstParty ? takeFirstParty("first-party") : takePublic("public");
+        if (wait) return c.json({ error: "rate_limited" }, 429, { "Retry-After": String(wait) });
 
         const { token, hash } = newToken();
         const receipt: StoredReceipt = {
@@ -314,7 +338,9 @@ export function createHelpV2(config: HelpV2Config = configFromEnv()) {
           jsonSha256,
           audioSha256,
           deleteTokenSha256: [hash],
-          source: ingest.via === "key" ? ingest.app : report.source,
+          // Only a key authenticates the sender. A first-party Origin keeps its source (tilawa.dev/help) unauthenticated;
+          // any other claim is marked so it can't pass as /help's.
+          source: ingest.via === "key" ? ingest.app : firstParty ? report.source : `unverified:${report.source}`,
           ingest,
         };
         const staging = join(dirs.tmp, `${id}.${randomBytes(4).toString("hex")}`);

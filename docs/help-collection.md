@@ -17,7 +17,7 @@ persistent storage mounted at `/app/storage`.
 | `GET /help/api/v2/reports/:id/audio` | admin | `audio.wav` (`audio/wav`). |
 | `POST /help/api/v2/admin/purge[?retentionDays=N]` | admin | Purges deleted reports older than the retention window. Returns `{purged:[ids]}`. |
 | `GET /help/api/v2/legacy/submissions` | admin | Read-only copy of the v1 `submissions.jsonl`, byte for byte. Each row keeps its original `consent` version. |
-| `OPTIONS` on the two `reports` paths | anyone | CORS preflight. Allowlisted origins only. POST is allowed on `/reports` and DELETE on `/reports/:id`. No credentials. |
+| `OPTIONS` on the two `reports` paths | anyone | CORS preflight. Allowlisted origins only (any origin with `*`). POST is allowed on `/reports` and DELETE on `/reports/:id`. No credentials. |
 | `GET/HEAD /v2/*`, `/v1/*` | anyone | Immutable SDK assets from `ASSETS_V2_DIR` and `ASSETS_V1_DIR`: `Cache-Control: public, max-age=31536000, immutable`, `Access-Control-Allow-Origin: *`, CORP `cross-origin`, single-range `Range` support. |
 
 "Admin" means `Authorization: Bearer $HELP_ADMIN_TOKEN` or the signed `/admin`
@@ -31,8 +31,11 @@ v1 changes: `/help/api/submit`, `/subscribe`, `/export`, `/subscribers` and
 | Variable | Default | Meaning |
 |---|---|---|
 | `HELP_REPORT_CONSENT_VERSIONS` | *(empty)* | Comma-separated list of accepted `consent.version` values. **Empty rejects every report**, so collection stays off until the consent wording is decided (decision 4 proposes `2026-11-report-1`). |
-| `HELP_ALLOWED_ORIGINS` | `https://tilawa.dev` | Comma-separated browser origins allowed to POST without a key, and allowed CORS. Add `https://www.tilawa.dev` here if that host serves `/help`. |
+| `HELP_ALLOWED_ORIGINS` | `*` | Comma-separated browser origins allowed to POST without a key, and allowed CORS. `*` allows any origin, and requests with no `Origin` header (native apps, servers; recorded as `ingest: { via: "public" }`), so `sendReport`'s default endpoint works from any app. A list (for example `https://tilawa.dev`) limits uploads to those origins again. |
 | `HELP_INGEST_KEY_HASHES` | *(empty)* | Comma-separated `appId=<sha256 hex of key>` entries. A bare hash gets the app id `key-<hash[:8]>`. |
+| `HELP_FIRST_PARTY_ORIGINS` | `https://tilawa.dev` | Origins whose reports keep their own `source`. Every other unkeyed report is recorded as `unverified:<source>`. The `Origin` header is not authentication: any non-browser client can send `Origin: https://tilawa.dev`, so a report that keeps its `source` this way is only claimed to come from `/help`. Only an ingest key proves who sent a report. |
+| `HELP_PUBLIC_REPORTS_PER_HOUR` | `200` | One token bucket shared by all unkeyed uploads from outside `HELP_FIRST_PARTY_ORIGINS`, on top of the per-IP one. |
+| `HELP_FIRST_PARTY_REPORTS_PER_HOUR` | `1000` | A separate token bucket shared by all unkeyed uploads whose `Origin` is in `HELP_FIRST_PARTY_ORIGINS`, on top of the per-IP one. That header can be forged, so these uploads are capped too, apart from the public bucket so a flood of one can't block the other. Only keyed uploads skip the global caps. |
 | `HELP_REPORTS_PER_HOUR` | `20` | Token bucket per IP hash: burst size, refilled evenly over an hour. In memory, so it resets on restart. |
 | `HELP_DELETE_RETENTION_DAYS` | `30` | How long a soft-deleted report keeps its audio before `purge` may drop it. |
 | `HELP_MIN_FREE_BYTES` | `1073741824` | New reports get `507` when the storage filesystem has less free space than this. |
@@ -66,9 +69,18 @@ scale `web` above 1 without replacing that lock.
 
 Delete tokens are 32 random bytes (base64url), shown to the contributor once.
 Only their sha256 is stored. The v2 store holds no IP, user agent or email.
-`source` in the index is the ingest key's app id for keyed uploads, and the
-report's own `source` tag for browser uploads (the latter is kept as
-`claimedSource`).
+`source` in the index is the ingest key's app id for keyed uploads, the
+report's own `source` tag for uploads from `HELP_FIRST_PARTY_ORIGINS`, and
+`unverified:<source tag>` for everything else. The tag itself is kept as
+`claimedSource`, and `ingest` records the channel.
+
+A first-party `source` is not authenticated. Browsers can't fake the `Origin`
+header, but any script or server can, so a report recorded as
+`tilawa.dev/help` with `ingest: { via: "origin" }` may come from anyone who
+sent `Origin: https://tilawa.dev`. Treat it as the report's claim, not proof.
+Such uploads draw on `HELP_FIRST_PARTY_REPORTS_PER_HOUR`, so forging the
+header can't flood the store. Only `ingest: { via: "key" }` identifies the
+sender.
 
 ## Backup
 
@@ -175,7 +187,8 @@ Contract §7 gives two options. Neither puts a secret in browser code.
    limit applies to keys too, so a partner sending from one server IP may need
    a higher `HELP_REPORTS_PER_HOUR`, or a per-key limit added later.
 
-Browser uploads from `HELP_ALLOWED_ORIGINS` (tilawa.dev) need no key. The
-browser's `Origin` header gates them. Non-browser clients can forge that
-header, so the rate limit, the validator, consent and the disk guard are the
-real protections.
+Uploads from `HELP_ALLOWED_ORIGINS` (by default any origin, and native apps
+with no `Origin`) need no key; the receipt's `source` is the report's own
+`source` marked `unverified:`, which names the sending app. Non-browser
+clients can forge the `Origin` header, so the rate limits, the validator,
+consent and the disk guard are the real protections.

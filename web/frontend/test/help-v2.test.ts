@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { makeReport, makeWav, reportForm, sha256 } from "./help-v2-fixture";
 
 process.env.HELP_ADMIN_TOKEN = "admin-test-token";
-const { createHelpV2 } = await import("../server/help/v2");
+const { configFromEnv, createHelpV2 } = await import("../server/help/v2");
 type Config = Parameters<typeof createHelpV2>[0];
 
 const roots: string[] = [];
@@ -23,6 +23,9 @@ async function setup(patch: Partial<NonNullable<Config>> = {}) {
     legacyDir: root,
     consentVersions: ["2026-11-report-1"],
     allowedOrigins: [ORIGIN],
+    firstPartyOrigins: [ORIGIN],
+    publicReportsPerHour: 1000,
+    firstPartyReportsPerHour: 1000,
     ingestKeys: new Map([[sha256(INGEST_KEY), "quran-app"]]),
     reportsPerHour: 20,
     deleteRetentionMs: 30 * 86_400_000,
@@ -149,6 +152,81 @@ describe("POST /reports", () => {
     expect(res.status).toBe(201);
     const row = JSON.parse((await readFile(join(config.dir, "index.jsonl"), "utf8")).trim());
     expect(row).toMatchObject({ source: "quran-app", claimedSource: "claims-to-be-tilawa", ingest: { via: "key", app: "quran-app" } });
+  });
+
+  test('HELP_ALLOWED_ORIGINS="*" (the default) takes reports from any app, keeping its source marked unverified', async () => {
+    const { app, config } = await setup({ allowedOrigins: ["*"] });
+    const wav = makeWav(500);
+    const web = await post(app, reportForm(makeReport(wav, (r) => (r.source = "hifz.example")), wav), { origin: "https://hifz.example" });
+    expect(web.status).toBe(201);
+    expect(web.headers.get("access-control-allow-origin")).toBe("https://hifz.example");
+    const pre = await app.request("/reports", { method: "OPTIONS", headers: { origin: "https://hifz.example", "access-control-request-method": "POST" } });
+    expect(pre.status).toBe(204);
+    expect(pre.headers.get("access-control-allow-origin")).toBe("https://hifz.example");
+    const native = await post(app, reportForm(makeReport(wav, (r) => (r.source = "com.example.hifz")), wav), {});
+    expect(native.status).toBe(201);
+    const rows = (await readFile(join(config.dir, "index.jsonl"), "utf8")).trim().split("\n").map((l) => JSON.parse(l));
+    expect(rows.map((r) => [r.source, r.ingest])).toEqual([
+      ["unverified:hifz.example", { via: "origin", origin: "https://hifz.example" }],
+      ["unverified:com.example.hifz", { via: "public" }],
+    ]);
+    // Consent stays mandatory: a report without send consent is refused for everyone.
+    const refused = await post(app, reportForm(makeReport(wav, (r) => (r.consent.send = false)), wav), { origin: "https://hifz.example" });
+    expect(refused.status).toBe(400);
+    expect(configFromEnv({}).allowedOrigins).toEqual(["*"]);
+  });
+
+  test("only a first-party origin can claim the tilawa.dev/help source; the admin list shows the channel", async () => {
+    const { app } = await setup({ allowedOrigins: ["*"] });
+    const wav = makeWav(500);
+    const send = (headers: Record<string, string>) => post(app, reportForm(makeReport(wav), wav), headers); // source "tilawa.dev/help"
+    expect((await send({})).status).toBe(201);
+    expect((await send({ origin: "https://evil.example" })).status).toBe(201);
+    expect((await send({ origin: ORIGIN })).status).toBe(201);
+    const { reports } = await (await app.request("/reports", { headers: admin })).json();
+    expect(reports.map((r: any) => [r.source, r.claimedSource, r.ingest])).toEqual([
+      ["unverified:tilawa.dev/help", "tilawa.dev/help", { via: "public" }],
+      ["unverified:tilawa.dev/help", "tilawa.dev/help", { via: "origin", origin: "https://evil.example" }],
+      ["tilawa.dev/help", "tilawa.dev/help", { via: "origin", origin: ORIGIN }],
+    ]);
+  });
+
+  test("a global hourly cap on public uploads holds across IPs; only keyed uploads are exempt", async () => {
+    const { app, clock } = await setup({ allowedOrigins: ["*"], publicReportsPerHour: 2 });
+    const wav = makeWav(300);
+    const send = (headers: Record<string, string>) => post(app, reportForm(makeReport(wav), wav), headers);
+    expect((await send({ "cf-connecting-ip": "1.1.1.1" })).status).toBe(201);
+    expect((await send({ origin: "https://hifz.example", "cf-connecting-ip": "2.2.2.2" })).status).toBe(201);
+    const capped = await send({ "cf-connecting-ip": "3.3.3.3" });
+    expect(capped.status).toBe(429);
+    expect(Number(capped.headers.get("retry-after"))).toBeGreaterThan(0);
+    // First-party-origin uploads draw on their own bucket, so a public flood doesn't block /help.
+    expect((await send({ origin: ORIGIN, "cf-connecting-ip": "4.4.4.4" })).status).toBe(201);
+    expect((await send({ authorization: `Bearer ${INGEST_KEY}`, "cf-connecting-ip": "5.5.5.5" })).status).toBe(201);
+    clock.t += 31 * 60_000; // one public upload refills every 30 minutes
+    expect((await send({ "cf-connecting-ip": "6.6.6.6" })).status).toBe(201);
+    expect(configFromEnv({}).publicReportsPerHour).toBeGreaterThan(0);
+  });
+
+  test("a forged first-party Origin can't flood: those uploads share their own global hourly cap", async () => {
+    const { app, clock } = await setup({ allowedOrigins: ["*"], publicReportsPerHour: 2, firstPartyReportsPerHour: 2 });
+    const wav = makeWav(300);
+    const send = (headers: Record<string, string>) => post(app, reportForm(makeReport(wav), wav), headers);
+    // A script on many IPs claiming Origin: https://tilawa.dev.
+    expect((await send({ origin: ORIGIN, "cf-connecting-ip": "1.1.1.1" })).status).toBe(201);
+    expect((await send({ origin: ORIGIN, "cf-connecting-ip": "2.2.2.2" })).status).toBe(201);
+    const capped = await send({ origin: ORIGIN, "cf-connecting-ip": "3.3.3.3" });
+    expect(capped.status).toBe(429);
+    expect(Number(capped.headers.get("retry-after"))).toBeGreaterThan(0);
+    // The public bucket and keyed uploads are untouched.
+    expect((await send({ "cf-connecting-ip": "4.4.4.4" })).status).toBe(201);
+    expect((await send({ authorization: `Bearer ${INGEST_KEY}`, "cf-connecting-ip": "5.5.5.5" })).status).toBe(201);
+    clock.t += 31 * 60_000;
+    expect((await send({ origin: ORIGIN, "cf-connecting-ip": "6.6.6.6" })).status).toBe(201);
+    // Generous enough for real /help traffic: well above the public cap.
+    const env = configFromEnv({});
+    expect(env.firstPartyReportsPerHour).toBeGreaterThan(env.publicReportsPerHour);
+    expect(configFromEnv({ HELP_FIRST_PARTY_REPORTS_PER_HOUR: "50" }).firstPartyReportsPerHour).toBe(50);
   });
 
   test("rate limit: a token bucket per IP hash", async () => {

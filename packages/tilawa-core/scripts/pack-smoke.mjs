@@ -17,6 +17,8 @@ import { fileURLToPath } from "node:url";
 const pkgDir = join(dirname(fileURLToPath(import.meta.url)), "..");
 const pkg = JSON.parse(readFileSync(join(pkgDir, "package.json"), "utf8"));
 const keep = process.argv.includes("--keep");
+// The smoke session runs outside any test runner: keep its telemetry off (children inherit this).
+process.env.TILAWA_TELEMETRY = "0";
 const tmp = mkdtempSync(join(tmpdir(), "tilawa-pack-"));
 const run = (cmd, args, cwd) => execFileSync(cmd, args, { cwd, stdio: ["ignore", "pipe", "inherit"], maxBuffer: 64 << 20 }).toString();
 const npm = (args, cwd) => (process.env.npm_execpath
@@ -35,7 +37,7 @@ try {
   const allowed = /^(dist\/.+\.(js|d\.ts|json)|assets\/(ref-v2|ref-v3|phrases-v1)\.json|README\.md|LICENSE|NOTICE\.md|CHANGELOG\.md|package\.json)$/;
   const stray = files.filter((f) => !allowed.test(f) || /(^|\/)(test|bench|relabel|review|e2e|buckets|fixtures)\//.test(f));
   if (stray.length) fail(`unexpected files in the tarball:\n  ${stray.join("\n  ")}`);
-  for (const need of ["dist/index.js", "dist/web.js", "dist/node.js", "dist/react-native.js", "dist/report/index.js", "assets/ref-v2.json", "assets/ref-v3.json", "LICENSE", "NOTICE.md", "README.md", "CHANGELOG.md"])
+  for (const need of ["dist/index.js", "dist/web.js", "dist/node.js", "dist/react-native.js", "dist/report/index.js", "dist/embedded/tilawa-embedded.js", "assets/ref-v2.json", "assets/ref-v3.json", "LICENSE", "NOTICE.md", "README.md", "CHANGELOG.md"])
     if (!files.includes(need)) fail(`missing ${need}`);
 
   // 2. A consumer project.
@@ -61,7 +63,9 @@ try {
   // 3. Runtime: every subpath, then a Node session.
   writeFileSync(join(app, "smoke.mjs"), `
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import vm from "node:vm";
 import * as root from "@tilawa/core";
 import * as web from "@tilawa/core/web";
 import * as node from "@tilawa/core/node";
@@ -82,6 +86,10 @@ assert.equal(ref.version, "ref-v2");
 assert.equal(refV3.version, "ref-v3");
 assert.equal(phrases.version, "phrases-v1");
 assert.equal(manifest.version, root.SDK_VERSION);
+// The embedded engine is a classic script for a native app's JS engine, not a module: run it in a bare context.
+const embedded = vm.runInNewContext(readFileSync(fileURLToPath(import.meta.resolve("@tilawa/core/embedded")), "utf8") + ";Tilawa");
+assert.equal(embedded.version, root.SDK_VERSION);
+assert.equal(typeof embedded.create, "function");
 
 const tilawa = await node.createTilawa({ modelDir: fileURLToPath(new URL("./tiny", import.meta.url)) });
 const session = tilawa.startFreeRecitation();
