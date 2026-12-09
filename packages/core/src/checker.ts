@@ -568,6 +568,10 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
   const decide = (o: Open, out: CheckerEvent[], state?: "uncertain") => {
     open.delete(o.issue.word);
     decided.add(o.issue.word);
+    if (o.issue.cls === "skipped_passage" && overlapsConfirmedSkip(o.issue.word, o.issue.last)) {
+      out.push(event(o, "resolved"));
+      return;
+    }
     const finalState = state ?? (sureOf(o) ? "confirmed" : "uncertain");
     if (o.issue.cls === "skipped_passage" && finalState === "confirmed") {
       confirmedSkips.push({ word: o.issue.word, last: o.issue.last });
@@ -694,10 +698,13 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
     // `speech_state` is read where the error is: an absence's gap between heard phonemes, or the heard phonemes.
     const absent = issue.cls === "omitted_word" || issue.cls === "skipped_passage";
     const a = obs[absent ? issue.obsFrom - 1 : issue.obsFrom], b = obs[absent ? issue.obsFrom : issue.obsTo - 1];
-    const { silenceMean, speechMean, nonSpeechMean } = a && b ? heads.stats(absent ? a.end + 1 : a.start, absent ? b.start : b.end + 1) : {};
+    const gapFrom = a && b ? (absent ? a.end + 1 : a.start) : 0;
+    const gapTo = a && b ? (absent ? b.start : b.end + 1) : 0;
+    const { silenceMean, speechMean, nonSpeechMean } = a && b ? heads.stats(gapFrom, gapTo) : {};
     const stats = { ...heads.stats(f0, f1), entropy: meanEntropy(f0, f1), silenceMean, speechMean, nonSpeechMean };
     const shortWord = issue.cls === "omitted_word" && words[issue.last].end - words[issue.word].start <= 3;
-    return gate({ cls: issue.cls, llrFinal: llr, llrInter1, need, stats, shortWord }, gating).pass;
+    const gapMs = absent && a && b && frameMs > 0 ? Math.max(0, gapTo - gapFrom) * frameMs : undefined;
+    return gate({ cls: issue.cls, llrFinal: llr, llrInter1, need, stats, shortWord, gapMs }, gating).pass;
   };
 
   /**
@@ -2609,7 +2616,13 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
     }
     for (const [wi, issue] of issues) {
       if (open.has(wi) || decided.has(wi)) continue;
-      if (issue.cls === "skipped_passage" && overlapsConfirmedSkip(issue.word, issue.last)) continue;
+      if (
+        issue.cls === "skipped_passage" &&
+        (overlapsConfirmedSkip(issue.word, issue.last) ||
+          [...open.values()].some((o) => o.issue.cls === "skipped_passage" && issue.word <= o.issue.last && o.issue.word <= issue.last))
+      ) {
+        continue;
+      }
       const o: Open = { id: `${words[wi].surah}:${words[wi].ayah}:${words[wi].word}#${++seq}`, issue, sinceMs: nowMs, ...(occurrencesOn ? { occurrence } : {}) };
       open.set(wi, o);
       out.push(event(o, "suspected"));
@@ -2776,10 +2789,13 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
     const aux = index.aux;
     for (const s of steps) {
       if (s.op !== "diag" || ref[s.ref] !== obs[s.obs]?.p || s.obs + 1 >= obs.length) continue;
+      let nextObs = s.obs + 1;
+      while (nextObs < obs.length && (obs[nextObs].p === "|" || obs[nextObs].junk)) nextObs++;
+      if (nextObs >= obs.length) continue;
       const p = ref[s.ref];
       const token = tokenId.get(p);
       if (!token) continue;
-      const from = 2 * obs[s.obs].start, to = 2 * obs[s.obs + 1].start;
+      const from = 2 * obs[s.obs].start, to = 2 * obs[nextObs].start;
       const kind = "aiu".includes(p) && aux.madd[s.ref] === "0" ? "short" : "AIU".includes(p) && aux.madd[s.ref] !== "0" ? "madd" : aux.gem[s.ref] === "1" ? "gem" : null;
       if (kind) durations.add({ kind, ref: s.ref, token, from, to, ...(kind === "madd" ? { maddClass: Number(aux.madd[s.ref]) } : {}) });
     }
@@ -2846,7 +2862,10 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
     const edge = final ? Infinity : heads.auxEnd - 10;
     for (const s of steps) {
       if (s.op !== "diag" || ref[s.ref] !== obs[s.obs]?.p || s.obs + 1 >= obs.length) continue;
-      const from = 2 * obs[s.obs].start, to = 2 * obs[s.obs + 1].start;
+      let nextObs = s.obs + 1;
+      while (nextObs < obs.length && (obs[nextObs].p === "|" || obs[nextObs].junk)) nextObs++;
+      if (nextObs >= obs.length) continue;
+      const from = 2 * obs[s.obs].start, to = 2 * obs[nextObs].start;
       if (to > edge) continue;
       for (const head of ["tafkheem", "ghunna", "qalqalah"] as ArticulatoryHead[]) {
         const label = Number(index.aux[head][s.ref]);
