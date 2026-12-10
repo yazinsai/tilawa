@@ -5,6 +5,7 @@ import { LOCAL_POSTS } from "./blog-posts/index.js";
 import { type LocalArticle, type WidgetId, wordCount } from "./blog-posts/types.js";
 import { WIDGET_CSS } from "./blog-widgets-css.js";
 import { isWidgetId, WIDGET_META } from "./blog-widgets-meta.js";
+import { llmsFullTxt, llmsTxt } from "./llms.js";
 
 /**
  * /blog: articles written and published by RankFirst (rankfirst.co), fetched from its v1 API and rendered here.
@@ -353,6 +354,9 @@ export function createBlog(cfg: BlogConfig) {
     c.header("Content-Type", "application/xml; charset=utf-8");
     return c.body(`<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${urls.map((u) => `<url><loc>${esc(u)}</loc></url>`).join("")}</urlset>`);
   });
+
+  app.get("/llms.txt", async (c) => c.text(llmsTxt(await list())));
+  app.get("/llms-full.txt", (c) => c.text(llmsFullTxt()));
 
   app.get("/robots.txt", (c) => c.text(`User-agent: *\nDisallow: /admin\nDisallow: /api/\n\nSitemap: ${SITE}/sitemap.xml\n`));
 
