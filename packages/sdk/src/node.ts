@@ -15,11 +15,11 @@ import { createInsertionTeacher } from "./insertion-teacher.js";
 export * from "./index.js";
 export { decodeWav };
 
-/** Loads `manifest.json` and its ONNX file from `dir`. */
-export async function loadNodeModel(dir: string, options: { threads?: number } = {}): Promise<LoadedModel> {
+/** Loads `manifest.json` and its ONNX file from `dir`. `providers`: ONNX Runtime execution providers, default `["cpu"]`. */
+export async function loadNodeModel(dir: string, options: { threads?: number; providers?: string[] } = {}): Promise<LoadedModel> {
   const manifest = JSON.parse(await readFile(join(dir, "manifest.json"), "utf8")) as ModelManifest & { supported?: LoadedModel["supported"] };
   const backend = await ortBackend(ort as unknown as OrtModule, join(dir, manifest.file), "onnxruntime-node", {
-    executionProviders: ["cpu"],
+    executionProviders: options.providers ?? ["cpu"],
     intraOpNumThreads: options.threads ?? 1,
   });
   return attachInsertionTeacher({ manifest, backend, supported: manifest.supported ?? MEMORIZATION_CLASSES }, dir, options.threads);
@@ -80,11 +80,11 @@ export function fsStorage(dir: string): ModelStorage {
 }
 
 /** Downloads a registry tier into `cacheDir` on first use, then loads it from there. */
-export async function loadNodeTier(o: Omit<FetchModelOptions, "storage" | "registry"> & { registry?: ModelRegistry; cacheDir: string; threads?: number }): Promise<LoadedModel> {
+export async function loadNodeTier(o: Omit<FetchModelOptions, "storage" | "registry"> & { registry?: ModelRegistry; cacheDir: string; threads?: number; providers?: string[] }): Promise<LoadedModel> {
   const storage = fsStorage(o.cacheDir);
   const { tier } = await fetchModel({ ...o, registry: o.registry ?? MODEL_REGISTRY, storage });
   const backend = await ortBackend(ort as unknown as OrtModule, join(o.cacheDir, `${tier.id}@${tier.version}`, tier.manifest.file), "onnxruntime-node", {
-    executionProviders: ["cpu"],
+    executionProviders: o.providers ?? ["cpu"],
     intraOpNumThreads: o.threads ?? 1,
   });
   return attachInsertionTeacher({ manifest: tier.manifest, backend, supported: tier.supported },
