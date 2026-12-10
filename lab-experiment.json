@@ -1,13 +1,13 @@
 {
- "id": "tracker-declared-passage-ties",
- "component": "tracker",
- "hypothesis": "In memorization mode the tracker never sees the declared passage, so an opening shared with other ayahs (al-Fatiha 1:1-2 with 27:30, 10:10, 39:75) stays ambiguous until 1:3 on the v2 models. Passing the passage to the tracker and letting it win any tie it is part of (drop outside candidates within the commit margin of the best in-passage one) locks the opening from 1:1. Lab sessions declare no passage, so lab numbers are unchanged.",
+ "id": "checker-pron-madd-voiced-span",
+ "component": "checker",
+ "hypothesis": "Pronunciation Mode madd_natural false flags on studio reciters come from the madd measurement: speech_state reads a held vowel as silence, so spans are cut short, and bands in short-vowel units flag long held madds. Measuring the voiced span by local SNR and judging madds against permitted Hafs lengths in the reciter's own madd units removes them; memorization is untouched.",
  "expected": {
   "component": 0,
   "overall": 0
  },
  "listener": "spliced-clean-int8",
  "testSet": "lab-v1.5u",
- "created": "2026-12-02T12:48:22+00:00",
+ "created": "2026-12-10T03:08:40+00:00",
  "author": "Yazin"
 }
