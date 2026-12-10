@@ -63,6 +63,7 @@ const THREE_CLASS: readonly ThreeClassHead[] = ["speechState", "tafkheem", "ghun
  */
 export class HeadFrames {
   private inter1 = new Map<number, Float64Array>();
+  private readonly inter1Chains = new Map<string, { from: number; nll: number }>();
   private snr = new Map<number, number>();
   private conf = new Map<number, number>();
   private gem = new Map<number, number>();
@@ -116,6 +117,7 @@ export class HeadFrames {
     for (let t = 0; t < h.nFrames; t++) {
       const f = h.startFrame + t;
       if (h.inter1) {
+        if (this.inter1.has(f)) this.inter1Chains.clear();
         const row = new Float64Array(V);
         for (let i = 0; i < V; i++) row[i] = h.inter1[t * V + i];
         this.inter1.set(f, this.boundaryId === undefined ? row : mergeBoundaryIntoBlank(row, this.boundaryId));
@@ -146,6 +148,7 @@ export class HeadFrames {
   /** Forget 40 ms rows before `frame` (and their 20 ms rows). */
   dropBefore(frame: number) {
     for (const m of [this.inter1, this.snr]) for (const f of m.keys()) if (f < frame) m.delete(f);
+    for (const [k, c] of this.inter1Chains) if (c.from < frame) this.inter1Chains.delete(k);
     for (const m of [this.conf, this.gem, this.boundary, this.timing, ...Object.values(this.three)]) for (const f of m.keys()) if (f < 2 * frame) m.delete(f);
   }
 
@@ -156,8 +159,14 @@ export class HeadFrames {
 
   /** CTC NLL on the early-layer head over `[from, to)`; null when any row is missing. */
   inter1Nll(labels: ArrayLike<number>, from: number, to: number): number | null {
+    const key = `${from} ${to} ${Array.prototype.join.call(labels, ",")}`;
+    const known = this.inter1Chains.get(key);
+    if (known) return known.nll;
     for (let f = from; f < to; f++) if (!this.inter1.has(f)) return null;
-    return ctcNll((f) => this.inter1.get(f)!, labels, from, to);
+    const nll = ctcNll((f) => this.inter1.get(f)!, labels, from, to);
+    if (this.inter1Chains.size >= 4096) this.inter1Chains.clear();
+    this.inter1Chains.set(key, { from, nll });
+    return nll;
   }
 
   timingRow(auxFrame: number): Float64Array | null {
