@@ -2819,7 +2819,9 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
       const token = tokenId.get(p);
       if (!token) continue;
       const from = 2 * obs[s.obs].start, to = 2 * obs[nextObs].start;
-      const kind = "aiu".includes(p) && aux.madd[s.ref] === "0" ? "short" : "AIU".includes(p) && aux.madd[s.ref] !== "0" ? "madd" : aux.gem[s.ref] === "1" ? "gem" : null;
+      // A word-final madd's span runs into the next word, where the reciter may pause.
+      const madd = "AIU".includes(p) && aux.madd[s.ref] !== "0" && s.ref !== words[index.wordAt(s.ref)].end - 1;
+      const kind = "aiu".includes(p) && aux.madd[s.ref] === "0" ? "short" : madd ? "madd" : aux.gem[s.ref] === "1" ? "gem" : null;
       if (kind) durations.add({ kind, ref: s.ref, token, from, to, ...(kind === "madd" ? { maddClass: Number(aux.madd[s.ref]) } : {}) });
     }
     return durations.flush();
@@ -2831,9 +2833,11 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
   const judgedSites = new Set<string>();
   /**
    * Pronunciation Mode: judge the aligned words without a memorization issue, once each, after their right context
-   * landed. Duration sites come from `measured`; slips and tajweed sites from the window's latest alignment.
+   * landed. Duration sites come from `measured`; slips and tajweed sites from the window's latest alignment, unless a
+   * commit re-cut the window since (`stale`). Durations don't depend on the window, so they are judged either way:
+   * each is measured only once.
    */
-  const judgePronunciation = (out: CheckerEvent[], measured: readonly DurationRatio[], final: boolean) => {
+  const judgePronunciation = (out: CheckerEvent[], measured: readonly DurationRatio[], final: boolean, stale = false) => {
     const cfg = pronunciationCfg!;
     const report = (wi: number, key: string, judge: () => PronunciationJudgment | null) => {
       key = `${occurrence}:${key}`;
@@ -2852,6 +2856,7 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
       out.push(e);
     };
     for (const r of measured) report(index.wordAt(r.ref), `d${r.ref}@${r.from}`, () => scoreDurationSlip(r, heads.stats(r.from >> 1, (r.to + 1) >> 1).confMean, cfg));
+    if (stale) return;
     // A word is read once every phone of it was heard, with no insertion or deletion inside it.
     const heardAt = new Map<number, number[]>();
     const broken = new Set<number>();
@@ -2950,7 +2955,7 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
         evaluate(out, false);
         const measured = measureDurations();
         // A commit re-cuts `obs` under the alignment's indices; the next push realigns.
-        if (pronunciationCfg && obs === window) judgePronunciation(out, measured, false);
+        if (pronunciationCfg) judgePronunciation(out, measured, false, obs !== window);
       }
       if (frames && obs.length) {
         const floor = ledgerFloor();
