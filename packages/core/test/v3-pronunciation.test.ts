@@ -204,4 +204,149 @@ describe("the checker's Pronunciation Mode", () => {
     expect(recite(2, "pronunciation", { classes: ["short_vowel"] })).toEqual([]);
     expect(recite(2, "pronunciation", { classes: ["madd_natural"] }).map((e) => e.errorClass)).toEqual(["madd_natural"]);
   });
+
+  it("keeps gemination aligned across commit cuts and flags only dropped shaddas", () => {
+    // 67:25-30 spans 382 phonemes (> MAX_WINDOW = 240); a stale post-commit index collides a gem=1 consonant with a single one.
+    const W = i3.tokens.size + 1;
+    const id = (p: string) => [...i3.tokens].indexOf(p) + 1;
+    const pFrom = w(67, 25, 1), pTo = w(67, 30, 10);
+    const f = syntheticFixture(i3, { id: "commit-shadda", from: pFrom, to: pTo });
+    const refStart = find(pFrom).start;
+    const phonemes: DecodedPhoneme[] = [];
+    const gemFrames = new Set<number>();
+    let at = 0;
+    const basePhones = f.evidence[0].phonemes;
+    // Target one word-internal shadda (67:27:1 فَلَمَّا `مّ`) to drop in the second run.
+    const dropWord = find(w(67, 27, 1));
+    const dropRef = dropWord.start + i3.phonemes.slice(dropWord.start, dropWord.end).indexOf("م");
+    const runCommit = (dropShadda: boolean) => {
+      phonemes.length = 0;
+      gemFrames.clear();
+      at = 0;
+      for (let i = 0; i < basePhones.length; i++) {
+        const p = basePhones[i]!;
+        const refPos = refStart + i;
+        const isGem = i3.aux!.gem[refPos] === "1";
+        const dropped = dropShadda && refPos === dropRef;
+        // Short vowels: 3 frames (6 20ms frames); gem consonants: 1 frame (2 20ms frames, ratio 0.33) so gemProb decides.
+        const len40 = "aiu".includes(p.p) ? 3 : isGem ? 1 : 2;
+        phonemes.push({ ...p, start: at, end: at });
+        if (isGem && !dropped) for (let a = 2 * at; a < 2 * (at + len40); a++) gemFrames.add(a);
+        at += len40;
+      }
+      const whole = withPosteriors(i3, { ...f.evidence[0], frameMs: 40, phonemes });
+      const n = whole.posteriors!.nFrames;
+      const timing: number[] = [];
+      const gem: number[] = [];
+      const speechState: number[] = [];
+      let k = 0;
+      for (let a = 0; a < 2 * n; a++) {
+        while (k + 1 < phonemes.length && 2 * phonemes[k + 1].start <= a) k++;
+        const r = Array(W).fill(Math.log(1e-4));
+        r[id(phonemes[k].p)] = Math.log(0.9);
+        timing.push(...r);
+        gem.push(gemFrames.has(a) ? 0.85 : 0.01);
+        speechState.push(0.02, 0.96, 0.02);
+      }
+      const tracker = createTracker(i3, { mode: "memorization", passage: { from: pFrom, to: pTo } });
+      const checker = createChecker(i3, { mode: "pronunciation", passage: { from: pFrom, to: pTo }, pronunciation: { classes: ["missing_shadda"] } });
+      const events: CheckerEvent[] = [];
+      // Push in small chunks so commit() triggers mid-stream.
+      const chunkPhones = 12;
+      let frameCursor = 0;
+      for (let i = 0; i < phonemes.length; i += chunkPhones) {
+        const slice = phonemes.slice(i, i + chunkPhones);
+        const endF = i + chunkPhones < phonemes.length ? phonemes[i + chunkPhones].start : n;
+        const nf = endF - frameCursor;
+        const kTop = whole.posteriors!.k;
+        const cell: PhonemeEvidence = {
+          inventory: whole.inventory,
+          frameMs: 40,
+          phonemes: slice,
+          posteriors: {
+            k: kTop,
+            startFrame: frameCursor,
+            nFrames: nf,
+            ids: whole.posteriors!.ids.slice(frameCursor * kTop, endF * kTop),
+            probs: whole.posteriors!.probs.slice(frameCursor * kTop, endF * kTop),
+          },
+          heads: {
+            startFrame: frameCursor,
+            nFrames: nf,
+            vocab: W,
+            aux: {
+              startFrame: 2 * frameCursor,
+              nFrames: 2 * nf,
+              timing: timing.slice(2 * frameCursor * W, 2 * endF * W),
+              gem: gem.slice(2 * frameCursor, 2 * endF),
+              speechState: speechState.slice(2 * frameCursor * 3, 2 * endF * 3),
+              conf: Array(2 * nf).fill(0.95),
+            },
+          },
+        };
+        events.push(...checker.push(cell, tracker.push(cell)));
+        frameCursor = endF;
+      }
+      events.push(...checker.end(tracker.end()));
+      return events.filter((e) => e.errorClass === "missing_shadda" && (e.state === "confirmed" || e.state === "uncertain"));
+    };
+    expect(runCommit(false)).toEqual([]);
+    expect(runCommit(true).map((e) => [e.state, e.location])).toEqual([["confirmed", w(67, 27, 1)]]);
+  });
+
+  it("does not flag cross-word idgham after a waqf pause (16:101:5-6 ءَايَةٍۢ ۙ وَٱللَّهُ)", () => {
+    const W = i3.tokens.size + 1;
+    const id = (p: string) => [...i3.tokens].indexOf(p) + 1;
+    const pFrom = w(16, 101, 1), pTo = w(16, 101, 10);
+    const refStart = find(pFrom).start;
+    // Replace 16:101:5 ءَايَةٍۢ connected ending `تi` with waqf `ه` before 16:101:6 وَٱللَّهُ.
+    const w5 = find(w(16, 101, 5));
+    const waqfEdit: Edit[] = [{ kind: "del", at: w5.end - 2 - refStart, count: 2 }, { kind: "ins", at: w5.end - 2 - refStart, text: "ه" }];
+    const f = syntheticFixture(i3, { id: "waqf-idgham", from: pFrom, to: pTo, edits: waqfEdit });
+    const w6Start = find(w(16, 101, 6)).start;
+    const phonemes: DecodedPhoneme[] = [];
+    const gemFrames = new Set<number>();
+    const silentFrames = new Set<number>();
+    let at = 0;
+    // Walk fixture phones; insert 240 ms (6 x 40ms frames) pause right before 16:101:6 `و`.
+    const waqfIdx = w5.end - 2 - refStart + 1; // index of `و` in edited fixture (2 deleted, 1 inserted -> -1)
+    for (let i = 0; i < f.evidence[0].phonemes.length; i++) {
+      const p = f.evidence[0].phonemes[i]!;
+      if (i === waqfIdx) {
+        for (let a = 2 * at; a < 2 * (at + 6); a++) silentFrames.add(a);
+        at += 6;
+      }
+      const refOffset = i < waqfIdx ? refStart + i : refStart + i + 1;
+      const isGem = refOffset >= refStart && refOffset < find(pTo).end && i3.aux!.gem[refOffset] === "1";
+      const isPostWaqfWaw = refOffset === w6Start;
+      const len40 = "aiu".includes(p.p) ? 3 : isGem ? 1 : 2;
+      phonemes.push({ ...p, start: at, end: at });
+      // Every real shadda has high gem; the post-waqf `و` in وَٱللَّهُ is plainly ungeminated (0.02).
+      if (isGem && !isPostWaqfWaw) for (let a = 2 * at; a < 2 * (at + len40); a++) gemFrames.add(a);
+      at += len40;
+    }
+    const whole = withPosteriors(i3, { ...f.evidence[0], frameMs: 40, phonemes });
+    const n = whole.posteriors!.nFrames;
+    const timing: number[] = [];
+    const gem: number[] = [];
+    const speechState: number[] = [];
+    let k = 0;
+    for (let a = 0; a < 2 * n; a++) {
+      while (k + 1 < phonemes.length && 2 * phonemes[k + 1].start <= a) k++;
+      const r = Array(W).fill(Math.log(1e-4));
+      if (silentFrames.has(a)) r[0] = Math.log(0.95);
+      else r[id(phonemes[k].p)] = Math.log(0.9);
+      timing.push(...r);
+      gem.push(gemFrames.has(a) ? 0.85 : 0.02);
+      speechState.push(silentFrames.has(a) ? 0.95 : 0.02, silentFrames.has(a) ? 0.03 : 0.96, 0.02);
+    }
+    const e: PhonemeEvidence = {
+      ...whole,
+      heads: { startFrame: 0, nFrames: n, vocab: W, aux: { startFrame: 0, nFrames: 2 * n, timing, gem, speechState, conf: Array(2 * n).fill(0.95) } },
+    };
+    const tracker = createTracker(i3, { mode: "memorization", passage: { from: pFrom, to: pTo } });
+    const checker = createChecker(i3, { mode: "pronunciation", passage: { from: pFrom, to: pTo }, pronunciation: { classes: ["missing_shadda"] } });
+    const events = [...checker.push(e, tracker.push(e)), ...checker.end(tracker.end())];
+    expect(events.filter((ev) => ev.errorClass === "missing_shadda")).toEqual([]);
+  });
 });
