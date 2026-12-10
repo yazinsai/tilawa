@@ -1,7 +1,11 @@
 # Tilawa
 
 > [!IMPORTANT]
-> **2.4 is out: a quiet Pronunciation Mode.** Opt-in tajweed checks (madd, shadda, ghunna, qalqalah, makharij) no longer flag correct recitation: on 32 held-out studio reciters, notes on correct words fell from about 270–307 per 1,000 to about 1–2. Obligatory long madds held too short are caught (muttasil 80–95%, lazim 75–86%), and optional lengths pass. Swapped case endings (مؤمنون for مؤمنين) are now caught as `wrong_word`. See the [changelog](https://github.com/yazinsai/tilawa/blob/main/packages/tilawa-core/CHANGELOG.md).
+> **2.4 is out... and Tilawa finally does tajweed!** Turn on Pronunciation Mode and it listens for madd, shadda, ghunna, qalqalah and letters from the wrong makhraj, right as you recite.
+>
+> It also stays quiet when you get it right. We ran it over 32 professional reciters: only 1 or 2 notes per 1,000 words (it used to be ~300!). And it knows some madds are optional, so it won't nag you about how long you hold those.
+>
+> Bonus: it now catches a changed word ending, like saying مؤمنون instead of مؤمنين. Full details in the [changelog](https://github.com/yazinsai/tilawa/blob/main/packages/tilawa-core/CHANGELOG.md).
 >
 > The Tilawa v3 models (68 MB `full`, 25 MB `lite`, since 2.2) follow the reciter word by word (68–70 ms median word-start timing) and catch memorization mistakes as you recite: wrong, missed and extra words, and skipped passages. On 388 held-out learner clips, **98.3%** of warnings were real mistakes with **0 false warnings on 225 clean clips**, catching **81.4%** (`full`) / **82.9%** (`lite`) of mistakes. The API and event schema are unchanged from 2.0.
 >
@@ -157,7 +161,7 @@ Test runners and CI never send. See [telemetry](https://github.com/yazinsai/tila
 
 ## Built with Tilawa
 
-- [Tilawa Hifz (تلاوة)](https://0br19n.github.io/tilawa-web/): a free Quran memorization app for Android and the web. A mushaf page follows your recitation and turns itself; a daily hifz plan counts repetitions of new pages and schedules near and far revision; verses can be hidden, or the page layout removed entirely, while you recite. Runs offline. Source: [0Br19n/tilawa-web](https://github.com/0Br19n/tilawa-web) (CC BY-NC-SA 4.0).
+Apps built on Tilawa are listed at [tilawa.dev/apps](https://tilawa.dev/apps/).
 
 ## Licence and credits
 
