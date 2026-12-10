@@ -508,7 +508,7 @@ html[dir=rtl] .more li{padding:16px 28px 16px 0}
 .faq details:first-of-type{border-top:1px solid var(--rule)}
 .faq summary{display:flex;justify-content:space-between;align-items:center;gap:20px;padding:20px 0;cursor:pointer;list-style:none;font-size:clamp(17px,1.6vw,19px);font-weight:620;line-height:1.35}
 .faq summary::-webkit-details-marker{display:none}
-.faq summary::after{content:"";flex:0 0 auto;width:12px;height:12px;border-inline-end:2px solid var(--ink-2);border-block-end:2px solid var(--ink-2);rotate:45deg;translate:0 -3px;transition:rotate .2s}
+.faq summary::after{content:"";flex:0 0 auto;width:12px;height:12px;border-right:2px solid var(--ink-2);border-bottom:2px solid var(--ink-2);rotate:45deg;translate:0 -3px;transition:rotate .2s}
 .faq details[open] summary::after{rotate:225deg;translate:0 3px}
 .faq summary:hover{color:var(--link)}
 .faq details p{padding:0 0 22px;font-size:17px;line-height:1.65;color:var(--ink-2);max-width:40em}
