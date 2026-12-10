@@ -49,7 +49,7 @@ const node: Platform<NodeTilawaOptions> = {
       const { tier, bytes, fromCache } = await fetchModel({ tier: ctx.tier, registry: ctx.registry, storage: o.storage, fetch: ctx.fetch, onProgress });
       ctx.progress("model", bytes.length, bytes.length, fromCache);
       const backend = await ortBackend(ort as unknown as OrtModule, bytes, "onnxruntime-node", {
-        executionProviders: ["cpu"],
+        executionProviders: o.providers ?? ["cpu"],
         intraOpNumThreads: o.threads ?? 1,
       });
       const model = { manifest: tier.manifest, backend, supported: tier.supported };

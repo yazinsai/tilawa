@@ -47,6 +47,7 @@ export interface TilawaOptions {
   model?: LoadedModel;
   /** Where model (and, on web, reference) bytes are cached. */
   storage?: ModelStorage;
+  /** ONNX Runtime execution providers. Default `["wasm"]` on the web, `["cpu"]` on Node and React Native. */
   providers?: string[];
   threads?: number;
   /** Where onnxruntime-web's `.wasm`/`.mjs` files are served. Default `<assetBase>runtime/ort/<ortVersion>/`. */
