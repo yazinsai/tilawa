@@ -98,6 +98,7 @@ interface Tilawa {
 | `minConfidence` | `0.6` | Below this mean decoder confidence over a mistake's phonemes, it ends `uncertain` instead of `confirmed`. |
 | `countSelfCorrections` | `false` | Whether `resolved` mistakes (self-corrections, recovered skips) count in `session.mistakes()`. |
 | `evidenceMs` | one model frame (40 ms) | The tracker and checker read evidence in cells of this much audio on a fixed grid, so events don't depend on how you chunk audio. Leave it alone unless you know why. |
+| `pronunciation` | `false` | Pronunciation Mode (v3 models). `true` also checks the words read correctly for pronunciation and tajweed mistakes; a `PronunciationConfig` does the same with its own thresholds, and its `classes` limits which classes are reported. See [Error classes](#checker). Added in 2.2. |
 
 `session.policy` is the resolved policy, with every default filled in (`ResolvedSessionPolicy`).
 
@@ -196,7 +197,7 @@ Sent first to every subscriber.
 | `modelRelease` | `string?` | The model's registry version, for example `1`. Absent for an injected model outside the registry. |
 | `referenceVersion` | `string` | The reference, for example `ref-v3`. |
 | `supported` | `ErrorClass[]` | Error classes this model checks. In 1.0 and 2.0: `wrong_word`, `omitted_word`, `added_word`, `skipped_passage`. |
-| `unsupported` | `ErrorClass[]` | Every other class. Never emitted. |
+| `unsupported` | `ErrorClass[]` | Every other class. Never emitted, except the pronunciation classes when `policy.pronunciation` is on. |
 | `sdkVersion?` | `string` | The SDK version, `SDK_VERSION`. Added in 1.0. |
 | `modelSha256?` | `string` | The model's sha256. Added in 1.0. |
 | `tier?` | `string` | `full` or `lite`. Added in 1.0. |
@@ -253,7 +254,7 @@ A possible mistake.
 Error classes (`ErrorClass` = `MemorizationErrorClass | PronunciationErrorClass`):
 
 - **Supported in 1.0 and 2.0** (`MEMORIZATION_CLASSES`): `wrong_word`, `omitted_word`, `added_word`, `skipped_passage`.
-- **Not supported**: every `PronunciationErrorClass` (`short_vowel`, `missing_shadda`, `madd_natural` and the `consonant_*` pairs). They are in the type so the schema can grow without a breaking change. The SDK never emits them, and it does not judge pronunciation or tajweed.
+- **Pronunciation Mode only** (`PronunciationErrorClass`, added in 2.2): `short_vowel` and the `consonant_*` pairs (a harakah or a letter heard as a neighbour), `missing_shadda`, `madd_natural` (an obligatory long madd, muttasil or lazim, held no longer than the reader's natural madd), and the tajweed classes `tafkheem`, `ghunna` and `qalqalah`. Sent only when the session's `policy.pronunciation` is on, with the v3 models. A natural madd cut short and a short vowel stretched are not judged. `capabilities` still lists these classes under `unsupported`, because it reports what the model checks by default.
 
 `ALL_CLASSES` lists every class.
 
