@@ -1,13 +1,13 @@
 {
- "id": "checker-pron-madd-voiced-span",
+ "id": "checker-pron-boundary-articulatory",
  "component": "checker",
- "hypothesis": "Pronunciation Mode madd_natural false flags on studio reciters come from the madd measurement: speech_state reads a held vowel as silence, so spans are cut short, and bands in short-vowel units flag long held madds. Measuring each word-internal madd from its onset to the next phone's onset, judging only obligatory long madds (muttasil, lazim) against the reciter's own natural madd, and accepting every permitted Hafs length removes them; memorization is untouched.",
+ "hypothesis": "Pronunciation Mode ghunna, qalqalah, and tafkheem false flags on studio reciters come from three checker mismatches: starting the articulatory window at the causal CTC release spike instead of scanning left across continuous speech toward the midpoint (missing held mushaddad ghunnas), ending the window at an inserted token instead of the next aligned phone (missing sughra qalqalah), and assuming waqf/plain labels instead of judging boundary-dependent rules (held ghunna only, wasl qalqalah/ra, mid-ayah waqf madd) from what the reciter actually did. Fixing alignment spans and boundary-aware rules removes these false flags while preserving real detections; memorization is untouched.",
  "expected": {
   "component": 0,
   "overall": 0
  },
  "listener": "spliced-clean-int8",
  "testSet": "lab-v1.5u",
- "created": "2026-12-10T03:08:40+00:00",
+ "created": "2026-12-10T05:42:09+00:00",
  "author": "Yazin"
 }
