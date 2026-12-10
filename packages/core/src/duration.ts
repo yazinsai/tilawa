@@ -2,15 +2,16 @@ import type { HeadFrames } from "./multihead.js";
 
 /**
  * Speaker-rate-normalized duration ratios from the 20 ms `timing_log_probs` and `gem` heads. A site is measured only
- * once `rightContext` frames past its end have landed, never at the causal edge, and its duration is divided by the
- * speaker's running median short-vowel duration: a madd of ratio ~2 is two harakat for this reciter at this pace.
+ * once `rightContext` frames past its end have landed, never at the causal edge. A shadda's duration is divided by the
+ * speaker's running median short vowel; a madd's by their running median madd tabii, so a madd of ratio ~1 is held as
+ * long as this reciter holds a natural madd at this pace.
  */
 export interface DurationConfig {
   /** 20 ms frames of evidence past a site's end before it is measured. Default 10 (200 ms). */
   rightContext?: number;
   /** Most recent short vowels the median runs over. Default 64. */
   window?: number;
-  /** Short vowels measured before any ratio is reported. Default 5. */
+  /** Short vowels (for a shadda) or madd tabii (for a madd) measured before any ratio is reported. Default 5. */
   minVowels?: number;
 }
 
@@ -30,9 +31,9 @@ export interface DurationSite {
 }
 
 export interface DurationRatio extends DurationSite {
-  /** Expected occupied 20 ms frames: the timing head's probability mass on the token over the range. */
+  /** Measured 20 ms frames: onset to the next phone's onset for a madd; the spoken span (or the timing head's mass on the token) otherwise. */
   frames: number;
-  /** `frames` over the running median short-vowel frames at measuring time. */
+  /** `frames` over the running median at measuring time: madd tabii frames for a madd, short-vowel frames otherwise. */
   ratio: number;
   /** Mean P(geminated) over the range, for `gem` sites with the head present. */
   gemProb?: number;
@@ -96,12 +97,14 @@ export class DelayedDurations {
   private readonly pending = new Map<string, DurationSite>();
   private readonly done = new Set<string>();
   private readonly rate: RunningMedian;
+  private readonly tabii: RunningMedian;
   private readonly results: DurationRatio[] = [];
   private readonly rightContext: number;
   private readonly minVowels: number;
 
   constructor(private readonly heads: HeadFrames, cfg: DurationConfig = {}) {
     this.rate = new RunningMedian(cfg.window ?? 64);
+    this.tabii = new RunningMedian(cfg.window ?? 64);
     this.rightContext = cfg.rightContext ?? 10;
     this.minVowels = cfg.minVowels ?? 5;
   }
@@ -126,15 +129,18 @@ export class DelayedDurations {
     for (const [key, s] of ready) {
       this.pending.delete(key);
       this.done.add(key);
-      const frames = this.heads.hasSpeechState
-        ? spokenSpan(this.heads, s.from, s.to)
-        : occupancy(this.heads, s.token, s.from, s.to);
+      // A madd runs from its onset to the next phone's: `speech_state` reads a steadily held vowel as silence, and the
+      // timing head spikes once however long the vowel is held.
+      const frames = s.kind === "madd" ? s.to - s.from
+        : this.heads.hasSpeechState ? spokenSpan(this.heads, s.from, s.to) : occupancy(this.heads, s.token, s.from, s.to);
       if (frames === null || frames <= 0) continue;
       if (s.kind === "short") {
         this.rate.push(frames);
         continue;
       }
-      const median = this.median;
+      const unit = s.kind === "madd" ? this.tabii : this.rate;
+      const median = unit.count >= this.minVowels ? unit.median() : null;
+      if (s.kind === "madd" && s.maddClass === 1) this.tabii.push(frames);
       if (median === null) continue;
       const r: DurationRatio = { ...s, frames, ratio: frames / median };
       if (s.kind === "gem") {
