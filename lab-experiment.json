@@ -1,13 +1,13 @@
 {
- "id": "tracker-declared-passage-ties",
- "component": "tracker",
- "hypothesis": "In memorization mode the tracker never sees the declared passage, so an opening shared with other ayahs (al-Fatiha 1:1-2 with 27:30, 10:10, 39:75) stays ambiguous until 1:3 on the v2 models. Passing the passage to the tracker and letting it win any tie it is part of (drop outside candidates within the commit margin of the best in-passage one) locks the opening from 1:1. Lab sessions declare no passage, so lab numbers are unchanged.",
+ "id": "checker-case-ending-long-vowel",
+ "component": "checker",
+ "hypothesis": "A word-final -una/-ina (U/I before the last nun) swapped for the other case ending, an attested mushaf form, is never a wrong word: vowel edits are soft and need 2 hard edits, and the shipped v3 final head often decodes the written vowel while its inter1 head hears the swap (help report 412f76ee, 26:139:10). Propose the swap as a lexical candidate, confirmed by the final head's support or a strong inter1 preference the final head does not strongly contradict; waqf forms keep the long vowel, so they are untouched. Predict checker -1, overall -1 (v2 evidence has no inter1).",
  "expected": {
-  "component": 0,
-  "overall": 0
+  "component": -1,
+  "overall": -1
  },
  "listener": "spliced-clean-int8",
  "testSet": "lab-v1.5u",
- "created": "2026-12-02T12:48:22+00:00",
+ "created": "2026-12-10T03:01:47+00:00",
  "author": "Yazin"
 }
