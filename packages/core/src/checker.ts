@@ -310,8 +310,8 @@ interface Issue {
    */
   manner?: boolean;
   /**
-   * Attested word-ending swap (-ūna/-īna/-āni/-ayni or word-final -ū/-ī/-ā) scored symmetrically against all legal
-   * forms of the written word on the word's own frames, with the early head able to overrule a canonicalized final head.
+   * Attested -ن case-ending swap (-ūna/-īna/-āni/-ayni) scored symmetrically against all legal forms of the written
+   * word on the word's own frames. Requires `inter1` so final-head-only models do not fire at a sub-`SUPPORT` margin.
    */
   caseEnding?: { written: readonly string[]; swapped: readonly string[] };
 }
@@ -663,12 +663,11 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
 
   const scoreCaseEnding = (issue: Issue, requireFinite = false, margin?: number): { pass: boolean; score: number } | null => {
     const ce = issue.caseEnding;
-    if (!ce || !frames || frames.startFrame < 0) return null;
+    if (!ce || !frames || frames.startFrame < 0 || !heads.hasInter1) return null;
     if (issue.obsFrom < 0 || issue.obsTo <= issue.obsFrom || issue.obsTo > obs.length) return null;
     const a0 = obs[issue.obsFrom].start;
     const wordEnd = obs[issue.obsTo - 1].end + 1;
-    const nextStart = obs[issue.obsTo]?.start ?? frames.endFrame;
-    const b0 = Math.min(frames.endFrame, Math.max(wordEnd, Math.min(nextStart, wordEnd + CASE_INTER1_LAG)));
+    const b0 = Math.min(frames.endFrame, wordEnd);
     if (a0 < frames.startFrame || b0 <= a0) return null;
     const ids = (s: string) => [...s].map((p) => tokenId.get(p) ?? 0);
     const written = ce.written.map(ids), swapped = ce.swapped.map(ids);
@@ -678,7 +677,6 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
     if (!Number.isFinite(llrFinal)) return requireFinite ? null : { pass: false, score: -Infinity };
     const need = margin ?? CASE_NEED;
     if (clears(issue, written, swapped, a0, b0, llrFinal, need)) return { pass: true, score: llrFinal };
-    if (!heads.hasInter1) return { pass: false, score: llrFinal };
     const b1 = inter1EndFrame(issue.obsTo, wordEnd, b0);
     if (b1 <= a0) return { pass: false, score: llrFinal };
     const wEarly = minNll((x) => heads.inter1Nll(x, a0, b1), written);
@@ -689,7 +687,8 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
     const stats = { ...heads.stats(a0, b0), entropy: meanEntropy(a0, b0) };
     const nonSpeech = stats.nonSpeechMean !== undefined && stats.nonSpeechMean >= (gating.nonSpeechSuppressAbove ?? 0.65);
     const u = uncertainty(stats, gating, issue.cls);
-    const pass = !nonSpeech && u < (gating.suppressAbove ?? 0.95) && llrEarly >= need && llrFinal >= -CASE_FINAL_FLOOR;
+    const earlyNeed = need * (1 + 0.5 * (gating.marginGain ?? 1) * u);
+    const pass = !nonSpeech && u < (gating.suppressAbove ?? 0.95) && llrEarly >= earlyNeed && llrFinal >= -CASE_FINAL_FLOOR;
     return { pass, score: llrEarly };
   };
 
@@ -2091,8 +2090,8 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
         wordLocal: true,
       });
     }
-    // Case-ending long-vowel and dual swaps stay below the two-hard-edit bar, so propose attested swaps for whole visits.
-    for (let i = 0; i < settled.length; i++) {
+    // Attested -ن case-ending swaps stay below the two-hard-edit bar, so propose them when inter1 evidence is available.
+    if (heads.hasInter1) for (let i = 0; i < settled.length; i++) {
       const v = settled[i], wi = v.word;
       if (v.covered !== length(wi) || v.obsTo <= v.obsFrom || decided.has(wi) || issues.has(wi) || candidates.some(c => c.word === wi)) continue;
       if (obs.slice(v.obsFrom, v.obsTo).some(p => p.junk)) continue;
