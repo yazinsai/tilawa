@@ -9,7 +9,7 @@ Live, word-by-word Quran recitation tracking and memorization-mistake detection,
 ```kotlin
 // app/build.gradle.kts (with mavenCentral() in your repositories)
 dependencies {
-    implementation("dev.tilawa:tilawa-android:2.3.0")
+    implementation("dev.tilawa:tilawa-android:2.4.0")
 }
 ```
 

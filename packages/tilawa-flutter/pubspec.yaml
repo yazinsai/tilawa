@@ -1,6 +1,6 @@
 name: tilawa_sdk
 description: Live, word-by-word Quran recitation tracking and memorization-mistake detection, on the device. Wraps the Tilawa Swift and Kotlin SDKs and @tilawa/core/web.
-version: 2.3.0
+version: 2.4.0
 homepage: https://tilawa.dev
 repository: https://github.com/yazinsai/tilawa/tree/main/packages/tilawa-flutter
 

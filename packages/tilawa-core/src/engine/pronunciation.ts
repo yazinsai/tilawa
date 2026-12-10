@@ -1,6 +1,8 @@
 import type { PronunciationErrorClass } from "./events.js";
 import type { DurationRatio } from "./duration.js";
 import type { HeadFrames } from "./multihead.js";
+import { ayahLayout } from "./reference.js";
+import type { ReferenceIndex } from "./reference.js";
 
 /**
  * Pronunciation Mode scorers. Each takes evidence the checker already holds over one aligned site and returns a
@@ -18,8 +20,11 @@ export interface PronunciationConfig {
   alpha?: number;
   /** The early head's own LLR must reach this share of `slipNeed`. Default 0.5. */
   agreeShare?: number;
-  /** A madd under `min * maddShort` or over `max * maddLong` harakat. Default 0.55 / 1.9. */
+  /** Minimum onset-span ratio (in reciter madd tabii units) for obligatory 4-5 harakat madds (muttasil, muttasil_waqf). Default 1.6. */
   maddShort?: number;
+  /** Per-`ref-v3` madd class minimum onset-span ratio overrides (`null` or `<= 0` disables that class). Overrides {@link MADD_SHORT_RATIO}. */
+  maddShortByClass?: Partial<Record<number, number | null>>;
+  /** @deprecated No effect: reciters hold long madds far past their nominal count, so an upper length isn't judged. */
   maddLong?: number;
   /** Harakat per `ref-v3` madd class, overriding {@link MADD_HARAKAT}. */
   maddHarakat?: Partial<Record<number, { min: number; max: number }>>;
@@ -63,15 +68,27 @@ const CONFUSION = new Map(
 export const confusionClass = (expected: string, heard: string): PronunciationErrorClass | null =>
   CONFUSION.get(expected + heard) ?? null;
 
-/** Hafs 'an 'Asim (ash-Shatibiyyah) lengths, in harakat, per `ref-v3` `aux_schema.madd` class. */
+/** Hafs 'an 'Asim lengths, in harakat, per `ref-v3` `aux_schema.madd` class; munfasil includes its permitted qasr. */
 export const MADD_HARAKAT: Readonly<Record<number, { name: string; min: number; max: number }>> = {
   1: { name: "tabii", min: 2, max: 2 },
-  2: { name: "munfasil", min: 4, max: 5 },
+  2: { name: "munfasil", min: 2, max: 5 },
   3: { name: "muttasil", min: 4, max: 5 },
   4: { name: "lazim", min: 6, max: 6 },
   5: { name: "aarid", min: 2, max: 6 },
   6: { name: "leen", min: 2, max: 6 },
   7: { name: "muttasil_waqf", min: 4, max: 6 },
+};
+
+/**
+ * Default minimum onset-span ratio (in reciter madd tabii units) below which a madd class is flagged as shortened.
+ * Classes absent from this table (`tabii`, `munfasil`, `leen`) are not judged because their permitted lengths overlap
+ * natural studio variation.
+ */
+export const MADD_SHORT_RATIO: Readonly<Record<number, number>> = {
+  3: 1.6,
+  4: 2.5,
+  5: 0.82,
+  7: 1.6,
 };
 
 export type ArticulatoryHead = "tafkheem" | "ghunna" | "qalqalah";
@@ -124,22 +141,144 @@ export function scorePhonemeSlip(input: SlipInput, cfg: PronunciationConfig = {}
 }
 
 /**
- * A delayed duration ratio against its rule. A madd outside its class's harakat band is `madd_natural`; a written
- * shadda that the `gem` head and the consonant's length both miss is `missing_shadda`. A gem site without the `gem`
- * head is not judged.
+ * A delayed duration ratio against its rule. Obligatory long madds (`muttasil`, `muttasil_waqf`, `lazim`) and paused
+ * `'arid` madds held below their class ratio ({@link MADD_SHORT_RATIO}) are `madd_natural`; `tabii`, `munfasil` and
+ * `leen` pass. A written shadda that the `gem` head and the consonant's length both miss is `missing_shadda`. A gem
+ * site without the `gem` head is not judged.
  */
 export function scoreDurationSlip(r: DurationRatio, conf: number | undefined, cfg: PronunciationConfig = {}): PronunciationJudgment | null {
   if (r.kind === "madd") {
-    const band = r.maddClass === undefined ? undefined : (cfg.maddHarakat?.[r.maddClass] ?? MADD_HARAKAT[r.maddClass]);
+    if (r.maddClass === undefined) return null;
+    const band = cfg.maddHarakat?.[r.maddClass] ?? MADD_HARAKAT[r.maddClass];
     if (!band) return null;
-    const off = r.ratio < band.min * (cfg.maddShort ?? 0.55) || r.ratio > band.max * (cfg.maddLong ?? 1.9);
-    return off ? { errorClass: "madd_natural", state: state(conf, cfg), confidence: conf ?? 0, score: r.ratio } : null;
+    const override = cfg.maddShortByClass?.[r.maddClass];
+    let minRatio: number | null;
+    if (override !== undefined) {
+      minRatio = override;
+    } else if (r.maddClass === 5) {
+      minRatio = MADD_SHORT_RATIO[5];
+    } else if (band.min >= 6) {
+      minRatio = MADD_SHORT_RATIO[r.maddClass] ?? MADD_SHORT_RATIO[4];
+    } else if (band.min > 2) {
+      minRatio = cfg.maddShort ?? MADD_SHORT_RATIO[r.maddClass] ?? MADD_SHORT_RATIO[3];
+    } else {
+      minRatio = null;
+    }
+    if (minRatio === null || minRatio <= 0) return null;
+    return r.ratio < minRatio ? { errorClass: "madd_natural", state: state(conf, cfg), confidence: conf ?? 0, score: r.ratio } : null;
   }
   if (r.kind === "gem" && r.gemProb !== undefined) {
     const dropped = r.gemProb < (cfg.gemProbBelow ?? 0.25) && r.ratio < (cfg.gemRatioBelow ?? 0.85);
     return dropped ? { errorClass: "missing_shadda", state: state(conf, cfg), confidence: conf ?? 0, score: 1 - r.gemProb } : null;
   }
   return null;
+}
+
+/** Observed waqf/wasl state at the boundaries of one recited word. */
+export interface WordBoundaryState {
+  pausedBefore: boolean;
+  pausedAfter: boolean;
+  /** Short vowel (`a`/`i`/`u`) heard immediately after the word's final phone (wasl or rawm). */
+  waslVowel?: string;
+}
+
+const IDGHAM_GHUNNA = "ينمو";
+
+/**
+ * Expected `ref-v3` articulatory class for a phoneme given what the reciter actually did at its word boundaries
+ * (stopped, joined, or pronounced the case vowel in wasl/rawm), or null when no obligatory rule applies.
+ */
+export function effectiveArticulatoryClass(
+  index: ReferenceIndex,
+  head: ArticulatoryHead,
+  wi: number,
+  refPos: number,
+  boundary: WordBoundaryState,
+): number | null {
+  const aux = index.aux;
+  if (!aux) return null;
+  const w = index.words[wi];
+  if (!w || refPos < w.start || refPos >= w.end) return null;
+  const raw = Number(aux[head][refPos]);
+  const isWordFirst = refPos === w.start;
+  const isWordLast = refPos === w.end - 1;
+  const layout = ayahLayout(index);
+  const ai = layout.ayahOf[wi];
+  const isAyahFirst = wi === layout.ayahFirst[ai];
+  const isAyahLast = wi === layout.ayahLast[ai];
+
+  if (head === "ghunna") {
+    if (raw === 2) {
+      if (!isAyahLast && isWordLast && aux.gem[refPos] !== "1" && boundary.pausedAfter) return null;
+      return 2;
+    }
+    if (isAyahFirst && isWordFirst && !boundary.pausedBefore && wi > 0) {
+      const prev = index.words[wi - 1];
+      if (prev.surah === w.surah) {
+        const prevForm = index.waslForms?.[wi - 1] ?? index.phonemes.slice(prev.start, prev.end);
+        const prevLast = prevForm.at(-1);
+        const ch = index.phonemes[refPos];
+        if ((prevLast === "ن" && IDGHAM_GHUNNA.includes(ch)) || (prevLast === "م" && ch === "م")) return 2;
+      }
+    }
+    return null;
+  }
+
+  if (!raw) return null;
+
+  if (head === "qalqalah" && raw === 2 && isAyahLast && isWordLast) {
+    const wasl = index.waslForms?.[wi];
+    const connected = index.phonemes.slice(w.start, w.end);
+    const expectedVowel = wasl && wasl.startsWith(connected) ? wasl[connected.length] : undefined;
+    if (expectedVowel && boundary.waslVowel === expectedVowel) return null;
+    if (!boundary.pausedAfter) return wasl && wasl.length > connected.length ? null : 1;
+  }
+
+  if (head === "tafkheem" && raw === 2 && isAyahLast && isWordLast && index.phonemes[refPos] === "ر") {
+    const wasl = index.waslForms?.[wi];
+    const connected = index.phonemes.slice(w.start, w.end);
+    if (wasl && wasl.startsWith(connected) && wasl[connected.length] === "i" && (boundary.waslVowel === "i" || !boundary.pausedAfter)) {
+      return null;
+    }
+  }
+
+  return raw;
+}
+
+/** True when `refPos` is the non-word-final long vowel of a mid-ayah word whose class changes on waqf (`wm` 5 or 7). */
+export function isPausalMaddSite(index: ReferenceIndex, wi: number, refPos: number): boolean {
+  const wm = index.waqfMadd?.[wi];
+  if (wm !== 5 && wm !== 7) return false;
+  const w = index.words[wi];
+  const layout = ayahLayout(index);
+  if (!w || wi === layout.ayahLast[layout.ayahOf[wi]]) return false;
+  let lastLong = -1;
+  for (let i = w.start; i < w.end - 1; i++) if ("AIU".includes(index.phonemes[i])) lastLong = i;
+  if (refPos !== lastLong) return false;
+  const raw = Number(index.aux?.madd[refPos] ?? 0);
+  return (wm === 5 && raw === 1) || (wm === 7 && raw === 3);
+}
+
+/**
+ * Effective `ref-v3` madd class for `refPos`: promotes mid-ayah `waqfMadd` (`wm` 5 or 7) when stopped in pausal form,
+ * and downgrades ayah-final `'arid` (5) to `tabii` (1) when joined into the next ayah in wasl.
+ */
+export function effectiveMaddClass(
+  index: ReferenceIndex, wi: number, refPos: number, pausedAfter: boolean, waslVowel?: string,
+): number {
+  const raw = Number(index.aux?.madd[refPos] ?? 0);
+  if (isPausalMaddSite(index, wi, refPos)) return pausedAfter ? index.waqfMadd![wi] : raw;
+  if (raw === 5) {
+    const w = index.words[wi];
+    const layout = ayahLayout(index);
+    if (w && wi === layout.ayahLast[layout.ayahOf[wi]]) {
+      const wasl = index.waslForms?.[wi];
+      const connected = index.phonemes.slice(w.start, w.end);
+      const expectedVowel = wasl && wasl.startsWith(connected) ? wasl[connected.length] : undefined;
+      if (!pausedAfter || (expectedVowel && waslVowel === expectedVowel)) return 1;
+    }
+  }
+  return raw;
 }
 
 /**
@@ -166,11 +305,9 @@ export function scoreArticulatorySite(
   }
   if (!active) return null;
   for (let i = 0; i < 3; i++) mean[i] /= active;
-  // When `expected > 0`, any graded articulation of the trait (e.g. `low_mofakham` on a `mofakham` site) also counts
-  // toward active evidence unless we are judging a `none` site (`expected === 0`).
   if (peak >= (cfg.articulatoryBelow ?? 0.2)) return null;
   const heard = mean.indexOf(Math.max(...mean));
-  const conf = heads.stats(from20 >> 1, (to20 + 1) >> 1).confMean;
+  const conf = heads.stats(from20 >> 1, (from20 + active + 1) >> 1).confMean;
   const names = ARTICULATORY_CLASSES[head];
   return { errorClass: head, state: state(conf, cfg), confidence: conf ?? 0, score: 1 - peak, expected: names[expected], observed: names[heard] };
 }
