@@ -2912,22 +2912,42 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
   };
 
   /** Queue the aligned phones' duration sites; measure those whose right context has landed. */
-  const measureDurations = (): DurationRatio[] => {
+  const measureDurations = (alignedObs: readonly Heard[]): DurationRatio[] => {
     if (!durations || !heads.hasTiming || !index.aux) return [];
     const aux = index.aux;
-    for (const s of steps) {
-      if (s.op !== "diag" || ref[s.ref] !== obs[s.obs]?.p || s.obs + 1 >= obs.length) continue;
+    for (let k = 0; k < steps.length; k++) {
+      const s = steps[k]!;
+      if (s.op !== "diag" || ref[s.ref] !== alignedObs[s.obs]?.p || s.obs + 1 >= alignedObs.length) continue;
       let nextObs = s.obs + 1;
-      while (nextObs < obs.length && (obs[nextObs].p === "|" || obs[nextObs].junk)) nextObs++;
-      if (nextObs >= obs.length) continue;
+      while (nextObs < alignedObs.length && (alignedObs[nextObs].p === "|" || alignedObs[nextObs].junk)) nextObs++;
+      if (nextObs >= alignedObs.length) continue;
       const p = ref[s.ref];
       const token = tokenId.get(p);
       if (!token) continue;
-      const from = 2 * obs[s.obs].start, to = 2 * obs[nextObs].start;
+      const from = 2 * alignedObs[s.obs].start, to = 2 * alignedObs[nextObs].start;
+      const wi = index.wordAt(s.ref);
       // A word-final madd's span runs into the next word, where the reciter may pause.
-      const madd = "AIU".includes(p) && aux.madd[s.ref] !== "0" && s.ref !== words[index.wordAt(s.ref)].end - 1;
+      const madd = "AIU".includes(p) && aux.madd[s.ref] !== "0" && s.ref !== words[wi].end - 1;
       const kind = "aiu".includes(p) && aux.madd[s.ref] === "0" ? "short" : madd ? "madd" : aux.gem[s.ref] === "1" ? "gem" : null;
-      if (kind) durations.add({ kind, ref: s.ref, token, from, to, ...(kind === "madd" ? { maddClass: Number(aux.madd[s.ref]) } : {}) });
+      if (!kind) continue;
+      if (kind === "gem") {
+        let prevObs = s.obs - 1;
+        while (prevObs >= 0 && (alignedObs[prevObs].p === "|" || alignedObs[prevObs].junk)) prevObs--;
+        const crossWordIdgham = s.ref === words[wi].start && (index.isolatedWordForms?.[wi]?.startsWith(p) ?? false);
+        if (crossWordIdgham && prevObs < 0) continue;
+        let pk = k - 1;
+        while (pk >= 0) {
+          const ps = steps[pk]!;
+          if (ps.op !== "ins" || !alignedObs[ps.obs]?.junk) break;
+          pk--;
+        }
+        const prevStep = pk >= 0 ? steps[pk] : undefined;
+        const prevConnected = prevObs >= 0 && prevStep?.op === "diag" && prevStep.ref === s.ref - 1 && prevStep.obs === prevObs && ref[s.ref - 1] === alignedObs[prevObs].p;
+        const searchFrom = prevObs >= 0 ? Math.min(from, 2 * (alignedObs[prevObs].end + 1)) : 0;
+        durations.add({ kind, ref: s.ref, token, from, to, searchFrom, ...(crossWordIdgham && !prevConnected ? { disconnectedIdgham: true } : {}) });
+      } else {
+        durations.add({ kind, ref: s.ref, token, from, to, ...(kind === "madd" ? { maddClass: Number(aux.madd[s.ref]) } : {}) });
+      }
     }
     return durations.flush();
   };
@@ -3058,7 +3078,7 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
       } else {
         const window = obs;
         evaluate(out, false);
-        const measured = measureDurations();
+        const measured = measureDurations(window);
         // A commit re-cuts `obs` under the alignment's indices; the next push realigns.
         if (pronunciationCfg) judgePronunciation(out, measured, false, obs !== window);
       }
