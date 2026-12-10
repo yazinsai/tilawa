@@ -28,6 +28,10 @@ export interface DurationSite {
   to: number;
   /** `ref-v3` aux madd class (`aux_schema.madd`), for madd sites. */
   maddClass?: number;
+  /** Earliest 20 ms frame that may hold this consonant before a late CTC spike (previous phone's end), for `gem` sites. */
+  searchFrom?: number;
+  /** Word-initial cross-word idgham whose preceding word was not connected as written: skipped across a pause. */
+  disconnectedIdgham?: boolean;
 }
 
 export interface DurationRatio extends DurationSite {
@@ -35,9 +39,14 @@ export interface DurationRatio extends DurationSite {
   frames: number;
   /** `frames` over the running median at measuring time: madd tabii frames for a madd, short-vowel frames otherwise. */
   ratio: number;
-  /** Mean P(geminated) over the range, for `gem` sites with the head present. */
+  /** Peak P(geminated) over the consonant's active span (or mean without `speechState`), for `gem` sites with the head present. */
   gemProb?: number;
 }
+
+/** Minimum 20 ms timing-head probability on `token` to walk backward from a late CTC spike into a held geminate. */
+const GEM_TIMING_MIN = 0.15;
+/** Contiguous 20 ms silence frames (`P(silence) >= 0.6`, 160 ms) marking a pause that cancels cross-word idgham. */
+const IDGHAM_PAUSE_FRAMES = 8;
 
 /** Running median over the latest `window` values. */
 export class RunningMedian {
@@ -144,10 +153,35 @@ export class DelayedDurations {
       if (median === null) continue;
       const r: DurationRatio = { ...s, frames, ratio: frames / median };
       if (s.kind === "gem") {
+        // Streaming CTC spikes near the release of a held consonant (often on a chunk boundary after a held nasal),
+        // after `gem` has already fallen. Walk back through contiguous timing-head frames owned by this token.
+        let gemFrom = s.from;
+        if (s.searchFrom !== undefined && s.searchFrom < s.from) {
+          for (let f = s.from - 1; f >= s.searchFrom; f--) {
+            const row = this.heads.timingRow(f);
+            if (!row || Math.exp(row[s.token]) < GEM_TIMING_MIN) break;
+            gemFrom = f;
+          }
+        }
+        if (s.disconnectedIdgham && this.heads.hasSpeechState && s.searchFrom !== undefined) {
+          let silentRun = 0;
+          let paused = false;
+          for (let f = s.searchFrom; f < gemFrom; f++) {
+            const ss = this.heads.speechStateAt(f);
+            silentRun = ss && ss[0] >= 0.6 ? silentRun + 1 : 0;
+            if (silentRun >= IDGHAM_PAUSE_FRAMES) {
+              paused = true;
+              break;
+            }
+          }
+          if (paused) continue;
+        }
         let n = 0, sum = 0, peak = 0;
-        for (let f = s.from; f < s.to; f++) {
-          const ss = this.heads.speechStateAt(f);
-          if (ss && ss[0] >= 0.6 && n > 0) break;
+        for (let f = gemFrom; f < s.to; f++) {
+          if (f > s.from) {
+            const ss = this.heads.speechStateAt(f);
+            if (ss && ss[0] >= 0.6 && n > 0) break;
+          }
           const g = this.heads.gemAt(f);
           if (g !== null) {
             n++;
