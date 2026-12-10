@@ -1,0 +1,6 @@
+#!/bin/sh
+# Blocks /help clip ids (mu??????_????????) in staged additions: this repo is public. Old ids already in history stay.
+if git diff --cached -U0 --no-color | grep '^+' | grep -qE 'mu[a-z0-9]{6}_[0-9a-f]{8}'; then
+  echo "pre-commit: staged changes contain a /help clip id (mu??????_????????). Anonymize it (e.g. real-help-clip-N) or keep the list on Modal." >&2
+  exit 1
+fi
