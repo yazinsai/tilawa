@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <!-- Tilawa app icon: the letter tāʾ (ت), first letter of تلاوة, in tilawa green on quiet paper. iOS rounds the corners. -->
+  <rect width="1024" height="1024" fill="#FBF8F1"/>
+  <g fill="#114A3A" transform="translate(512 512) scale(1.12) translate(-512 -564)">
+    <path d="M 770 470 C 792 618 700 690 506 690 C 318 690 232 622 228 468 C 228 456 246 452 250 464 C 268 572 346 626 508 626 C 666 626 724 580 726 482 C 728 462 764 452 770 470 Z"/>
+    <rect x="-31" y="-31" width="62" height="62" rx="8" transform="translate(462 516) rotate(45)"/>
+    <rect x="-31" y="-31" width="62" height="62" rx="8" transform="translate(560 516) rotate(45)"/>
+  </g>
+</svg>

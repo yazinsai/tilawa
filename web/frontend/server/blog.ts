@@ -150,6 +150,8 @@ h1,h2,h3{font-weight:650;font-stretch:86%;letter-spacing:-.02em;text-wrap:balanc
 .wordmark [lang=ar]{font:500 20px/1 "IBM Plex Sans Arabic",sans-serif;opacity:.7}
 nav{display:flex;gap:22px;font-size:15px;font-weight:500}nav a{padding-block:10px}
 nav a:hover,.release:hover .release-more,.kicker a:hover{text-decoration:underline;text-underline-offset:4px}
+nav .nav-app{align-self:center;white-space:nowrap;padding:6px 14px;border-radius:999px;box-shadow:inset 0 0 0 1.5px rgb(252 251 247/.55)}nav .nav-app:hover{text-decoration:none;background:rgb(252 251 247/.12)}
+@media (max-width:379px){nav .nav-blog{display:none}}
 .wide-only{display:none}
 .hero-body{max-width:1040px;margin:0 auto;padding-top:clamp(32px,6vw,72px)}
 .kicker{font-size:14px;font-weight:500;opacity:.85;font-variant-numeric:tabular-nums}
@@ -207,7 +209,8 @@ nav a:hover,.release:hover .release-more,.kicker a:hover{text-decoration:underli
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
 `;
 
-export function page(o: { title: string; description: string; path: string; image?: string | null; hero: string; body: string; cover?: boolean; jsonLd?: object; cta?: boolean; css?: string; scripts?: string; lang?: Lang; alt?: string }): string {
+/** `head` adds tags to <head>; `release: false` drops the release bar. */
+export function page(o: { title: string; description: string; path: string; image?: string | null; hero: string; body: string; cover?: boolean; jsonLd?: object; cta?: boolean; css?: string; scripts?: string; lang?: Lang; alt?: string; head?: string; release?: boolean }): string {
   const url = SITE + o.path;
   const t = UI[o.lang ?? "en"];
   return `<!doctype html>
@@ -224,15 +227,15 @@ export function page(o: { title: string; description: string; path: string; imag
 <meta property="og:title" content="${esc(o.title)}" /><meta property="og:description" content="${esc(o.description)}" />
 <meta property="og:url" content="${url}" /><meta property="og:image" content="${esc(o.image ?? `${SITE}/meta-image.png`)}" />
 <meta name="twitter:card" content="summary_large_image" />
-${o.jsonLd ? `<script type="application/ld+json">${JSON.stringify(o.jsonLd).replace(/</g, "\\u003c")}</script>` : ""}
+${o.jsonLd ? `<script type="application/ld+json">${JSON.stringify(o.jsonLd).replace(/</g, "\\u003c")}</script>` : ""}${o.head ?? ""}
 <style>${CSS}${o.css ?? ""}</style>
 </head>
 <body${o.cover ? ` class="with-cover"` : ""}>
-${o.path === RELEASE ? "" : `<a class="release" href="${RELEASE}"><span>${t.release}</span><span class="release-more">${t.releaseMore}</span></a>`}
+${o.path === RELEASE || o.release === false ? "" : `<a class="release" href="${RELEASE}"><span>${t.release}</span><span class="release-more">${t.releaseMore}</span></a>`}
 <header class="hero">
 <div class="top">
 <a class="wordmark" href="/" aria-label="Tilawa"><span>tilawa</span><span lang="ar">تلاوة</span></a>
-<nav aria-label="${t.mainNav}"><a class="wide-only" href="${t.home}#developers">${t.developers}</a><a class="wide-only" href="${t.apps}">${t.appsLabel}</a><a href="/blog">${t.blog}</a><a href="${GITHUB}" target="_blank" rel="noopener">GitHub</a><a href="${o.alt ?? t.other.home}" lang="${t.other.lang}" hreflang="${t.other.lang}">${t.other.name}</a></nav>
+<nav aria-label="${t.mainNav}"><a class="nav-app" href="${t.app}">${t.appLabel}</a><a class="wide-only" href="${t.home}#developers">${t.developers}</a><a class="wide-only" href="${t.apps}">${t.appsLabel}</a><a class="nav-blog" href="/blog">${t.blog}</a><a class="wide-only" href="${GITHUB}" target="_blank" rel="noopener">GitHub</a><a href="${o.alt ?? t.other.home}" lang="${t.other.lang}" hreflang="${t.other.lang}">${t.other.name}</a></nav>
 </div>
 <div class="hero-body">${o.hero}</div>
 </header>
@@ -240,7 +243,7 @@ ${o.path === RELEASE ? "" : `<a class="release" href="${RELEASE}"><span>${t.rele
 <footer class="colophon">
 <a class="wordmark" href="/" aria-label="Tilawa"><span>tilawa</span><span lang="ar">تلاوة</span></a>
 <p>${t.colophon}</p>
-<nav aria-label="${t.footerNav}"><a href="/help/">${t.help}</a><a href="${t.apps}">${t.appsLabel}</a><a href="/blog">${t.blog}</a><a href="https://www.npmjs.com/package/@tilawa/core" target="_blank" rel="noopener">npm</a><a href="${GITHUB}" target="_blank" rel="noopener">GitHub</a>${t.lang === "en" ? `<a href="/support">Support</a><a href="/privacy">Privacy</a>` : ""}</nav>
+<nav aria-label="${t.footerNav}"><a href="${t.app}">${t.appLabel}</a><a href="/help/">${t.help}</a><a href="${t.apps}">${t.appsLabel}</a><a href="/blog">${t.blog}</a><a href="https://www.npmjs.com/package/@tilawa/core" target="_blank" rel="noopener">npm</a><a href="${GITHUB}" target="_blank" rel="noopener">GitHub</a>${t.lang === "en" ? `<a href="/support">Support</a><a href="/privacy">Privacy</a>` : ""}</nav>
 </footer>
 ${o.scripts ?? ""}
 </body>
@@ -254,14 +257,14 @@ const cta = (h: string, p: string, btn: string, href: string) => `<aside class="
 export type Lang = "en" | "ar";
 const UI = {
   en: {
-    lang: "en", dir: "ltr", home: "/", apps: "/apps", appsLabel: "Apps", developers: "Developers", blog: "Blog", mainNav: "Main navigation", footerNav: "Footer",
+    lang: "en", dir: "ltr", home: "/", app: "/app", appLabel: "Get the app", apps: "/apps", appsLabel: "Apps", developers: "Developers", blog: "Blog", mainNav: "Main navigation", footerNav: "Footer",
     release: "Tilawa V2 is out. State of the art, on your device.", releaseMore: "Read the release",
     colophon: "Free and open source. Runs on your device; your audio is never uploaded.", help: "Help improve Tilawa",
     cta: cta("Recite, and be followed word by word.", "Tilawa listens on your device, finds your place anywhere in the Quran and notes missed, added or different words. Nothing is uploaded.", "Start reciting", "/"),
     other: { lang: "ar", name: "العربية", home: "/ar/" },
   },
   ar: {
-    lang: "ar", dir: "rtl", home: "/ar/", apps: "/ar/apps", appsLabel: "التطبيقات", developers: "للمطورين", blog: "المدونة", mainNav: "التنقل الرئيسي", footerNav: "روابط التذييل",
+    lang: "ar", dir: "rtl", home: "/ar/", app: "/ar/app", appLabel: "حمّل التطبيق", apps: "/ar/apps", appsLabel: "التطبيقات", developers: "للمطورين", blog: "المدونة", mainNav: "التنقل الرئيسي", footerNav: "روابط التذييل",
     release: "صدر تلاوة V2: الأدق في مجاله، ويعمل على جهازك.", releaseMore: "اقرأ الإعلان",
     colophon: "مجاني ومفتوح المصدر. يعمل على جهازك، وصوتك لا يُرفع أبدًا.", help: "ساعدنا في تحسين تلاوة",
     cta: cta("رتّل، ويتابعك كلمة بكلمة.", "تلاوة يستمع على جهازك، ويجد موضعك في أي مكان من القرآن، وينبّهك إلى الكلمات الناقصة أو الزائدة أو المختلفة. لا يُرفع شيء.", "ابدأ التلاوة", "/ar/"),
@@ -346,7 +349,7 @@ export function createBlog(cfg: BlogConfig) {
   });
 
   app.get("/sitemap.xml", async (c) => {
-    const urls = [`${SITE}/`, `${SITE}/ar/`, `${SITE}/blog`, ...(await list()).map((a) => `${SITE}/blog/${encodeURIComponent(a.slug)}`)];
+    const urls = [`${SITE}/`, `${SITE}/ar/`, `${SITE}/app`, `${SITE}/ar/app`, `${SITE}/blog`, ...(await list()).map((a) => `${SITE}/blog/${encodeURIComponent(a.slug)}`)];
     c.header("Content-Type", "application/xml; charset=utf-8");
     return c.body(`<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${urls.map((u) => `<url><loc>${esc(u)}</loc></url>`).join("")}</urlset>`);
   });

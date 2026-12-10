@@ -4,6 +4,7 @@ import { compress } from "hono/compress";
 import { adminApp } from "./admin.js";
 import { createBlog } from "./blog.js";
 import { createApps } from "./apps.js";
+import { createAppLanding } from "./app-landing.js";
 import { createAssets } from "./assets.js";
 import { diagnosticsApp } from "./diagnostics.js";
 import { helpApi } from "./help/index.js";
@@ -96,6 +97,7 @@ export function createApp(env = process.env) {
 
   app.route("/", createLegal());
   app.route("/", createApps());
+  app.route("/", createAppLanding());
   app.route("/", createBlog({ apiKey: env.RANKFIRST_API_KEY, webhookSecret: env.RANKFIRST_WEBHOOK_SECRET, apiUrl: env.RANKFIRST_API_URL }));
 
   // Serve static files from Vite build
