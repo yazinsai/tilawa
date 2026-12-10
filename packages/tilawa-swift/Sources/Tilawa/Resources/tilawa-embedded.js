@@ -981,6 +981,7 @@ var Tilawa = (() => {
     const isolatedWordForms = [];
     const waqfForms = [];
     const waslForms = [];
+    const waqfMadd = [];
     const wordText = [];
     const pParts = [];
     const auxGem = [];
@@ -996,6 +997,7 @@ var Tilawa = (() => {
       const p = ayah.p;
       const aWaqf = ayah.waqf;
       const aIso = ayah.iso;
+      const aWm = ayah.wm;
       const aAux = ayah.aux;
       const wLen = w.length;
       for (let i = 0; i < wLen; i++) {
@@ -1019,6 +1021,7 @@ var Tilawa = (() => {
         isolatedWordForms.push(is?.[0] ?? connected);
         waqfForms.push(wq ?? EMPTY_STRINGS);
         waslForms.push(wasl);
+        waqfMadd.push(aWm?.[i] ?? 0);
         wordText.push(w[i]);
       }
     }
@@ -1036,6 +1039,7 @@ var Tilawa = (() => {
       boundary: WORD_BOUNDARY2,
       waqfForms,
       waslForms,
+      waqfMadd,
       aux
     });
   }
@@ -1728,6 +1732,7 @@ var Tilawa = (() => {
     }
     boundaryId;
     inter1 = /* @__PURE__ */ new Map();
+    inter1Chains = /* @__PURE__ */ new Map();
     snr = /* @__PURE__ */ new Map();
     conf = /* @__PURE__ */ new Map();
     gem = /* @__PURE__ */ new Map();
@@ -1777,6 +1782,7 @@ var Tilawa = (() => {
       for (let t = 0; t < h.nFrames; t++) {
         const f = h.startFrame + t;
         if (h.inter1) {
+          if (this.inter1.has(f)) this.inter1Chains.clear();
           const row = new Float64Array(V);
           for (let i = 0; i < V; i++) row[i] = h.inter1[t * V + i];
           this.inter1.set(f, this.boundaryId === void 0 ? row : mergeBoundaryIntoBlank(row, this.boundaryId));
@@ -1806,6 +1812,7 @@ var Tilawa = (() => {
     /** Forget 40 ms rows before `frame` (and their 20 ms rows). */
     dropBefore(frame) {
       for (const m of [this.inter1, this.snr]) for (const f of m.keys()) if (f < frame) m.delete(f);
+      for (const [k, c] of this.inter1Chains) if (c.from < frame) this.inter1Chains.delete(k);
       for (const m of [this.conf, this.gem, this.boundary, this.timing, ...Object.values(this.three)]) for (const f of m.keys()) if (f < 2 * frame) m.delete(f);
     }
     /** Early-layer row with `|` merged into blank; null when absent. */
@@ -1814,8 +1821,14 @@ var Tilawa = (() => {
     }
     /** CTC NLL on the early-layer head over `[from, to)`; null when any row is missing. */
     inter1Nll(labels, from, to) {
+      const key = `${from} ${to} ${Array.prototype.join.call(labels, ",")}`;
+      const known = this.inter1Chains.get(key);
+      if (known) return known.nll;
       for (let f = from; f < to; f++) if (!this.inter1.has(f)) return null;
-      return ctcNll((f) => this.inter1.get(f), labels, from, to);
+      const nll = ctcNll((f) => this.inter1.get(f), labels, from, to);
+      if (this.inter1Chains.size >= 4096) this.inter1Chains.clear();
+      this.inter1Chains.set(key, { from, nll });
+      return nll;
     }
     timingRow(auxFrame) {
       return this.timing.get(auxFrame) ?? null;
@@ -3795,12 +3808,92 @@ var Tilawa = (() => {
     }
     return closed[cell(r.length, o.length, 0)];
   }
+  var N_ENDINGS = ["U", "I", "A", "ay"];
+  var PROCLITICS_ATOMIC = [
+    "\u0644",
+    "\u0621a\u0644",
+    "\u0648a",
+    "\u0641a",
+    "\u0628i",
+    "\u0644i",
+    "\u0643a",
+    "\u0648a\u0644",
+    "\u0641a\u0644",
+    "\u0628i\u0644",
+    "\u0644i\u0644",
+    "\u0643a\u0644",
+    "\u0648a\u0621a\u0644",
+    "\u0641a\u0621a\u0644",
+    "\u0648a\u0628i",
+    "\u0641a\u0628i",
+    "\u0648a\u0644i",
+    "\u0641a\u0644i",
+    "\u0648a\u0628i\u0644",
+    "\u0641a\u0628i\u0644",
+    "\u0648a\u0644i\u0644",
+    "\u0641a\u0644i\u0644"
+  ];
+  var PROCLITICS_LEGACY = [
+    "\u0644",
+    "\u0621\u064E\u0644",
+    "\u0648\u064E",
+    "\u0641\u064E",
+    "\u0628\u0650",
+    "\u0644\u0650",
+    "\u0643\u064E",
+    "\u0648\u064E\u0644",
+    "\u0641\u064E\u0644",
+    "\u0628\u0650\u0644",
+    "\u0644\u0650\u0644",
+    "\u0643\u064E\u0644",
+    "\u0648\u064E\u0621\u064E\u0644",
+    "\u0641\u064E\u0621\u064E\u0644",
+    "\u0648\u064E\u0628\u0650",
+    "\u0641\u064E\u0628\u0650",
+    "\u0648\u064E\u0644\u0650",
+    "\u0641\u064E\u0644\u0650",
+    "\u0648\u064E\u0628\u0650\u0644",
+    "\u0641\u064E\u0628\u0650\u0644",
+    "\u0648\u064E\u0644\u0650\u0644",
+    "\u0641\u064E\u0644\u0650\u0644"
+  ];
+  var RE_N_ATOMIC = /^(.*?)(U|I|A|aي)\u0646([aiu])?$/;
+  var RE_N_LEGACY = /^(.*?)(\u064f\u06e5+|\u0650\u06e6+|\u064e\u0627+|\u064e\u064a)\u0646([\u064e\u0650\u064f])?$/;
+  function endingKind(raw, atomic) {
+    if (atomic) return raw === "a\u064A" ? "ay" : raw;
+    if (raw === "\u064E\u064A") return "ay";
+    return raw[0] === "\u064F" ? "U" : raw[0] === "\u0650" ? "I" : "A";
+  }
+  function expectedTrailVowel(kind, atomic) {
+    return atomic ? kind === "U" || kind === "I" ? "a" : "i" : kind === "U" || kind === "I" ? "\u064E" : "\u0650";
+  }
+  function matchEnding(s, atomic) {
+    const m = (atomic ? RE_N_ATOMIC : RE_N_LEGACY).exec(s);
+    if (!m) return null;
+    const kind = endingKind(m[2], atomic);
+    if (m[3] && m[3] !== expectedTrailVowel(kind, atomic)) return null;
+    const maddLen = atomic ? 1 : kind === "ay" ? 2 : m[2].length - 1;
+    return { stem: m[1], kind, trail: Boolean(m[3]), maddLen };
+  }
+  function renderEnding(kind, trail, maddLen, atomic) {
+    const core = atomic ? kind === "ay" ? "a\u064A" : kind : kind === "ay" ? "\u064E\u064A" : kind === "U" ? "\u064F" + "\u06E5".repeat(Math.max(1, maddLen)) : kind === "I" ? "\u0650" + "\u06E6".repeat(Math.max(1, maddLen)) : "\u064E" + "\u0627".repeat(Math.max(1, maddLen));
+    if (!trail) return `${core}\u0646`;
+    return `${core}\u0646${expectedTrailVowel(kind, atomic)}`;
+  }
+  function stripTrailVowel(s, atomic) {
+    if (!s.length) return s;
+    const last = s[s.length - 1];
+    const isTrail = atomic ? last === "a" || last === "i" || last === "u" : last === "\u064E" || last === "\u0650" || last === "\u064F";
+    return isTrail ? s.slice(0, -1) : s;
+  }
   var cache3 = /* @__PURE__ */ new WeakMap();
   function build(index) {
     const words = index.words;
     const phonemes = index.phonemes;
     const wordForms = index.wordForms;
     const isolatedWordForms = index.isolatedWordForms;
+    const atomic = index.tokens.has("U") || index.tokens.has("I") || index.tokens.has("A");
+    const proclitics = atomic ? PROCLITICS_ATOMIC : PROCLITICS_LEGACY;
     const word = (wi) => phonemes.slice(words[wi].start, words[wi].end);
     const formsOf = (wi) => {
       const w = words[wi];
@@ -3829,9 +3922,11 @@ var Tilawa = (() => {
       return out;
     };
     let attestedCache = null;
+    let attestedBareCache = null;
     let stemCache = null;
     let skelCache2 = null;
     let altCache = null;
+    const caseSwapCache = /* @__PURE__ */ new Map();
     const getAttested = () => {
       if (attestedCache) return attestedCache;
       const seenRaw = /* @__PURE__ */ new Set();
@@ -4075,9 +4170,89 @@ var Tilawa = (() => {
       for (const f of getBySkel().get(sk) ?? []) if (same(n, f)) return explainsSeam(wi, heard) ? null : f;
       return null;
     };
+    const hasMismatchedTrail = (raw) => {
+      const m = (atomic ? RE_N_ATOMIC : RE_N_LEGACY).exec(raw);
+      return Boolean(m?.[3]) && matchEnding(raw, atomic) === null;
+    };
+    const getAttestedBare = () => {
+      if (attestedBareCache) return attestedBareCache;
+      const out = /* @__PURE__ */ new Set();
+      for (let i = 0; i < words.length; i++) {
+        const own = ownRawOf(i);
+        if (!own.length) continue;
+        if (!own.some((raw) => matchEnding(form(raw), atomic) !== null)) continue;
+        if (own.some((raw) => hasMismatchedTrail(form(raw)))) continue;
+        for (const raw of own) {
+          const m = matchEnding(form(raw), atomic);
+          if (m) out.add(m.stem + renderEnding(m.kind, false, 1, atomic));
+        }
+      }
+      attestedBareCache = out;
+      return out;
+    };
+    const ownRawOf = (wi) => {
+      const w = words[wi];
+      const out = [];
+      const add2 = (raw) => {
+        if (raw && out.indexOf(raw) < 0) out.push(raw);
+      };
+      add2(phonemes.slice(w.start, w.end));
+      for (const raw of index.waqfForms?.[wi] ?? []) add2(raw);
+      add2(index.waslForms?.[wi]);
+      for (const raw of wordForms?.[wi] ?? []) add2(raw);
+      return out;
+    };
+    const isCaseAttested = (stem, kind) => {
+      const bare = getAttestedBare();
+      const fStem = form(stem);
+      const tail = renderEnding(kind, false, 1, atomic);
+      if (consonantsOf(fStem).length >= 2 && bare.has(fStem + tail)) return true;
+      for (const prefix of proclitics) {
+        if (!fStem.startsWith(prefix)) continue;
+        const rest = fStem.slice(prefix.length);
+        if (consonantsOf(rest).length >= 2 && bare.has(rest + tail)) return true;
+      }
+      return false;
+    };
+    const caseEndingSwaps = (wi) => {
+      if (caseSwapCache.has(wi)) return caseSwapCache.get(wi);
+      const ownRaw = ownRawOf(wi);
+      if (!ownRaw.length) {
+        caseSwapCache.set(wi, null);
+        return null;
+      }
+      const primary = matchEnding(ownRaw[0], atomic);
+      if (!primary || consonantsOf(primary.stem).length < 2) {
+        caseSwapCache.set(wi, null);
+        return null;
+      }
+      if (ownRaw.some(hasMismatchedTrail)) {
+        caseSwapCache.set(wi, null);
+        return null;
+      }
+      const ownBare = new Set(ownRaw.map((raw) => stripTrailVowel(norm(raw), atomic)));
+      const swaps = [];
+      for (const alt of N_ENDINGS) {
+        if (alt === primary.kind) continue;
+        const altBare = form(primary.stem) + renderEnding(alt, false, 1, atomic);
+        if (ownBare.has(altBare) || !isCaseAttested(primary.stem, alt)) continue;
+        const forms = [];
+        for (const raw of ownRaw) {
+          const m = matchEnding(raw, atomic);
+          if (!m || m.kind !== primary.kind) continue;
+          const swapped = m.stem + renderEnding(alt, m.trail, m.maddLen, atomic);
+          if (forms.indexOf(swapped) < 0) forms.push(swapped);
+        }
+        if (forms.length) swaps.push({ observed: forms[0], forms });
+      }
+      const result = swaps.length ? { written: ownRaw, swaps } : null;
+      caseSwapCache.set(wi, result);
+      return result;
+    };
     return {
       matches,
       ending,
+      caseEndingSwaps,
       droppedSuffixes,
       surplusWord,
       /** A substring of the nearby text can leave enough of its word to beat total omission.
@@ -4410,6 +4585,8 @@ var Tilawa = (() => {
   }
 
   // src/engine/duration.ts
+  var GEM_TIMING_MIN = 0.15;
+  var IDGHAM_PAUSE_FRAMES = 8;
   var RunningMedian = class {
     constructor(window = 64) {
       this.window = window;
@@ -4461,6 +4638,7 @@ var Tilawa = (() => {
     constructor(heads, cfg = {}) {
       this.heads = heads;
       this.rate = new RunningMedian(cfg.window ?? 64);
+      this.tabii = new RunningMedian(cfg.window ?? 64);
       this.rightContext = cfg.rightContext ?? 10;
       this.minVowels = cfg.minVowels ?? 5;
     }
@@ -4468,6 +4646,7 @@ var Tilawa = (() => {
     pending = /* @__PURE__ */ new Map();
     done = /* @__PURE__ */ new Set();
     rate;
+    tabii;
     results = [];
     rightContext;
     minVowels;
@@ -4489,20 +4668,45 @@ var Tilawa = (() => {
       for (const [key, s] of ready) {
         this.pending.delete(key);
         this.done.add(key);
-        const frames = this.heads.hasSpeechState ? spokenSpan(this.heads, s.from, s.to) : occupancy(this.heads, s.token, s.from, s.to);
+        const frames = s.kind === "madd" ? s.to - s.from : this.heads.hasSpeechState ? spokenSpan(this.heads, s.from, s.to) : occupancy(this.heads, s.token, s.from, s.to);
         if (frames === null || frames <= 0) continue;
         if (s.kind === "short") {
           this.rate.push(frames);
           continue;
         }
-        const median = this.median;
+        const unit = s.kind === "madd" ? this.tabii : this.rate;
+        const median = unit.count >= this.minVowels ? unit.median() : null;
+        if (s.kind === "madd" && s.maddClass === 1) this.tabii.push(frames);
         if (median === null) continue;
         const r = { ...s, frames, ratio: frames / median };
         if (s.kind === "gem") {
+          let gemFrom = s.from;
+          if (s.searchFrom !== void 0 && s.searchFrom < s.from) {
+            for (let f = s.from - 1; f >= s.searchFrom; f--) {
+              const row = this.heads.timingRow(f);
+              if (!row || Math.exp(row[s.token]) < GEM_TIMING_MIN) break;
+              gemFrom = f;
+            }
+          }
+          if (s.disconnectedIdgham && this.heads.hasSpeechState && s.searchFrom !== void 0) {
+            let silentRun = 0;
+            let paused = false;
+            for (let f = s.searchFrom; f < gemFrom; f++) {
+              const ss = this.heads.speechStateAt(f);
+              silentRun = ss && ss[0] >= 0.6 ? silentRun + 1 : 0;
+              if (silentRun >= IDGHAM_PAUSE_FRAMES) {
+                paused = true;
+                break;
+              }
+            }
+            if (paused) continue;
+          }
           let n = 0, sum = 0, peak = 0;
-          for (let f = s.from; f < s.to; f++) {
-            const ss = this.heads.speechStateAt(f);
-            if (ss && ss[0] >= 0.6 && n > 0) break;
+          for (let f = gemFrom; f < s.to; f++) {
+            if (f > s.from) {
+              const ss = this.heads.speechStateAt(f);
+              if (ss && ss[0] >= 0.6 && n > 0) break;
+            }
             const g = this.heads.gemAt(f);
             if (g !== null) {
               n++;
@@ -4540,12 +4744,18 @@ var Tilawa = (() => {
   var confusionClass = (expected, heard) => CONFUSION.get(expected + heard) ?? null;
   var MADD_HARAKAT = {
     1: { name: "tabii", min: 2, max: 2 },
-    2: { name: "munfasil", min: 4, max: 5 },
+    2: { name: "munfasil", min: 2, max: 5 },
     3: { name: "muttasil", min: 4, max: 5 },
     4: { name: "lazim", min: 6, max: 6 },
     5: { name: "aarid", min: 2, max: 6 },
     6: { name: "leen", min: 2, max: 6 },
     7: { name: "muttasil_waqf", min: 4, max: 6 }
+  };
+  var MADD_SHORT_RATIO = {
+    3: 1.6,
+    4: 2.5,
+    5: 0.82,
+    7: 1.6
   };
   var ARTICULATORY_CLASSES = {
     tafkheem: ["moraqaq", "low_mofakham", "mofakham"],
@@ -4576,16 +4786,103 @@ var Tilawa = (() => {
   }
   function scoreDurationSlip(r, conf, cfg = {}) {
     if (r.kind === "madd") {
-      const band = r.maddClass === void 0 ? void 0 : cfg.maddHarakat?.[r.maddClass] ?? MADD_HARAKAT[r.maddClass];
+      if (r.maddClass === void 0) return null;
+      const band = cfg.maddHarakat?.[r.maddClass] ?? MADD_HARAKAT[r.maddClass];
       if (!band) return null;
-      const off = r.ratio < band.min * (cfg.maddShort ?? 0.55) || r.ratio > band.max * (cfg.maddLong ?? 1.9);
-      return off ? { errorClass: "madd_natural", state: state(conf, cfg), confidence: conf ?? 0, score: r.ratio } : null;
+      const override = cfg.maddShortByClass?.[r.maddClass];
+      let minRatio;
+      if (override !== void 0) {
+        minRatio = override;
+      } else if (r.maddClass === 5) {
+        minRatio = MADD_SHORT_RATIO[5];
+      } else if (band.min >= 6) {
+        minRatio = MADD_SHORT_RATIO[r.maddClass] ?? MADD_SHORT_RATIO[4];
+      } else if (band.min > 2) {
+        minRatio = cfg.maddShort ?? MADD_SHORT_RATIO[r.maddClass] ?? MADD_SHORT_RATIO[3];
+      } else {
+        minRatio = null;
+      }
+      if (minRatio === null || minRatio <= 0) return null;
+      return r.ratio < minRatio ? { errorClass: "madd_natural", state: state(conf, cfg), confidence: conf ?? 0, score: r.ratio } : null;
     }
     if (r.kind === "gem" && r.gemProb !== void 0) {
       const dropped = r.gemProb < (cfg.gemProbBelow ?? 0.25) && r.ratio < (cfg.gemRatioBelow ?? 0.85);
       return dropped ? { errorClass: "missing_shadda", state: state(conf, cfg), confidence: conf ?? 0, score: 1 - r.gemProb } : null;
     }
     return null;
+  }
+  var IDGHAM_GHUNNA = "\u064A\u0646\u0645\u0648";
+  function effectiveArticulatoryClass(index, head, wi, refPos, boundary) {
+    const aux = index.aux;
+    if (!aux) return null;
+    const w = index.words[wi];
+    if (!w || refPos < w.start || refPos >= w.end) return null;
+    const raw = Number(aux[head][refPos]);
+    const isWordFirst = refPos === w.start;
+    const isWordLast = refPos === w.end - 1;
+    const layout = ayahLayout(index);
+    const ai = layout.ayahOf[wi];
+    const isAyahFirst = wi === layout.ayahFirst[ai];
+    const isAyahLast = wi === layout.ayahLast[ai];
+    if (head === "ghunna") {
+      if (raw === 2) {
+        if (!isAyahLast && isWordLast && aux.gem[refPos] !== "1" && boundary.pausedAfter) return null;
+        return 2;
+      }
+      if (isAyahFirst && isWordFirst && !boundary.pausedBefore && wi > 0) {
+        const prev = index.words[wi - 1];
+        if (prev.surah === w.surah) {
+          const prevForm = index.waslForms?.[wi - 1] ?? index.phonemes.slice(prev.start, prev.end);
+          const prevLast = prevForm.at(-1);
+          const ch = index.phonemes[refPos];
+          if (prevLast === "\u0646" && IDGHAM_GHUNNA.includes(ch) || prevLast === "\u0645" && ch === "\u0645") return 2;
+        }
+      }
+      return null;
+    }
+    if (!raw) return null;
+    if (head === "qalqalah" && raw === 2 && isAyahLast && isWordLast) {
+      const wasl = index.waslForms?.[wi];
+      const connected = index.phonemes.slice(w.start, w.end);
+      const expectedVowel = wasl && wasl.startsWith(connected) ? wasl[connected.length] : void 0;
+      if (expectedVowel && boundary.waslVowel === expectedVowel) return null;
+      if (!boundary.pausedAfter) return wasl && wasl.length > connected.length ? null : 1;
+    }
+    if (head === "tafkheem" && raw === 2 && isAyahLast && isWordLast && index.phonemes[refPos] === "\u0631") {
+      const wasl = index.waslForms?.[wi];
+      const connected = index.phonemes.slice(w.start, w.end);
+      if (wasl && wasl.startsWith(connected) && wasl[connected.length] === "i" && (boundary.waslVowel === "i" || !boundary.pausedAfter)) {
+        return null;
+      }
+    }
+    return raw;
+  }
+  function isPausalMaddSite(index, wi, refPos) {
+    const wm = index.waqfMadd?.[wi];
+    if (wm !== 5 && wm !== 7) return false;
+    const w = index.words[wi];
+    const layout = ayahLayout(index);
+    if (!w || wi === layout.ayahLast[layout.ayahOf[wi]]) return false;
+    let lastLong = -1;
+    for (let i = w.start; i < w.end - 1; i++) if ("AIU".includes(index.phonemes[i])) lastLong = i;
+    if (refPos !== lastLong) return false;
+    const raw = Number(index.aux?.madd[refPos] ?? 0);
+    return wm === 5 && raw === 1 || wm === 7 && raw === 3;
+  }
+  function effectiveMaddClass(index, wi, refPos, pausedAfter, waslVowel) {
+    const raw = Number(index.aux?.madd[refPos] ?? 0);
+    if (isPausalMaddSite(index, wi, refPos)) return pausedAfter ? index.waqfMadd[wi] : raw;
+    if (raw === 5) {
+      const w = index.words[wi];
+      const layout = ayahLayout(index);
+      if (w && wi === layout.ayahLast[layout.ayahOf[wi]]) {
+        const wasl = index.waslForms?.[wi];
+        const connected = index.phonemes.slice(w.start, w.end);
+        const expectedVowel = wasl && wasl.startsWith(connected) ? wasl[connected.length] : void 0;
+        if (!pausedAfter || expectedVowel && waslVowel === expectedVowel) return 1;
+      }
+    }
+    return raw;
   }
   function scoreArticulatorySite(heads, head, expected, from20, to20, cfg = {}) {
     if (to20 <= from20) return null;
@@ -4606,7 +4903,7 @@ var Tilawa = (() => {
     for (let i = 0; i < 3; i++) mean[i] /= active;
     if (peak >= (cfg.articulatoryBelow ?? 0.2)) return null;
     const heard = mean.indexOf(Math.max(...mean));
-    const conf = heads.stats(from20 >> 1, to20 + 1 >> 1).confMean;
+    const conf = heads.stats(from20 >> 1, from20 + active + 1 >> 1).confMean;
     const names = ARTICULATORY_CLASSES[head];
     return { errorClass: head, state: state(conf, cfg), confidence: conf ?? 0, score: 1 - peak, expected: names[expected], observed: names[heard] };
   }
@@ -4666,6 +4963,9 @@ var Tilawa = (() => {
   };
   var PAUSE_TOKEN = new Set("\u06DC\u0619");
   var SUFFIX_HOLD_MS = (1 + 2) * 2 * 40;
+  var CASE_NEED = 5;
+  var CASE_FINAL_FLOOR = 5;
+  var CASE_INTER1_LAG = 4;
   var INF2 = Infinity;
   var OP_START = 0;
   var OP_INS = 1;
@@ -4911,9 +5211,72 @@ var Tilawa = (() => {
       out.push(event(o, finalState));
     };
     let steps = [];
+    const minNll = (fn, forms) => {
+      let best = null;
+      for (const labels of forms) {
+        const v = fn(labels);
+        if (v === null) return null;
+        best = best === null ? v : Math.min(best, v);
+      }
+      return best;
+    };
+    const inter1EndFrame = (obsTo, wordEnd, b0) => {
+      const cap = Math.min(heads.end, wordEnd + CASE_INTER1_LAG);
+      if (cap <= b0) return Math.min(heads.end, b0);
+      let nextCons;
+      for (let k = obsTo; k < obs.length && k <= obsTo + 1; k++) {
+        if (CONSONANTS.has(obs[k].p)) {
+          nextCons = obs[k];
+          break;
+        }
+      }
+      if (!nextCons) return cap;
+      const nextId = tokenId.get(nextCons.p);
+      if (!nextId) return Math.min(cap, nextCons.start);
+      const hiFrame = Math.min(heads.end, nextCons.start + CASE_INTER1_LAG + 1);
+      for (let f = nextCons.start; f < hiFrame; f++) {
+        const row = heads.inter1Row(f);
+        if (!row) break;
+        let best = 0;
+        for (let i = 1; i < row.length; i++) if (row[i] > row[best]) best = i;
+        if (best === nextId) return Math.min(cap, f);
+      }
+      return Math.min(cap, Math.max(b0, nextCons.start));
+    };
+    const scoreCaseEnding = (issue, requireFinite = false, margin) => {
+      const ce = issue.caseEnding;
+      if (!ce || !frames || frames.startFrame < 0 || !heads.hasInter1) return null;
+      if (issue.obsFrom < 0 || issue.obsTo <= issue.obsFrom || issue.obsTo > obs.length) return null;
+      const a0 = obs[issue.obsFrom].start;
+      const wordEnd = obs[issue.obsTo - 1].end + 1;
+      const b0 = Math.min(frames.endFrame, wordEnd);
+      if (a0 < frames.startFrame || b0 <= a0) return null;
+      const ids = (s) => [...s].map((p) => tokenId.get(p) ?? 0);
+      const written = ce.written.map(ids), swapped = ce.swapped.map(ids);
+      const wFinal = minNll((x) => frames.nll(x, a0, b0), written);
+      const sFinal = minNll((x) => frames.nll(x, a0, b0), swapped);
+      const llrFinal = wFinal - sFinal;
+      if (!Number.isFinite(llrFinal)) return requireFinite ? null : { pass: false, score: -Infinity };
+      const need = margin ?? CASE_NEED;
+      if (clears(issue, written, swapped, a0, b0, llrFinal, need)) return { pass: true, score: llrFinal };
+      const b1 = inter1EndFrame(issue.obsTo, wordEnd, b0);
+      if (b1 <= a0) return { pass: false, score: llrFinal };
+      const wEarly = minNll((x) => heads.inter1Nll(x, a0, b1), written);
+      const sEarly = minNll((x) => heads.inter1Nll(x, a0, b1), swapped);
+      if (wEarly === null || sEarly === null) return { pass: false, score: llrFinal };
+      const llrEarly = wEarly - sEarly;
+      if (!Number.isFinite(llrEarly)) return { pass: false, score: llrFinal };
+      const stats = { ...heads.stats(a0, b0), entropy: meanEntropy(a0, b0) };
+      const nonSpeech = stats.nonSpeechMean !== void 0 && stats.nonSpeechMean >= (gating.nonSpeechSuppressAbove ?? 0.65);
+      const u = uncertainty(stats, gating, issue.cls);
+      const earlyNeed = need * (1 + 0.5 * (gating.marginGain ?? 1) * u);
+      const pass = !nonSpeech && u < (gating.suppressAbove ?? 0.95) && llrEarly >= earlyNeed && llrFinal >= -CASE_FINAL_FLOOR;
+      return { pass, score: llrEarly };
+    };
     const supported = (issue, requireFinite = false, margin) => {
       if (issue.lexicon) return null;
       if (issue.madd) return null;
+      if (issue.caseEnding) return scoreCaseEnding(issue, requireFinite, margin)?.pass ?? null;
       if (!frames || frames.startFrame < 0 || issue.cls === "skipped_passage" && !verifySkips()) return null;
       const heardAt = (wi) => steps.filter((s) => s.op === "diag" && index.wordAt(s.ref) === wi).map((s) => s.obs);
       const before = prevWord(issue.word);
@@ -6120,6 +6483,25 @@ var Tilawa = (() => {
           wordLocal: true
         });
       }
+      if (heads.hasInter1) for (let i = 0; i < settled2.length; i++) {
+        const v = settled2[i], wi = v.word;
+        if (v.covered !== length(wi) || v.obsTo <= v.obsFrom || decided.has(wi) || issues.has(wi) || candidates.some((c) => c.word === wi)) continue;
+        if (obs.slice(v.obsFrom, v.obsTo).some((p) => p.junk)) continue;
+        const cs = lexical.caseEndingSwaps(wi);
+        if (!cs) continue;
+        if (settled2.some((o) => o !== v && o.word === wi && lexical.matches(wi, heard(o)))) continue;
+        for (const swap of cs.swaps) {
+          candidates.push({
+            cls: "wrong_word",
+            word: wi,
+            last: wi,
+            obsFrom: v.obsFrom,
+            obsTo: v.obsTo,
+            observed: swap.observed,
+            caseEnding: { written: cs.written, swapped: swap.forms }
+          });
+        }
+      }
       for (let i = 0; i < settled2.length - 1; i++) {
         const left = settled2[i], right2 = settled2[i + 1];
         if (nextWord(left.word) !== right2.word || left.obsTo > right2.obsFrom || right2.stepFrom < left.stepTo) continue;
@@ -6707,7 +7089,15 @@ var Tilawa = (() => {
       const reached = judged?.furthest ?? cursor;
       const right = judged?.right ?? /* @__PURE__ */ new Set();
       if (judged) {
-        for (const candidate of judged.lexical) if (supported(candidate, true) === true) {
+        const bestCaseScore = /* @__PURE__ */ new Map();
+        for (const candidate of judged.lexical) {
+          if (candidate.caseEnding) {
+            const r = scoreCaseEnding(candidate, true);
+            if (!r?.pass || r.score <= (bestCaseScore.get(candidate.word) ?? -Infinity)) continue;
+            bestCaseScore.set(candidate.word, r.score);
+          } else if (supported(candidate, true) !== true) {
+            continue;
+          }
           issues.set(candidate.word, candidate);
           right.delete(candidate.word);
         }
@@ -6897,27 +7287,143 @@ var Tilawa = (() => {
       for (let i = confirmedSkips.length - 1; i >= 0; i--) if (confirmedSkips[i].last >= from) confirmedSkips.splice(i, 1);
       for (const a of [...ledgerDone]) if (a >= ayahOf[from]) ledgerDone.delete(a);
     };
-    const measureDurations = () => {
+    const isPausedBetween = (alignedObs, fromObs, toObs, minSilMs, minGapMs) => {
+      const a = alignedObs[fromObs], b = alignedObs[toObs];
+      if (!a || !b || toObs <= fromObs) return false;
+      let prevEnd = a.end + 1;
+      let maxGap = 0;
+      for (let k = fromObs + 1; k <= toObs; k++) {
+        const p = alignedObs[k];
+        if (p.p === "|" || p.junk) continue;
+        const gap = (p.start - prevEnd) * frameMs;
+        if (gap > maxGap) maxGap = gap;
+        prevEnd = p.end + 1;
+      }
+      const silMs = heads.maxSilenceSpanMs(a.end + 1, b.start);
+      return silMs !== null ? silMs >= minSilMs && maxGap >= minGapMs : maxGap >= minGapMs;
+    };
+    const waslVowelAfter = (alignedObs, lastObs) => {
+      const a = alignedObs[lastObs];
+      if (!a) return void 0;
+      let next = lastObs + 1;
+      while (next < alignedObs.length && (alignedObs[next].p === "|" || alignedObs[next].junk)) next++;
+      const b = alignedObs[next];
+      if (!b || !"aiu".includes(b.p)) return void 0;
+      if ((b.start - (a.end + 1)) * frameMs > 80) return void 0;
+      const silMs = heads.maxSilenceSpanMs(a.end + 1, b.start);
+      return silMs !== null && silMs >= 80 ? void 0 : b.p;
+    };
+    const stepWordSpans = (alignedObs) => {
+      const diagSteps = [];
+      const wordSpans = /* @__PURE__ */ new Map();
+      let prevWi = -1;
+      let prevLastObs = -1;
+      for (const s of steps) {
+        if (s.op !== "diag" || s.obs >= alignedObs.length) continue;
+        const wi = index.wordAt(s.ref);
+        diagSteps.push({ ref: s.ref, obs: s.obs, wi });
+        let span = wordSpans.get(wi);
+        if (!span) {
+          if (prevWi >= 0 && prevWi < wi) {
+            const prev = wordSpans.get(prevWi);
+            if (prev && prev.nextFirstObs < 0) prev.nextFirstObs = s.obs;
+          }
+          span = { firstObs: s.obs, lastObs: s.obs, lastRef: s.ref, prevLastObs: prevWi === wi - 1 ? prevLastObs : -1, nextFirstObs: -1 };
+          wordSpans.set(wi, span);
+        } else {
+          span.lastObs = s.obs;
+          if (s.ref > span.lastRef) span.lastRef = s.ref;
+        }
+        prevWi = wi;
+        prevLastObs = s.obs;
+      }
+      return { diagSteps, wordSpans };
+    };
+    const articulatoryWindowStart = (alignedObs, obsIdx) => {
+      const from = 2 * alignedObs[obsIdx].start;
+      let prevObs = obsIdx - 1;
+      while (prevObs >= 0 && (alignedObs[prevObs].p === "|" || alignedObs[prevObs].junk)) prevObs--;
+      if (prevObs < 0) return from;
+      const prevEnd = 2 * (alignedObs[prevObs].end + 1);
+      if (prevEnd >= from) return from;
+      const mid = prevEnd + from >> 1;
+      if (!heads.hasSpeechState) return from - prevEnd <= 8 ? mid : from;
+      let winFrom = from;
+      while (winFrom > mid) {
+        const ss = heads.speechStateAt(winFrom - 1);
+        if (!ss || ss[0] >= 0.6) break;
+        winFrom--;
+      }
+      return winFrom;
+    };
+    const measureDurations = (alignedObs, final = false) => {
       if (!durations || !heads.hasTiming || !index.aux) return [];
       const aux = index.aux;
-      for (const s of steps) {
-        if (s.op !== "diag" || ref[s.ref] !== obs[s.obs]?.p || s.obs + 1 >= obs.length) continue;
+      const { wordSpans } = stepWordSpans(alignedObs);
+      for (let k = 0; k < steps.length; k++) {
+        const s = steps[k];
+        if (s.op !== "diag" || ref[s.ref] !== alignedObs[s.obs]?.p || s.obs + 1 >= alignedObs.length) continue;
         let nextObs = s.obs + 1;
-        while (nextObs < obs.length && (obs[nextObs].p === "|" || obs[nextObs].junk)) nextObs++;
-        if (nextObs >= obs.length) continue;
+        while (nextObs < alignedObs.length && (alignedObs[nextObs].p === "|" || alignedObs[nextObs].junk)) nextObs++;
+        if (nextObs >= alignedObs.length) continue;
         const p = ref[s.ref];
         const token = tokenId.get(p);
         if (!token) continue;
-        const from = 2 * obs[s.obs].start, to = 2 * obs[nextObs].start;
-        const kind = "aiu".includes(p) && aux.madd[s.ref] === "0" ? "short" : "AIU".includes(p) && aux.madd[s.ref] !== "0" ? "madd" : aux.gem[s.ref] === "1" ? "gem" : null;
-        if (kind) durations.add({ kind, ref: s.ref, token, from, to, ...kind === "madd" ? { maddClass: Number(aux.madd[s.ref]) } : {} });
+        const wi = index.wordAt(s.ref);
+        const from = 2 * alignedObs[s.obs].start, to = 2 * alignedObs[nextObs].start;
+        const madd2 = "AIU".includes(p) && aux.madd[s.ref] !== "0" && s.ref !== words[wi].end - 1;
+        const kind = "aiu".includes(p) && aux.madd[s.ref] === "0" ? "short" : madd2 ? "madd" : aux.gem[s.ref] === "1" ? "gem" : null;
+        if (!kind) continue;
+        if (kind === "gem") {
+          let prevObs = s.obs - 1;
+          while (prevObs >= 0 && (alignedObs[prevObs].p === "|" || alignedObs[prevObs].junk)) prevObs--;
+          const crossWordIdgham = s.ref === words[wi].start && (index.isolatedWordForms?.[wi]?.startsWith(p) ?? false);
+          if (crossWordIdgham && prevObs < 0) continue;
+          let pk = k - 1;
+          while (pk >= 0) {
+            const ps = steps[pk];
+            if (ps.op !== "ins" || !alignedObs[ps.obs]?.junk) break;
+            pk--;
+          }
+          const prevStep = pk >= 0 ? steps[pk] : void 0;
+          const prevConnected = prevObs >= 0 && prevStep?.op === "diag" && prevStep.ref === s.ref - 1 && prevStep.obs === prevObs && ref[s.ref - 1] === alignedObs[prevObs].p;
+          const searchFrom = prevObs >= 0 ? Math.min(from, 2 * (alignedObs[prevObs].end + 1)) : 0;
+          durations.add({ kind, ref: s.ref, token, from, to, searchFrom, ...crossWordIdgham && !prevConnected ? { disconnectedIdgham: true } : {} });
+        } else if (kind === "madd") {
+          let pausedAfter = true;
+          let waslVowel;
+          if (isPausalMaddSite(index, wi, s.ref)) {
+            const span = wordSpans.get(wi);
+            if (!span) continue;
+            if (span.lastRef >= words[wi].end - 1) {
+              pausedAfter = false;
+            } else if (span.nextFirstObs < 0) {
+              if (!final) continue;
+            } else {
+              pausedAfter = isPausedBetween(alignedObs, span.lastObs, span.nextFirstObs, 160, 200);
+            }
+          } else if (aux.madd[s.ref] === "5" && wi === ayahLast[ayahOf[wi]]) {
+            const span = wordSpans.get(wi);
+            if (span) {
+              waslVowel = waslVowelAfter(alignedObs, span.lastObs);
+              if (span.nextFirstObs >= 0) {
+                pausedAfter = isPausedBetween(alignedObs, span.lastObs, span.nextFirstObs, 80, 160);
+              } else if (!final && heads.auxEnd < 2 * (alignedObs[span.lastObs].end + 1) + 10) {
+                continue;
+              }
+            }
+          }
+          durations.add({ kind, ref: s.ref, token, from, to, maddClass: effectiveMaddClass(index, wi, s.ref, pausedAfter, waslVowel) });
+        } else {
+          durations.add({ kind, ref: s.ref, token, from, to });
+        }
       }
       return durations.flush();
     };
     const pronunciationCfg = options.mode === "pronunciation" ? options.pronunciation ?? {} : null;
     const allowedPronunciation = pronunciationCfg?.classes ? new Set(pronunciationCfg.classes) : null;
     const judgedSites = /* @__PURE__ */ new Set();
-    const judgePronunciation = (out, measured, final) => {
+    const judgePronunciation = (out, measured, final, alignedObs) => {
       const cfg = pronunciationCfg;
       const report = (wi, key, judge2) => {
         key = `${occurrence}:${key}`;
@@ -6956,13 +7462,13 @@ var Tilawa = (() => {
       const ids = (t) => [...t].map((p) => tokenId.get(p) ?? 0);
       for (const [wi, at] of heardAt) {
         const expected = ref.slice(words[wi].start, words[wi].end);
-        const heard = at.map((k) => obs[k].p).join("");
+        const heard = at.map((k) => alignedObs[k].p).join("");
         if (!frames || heard === expected || broken.has(wi) || at.length !== expected.length || !(final || reached >= words[wi].end)) continue;
-        const f0 = obs[at[0]].start, f1 = obs[at.at(-1) + 1]?.start ?? obs[at.at(-1)].end + 1;
+        const f0 = alignedObs[at[0]].start, f1 = alignedObs[at.at(-1) + 1]?.start ?? alignedObs[at.at(-1)].end + 1;
         if (f0 < frames.startFrame || f1 > frames.endFrame) continue;
         report(wi, `w${wi}`, () => {
           const e = heads.inter1Nll(ids(expected), f0, f1), h = heads.inter1Nll(ids(heard), f0, f1);
-          const conf = heads.stats(f0, f1).confMean ?? at.reduce((a, k) => a + obs[k].conf, 0) / at.length;
+          const conf = heads.stats(f0, f1).confMean ?? at.reduce((a, k) => a + alignedObs[k].conf, 0) / at.length;
           return scorePhonemeSlip({
             expected,
             heard,
@@ -6974,16 +7480,26 @@ var Tilawa = (() => {
       }
       if (!heads.hasArticulatory || !index.aux) return;
       const edge = final ? Infinity : heads.auxEnd - 10;
-      for (const s of steps) {
-        if (s.op !== "diag" || ref[s.ref] !== obs[s.obs]?.p || s.obs + 1 >= obs.length) continue;
-        let nextObs = s.obs + 1;
-        while (nextObs < obs.length && (obs[nextObs].p === "|" || obs[nextObs].junk)) nextObs++;
-        if (nextObs >= obs.length) continue;
-        const from = 2 * obs[s.obs].start, to = 2 * obs[nextObs].start;
-        if (to > edge) continue;
+      const { diagSteps, wordSpans } = stepWordSpans(alignedObs);
+      for (let k = 0; k < diagSteps.length; k++) {
+        const s = diagSteps[k];
+        if (ref[s.ref] !== alignedObs[s.obs]?.p) continue;
+        const nextDiagObs = k + 1 < diagSteps.length ? diagSteps[k + 1].obs : -1;
+        const to = nextDiagObs >= 0 ? 2 * alignedObs[nextDiagObs].start : final ? heads.auxEnd : -1;
+        if (to < 0 || to > edge) continue;
+        const winFrom = articulatoryWindowStart(alignedObs, s.obs);
+        const span = wordSpans.get(s.wi);
+        const ai = ayahOf[s.wi];
+        const isAyahFirst = s.wi === ayahFirst[ai];
+        const isAyahLast = s.wi === ayahLast[ai];
+        const boundary = {
+          pausedBefore: span.prevLastObs < 0 || isPausedBetween(alignedObs, span.prevLastObs, span.firstObs, isAyahFirst ? 80 : 160, isAyahFirst ? 160 : 200),
+          pausedAfter: span.nextFirstObs < 0 ? final : isPausedBetween(alignedObs, span.lastObs, span.nextFirstObs, isAyahLast ? 80 : 160, isAyahLast ? 160 : 200),
+          waslVowel: waslVowelAfter(alignedObs, span.lastObs)
+        };
         for (const head of ["tafkheem", "ghunna", "qalqalah"]) {
-          const label = Number(index.aux[head][s.ref]);
-          if (label) report(index.wordAt(s.ref), `${head}${s.ref}`, () => scoreArticulatorySite(heads, head, label, from, to, cfg));
+          const label = effectiveArticulatoryClass(index, head, s.wi, s.ref, boundary);
+          if (label) report(s.wi, `${head}${s.ref}`, () => scoreArticulatorySite(heads, head, label, winFrom, to, cfg));
         }
       }
     };
@@ -7034,8 +7550,8 @@ var Tilawa = (() => {
         } else {
           const window = obs;
           evaluate(out, false);
-          const measured = measureDurations();
-          if (pronunciationCfg && obs === window) judgePronunciation(out, measured, false);
+          const measured = measureDurations(window);
+          if (pronunciationCfg) judgePronunciation(out, measured, false, window);
         }
         if (frames && obs.length) {
           const floor = ledgerFloor();
@@ -7050,7 +7566,8 @@ var Tilawa = (() => {
         anchorOn(next, events);
         const window = obs;
         evaluate(out, true);
-        if (pronunciationCfg && anchor !== null && obs.length && obs === window) judgePronunciation(out, [], true);
+        const measured = anchor !== null && window.length ? measureDurations(window, true) : [];
+        if (pronunciationCfg && anchor !== null && window.length) judgePronunciation(out, measured, true, window);
         return out;
       },
       mistakes() {
@@ -14015,7 +14532,7 @@ var Tilawa = (() => {
   }
 
   // src/version.ts
-  var SDK_VERSION = "2.3.0";
+  var SDK_VERSION = "2.4.0";
 
   // src/session.ts
   var internals = /* @__PURE__ */ new WeakMap();
