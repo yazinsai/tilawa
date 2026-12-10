@@ -230,11 +230,26 @@ export function isPausalMaddSite(index: ReferenceIndex, wi: number, refPos: numb
   return (wm === 5 && raw === 1) || (wm === 7 && raw === 3);
 }
 
-/** Effective `ref-v3` madd class for `refPos`, applying `waqfMadd` (`wm`) when the reciter pauses mid-ayah. */
-export function effectiveMaddClass(index: ReferenceIndex, wi: number, refPos: number, pausedAfter: boolean): number {
+/**
+ * Effective `ref-v3` madd class for `refPos`: promotes mid-ayah `waqfMadd` (`wm` 5 or 7) when stopped in pausal form,
+ * and downgrades ayah-final `'arid` (5) to `tabii` (1) when joined into the next ayah in wasl.
+ */
+export function effectiveMaddClass(
+  index: ReferenceIndex, wi: number, refPos: number, pausedAfter: boolean, waslVowel?: string,
+): number {
   const raw = Number(index.aux?.madd[refPos] ?? 0);
-  if (!pausedAfter || !isPausalMaddSite(index, wi, refPos)) return raw;
-  return index.waqfMadd![wi];
+  if (isPausalMaddSite(index, wi, refPos)) return pausedAfter ? index.waqfMadd![wi] : raw;
+  if (raw === 5) {
+    const w = index.words[wi];
+    const layout = ayahLayout(index);
+    if (w && wi === layout.ayahLast[layout.ayahOf[wi]]) {
+      const wasl = index.waslForms?.[wi];
+      const connected = index.phonemes.slice(w.start, w.end);
+      const expectedVowel = wasl && wasl.startsWith(connected) ? wasl[connected.length] : undefined;
+      if (!pausedAfter || (expectedVowel && waslVowel === expectedVowel)) return 1;
+    }
+  }
+  return raw;
 }
 
 /**

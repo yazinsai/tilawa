@@ -2943,7 +2943,7 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
 
   const stepWordSpans = (alignedObs: readonly Heard[]) => {
     const diagSteps: { ref: number; obs: number; wi: number }[] = [];
-    const wordSpans = new Map<number, { firstObs: number; lastObs: number; prevLastObs: number; nextFirstObs: number }>();
+    const wordSpans = new Map<number, { firstObs: number; lastObs: number; lastRef: number; prevLastObs: number; nextFirstObs: number }>();
     let prevWi = -1;
     let prevLastObs = -1;
     for (const s of steps) {
@@ -2956,10 +2956,11 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
           const prev = wordSpans.get(prevWi);
           if (prev && prev.nextFirstObs < 0) prev.nextFirstObs = s.obs;
         }
-        span = { firstObs: s.obs, lastObs: s.obs, prevLastObs: prevWi === wi - 1 ? prevLastObs : -1, nextFirstObs: -1 };
+        span = { firstObs: s.obs, lastObs: s.obs, lastRef: s.ref, prevLastObs: prevWi === wi - 1 ? prevLastObs : -1, nextFirstObs: -1 };
         wordSpans.set(wi, span);
       } else {
         span.lastObs = s.obs;
+        if (s.ref > span.lastRef) span.lastRef = s.ref;
       }
       prevWi = wi;
       prevLastObs = s.obs;
@@ -2991,7 +2992,7 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
   };
 
   /** Queue the aligned phones' duration sites; measure those whose right context has landed. */
-  const measureDurations = (alignedObs: readonly Heard[]): DurationRatio[] => {
+  const measureDurations = (alignedObs: readonly Heard[], final = false): DurationRatio[] => {
     if (!durations || !heads.hasTiming || !index.aux) return [];
     const aux = index.aux;
     const { wordSpans } = stepWordSpans(alignedObs);
@@ -3026,13 +3027,30 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
         const searchFrom = prevObs >= 0 ? Math.min(from, 2 * (alignedObs[prevObs].end + 1)) : 0;
         durations.add({ kind, ref: s.ref, token, from, to, searchFrom, ...(crossWordIdgham && !prevConnected ? { disconnectedIdgham: true } : {}) });
       } else if (kind === "madd") {
-        let pausedAfter = false;
+        let pausedAfter = true;
+        let waslVowel: string | undefined;
         if (isPausalMaddSite(index, wi, s.ref)) {
           const span = wordSpans.get(wi);
-          if (!span || span.nextFirstObs < 0) continue;
-          pausedAfter = isPausedBetween(alignedObs, span.lastObs, span.nextFirstObs, 160, 200);
+          if (!span) continue;
+          if (span.lastRef >= words[wi].end - 1) {
+            pausedAfter = false;
+          } else if (span.nextFirstObs < 0) {
+            if (!final) continue;
+          } else {
+            pausedAfter = isPausedBetween(alignedObs, span.lastObs, span.nextFirstObs, 160, 200);
+          }
+        } else if (aux.madd[s.ref] === "5" && wi === ayahLast[ayahOf[wi]]) {
+          const span = wordSpans.get(wi);
+          if (span) {
+            waslVowel = waslVowelAfter(alignedObs, span.lastObs);
+            if (span.nextFirstObs >= 0) {
+              pausedAfter = isPausedBetween(alignedObs, span.lastObs, span.nextFirstObs, 80, 160);
+            } else if (!final && heads.auxEnd < 2 * (alignedObs[span.lastObs].end + 1) + 10) {
+              continue;
+            }
+          }
         }
-        durations.add({ kind, ref: s.ref, token, from, to, maddClass: effectiveMaddClass(index, wi, s.ref, pausedAfter) });
+        durations.add({ kind, ref: s.ref, token, from, to, maddClass: effectiveMaddClass(index, wi, s.ref, pausedAfter, waslVowel) });
       } else {
         durations.add({ kind, ref: s.ref, token, from, to });
       }
@@ -3192,7 +3210,8 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
       anchorOn(next, events);
       const window = obs;
       evaluate(out, true);
-      if (pronunciationCfg && anchor !== null && window.length) judgePronunciation(out, [], true, window);
+      const measured = anchor !== null && window.length ? measureDurations(window, true) : [];
+      if (pronunciationCfg && anchor !== null && window.length) judgePronunciation(out, measured, true, window);
       return out;
     },
     mistakes() {
