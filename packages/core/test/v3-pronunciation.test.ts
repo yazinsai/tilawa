@@ -1,8 +1,8 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
-  HeadFrames, MAKHARIJ_TABLE, createChecker, createTracker, loadReferenceIndex, scoreArticulatorySite, scoreDurationSlip,
-  scorePhonemeSlip,
+  HeadFrames, MAKHARIJ_TABLE, createChecker, createTracker, effectiveArticulatoryClass, effectiveMaddClass,
+  loadReferenceIndex, scoreArticulatorySite, scoreDurationSlip, scorePhonemeSlip,
 } from "../src/index.js";
 import type { CheckerEvent, CheckerOptions, DecodedPhoneme, DurationRatio, MultiHeadPosteriors, PhonemeEvidence, ReferenceAssetV3, WordRef } from "../src/index.js";
 import { syntheticFixture, withPosteriors } from "../src/fixtures/index.js";
@@ -348,5 +348,310 @@ describe("the checker's Pronunciation Mode", () => {
     const checker = createChecker(i3, { mode: "pronunciation", passage: { from: pFrom, to: pTo }, pronunciation: { classes: ["missing_shadda"] } });
     const events = [...checker.push(e, tracker.push(e)), ...checker.end(tracker.end())];
     expect(events.filter((ev) => ev.errorClass === "missing_shadda")).toEqual([]);
+  });
+
+  /** Build a custom-timed recitation over a passage with explicit per-20ms-frame aux head builders. */
+  const reciteTimed = (
+    pFrom: WordRef,
+    pTo: WordRef,
+    buildPhonemes: (basePhones: DecodedPhoneme[]) => DecodedPhoneme[],
+    buildAux: (n20: number, phones: DecodedPhoneme[]) => NonNullable<MultiHeadPosteriors["aux"]>,
+    pronunciation?: CheckerOptions["pronunciation"],
+  ) => {
+    const f = syntheticFixture(i3, { id: "t", from: pFrom, to: pTo });
+    const phones = buildPhonemes(f.evidence[0].phonemes);
+    const whole = withPosteriors(i3, { ...f.evidence[0], frameMs: 40, phonemes: phones });
+    const n40 = whole.posteriors!.nFrames;
+    const heads: MultiHeadPosteriors = { startFrame: 0, nFrames: n40, vocab: i3.tokens.size + 1, aux: buildAux(2 * n40, phones) };
+    const e: PhonemeEvidence = { ...whole, heads };
+    const tracker = createTracker(i3, { mode: "memorization", passage: { from: pFrom, to: pTo } });
+    const checker = createChecker(i3, { mode: "pronunciation", passage: { from: pFrom, to: pTo }, ...(pronunciation ? { pronunciation } : {}) });
+    return [...checker.push(e, tracker.push(e)), ...checker.end(tracker.end())];
+  };
+
+  it("captures held mushaddad ghunnas peaking before a late causal CTC spike without letting leading silence cut the window", () => {
+    // 2:6:1 إِنَّ (ءiنa with held mushaddad نّ at index 2) followed by 2:6:2 ٱلَّذِينَ.
+    const pFrom = w(2, 6, 1), pTo = w(2, 6, 3);
+    const runGhunna = (heldDuringHold: number, heldAtSpike: number, leadingSilence: boolean) =>
+      reciteTimed(
+        pFrom,
+        pTo,
+        (basePhones) => {
+          const out: DecodedPhoneme[] = [];
+          let t = 0;
+          for (let idx = 0; idx < basePhones.length; idx++) {
+            const p = basePhones[idx];
+            // Put a 400 ms (10 x 40 ms) hold gap before the mushaddad نّ at idx=2.
+            if (idx === 2) t += 10;
+            out.push({ ...p, start: t, end: t });
+            t += 2;
+          }
+          return out;
+        },
+        (n20, phones) => {
+          const nun = phones[2];
+          const prevEnd20 = 2 * (phones[1].end + 1);
+          const nunStart20 = 2 * nun.start;
+          const nextStart20 = 2 * phones[3].start;
+          const ghunna: number[] = [];
+          const speechState: number[] = [];
+          for (let f = 0; f < n20; f++) {
+            const inHold = f >= prevEnd20 && f < nunStart20;
+            const inSpike = f >= nunStart20 && f < nextStart20;
+            const isSil = leadingSilence && inHold;
+            speechState.push(...(isSil ? [0.9, 0.1, 0] : [0.02, 0.98, 0]));
+            if (inHold) ghunna.push(1 - heldDuringHold, 0, heldDuringHold);
+            else if (inSpike) ghunna.push(1 - heldAtSpike, 0, heldAtSpike);
+            else ghunna.push(0.05, 0.05, 0.9);
+          }
+          return { startFrame: 0, nFrames: n20, conf: Array(n20).fill(0.95), ghunna, speechState };
+        },
+        { classes: ["ghunna"] },
+      );
+
+    // Held ghunna peaked during the voiced hold before the late CTC release spike: passes.
+    expect(runGhunna(0.85, 0.05, false)).toEqual([]);
+    // Genuinely dropped ghunna (low in both hold and release): still confirmed.
+    expect(runGhunna(0.05, 0.05, false)).toEqual([
+      expect.objectContaining({ state: "confirmed", errorClass: "ghunna", location: w(2, 6, 1), expected: "held", observed: "none" }),
+    ]);
+    // Leading silence before a spoken held ghunna at the spike: silence does not terminate the window early.
+    expect(runGhunna(0.05, 0.85, true)).toEqual([]);
+  });
+
+  it("ignores plain unheld nasal letters, drops mid-ayah cross-word ghunna on pause, and judges joined cross-ayah idgham", () => {
+    // 11:82 (ends مَّنضُودٍ, we ends in ن) -> 11:83:1 مُّسَوَّمَةً (ayah-initial م, raw ghunna=1).
+    const ayahInit = i3.words.findIndex((x) => x.surah === 11 && x.ayah === 83 && x.word === 1);
+    expect(i3.aux!.ghunna[i3.words[ayahInit].start]).toBe("1");
+    expect(effectiveArticulatoryClass(i3, "ghunna", ayahInit, i3.words[ayahInit].start, { pausedBefore: true, pausedAfter: false })).toBeNull();
+    expect(effectiveArticulatoryClass(i3, "ghunna", ayahInit, i3.words[ayahInit].start, { pausedBefore: false, pausedAfter: false })).toBe(2);
+
+    // End-to-end: pausing after 11:82 before 11:83:1 مُّسَوَّمَةً does not flag even when the head predicts held.
+    const prevAyahEnd = i3.words[ayahInit - 1];
+    const startRef = w(prevAyahEnd.surah, prevAyahEnd.ayah, prevAyahEnd.word - 1);
+    const paused1183 = reciteTimed(
+      startRef,
+      w(11, 83, 2),
+      (basePhones) => {
+        const boundaryIdx = find(w(11, 83, 1)).start - find(startRef).start;
+        const out: DecodedPhoneme[] = [];
+        let t = 0;
+        for (let idx = 0; idx < basePhones.length; idx++) {
+          if (idx === boundaryIdx) t += 20;
+          out.push({ ...basePhones[idx], start: t, end: t });
+          t += 2;
+        }
+        return out;
+      },
+      (n20, phones) => {
+        const boundaryIdx = find(w(11, 83, 1)).start - find(startRef).start;
+        const pauseFrom = 2 * (phones[boundaryIdx - 1].end + 1);
+        const pauseTo = 2 * phones[boundaryIdx].start;
+        const speechState: number[] = [];
+        for (let f = 0; f < n20; f++) {
+          speechState.push(...(f >= pauseFrom && f < pauseTo ? [0.95, 0.05, 0] : [0.02, 0.98, 0]));
+        }
+        return {
+          startFrame: 0, nFrames: n20, conf: Array(n20).fill(0.95),
+          ghunna: rows3(n20, [0.1, 0.05, 0.85]),
+          speechState,
+        };
+      },
+      { classes: ["ghunna"] },
+    );
+    expect(paused1183).toEqual([]);
+
+    // Mid-ayah word-final cross-word ghunna=2 (non-gem): active when connected, dropped on pause.
+    const midFinalWi = i3.words.findIndex((x, idx) => {
+      const next = i3.words[idx + 1];
+      return next && next.surah === x.surah && next.ayah === x.ayah && x.end > x.start
+        && i3.aux!.ghunna[x.end - 1] === "2" && i3.aux!.gem[x.end - 1] !== "1";
+    });
+    expect(midFinalWi).toBeGreaterThanOrEqual(0);
+    const midRefPos = i3.words[midFinalWi].end - 1;
+    expect(effectiveArticulatoryClass(i3, "ghunna", midFinalWi, midRefPos, { pausedBefore: false, pausedAfter: false })).toBe(2);
+    expect(effectiveArticulatoryClass(i3, "ghunna", midFinalWi, midRefPos, { pausedBefore: false, pausedAfter: true })).toBeNull();
+  });
+
+  it("spans across inserted tokens on qalqalah sughra and judges passage-final qalqalah kubra on end()", () => {
+    // 50:8:1 تَبْصِرَةً (sughra قلقلة on ب at index 2) with an inserted duplicate ب carrying the sughra peak.
+    const pFrom = w(50, 8, 1), pTo = w(50, 8, 2);
+    const runSughra = (peakOnDup: number) =>
+      reciteTimed(
+        pFrom,
+        pTo,
+        (basePhones) => {
+          const out: DecodedPhoneme[] = [];
+          let t = 0;
+          for (let idx = 0; idx < basePhones.length; idx++) {
+            const p = basePhones[idx];
+            out.push({ ...p, start: t, end: t });
+            t += 2;
+            if (idx === 2) {
+              out.push({ p: "ب", start: t, end: t, conf: 0.9 });
+              t += 2;
+            }
+          }
+          return out;
+        },
+        (n20, phones) => {
+          const dupStart = 2 * phones[3].start;
+          const nextStart = 2 * phones[4].start;
+          const qalqalah: number[] = [];
+          for (let f = 0; f < n20; f++) {
+            if (f >= dupStart && f < nextStart) qalqalah.push(1 - peakOnDup, peakOnDup, 0);
+            else qalqalah.push(0.92, 0.04, 0.04);
+          }
+          return { startFrame: 0, nFrames: n20, conf: Array(n20).fill(0.95), qalqalah, speechState: rows3(n20, [0.02, 0.98, 0]) };
+        },
+        { classes: ["qalqalah"] },
+      );
+
+    expect(runSughra(0.9)).toEqual([]);
+    expect(runSughra(0.04)).toEqual([
+      expect.objectContaining({ state: "confirmed", errorClass: "qalqalah", location: w(50, 8, 1), expected: "sughra", observed: "none" }),
+    ]);
+
+    // Passage-final ayah-final qalqalah kubra (112:1:4 أَحَدٌ) is judged on end().
+    const runFinalKubra = (kubraProb: number) =>
+      reciteTimed(
+        w(112, 1, 1),
+        w(112, 1, 4),
+        (basePhones) => basePhones.map((p, idx) => ({ ...p, start: idx * 2, end: idx * 2 })),
+        (n20) => ({
+          startFrame: 0, nFrames: n20, conf: Array(n20).fill(0.95),
+          qalqalah: rows3(n20, [1 - kubraProb, 0, kubraProb]),
+          speechState: rows3(n20, [0.02, 0.98, 0]),
+        }),
+        { classes: ["qalqalah"] },
+      );
+
+    expect(runFinalKubra(0.9)).toEqual([]);
+    expect(runFinalKubra(0.05)).toEqual([
+      expect.objectContaining({ state: "confirmed", errorClass: "qalqalah", location: w(112, 1, 4), expected: "kubra", observed: "none" }),
+    ]);
+  });
+
+  it("adapts ayah-final qalqalah kubra and tafkheem on ra to observed waqf, wasl, and rawm", () => {
+    // 51:5:3 لَصَادِقٌ (we = لaصAدiقuن): kubra on pause without vowel, skipped when voweled with u or joined in wasl.
+    const q51 = i3.words.findIndex((x) => x.surah === 51 && x.ayah === 5 && x.word === 3);
+    expect(effectiveArticulatoryClass(i3, "qalqalah", q51, i3.words[q51].end - 1, { pausedBefore: false, pausedAfter: true })).toBe(2);
+    expect(effectiveArticulatoryClass(i3, "qalqalah", q51, i3.words[q51].end - 1, { pausedBefore: false, pausedAfter: false })).toBeNull();
+    expect(effectiveArticulatoryClass(i3, "qalqalah", q51, i3.words[q51].end - 1, { pausedBefore: false, pausedAfter: true, waslVowel: "u" })).toBeNull();
+
+    // 112:3:4 يُولَدْ (sakin in wasl: we === p): downgrades kubra -> sughra when joined.
+    const q112 = i3.words.findIndex((x) => x.surah === 112 && x.ayah === 3 && x.word === 4);
+    expect(effectiveArticulatoryClass(i3, "qalqalah", q112, i3.words[q112].end - 1, { pausedBefore: false, pausedAfter: true })).toBe(2);
+    expect(effectiveArticulatoryClass(i3, "qalqalah", q112, i3.words[q112].end - 1, { pausedBefore: false, pausedAfter: false })).toBe(1);
+
+    // 74:29:2 لِّلْبَشَرِ (we = لiلبaشaرi): kasra in wasl/rawm makes ra moraqaq (not mofakham).
+    const r7429 = i3.words.findIndex((x) => x.surah === 74 && x.ayah === 29 && x.word === 2);
+    expect(effectiveArticulatoryClass(i3, "tafkheem", r7429, i3.words[r7429].end - 1, { pausedBefore: false, pausedAfter: true })).toBe(2);
+    expect(effectiveArticulatoryClass(i3, "tafkheem", r7429, i3.words[r7429].end - 1, { pausedBefore: false, pausedAfter: false })).toBeNull();
+    expect(effectiveArticulatoryClass(i3, "tafkheem", r7429, i3.words[r7429].end - 1, { pausedBefore: false, pausedAfter: true, waslVowel: "i" })).toBeNull();
+
+    // 74:30:3 عَشَرَ (we = عaشaرa): fatha in wasl keeps ra mofakham.
+    const r7430 = i3.words.findIndex((x) => x.surah === 74 && x.ayah === 30 && x.word === 3);
+    expect(effectiveArticulatoryClass(i3, "tafkheem", r7430, i3.words[r7430].end - 1, { pausedBefore: false, pausedAfter: false, waslVowel: "a" })).toBe(2);
+
+    // End-to-end checker: 51:5:3 joined with wasl vowel u does not false-flag qalqalah even with a pause after u.
+    const joined51 = reciteTimed(
+      w(51, 5, 1),
+      w(51, 6, 2),
+      (basePhones) => {
+        const w51End = find(w(51, 5, 3)).end - find(w(51, 5, 1)).start;
+        const out: DecodedPhoneme[] = [];
+        let t = 0;
+        for (let idx = 0; idx < basePhones.length; idx++) {
+          out.push({ ...basePhones[idx], start: t, end: t });
+          t += 2;
+          if (idx === w51End - 1) {
+            // Immediate wasl vowel u right after ق, then 400 ms hold/silence before 51:6:1.
+            out.push({ p: "u", start: t - 1, end: t - 1, conf: 0.95 });
+            t += 12;
+          }
+        }
+        return out;
+      },
+      (n20) => ({
+        startFrame: 0, nFrames: n20, conf: Array(n20).fill(0.95),
+        qalqalah: rows3(n20, [0.95, 0.03, 0.02]),
+        speechState: rows3(n20, [0.02, 0.98, 0]),
+      }),
+      { classes: ["qalqalah"] },
+    );
+    expect(joined51).toEqual([]);
+  });
+
+  it("applies mid-ayah waqfMadd (wm) only when stopped, without downgrading earlier obligatory madds", () => {
+    // 1:1:3 ٱلرَّحْمَـٰنِ (رaحمAنi, wm=5): tabii (1) connected, aarid (5) on mid-ayah pause.
+    const rahman = i3.words.findIndex((x) => x.surah === 1 && x.ayah === 1 && x.word === 3);
+    const rahmanA = i3.words[rahman].start + i3.phonemes.slice(i3.words[rahman].start, i3.words[rahman].end).indexOf("A");
+    expect(effectiveMaddClass(i3, rahman, rahmanA, false)).toBe(1);
+    expect(effectiveMaddClass(i3, rahman, rahmanA, true)).toBe(5);
+
+    // 2:6:4 سَوَآءٌ (سaوAءuن, wm=7): muttasil (3) connected, muttasil_waqf (7) on mid-ayah pause.
+    const sawaa = i3.words.findIndex((x) => x.surah === 2 && x.ayah === 6 && x.word === 4);
+    const sawaaA = i3.words[sawaa].start + i3.phonemes.slice(i3.words[sawaa].start, i3.words[sawaa].end).indexOf("A");
+    expect(effectiveMaddClass(i3, sawaa, sawaaA, false)).toBe(3);
+    expect(effectiveMaddClass(i3, sawaa, sawaaA, true)).toBe(7);
+
+    // 2:22:7 بِنَآءًۭ (بiنAءa, wm=1 for 'iwad): pausing never downgrades the earlier muttasil A (3).
+    const binaa = i3.words.findIndex((x) => x.surah === 2 && x.ayah === 22 && x.word === 7);
+    const binaaA = i3.words[binaa].start + i3.phonemes.slice(i3.words[binaa].start, i3.words[binaa].end).indexOf("A");
+    expect(effectiveMaddClass(i3, binaa, binaaA, true)).toBe(3);
+  });
+
+  it("reads the pre-commit window in measureDurations so sliding-window commits do not corrupt gem measurements", () => {
+    const W = i3.tokens.size + 1;
+    const id = (p: string) => [...i3.tokens].indexOf(p) + 1;
+    const pFrom = w(2, 1, 1), pTo = w(2, 5, 6);
+    const f = syntheticFixture(i3, { id: "commit", from: pFrom, to: pTo });
+    const phonemes: DecodedPhoneme[] = [];
+    let at = 0;
+    for (const p of f.evidence[0].phonemes) {
+      phonemes.push({ ...p, start: at, end: at + 1 });
+      at += 2;
+    }
+    const whole = withPosteriors(i3, { ...f.evidence[0], frameMs: 40, phonemes });
+    const n40 = whole.posteriors!.nFrames;
+    const gemFrames = new Set<number>();
+    const gemSites = i3.words.filter((x) => x.surah === 2 && x.ayah <= 5 && x.end > x.start);
+    const baseRef = gemSites[0].start;
+    for (let idx = 0; idx < phonemes.length; idx++) {
+      if (i3.aux!.gem[baseRef + idx] === "1") {
+        for (let k = 2 * phonemes[idx].start; k < 2 * (phonemes[idx + 1]?.start ?? n40); k++) gemFrames.add(k);
+      }
+    }
+    // High gemProb strictly on true gem phonemes and 0.01 everywhere else: a shifted commit lookup would hit 0.01 and false-flag.
+    const tracker = createTracker(i3, { mode: "memorization", passage: { from: pFrom, to: pTo } });
+    const checker = createChecker(i3, { mode: "pronunciation", passage: { from: pFrom, to: pTo }, pronunciation: { classes: ["missing_shadda"] } });
+    const events: CheckerEvent[] = [];
+    const step = 16;
+    for (let f0 = 0; f0 < n40; f0 += step) {
+      const f1 = Math.min(n40, f0 + step);
+      const chunkPhones = phonemes.filter((p) => p.start >= f0 && p.start < f1);
+      const timing: number[] = [];
+      const gem: number[] = [];
+      for (let a = 2 * f0; a < 2 * f1; a++) {
+        const r = Array(W).fill(Math.log(1e-4));
+        const cur = phonemes.find((p) => 2 * p.start <= a && a < 2 * (p.end + 1));
+        r[cur ? id(cur.p) : 0] = Math.log(0.9);
+        timing.push(...r);
+        gem.push(gemFrames.has(a) ? 0.9 : 0.01);
+      }
+      const chunk: PhonemeEvidence = {
+        inventory: whole.inventory,
+        frameMs: 40,
+        phonemes: chunkPhones,
+        heads: {
+          startFrame: f0, nFrames: f1 - f0, vocab: W,
+          aux: { startFrame: 2 * f0, nFrames: 2 * (f1 - f0), timing, gem, conf: Array(2 * (f1 - f0)).fill(0.95) },
+        },
+      };
+      events.push(...checker.push(chunk, tracker.push(chunk)));
+    }
+    events.push(...checker.end(tracker.end()));
+    expect(events.filter((e) => e.errorClass === "missing_shadda")).toEqual([]);
   });
 });
