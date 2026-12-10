@@ -87,6 +87,77 @@ describe("rate-normalized duration ratios", () => {
     expect(d.flush()).toEqual([]);
     expect(d.median).toBeNull();
   });
+
+  it("recovers gemProb from timing-active pre-spike frames when CTC fires at release, while still catching a dropped shadda", () => {
+    const run = (preGem: number) => {
+      const n = 90;
+      const rows: number[] = [];
+      const gem = Array(n).fill(0.02);
+      const speechState: number[] = [];
+      for (let f = 0; f < n; f++) {
+        const r = Array(V).fill(1e-4);
+        // 5 short vowels of 6 frames each at frames 0..39, then held consonant token 3 on [44, 58) with late CTC spike at 58..60.
+        if (f >= 44 && f < 58) {
+          r[3] = 0.7;
+          r[0] = 1 - 0.7 - 2e-4;
+          gem[f] = preGem;
+        } else if (f >= 58 && f < 60) {
+          r[3] = 0.1;
+          r[0] = 1 - 0.1 - 2e-4;
+          gem[f] = 0.12;
+        } else {
+          r[0] = 1 - 3e-4;
+        }
+        rows.push(...r.map(Math.log));
+        speechState.push(0.05, 0.9, 0.05);
+      }
+      const h = new HeadFrames();
+      h.append({ startFrame: 0, nFrames: n >> 1, vocab: V, aux: { startFrame: 0, nFrames: n, timing: rows, gem, speechState } });
+      const d = new DelayedDurations(h, { rightContext: 4 });
+      for (let i = 0; i < 5; i++) d.add({ kind: "short", ref: i, token: 1, from: i * 8, to: i * 8 + 6 });
+      d.add({ kind: "gem", ref: 10, token: 3, from: 58, to: 60, searchFrom: 40 });
+      return d.flush();
+    };
+    const held = run(0.85);
+    expect(held).toHaveLength(1);
+    expect(held[0].gemProb).toBeCloseTo(0.85, 5);
+    expect(held[0].ratio).toBeCloseTo(2 / 6, 5);
+
+    const dropped = run(0.05);
+    expect(dropped).toHaveLength(1);
+    expect(dropped[0].gemProb).toBeCloseTo(0.12, 5);
+    expect(dropped[0].ratio).toBeCloseTo(2 / 6, 5);
+  });
+
+  it("skips a disconnected cross-word idgham after a pause, but keeps connected or unpaused ones", () => {
+    const run = (opts: { disconnectedIdgham?: boolean; silentGap: boolean }) => {
+      const n = 90;
+      const rows: number[] = [];
+      const gem = Array(n).fill(0.02);
+      const speechState: number[] = [];
+      for (let f = 0; f < n; f++) {
+        const r = Array(V).fill(1e-4);
+        if (f >= 58 && f < 60) {
+          r[3] = 0.8;
+          r[0] = 1 - 0.8 - 2e-4;
+        } else {
+          r[0] = 1 - 3e-4;
+        }
+        rows.push(...r.map(Math.log));
+        const inGap = opts.silentGap && f >= 42 && f < 56;
+        speechState.push(inGap ? 0.95 : 0.05, inGap ? 0.03 : 0.9, 0.02);
+      }
+      const h = new HeadFrames();
+      h.append({ startFrame: 0, nFrames: n >> 1, vocab: V, aux: { startFrame: 0, nFrames: n, timing: rows, gem, speechState } });
+      const d = new DelayedDurations(h, { rightContext: 4 });
+      for (let i = 0; i < 5; i++) d.add({ kind: "short", ref: i, token: 1, from: i * 8, to: i * 8 + 6 });
+      d.add({ kind: "gem", ref: 10, token: 3, from: 58, to: 60, searchFrom: 40, disconnectedIdgham: opts.disconnectedIdgham });
+      return d.flush();
+    };
+    expect(run({ disconnectedIdgham: true, silentGap: true })).toEqual([]);
+    expect(run({ disconnectedIdgham: false, silentGap: true })).toHaveLength(1);
+    expect(run({ disconnectedIdgham: true, silentGap: false })).toHaveLength(1);
+  });
 });
 
 describe("the checker's duration ratios on ref-v3", () => {
