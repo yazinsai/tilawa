@@ -35,10 +35,13 @@ describe("ref-v3 loader", () => {
     expect(i3.waslForms![last]).toBe("رaحIمi");
     expect(i3.wordForms![last]).toEqual(expect.arrayContaining(["رaحIم", "رaحIمi", "ءaرaحIم"]));
     expect(i3.isolatedWordForms![last]).toBe("ءaرaحIم");
-    // A mid-ayah word has a pausal form and no wasl form.
+    // A mid-ayah word has a pausal form, a pausal madd class, and no wasl form.
     const mid = word(1, 2, 1);
     expect(i3.waqfForms![mid]).toEqual(["ءaلحaمد"]);
     expect(i3.waslForms![mid]).toBeUndefined();
+    expect(i3.waqfMadd!.length).toBe(i3.words.length);
+    expect(i3.waqfMadd![word(1, 1, 3)]).toBe(5);
+    expect(i3.waqfMadd![word(2, 6, 4)]).toBe(7);
     // Shadda is factored into `gem`: لّ in ٱللَّهِ is one ل with gem=1.
     const allah = word(1, 1, 2);
     const at = i3.words[allah].start + [...i3.phonemes.slice(i3.words[allah].start)].indexOf("ل");
@@ -48,6 +51,7 @@ describe("ref-v3 loader", () => {
   it("leaves ref-v2 exactly as before", () => {
     expect(i2.boundary).toBeUndefined();
     expect(i2.waqfForms).toBeUndefined();
+    expect(i2.waqfMadd).toBeUndefined();
     expect(i2.aux).toBeUndefined();
     expect(Object.keys(i2)).toEqual(["version", "inventoryId", "tokens", "phonemes", "words", "wordForms", "isolatedWordForms", "wordText", "gramSize", "grams", "wordAt"]);
   });
