@@ -21,7 +21,7 @@ import { formulaSlots } from "./formula-slots.js";
 import { spanId, slotSpans } from "./slot-spans.js";
 import { HeadFrames, rowEntropy, splitBoundaries } from "./multihead.js";
 import { boundaryWindows, legalReadings } from "./boundary-windows.js";
-import { gate } from "./gating.js";
+import { gate, uncertainty } from "./gating.js";
 import type { GatingConfig } from "./gating.js";
 import { DelayedDurations } from "./duration.js";
 import type { DurationConfig, DurationRatio } from "./duration.js";
@@ -214,6 +214,16 @@ const PAUSE_TOKEN = new Set("ؙۜ");
  * remaining word and the next onset was not spoken; a longer one can be a phone channel that blanked speech.
  */
 const SUFFIX_HOLD_MS = (1 + 2) * 2 * 40;
+/**
+ * Nats a head must favour a swapped case ending by. One vowel spikes in about one frame, so the word margin
+ * `SUPPORT` is out of its reach. The early head decides when the final head decoded the written ending: the final
+ * head carries the text's prior, and a refrain like وما كان أكثرهم مؤمنين is decoded as written over a clear ـون.
+ */
+const CASE_NEED = 5;
+/** The early head overrules the final head only when the final head's own preference is at most this many nats. */
+const CASE_FINAL_FLOOR = 5;
+/** Measured 40 ms frame lag of `inter1` behind the final head, used to bound its acoustic window. */
+const CASE_INTER1_LAG = 4;
 
 const INF = Infinity;
 const OP_START = 0;
@@ -299,6 +309,11 @@ interface Issue {
    * gate are unchanged.
    */
   manner?: boolean;
+  /**
+   * Attested -ن case-ending swap (-ūna/-īna/-āni/-ayni) scored symmetrically against all legal forms of the written
+   * word on the word's own frames. Requires `inter1` so final-head-only models do not fire at a sub-`SUPPORT` margin.
+   */
+  caseEnding?: { written: readonly string[]; swapped: readonly string[] };
 }
 
 interface Open {
@@ -614,6 +629,69 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
 
   /** The steps of the window's latest alignment. */
   let steps: Step[] = [];
+  const minNll = (fn: (labels: number[]) => number | null, forms: readonly number[][]): number | null => {
+    let best: number | null = null;
+    for (const labels of forms) {
+      const v = fn(labels);
+      if (v === null) return null;
+      best = best === null ? v : Math.min(best, v);
+    }
+    return best;
+  };
+
+  /** End frame for `inter1` scoring: extend up to `CASE_INTER1_LAG` frames while stopping at the next consonant's `inter1` onset. */
+  const inter1EndFrame = (obsTo: number, wordEnd: number, b0: number): number => {
+    const cap = Math.min(heads.end, wordEnd + CASE_INTER1_LAG);
+    if (cap <= b0) return Math.min(heads.end, b0);
+    let nextCons: Heard | undefined;
+    for (let k = obsTo; k < obs.length && k <= obsTo + 1; k++) {
+      if (CONSONANTS.has(obs[k]!.p)) { nextCons = obs[k]; break; }
+    }
+    if (!nextCons) return cap;
+    const nextId = tokenId.get(nextCons.p);
+    if (!nextId) return Math.min(cap, nextCons.start);
+    const hiFrame = Math.min(heads.end, nextCons.start + CASE_INTER1_LAG + 1);
+    for (let f = nextCons.start; f < hiFrame; f++) {
+      const row = heads.inter1Row(f);
+      if (!row) break;
+      let best = 0;
+      for (let i = 1; i < row.length; i++) if (row[i]! > row[best]!) best = i;
+      if (best === nextId) return Math.min(cap, f);
+    }
+    return Math.min(cap, Math.max(b0, nextCons.start));
+  };
+
+  const scoreCaseEnding = (issue: Issue, requireFinite = false, margin?: number): { pass: boolean; score: number } | null => {
+    const ce = issue.caseEnding;
+    if (!ce || !frames || frames.startFrame < 0 || !heads.hasInter1) return null;
+    if (issue.obsFrom < 0 || issue.obsTo <= issue.obsFrom || issue.obsTo > obs.length) return null;
+    const a0 = obs[issue.obsFrom].start;
+    const wordEnd = obs[issue.obsTo - 1].end + 1;
+    const b0 = Math.min(frames.endFrame, wordEnd);
+    if (a0 < frames.startFrame || b0 <= a0) return null;
+    const ids = (s: string) => [...s].map((p) => tokenId.get(p) ?? 0);
+    const written = ce.written.map(ids), swapped = ce.swapped.map(ids);
+    const wFinal = minNll((x) => frames.nll(x, a0, b0), written)!;
+    const sFinal = minNll((x) => frames.nll(x, a0, b0), swapped)!;
+    const llrFinal = wFinal - sFinal;
+    if (!Number.isFinite(llrFinal)) return requireFinite ? null : { pass: false, score: -Infinity };
+    const need = margin ?? CASE_NEED;
+    if (clears(issue, written, swapped, a0, b0, llrFinal, need)) return { pass: true, score: llrFinal };
+    const b1 = inter1EndFrame(issue.obsTo, wordEnd, b0);
+    if (b1 <= a0) return { pass: false, score: llrFinal };
+    const wEarly = minNll((x) => heads.inter1Nll(x, a0, b1), written);
+    const sEarly = minNll((x) => heads.inter1Nll(x, a0, b1), swapped);
+    if (wEarly === null || sEarly === null) return { pass: false, score: llrFinal };
+    const llrEarly = wEarly - sEarly;
+    if (!Number.isFinite(llrEarly)) return { pass: false, score: llrFinal };
+    const stats = { ...heads.stats(a0, b0), entropy: meanEntropy(a0, b0) };
+    const nonSpeech = stats.nonSpeechMean !== undefined && stats.nonSpeechMean >= (gating.nonSpeechSuppressAbove ?? 0.65);
+    const u = uncertainty(stats, gating, issue.cls);
+    const earlyNeed = need * (1 + 0.5 * (gating.marginGain ?? 1) * u);
+    const pass = !nonSpeech && u < (gating.suppressAbove ?? 0.95) && llrEarly >= earlyNeed && llrFinal >= -CASE_FINAL_FLOOR;
+    return { pass, score: llrEarly };
+  };
+
   /**
    * Whether the posteriors over the error's word and a recited word either side favour what was decoded over the
    * written words by `SUPPORT`; null when there's no telling (no posteriors there, or a skipped passage).
@@ -623,6 +701,7 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
     if (issue.lexicon) return null;
     // The madd's length was already compared with this reciter's own. One vowel does not move the forward sum.
     if (issue.madd) return null;
+    if (issue.caseEnding) return scoreCaseEnding(issue, requireFinite, margin)?.pass ?? null;
     if (!frames || frames.startFrame < 0 || (issue.cls === "skipped_passage" && !verifySkips())) return null;
     const heardAt = (wi: number) => steps.filter((s): s is Extract<Step, { op: "diag" }> => s.op === "diag" && index.wordAt(s.ref) === wi).map((s) => s.obs);
     const before = prevWord(issue.word);
@@ -2011,6 +2090,22 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
         wordLocal: true,
       });
     }
+    // Attested -ن case-ending swaps stay below the two-hard-edit bar, so propose them when inter1 evidence is available.
+    if (heads.hasInter1) for (let i = 0; i < settled.length; i++) {
+      const v = settled[i], wi = v.word;
+      if (v.covered !== length(wi) || v.obsTo <= v.obsFrom || decided.has(wi) || issues.has(wi) || candidates.some(c => c.word === wi)) continue;
+      if (obs.slice(v.obsFrom, v.obsTo).some(p => p.junk)) continue;
+      const cs = lexical.caseEndingSwaps(wi);
+      if (!cs) continue;
+      // Another visit heard as written is a repeat or a self-correction.
+      if (settled.some(o => o !== v && o.word === wi && lexical.matches(wi, heard(o)))) continue;
+      for (const swap of cs.swaps) {
+        candidates.push({
+          cls: "wrong_word", word: wi, last: wi, obsFrom: v.obsFrom, obsTo: v.obsTo, observed: swap.observed,
+          caseEnding: { written: cs.written, swapped: swap.forms },
+        });
+      }
+    }
     // The other direction: the ending consonant was not said. A jump to the next word is cheaper than deleting it,
     // and held-sound tolerance can lend that word's onset to the suffix, so the two words are fit as one span.
     for (let i = 0; i < settled.length - 1; i++) {
@@ -2584,9 +2679,19 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
     const right = judged?.right ?? new Set<number>();
     // Use the final (possibly repaired) path and identical frames/context for both acoustic hypotheses. Unlike the
     // legacy path, a lexical candidate needs affirmative support; absent or indeterminate posteriors mean abstain.
-    if (judged) for (const candidate of judged.lexical) if (supported(candidate, true) === true) {
-      issues.set(candidate.word, candidate);
-      right.delete(candidate.word);
+    if (judged) {
+      const bestCaseScore = new Map<number, number>();
+      for (const candidate of judged.lexical) {
+        if (candidate.caseEnding) {
+          const r = scoreCaseEnding(candidate, true);
+          if (!r?.pass || r.score <= (bestCaseScore.get(candidate.word) ?? -Infinity)) continue;
+          bestCaseScore.set(candidate.word, r.score);
+        } else if (supported(candidate, true) !== true) {
+          continue;
+        }
+        issues.set(candidate.word, candidate);
+        right.delete(candidate.word);
+      }
     }
     for (const candidate of parallelCandidates(steps)) {
       const existing = [...issues.values()].find((i) => i.word <= candidate.word && candidate.word <= i.last);
