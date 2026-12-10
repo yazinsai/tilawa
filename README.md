@@ -1,9 +1,11 @@
 # Tilawa
 
 > [!IMPORTANT]
-> **2.2 is out with Tilawa v3 models.** It ships the Tilawa v3 engine and models (68 MB `full`, 25 MB `lite`), which follow the reciter word by word (68–70 ms median word-start timing) and catch memorization mistakes as you recite: wrong, missed and extra words, and skipped passages. On 388 held-out learner clips, **98.3%** of warnings were real mistakes with **0 false warnings on 225 clean clips**, catching **81.4%** (`full`) / **82.9%** (`lite`) of mistakes. The API and event schema are unchanged from 2.0.
+> **2.4 is out: a quiet Pronunciation Mode.** Opt-in tajweed checks (madd, shadda, ghunna, qalqalah, makharij) no longer flag correct recitation: on 32 held-out studio reciters, notes on correct words fell from about 270–307 per 1,000 to about 1–2. Obligatory long madds held too short are caught (muttasil 80–95%, lazim 75–86%), and optional lengths pass. Swapped case endings (مؤمنون for مؤمنين) are now caught as `wrong_word`. See the [changelog](https://github.com/yazinsai/tilawa/blob/main/packages/tilawa-core/CHANGELOG.md).
 >
-> Memorization mistakes are on by default; fast hadr and kids' voices aren't supported yet.
+> The Tilawa v3 models (68 MB `full`, 25 MB `lite`, since 2.2) follow the reciter word by word (68–70 ms median word-start timing) and catch memorization mistakes as you recite: wrong, missed and extra words, and skipped passages. On 388 held-out learner clips, **98.3%** of warnings were real mistakes with **0 false warnings on 225 clean clips**, catching **81.4%** (`full`) / **82.9%** (`lite`) of mistakes. The API and event schema are unchanged from 2.0.
+>
+> Memorization mistakes are on by default and Pronunciation Mode is opt-in; fast hadr and kids' voices aren't supported yet.
 >
 > **Help improve Tilawa:** recite 2–5 minutes the way you normally do at [tilawa.dev/help](https://tilawa.dev/help/), or try it live at [tilawa.dev](https://tilawa.dev).
 
@@ -25,7 +27,7 @@ npm i @tilawa/core onnxruntime-node  # Node
 Native apps (experimental) run the same engine, with the same sessions and events:
 
 - **iOS and macOS:** add `https://github.com/yazinsai/tilawa` in Swift Package Manager, product `Tilawa`. See the [Swift SDK](https://github.com/yazinsai/tilawa/blob/main/packages/tilawa-swift/README.md).
-- **Android:** `implementation("dev.tilawa:tilawa-android:2.3.0")`, from Maven Central. See the [Android SDK](https://github.com/yazinsai/tilawa/blob/main/packages/tilawa-android/README.md).
+- **Android:** `implementation("dev.tilawa:tilawa-android:2.4.0")`, from Maven Central. See the [Android SDK](https://github.com/yazinsai/tilawa/blob/main/packages/tilawa-android/README.md).
 - **Flutter:** `flutter pub add tilawa_sdk`. See the [Flutter plugin](https://github.com/yazinsai/tilawa/blob/main/packages/tilawa-flutter/README.md).
 
 In the browser, onnxruntime-web's `.wasm` files load from `https://tilawa.dev/v3/runtime/ort/<your onnxruntime-web version>/` by default. The versions hosted there are listed in [`/v3/manifest.json`](https://tilawa.dev/v3/manifest.json) (1.30.0 at the time of writing). For any other version, pass `wasmPaths` or [self-host](https://github.com/yazinsai/tilawa/blob/main/docs/self-hosting.md).
@@ -101,7 +103,8 @@ The event schema is versioned (`v: 1`). Every session sends three kinds of event
 - A session is one take. `end()` drains the audio and decides every open mistake. It is idempotent, and after it starts `pushAudio` rejects with `SessionEndedError`. To start again, start a new session.
 - `dispose()` drops a session's subscribers and buffers. `tilawa.dispose()` disposes every session and releases the model.
 - `session.id` is a uuid. `session.startedAt` is the wall-clock time of the first sample, and `session.policy` is the policy with its defaults filled in.
-- Policy: `confirm` (`{ after: "delay", ms }` or `{ after: "next-word" }`), `minConfidence` (default 0.6), and `countSelfCorrections` (default false: resolved mistakes aren't in `mistakes()`).
+- Policy: `confirm` (`{ after: "delay", ms }` or `{ after: "next-word" }`), `minConfidence` (default 0.6), `countSelfCorrections` (default false: resolved mistakes aren't in `mistakes()`), and `pronunciation` (off by default).
+- **Pronunciation Mode**: `pronunciation: true`, or `{ classes: [...] }` for chosen rules, also checks each aligned word for makharij, harakat, shadda, madd and tajweed (`tafkheem`, `ghunna`, `qalqalah`), as `checker` events alongside memorization mistakes. It needs the v3 models. Optional madd lengths (munfasil, 'arid, leen) are never flagged; only obligatory long madds held too short are.
 
 ## Models and hosting
 
