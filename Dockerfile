@@ -41,6 +41,8 @@ WORKDIR /app/web/frontend
 COPY web/frontend/package.json web/frontend/package-lock.json ./
 RUN npm ci
 COPY web/frontend/ ./
+# The server bundles the root README into /llms-full.txt.
+COPY README.md /app/README.md
 RUN npm run build && npm run build:server
 
 # 3. The immutable /v1/, /v2/ and /v3/ trees (models, reference, onnxruntime-web runtime for the locked version,
