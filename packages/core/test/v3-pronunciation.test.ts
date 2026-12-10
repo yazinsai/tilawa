@@ -51,25 +51,26 @@ describe("pronunciation scorers", () => {
   it("downgrades every finding on noisy frames to uncertain", () => {
     expect(slip("قa", "كa", 20, 0.3)).toMatchObject({ errorClass: "consonant_qaf_kaf", state: "uncertain", confidence: 0.3 });
     expect(scorePhonemeSlip({ expected: "قa", heard: "كa", llrFinal: 20, llrInter1: 20 })?.state).toBe("uncertain");
-    const madd: DurationRatio = { kind: "madd", ref: 0, token: 1, from: 0, to: 2, frames: 2, ratio: 1, maddClass: 1 };
+    const madd: DurationRatio = { kind: "madd", ref: 0, token: 1, from: 0, to: 2, frames: 2, ratio: 1, maddClass: 3 };
     expect(scoreDurationSlip(madd, 0.9)?.state).toBe("confirmed");
     expect(scoreDurationSlip(madd, 0.2)?.state).toBe("uncertain");
     expect(scoreDurationSlip(madd, undefined)?.state).toBe("uncertain");
   });
 
-  it("judges a madd by its class's harakat", () => {
-    const madd = (maddClass: number, ratio: number) => scoreDurationSlip({ kind: "madd", ref: 0, token: 1, from: 0, to: 2, frames: 2, ratio, maddClass }, 0.9);
-    expect(madd(1, 2)).toBeNull();
-    expect(madd(1, 1)).toMatchObject({ errorClass: "madd_natural", state: "confirmed", score: 1 });
-    expect(madd(1, 4)?.errorClass).toBe("madd_natural");
-    expect(madd(3, 4.5)).toBeNull();
-    expect(madd(3, 2)?.errorClass).toBe("madd_natural");
-    expect(madd(4, 6)).toBeNull();
-    expect(madd(4, 3)?.errorClass).toBe("madd_natural");
-    expect(madd(5, 2)).toBeNull();
-    expect(madd(5, 6)).toBeNull();
+  it("flags only an obligatory long madd held no longer than a madd tabii", () => {
+    const madd = (maddClass: number, ratio: number, cfg = {}) =>
+      scoreDurationSlip({ kind: "madd", ref: 0, token: 1, from: 0, to: 2, frames: 2, ratio, maddClass }, 0.9, cfg);
+    expect(madd(3, 1)).toMatchObject({ errorClass: "madd_natural", state: "confirmed", score: 1 });
+    expect(madd(3, 2)).toBeNull();
+    expect(madd(4, 1.2)?.errorClass).toBe("madd_natural");
+    expect(madd(4, 3)).toBeNull();
+    expect(madd(7, 1)?.errorClass).toBe("madd_natural");
+    // Every length an optional madd permits passes, and no madd is judged too long.
+    for (const c of [1, 2, 5, 6]) for (const r of [0.2, 1, 9]) expect(madd(c, r)).toBeNull();
+    expect(madd(3, 20)).toBeNull();
     expect(madd(0, 1)).toBeNull();
-    expect(scoreDurationSlip({ kind: "madd", ref: 0, token: 1, from: 0, to: 2, frames: 2, ratio: 2, maddClass: 2 }, 0.9, { maddHarakat: { 2: { min: 2, max: 5 } } })).toBeNull();
+    expect(madd(3, 1.4, { maddShort: 1.5 })?.errorClass).toBe("madd_natural");
+    expect(madd(2, 1, { maddHarakat: { 2: { min: 4, max: 5 } } })?.errorClass).toBe("madd_natural");
   });
 
   it("finds a dropped shadda only where the gem head and the length both miss it", () => {
@@ -194,9 +195,8 @@ describe("the checker's Pronunciation Mode", () => {
 
   it("judges each madd by its class: two harakat pass a madd tabii but not the madd lazim of ٱلضَّآلِّينَ", () => {
     expect(recite(2, "pronunciation").map((e) => [e.state, e.errorClass, e.location])).toEqual([["confirmed", "madd_natural", w(1, 7, 9)]]);
-    const short = recite(1, "pronunciation");
-    expect(short.length).toBeGreaterThan(3);
-    for (const e of short) expect(e).toMatchObject({ state: "confirmed", errorClass: "madd_natural" });
+    // A madd tabii's own length isn't judged: on studio recitation its measured span spreads too wide to call short.
+    expect(recite(1, "pronunciation").map((e) => [e.state, e.errorClass, e.location])).toEqual([["confirmed", "madd_natural", w(1, 7, 9)]]);
     expect(recite(1, "memorization")).toEqual([]);
   });
 

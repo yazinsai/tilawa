@@ -18,8 +18,9 @@ export interface PronunciationConfig {
   alpha?: number;
   /** The early head's own LLR must reach this share of `slipNeed`. Default 0.5. */
   agreeShare?: number;
-  /** A madd under `min * maddShort` or over `max * maddLong` harakat. Default 0.55 / 1.9. */
+  /** An obligatory long madd (muttasil, lazim) held under this many of the reciter's madd tabii. Default 1.25. */
   maddShort?: number;
+  /** @deprecated No effect: reciters hold long madds far past their nominal count, so an upper length isn't judged. */
   maddLong?: number;
   /** Harakat per `ref-v3` madd class, overriding {@link MADD_HARAKAT}. */
   maddHarakat?: Partial<Record<number, { min: number; max: number }>>;
@@ -63,10 +64,10 @@ const CONFUSION = new Map(
 export const confusionClass = (expected: string, heard: string): PronunciationErrorClass | null =>
   CONFUSION.get(expected + heard) ?? null;
 
-/** Hafs 'an 'Asim (ash-Shatibiyyah) lengths, in harakat, per `ref-v3` `aux_schema.madd` class. */
+/** Hafs 'an 'Asim lengths, in harakat, per `ref-v3` `aux_schema.madd` class; munfasil includes its permitted qasr. */
 export const MADD_HARAKAT: Readonly<Record<number, { name: string; min: number; max: number }>> = {
   1: { name: "tabii", min: 2, max: 2 },
-  2: { name: "munfasil", min: 4, max: 5 },
+  2: { name: "munfasil", min: 2, max: 5 },
   3: { name: "muttasil", min: 4, max: 5 },
   4: { name: "lazim", min: 6, max: 6 },
   5: { name: "aarid", min: 2, max: 6 },
@@ -124,16 +125,16 @@ export function scorePhonemeSlip(input: SlipInput, cfg: PronunciationConfig = {}
 }
 
 /**
- * A delayed duration ratio against its rule. A madd outside its class's harakat band is `madd_natural`; a written
- * shadda that the `gem` head and the consonant's length both miss is `missing_shadda`. A gem site without the `gem`
- * head is not judged.
+ * A delayed duration ratio against its rule. An obligatory long madd (a class whose shortest length is over two
+ * harakat) held no longer than this reciter's madd tabii is `madd_natural`; a madd of any other class passes, since each
+ * length it permits is accepted. A written shadda that the `gem` head and the consonant's length both miss is
+ * `missing_shadda`. A gem site without the `gem` head is not judged.
  */
 export function scoreDurationSlip(r: DurationRatio, conf: number | undefined, cfg: PronunciationConfig = {}): PronunciationJudgment | null {
   if (r.kind === "madd") {
     const band = r.maddClass === undefined ? undefined : (cfg.maddHarakat?.[r.maddClass] ?? MADD_HARAKAT[r.maddClass]);
-    if (!band) return null;
-    const off = r.ratio < band.min * (cfg.maddShort ?? 0.55) || r.ratio > band.max * (cfg.maddLong ?? 1.9);
-    return off ? { errorClass: "madd_natural", state: state(conf, cfg), confidence: conf ?? 0, score: r.ratio } : null;
+    if (!band || band.min <= 2) return null;
+    return r.ratio < (cfg.maddShort ?? 1.25) ? { errorClass: "madd_natural", state: state(conf, cfg), confidence: conf ?? 0, score: r.ratio } : null;
   }
   if (r.kind === "gem" && r.gemProb !== undefined) {
     const dropped = r.gemProb < (cfg.gemProbBelow ?? 0.25) && r.ratio < (cfg.gemRatioBelow ?? 0.85);
