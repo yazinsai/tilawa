@@ -34,35 +34,41 @@ describe("rate-normalized duration ratios", () => {
     expect(occupancy(h, 2, 0, 21)).toBeNull();
   });
 
-  /** Five short vowels of `short` frames each, then a madd of `long` frames and a geminated consonant of `gem`. */
+  /**
+   * Five short vowels of `short` frames each, five madd tabii of `long`, then a madd muttasil held twice as long and a
+   * geminated consonant of `gem`.
+   */
   const speaker = (short: number, long: number, gem: number, extra = 20) => {
     const spans: { token: number; from: number; to: number }[] = [];
     let f = 0;
     for (let i = 0; i < 5; i++) (spans.push({ token: 1, from: f, to: f + short }), (f += short + 2));
-    const madd = { token: 2, from: f, to: f + long };
-    f += long + 2;
+    const tabii = [];
+    for (let i = 0; i < 5; i++) (tabii.push({ token: 2, from: f, to: f + long }), (f += long + 2));
+    const madd = { token: 2, from: f, to: f + 2 * long };
+    f += 2 * long + 2;
     const g = { token: 3, from: f, to: f + gem };
     f += gem;
     spans.push(madd, g);
-    return { rows: timing(2 * Math.ceil((f + extra) / 2), spans), spans, madd, g };
+    return { rows: timing(2 * Math.ceil((f + extra) / 2), [...spans, ...tabii]), spans, tabii, madd, g };
   };
   const judge = (sp: ReturnType<typeof speaker>, rightContext = 10) => {
     const h = new HeadFrames();
     h.append(sp.rows);
     const d = new DelayedDurations(h, { rightContext });
     sp.spans.slice(0, 5).forEach((s, i) => d.add({ kind: "short", ref: i, token: 1, from: s.from, to: s.to + 1 }));
-    d.add({ kind: "madd", ref: 10, token: 2, from: sp.madd.from, to: sp.madd.to + 1, maddClass: 1 });
+    sp.tabii.forEach((s, i) => d.add({ kind: "madd", ref: 5 + i, token: 2, from: s.from, to: s.to + 1, maddClass: 1 }));
+    d.add({ kind: "madd", ref: 10, token: 2, from: sp.madd.from, to: sp.madd.to + 1, maddClass: 3 });
     d.add({ kind: "gem", ref: 11, token: 3, from: sp.g.from, to: sp.g.to + 1 });
     return d.flush();
   };
 
-  it("normalizes by the speaker's short vowel: the same madd ratio at any pace", () => {
+  it("normalizes a madd by the speaker's madd tabii and a shadda by their short vowel: the same ratios at any pace", () => {
     const brisk = judge(speaker(3, 6, 5));
     const slow = judge(speaker(6, 12, 10));
     expect(brisk.map((r) => r.kind)).toEqual(["madd", "gem"]);
     expect(slow[0].frames).toBeGreaterThan(1.9 * brisk[0].frames);
-    expect(brisk[0].ratio).toBeCloseTo(2, 1);
-    expect(slow[0].ratio).toBeCloseTo(brisk[0].ratio, 1);
+    expect(brisk[0].ratio).toBeCloseTo(2, 0);
+    expect(Math.abs(slow[0].ratio - brisk[0].ratio)).toBeLessThan(0.1);
     expect(slow[1].ratio).toBeCloseTo(brisk[1].ratio, 1);
     expect(brisk[1].gemProb).toBeCloseTo(0.8, 6);
   });
@@ -126,7 +132,9 @@ describe("the checker's duration ratios on ref-v3", () => {
     expect(brisk.ratios.some((x) => x.kind === "gem")).toBe(true);
     const mean = (xs: number[]) => xs.reduce((a, b) => a + b, 0) / xs.length;
     const b = mean(madd(brisk.ratios).map((x) => x.ratio)), s = mean(madd(slow.ratios).map((x) => x.ratio));
-    expect(b).toBeGreaterThan(1.5);
+    // Every long vowel is held alike, so each madd is about one madd tabii long.
+    expect(b).toBeGreaterThan(0.8);
+    expect(b).toBeLessThan(1.25);
     expect(Math.abs(b - s) / b).toBeLessThan(0.15);
     expect(mean(madd(slow.ratios).map((x) => x.frames))).toBeGreaterThan(1.8 * mean(madd(brisk.ratios).map((x) => x.frames)));
   });
