@@ -166,6 +166,70 @@ export function hardConsonantEdits(expected: string, observed: string): number {
   return closed[cell(r.length, o.length, 0)];
 }
 
+export interface CaseEndingSwap {
+  observed: string;
+  forms: readonly string[];
+}
+
+export interface CaseEndingSwaps {
+  written: readonly string[];
+  swaps: readonly CaseEndingSwap[];
+}
+
+type EndingKind = "U" | "I" | "A" | "ay";
+const N_ENDINGS: readonly EndingKind[] = ["U", "I", "A", "ay"];
+const PROCLITICS_ATOMIC = [
+  "ل", "ءaل", "وa", "فa", "بi", "لi", "كa",
+  "وaل", "فaل", "بiل", "لiل", "كaل", "وaءaل", "فaءaل",
+  "وaبi", "فaبi", "وaلi", "فaلi", "وaبiل", "فaبiل", "وaلiل", "فaلiل",
+] as const;
+const PROCLITICS_LEGACY = [
+  "ل", "ءَل", "وَ", "فَ", "بِ", "لِ", "كَ",
+  "وَل", "فَل", "بِل", "لِل", "كَل", "وَءَل", "فَءَل",
+  "وَبِ", "فَبِ", "وَلِ", "فَلِ", "وَبِل", "فَبِل", "وَلِل", "فَلِل",
+] as const;
+
+const RE_N_ATOMIC = /^(.*?)(U|I|A|aي)\u0646([aiu])?$/;
+const RE_N_LEGACY = /^(.*?)(\u064f\u06e5+|\u0650\u06e6+|\u064e\u0627+|\u064e\u064a)\u0646([\u064e\u0650\u064f])?$/;
+
+function endingKind(raw: string, atomic: boolean): EndingKind {
+  if (atomic) return raw === "aي" ? "ay" : (raw as EndingKind);
+  if (raw === "\u064e\u064a") return "ay";
+  return raw[0] === "\u064f" ? "U" : raw[0] === "\u0650" ? "I" : "A";
+}
+
+function expectedTrailVowel(kind: EndingKind, atomic: boolean): string {
+  return atomic ? (kind === "U" || kind === "I" ? "a" : "i") : (kind === "U" || kind === "I" ? "\u064e" : "\u0650");
+}
+
+function matchEnding(s: string, atomic: boolean): { stem: string; kind: EndingKind; trail: boolean; maddLen: number } | null {
+  const m = (atomic ? RE_N_ATOMIC : RE_N_LEGACY).exec(s);
+  if (!m) return null;
+  const kind = endingKind(m[2], atomic);
+  // Plural -ūna/-īna takes fatha (or waqf); dual -āni/-ayni takes kasra (or waqf). Rejects non-inflectional -āna/-ayna (كَانَ, بَيْنَ).
+  if (m[3] && m[3] !== expectedTrailVowel(kind, atomic)) return null;
+  const maddLen = atomic ? 1 : kind === "ay" ? 2 : m[2].length - 1;
+  return { stem: m[1], kind, trail: Boolean(m[3]), maddLen };
+}
+
+function renderEnding(kind: EndingKind, trail: boolean, maddLen: number, atomic: boolean): string {
+  const core = atomic
+    ? (kind === "ay" ? "aي" : kind)
+    : kind === "ay" ? "\u064e\u064a"
+      : kind === "U" ? "\u064f" + "\u06e5".repeat(Math.max(1, maddLen))
+        : kind === "I" ? "\u0650" + "\u06e6".repeat(Math.max(1, maddLen))
+          : "\u064e" + "\u0627".repeat(Math.max(1, maddLen));
+  if (!trail) return `${core}\u0646`;
+  return `${core}\u0646${expectedTrailVowel(kind, atomic)}`;
+}
+
+function stripTrailVowel(s: string, atomic: boolean): string {
+  if (!s.length) return s;
+  const last = s[s.length - 1];
+  const isTrail = atomic ? (last === "a" || last === "i" || last === "u") : (last === "\u064e" || last === "\u0650" || last === "\u064f");
+  return isTrail ? s.slice(0, -1) : s;
+}
+
 /** Shared by checker instances; only supported reference pronunciations enter the whole-word vocabulary. */
 const cache = new WeakMap<ReferenceIndex, ReturnType<typeof build>>();
 function build(index: ReferenceIndex) {
@@ -173,6 +237,8 @@ function build(index: ReferenceIndex) {
   const phonemes = index.phonemes;
   const wordForms = index.wordForms;
   const isolatedWordForms = index.isolatedWordForms;
+  const atomic = index.tokens.has("U") || index.tokens.has("I") || index.tokens.has("A");
+  const proclitics = atomic ? PROCLITICS_ATOMIC : PROCLITICS_LEGACY;
 
   const word = (wi: number) => phonemes.slice(words[wi].start, words[wi].end);
   const formsOf = (wi: number): string[] => {
@@ -204,9 +270,11 @@ function build(index: ReferenceIndex) {
 
   // Lazy whole-Quran vocabulary tables: built only when a mismatch triggers the rule that needs them.
   let attestedCache: Set<string> | null = null;
+  let attestedBareCache: Set<string> | null = null;
   let stemCache: { byStem: Map<string, string[]>; rawByForm: Map<string, string[]> } | null = null;
   let skelCache: Map<string, string[]> | null = null;
   let altCache: { isolated: Set<string>; connected: Map<string, Set<string>> } | null = null;
+  const caseSwapCache = new Map<number, CaseEndingSwaps | null>();
 
   const getAttested = (): Set<string> => {
     if (attestedCache) return attestedCache;
@@ -471,9 +539,92 @@ function build(index: ReferenceIndex) {
     for (const f of getBySkel().get(sk) ?? []) if (same(n, f)) return explainsSeam(wi, heard) ? null : f;
     return null;
   };
+  const hasMismatchedTrail = (raw: string): boolean => {
+    const m = (atomic ? RE_N_ATOMIC : RE_N_LEGACY).exec(raw);
+    return Boolean(m?.[3]) && matchEnding(raw, atomic) === null;
+  };
+
+  const getAttestedBare = (): Set<string> => {
+    if (attestedBareCache) return attestedBareCache;
+    const out = new Set<string>();
+    // Only record -ن forms whose own trailing vowel (if present) agrees with plural -ūna/-īna or dual -āni/-ayni.
+    // A word like كَانَ / مَكَانَ (primary -āna) must not attest a dual -āni form via its waqf spelling.
+    for (let i = 0; i < words.length; i++) {
+      const own = ownRawOf(i);
+      if (!own.length) continue;
+      if (!own.some((raw) => matchEnding(form(raw), atomic) !== null)) continue;
+      if (own.some((raw) => hasMismatchedTrail(form(raw)))) continue;
+      for (const raw of own) {
+        const m = matchEnding(form(raw), atomic);
+        if (m) out.add(m.stem + renderEnding(m.kind, false, 1, atomic));
+      }
+    }
+    attestedBareCache = out;
+    return out;
+  };
+
+  const ownRawOf = (wi: number): string[] => {
+    const w = words[wi];
+    const out: string[] = [];
+    const add = (raw: string | undefined) => {
+      if (raw && out.indexOf(raw) < 0) out.push(raw);
+    };
+    add(phonemes.slice(w.start, w.end));
+    for (const raw of index.waqfForms?.[wi] ?? []) add(raw);
+    add(index.waslForms?.[wi]);
+    for (const raw of wordForms?.[wi] ?? []) add(raw);
+    return out;
+  };
+
+  const isCaseAttested = (stem: string, kind: EndingKind): boolean => {
+    const bare = getAttestedBare();
+    const fStem = form(stem);
+    const tail = renderEnding(kind, false, 1, atomic);
+    if (consonantsOf(fStem).length >= 2 && bare.has(fStem + tail)) return true;
+    for (const prefix of proclitics) {
+      if (!fStem.startsWith(prefix)) continue;
+      const rest = fStem.slice(prefix.length);
+      if (consonantsOf(rest).length >= 2 && bare.has(rest + tail)) return true;
+    }
+    return false;
+  };
+
+  /**
+   * Attested -ن case-ending swaps for `wi` (-ūna/-īna/-āni/-ayni), where the long vowel is medial before final ن.
+   * Excludes any variant already in the word's own legal forms (connected, waqf, wasl, isolated).
+   */
+  const caseEndingSwaps = (wi: number): CaseEndingSwaps | null => {
+    if (caseSwapCache.has(wi)) return caseSwapCache.get(wi)!;
+    const ownRaw = ownRawOf(wi);
+    if (!ownRaw.length) { caseSwapCache.set(wi, null); return null; }
+    const primary = matchEnding(ownRaw[0], atomic);
+    if (!primary || consonantsOf(primary.stem).length < 2) { caseSwapCache.set(wi, null); return null; }
+    // If another legal form of this word has a mismatched trailing vowel (e.g. waqf مَكَان with connected مَكَانَ), skip it.
+    if (ownRaw.some(hasMismatchedTrail)) { caseSwapCache.set(wi, null); return null; }
+    const ownBare = new Set(ownRaw.map((raw) => stripTrailVowel(norm(raw), atomic)));
+    const swaps: CaseEndingSwap[] = [];
+    for (const alt of N_ENDINGS) {
+      if (alt === primary.kind) continue;
+      const altBare = form(primary.stem) + renderEnding(alt, false, 1, atomic);
+      if (ownBare.has(altBare) || !isCaseAttested(primary.stem, alt)) continue;
+      const forms: string[] = [];
+      for (const raw of ownRaw) {
+        const m = matchEnding(raw, atomic);
+        if (!m || m.kind !== primary.kind) continue;
+        const swapped = m.stem + renderEnding(alt, m.trail, m.maddLen, atomic);
+        if (forms.indexOf(swapped) < 0) forms.push(swapped);
+      }
+      if (forms.length) swaps.push({ observed: forms[0], forms });
+    }
+    const result = swaps.length ? { written: ownRaw, swaps } : null;
+    caseSwapCache.set(wi, result);
+    return result;
+  };
+
   return {
     matches,
     ending,
+    caseEndingSwaps,
     droppedSuffixes,
     surplusWord,
     /** A substring of the nearby text can leave enough of its word to beat total omission.
