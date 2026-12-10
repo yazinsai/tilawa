@@ -25,8 +25,8 @@ import { gate, uncertainty } from "./gating.js";
 import type { GatingConfig } from "./gating.js";
 import { DelayedDurations } from "./duration.js";
 import type { DurationConfig, DurationRatio } from "./duration.js";
-import { scoreArticulatorySite, scoreDurationSlip, scorePhonemeSlip } from "./pronunciation.js";
-import type { ArticulatoryHead, PronunciationConfig, PronunciationJudgment } from "./pronunciation.js";
+import { effectiveArticulatoryClass, effectiveMaddClass, isPausalMaddSite, scoreArticulatorySite, scoreDurationSlip, scorePhonemeSlip } from "./pronunciation.js";
+import type { ArticulatoryHead, PronunciationConfig, PronunciationJudgment, WordBoundaryState } from "./pronunciation.js";
 
 export interface CheckerPolicy {
   /** When a suspected wrong or added word is confirmed: after `ms` (2–3 s), or once the next word has begun. Default 2500 ms. */
@@ -2911,23 +2911,149 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
     for (const a of [...ledgerDone]) if (a >= ayahOf[from]) ledgerDone.delete(a);
   };
 
+  const isPausedBetween = (
+    alignedObs: readonly Heard[], fromObs: number, toObs: number, minSilMs: number, minGapMs: number,
+  ): boolean => {
+    const a = alignedObs[fromObs], b = alignedObs[toObs];
+    if (!a || !b || toObs <= fromObs) return false;
+    let prevEnd = a.end + 1;
+    let maxGap = 0;
+    for (let k = fromObs + 1; k <= toObs; k++) {
+      const p = alignedObs[k];
+      if (p.p === "|" || p.junk) continue;
+      const gap = (p.start - prevEnd) * frameMs;
+      if (gap > maxGap) maxGap = gap;
+      prevEnd = p.end + 1;
+    }
+    const silMs = heads.maxSilenceSpanMs(a.end + 1, b.start);
+    return silMs !== null ? silMs >= minSilMs && maxGap >= minGapMs : maxGap >= minGapMs;
+  };
+
+  const waslVowelAfter = (alignedObs: readonly Heard[], lastObs: number): string | undefined => {
+    const a = alignedObs[lastObs];
+    if (!a) return undefined;
+    let next = lastObs + 1;
+    while (next < alignedObs.length && (alignedObs[next].p === "|" || alignedObs[next].junk)) next++;
+    const b = alignedObs[next];
+    if (!b || !"aiu".includes(b.p)) return undefined;
+    if ((b.start - (a.end + 1)) * frameMs > 80) return undefined;
+    const silMs = heads.maxSilenceSpanMs(a.end + 1, b.start);
+    return silMs !== null && silMs >= 80 ? undefined : b.p;
+  };
+
+  const stepWordSpans = (alignedObs: readonly Heard[]) => {
+    const diagSteps: { ref: number; obs: number; wi: number }[] = [];
+    const wordSpans = new Map<number, { firstObs: number; lastObs: number; lastRef: number; prevLastObs: number; nextFirstObs: number }>();
+    let prevWi = -1;
+    let prevLastObs = -1;
+    for (const s of steps) {
+      if (s.op !== "diag" || s.obs >= alignedObs.length) continue;
+      const wi = index.wordAt(s.ref);
+      diagSteps.push({ ref: s.ref, obs: s.obs, wi });
+      let span = wordSpans.get(wi);
+      if (!span) {
+        if (prevWi >= 0 && prevWi < wi) {
+          const prev = wordSpans.get(prevWi);
+          if (prev && prev.nextFirstObs < 0) prev.nextFirstObs = s.obs;
+        }
+        span = { firstObs: s.obs, lastObs: s.obs, lastRef: s.ref, prevLastObs: prevWi === wi - 1 ? prevLastObs : -1, nextFirstObs: -1 };
+        wordSpans.set(wi, span);
+      } else {
+        span.lastObs = s.obs;
+        if (s.ref > span.lastRef) span.lastRef = s.ref;
+      }
+      prevWi = wi;
+      prevLastObs = s.obs;
+    }
+    return { diagSteps, wordSpans };
+  };
+
+  /**
+   * Causal CTC emits held consonants (such as mushaddad نّ/مّ) at release, while the 20 ms aux heads peak during the
+   * hold. Walk left from the CTC onset toward the midpoint after the previous phone across continuous non-silence
+   * frames so leading pauses never truncate the site.
+   */
+  const articulatoryWindowStart = (alignedObs: readonly Heard[], obsIdx: number): number => {
+    const from = 2 * alignedObs[obsIdx].start;
+    let prevObs = obsIdx - 1;
+    while (prevObs >= 0 && (alignedObs[prevObs].p === "|" || alignedObs[prevObs].junk)) prevObs--;
+    if (prevObs < 0) return from;
+    const prevEnd = 2 * (alignedObs[prevObs].end + 1);
+    if (prevEnd >= from) return from;
+    const mid = (prevEnd + from) >> 1;
+    if (!heads.hasSpeechState) return from - prevEnd <= 8 ? mid : from;
+    let winFrom = from;
+    while (winFrom > mid) {
+      const ss = heads.speechStateAt(winFrom - 1);
+      if (!ss || ss[0] >= 0.6) break;
+      winFrom--;
+    }
+    return winFrom;
+  };
+
   /** Queue the aligned phones' duration sites; measure those whose right context has landed. */
-  const measureDurations = (): DurationRatio[] => {
+  const measureDurations = (alignedObs: readonly Heard[], final = false): DurationRatio[] => {
     if (!durations || !heads.hasTiming || !index.aux) return [];
     const aux = index.aux;
-    for (const s of steps) {
-      if (s.op !== "diag" || ref[s.ref] !== obs[s.obs]?.p || s.obs + 1 >= obs.length) continue;
+    const { wordSpans } = stepWordSpans(alignedObs);
+    for (let k = 0; k < steps.length; k++) {
+      const s = steps[k]!;
+      if (s.op !== "diag" || ref[s.ref] !== alignedObs[s.obs]?.p || s.obs + 1 >= alignedObs.length) continue;
       let nextObs = s.obs + 1;
-      while (nextObs < obs.length && (obs[nextObs].p === "|" || obs[nextObs].junk)) nextObs++;
-      if (nextObs >= obs.length) continue;
+      while (nextObs < alignedObs.length && (alignedObs[nextObs].p === "|" || alignedObs[nextObs].junk)) nextObs++;
+      if (nextObs >= alignedObs.length) continue;
       const p = ref[s.ref];
       const token = tokenId.get(p);
       if (!token) continue;
-      const from = 2 * obs[s.obs].start, to = 2 * obs[nextObs].start;
+      const wi = index.wordAt(s.ref);
+      const from = 2 * alignedObs[s.obs].start, to = 2 * alignedObs[nextObs].start;
       // A word-final madd's span runs into the next word, where the reciter may pause.
-      const madd = "AIU".includes(p) && aux.madd[s.ref] !== "0" && s.ref !== words[index.wordAt(s.ref)].end - 1;
+      const madd = "AIU".includes(p) && aux.madd[s.ref] !== "0" && s.ref !== words[wi].end - 1;
       const kind = "aiu".includes(p) && aux.madd[s.ref] === "0" ? "short" : madd ? "madd" : aux.gem[s.ref] === "1" ? "gem" : null;
-      if (kind) durations.add({ kind, ref: s.ref, token, from, to, ...(kind === "madd" ? { maddClass: Number(aux.madd[s.ref]) } : {}) });
+      if (!kind) continue;
+      if (kind === "gem") {
+        let prevObs = s.obs - 1;
+        while (prevObs >= 0 && (alignedObs[prevObs].p === "|" || alignedObs[prevObs].junk)) prevObs--;
+        const crossWordIdgham = s.ref === words[wi].start && (index.isolatedWordForms?.[wi]?.startsWith(p) ?? false);
+        if (crossWordIdgham && prevObs < 0) continue;
+        let pk = k - 1;
+        while (pk >= 0) {
+          const ps = steps[pk]!;
+          if (ps.op !== "ins" || !alignedObs[ps.obs]?.junk) break;
+          pk--;
+        }
+        const prevStep = pk >= 0 ? steps[pk] : undefined;
+        const prevConnected = prevObs >= 0 && prevStep?.op === "diag" && prevStep.ref === s.ref - 1 && prevStep.obs === prevObs && ref[s.ref - 1] === alignedObs[prevObs].p;
+        const searchFrom = prevObs >= 0 ? Math.min(from, 2 * (alignedObs[prevObs].end + 1)) : 0;
+        durations.add({ kind, ref: s.ref, token, from, to, searchFrom, ...(crossWordIdgham && !prevConnected ? { disconnectedIdgham: true } : {}) });
+      } else if (kind === "madd") {
+        let pausedAfter = true;
+        let waslVowel: string | undefined;
+        if (isPausalMaddSite(index, wi, s.ref)) {
+          const span = wordSpans.get(wi);
+          if (!span) continue;
+          if (span.lastRef >= words[wi].end - 1) {
+            pausedAfter = false;
+          } else if (span.nextFirstObs < 0) {
+            if (!final) continue;
+          } else {
+            pausedAfter = isPausedBetween(alignedObs, span.lastObs, span.nextFirstObs, 160, 200);
+          }
+        } else if (aux.madd[s.ref] === "5" && wi === ayahLast[ayahOf[wi]]) {
+          const span = wordSpans.get(wi);
+          if (span) {
+            waslVowel = waslVowelAfter(alignedObs, span.lastObs);
+            if (span.nextFirstObs >= 0) {
+              pausedAfter = isPausedBetween(alignedObs, span.lastObs, span.nextFirstObs, 80, 160);
+            } else if (!final && heads.auxEnd < 2 * (alignedObs[span.lastObs].end + 1) + 10) {
+              continue;
+            }
+          }
+        }
+        durations.add({ kind, ref: s.ref, token, from, to, maddClass: effectiveMaddClass(index, wi, s.ref, pausedAfter, waslVowel) });
+      } else {
+        durations.add({ kind, ref: s.ref, token, from, to });
+      }
     }
     return durations.flush();
   };
@@ -2938,11 +3064,11 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
   const judgedSites = new Set<string>();
   /**
    * Pronunciation Mode: judge the aligned words without a memorization issue, once each, after their right context
-   * landed. Duration sites come from `measured`; slips and tajweed sites from the window's latest alignment, unless a
-   * commit re-cut the window since (`stale`). Durations don't depend on the window, so they are judged either way:
-   * each is measured only once.
+   * landed. `alignedObs` is the pre-commit window `steps` indexes into.
    */
-  const judgePronunciation = (out: CheckerEvent[], measured: readonly DurationRatio[], final: boolean, stale = false) => {
+  const judgePronunciation = (
+    out: CheckerEvent[], measured: readonly DurationRatio[], final: boolean, alignedObs: readonly Heard[],
+  ) => {
     const cfg = pronunciationCfg!;
     const report = (wi: number, key: string, judge: () => PronunciationJudgment | null) => {
       key = `${occurrence}:${key}`;
@@ -2961,7 +3087,6 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
       out.push(e);
     };
     for (const r of measured) report(index.wordAt(r.ref), `d${r.ref}@${r.from}`, () => scoreDurationSlip(r, heads.stats(r.from >> 1, (r.to + 1) >> 1).confMean, cfg));
-    if (stale) return;
     // A word is read once every phone of it was heard, with no insertion or deletion inside it.
     const heardAt = new Map<number, number[]>();
     const broken = new Set<number>();
@@ -2977,13 +3102,13 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
     const ids = (t: string) => [...t].map((p) => tokenId.get(p) ?? 0);
     for (const [wi, at] of heardAt) {
       const expected = ref.slice(words[wi].start, words[wi].end);
-      const heard = at.map((k) => obs[k].p).join("");
+      const heard = at.map((k) => alignedObs[k].p).join("");
       if (!frames || heard === expected || broken.has(wi) || at.length !== expected.length || !(final || reached >= words[wi].end)) continue;
-      const f0 = obs[at[0]].start, f1 = obs[at.at(-1)! + 1]?.start ?? obs[at.at(-1)!].end + 1;
+      const f0 = alignedObs[at[0]].start, f1 = alignedObs[at.at(-1)! + 1]?.start ?? alignedObs[at.at(-1)!].end + 1;
       if (f0 < frames.startFrame || f1 > frames.endFrame) continue;
       report(wi, `w${wi}`, () => {
         const e = heads.inter1Nll(ids(expected), f0, f1), h = heads.inter1Nll(ids(heard), f0, f1);
-        const conf = heads.stats(f0, f1).confMean ?? at.reduce((a, k) => a + obs[k].conf, 0) / at.length;
+        const conf = heads.stats(f0, f1).confMean ?? at.reduce((a, k) => a + alignedObs[k].conf, 0) / at.length;
         return scorePhonemeSlip({
           expected, heard, conf,
           llrFinal: frames.nll(ids(expected), f0, f1) - frames.nll(ids(heard), f0, f1),
@@ -2994,16 +3119,26 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
     if (!heads.hasArticulatory || !index.aux) return;
     // Same right context as the delayed durations: a site is scored once 200 ms past its end has landed.
     const edge = final ? Infinity : heads.auxEnd - 10;
-    for (const s of steps) {
-      if (s.op !== "diag" || ref[s.ref] !== obs[s.obs]?.p || s.obs + 1 >= obs.length) continue;
-      let nextObs = s.obs + 1;
-      while (nextObs < obs.length && (obs[nextObs].p === "|" || obs[nextObs].junk)) nextObs++;
-      if (nextObs >= obs.length) continue;
-      const from = 2 * obs[s.obs].start, to = 2 * obs[nextObs].start;
-      if (to > edge) continue;
+    const { diagSteps, wordSpans } = stepWordSpans(alignedObs);
+    for (let k = 0; k < diagSteps.length; k++) {
+      const s = diagSteps[k];
+      if (ref[s.ref] !== alignedObs[s.obs]?.p) continue;
+      const nextDiagObs = k + 1 < diagSteps.length ? diagSteps[k + 1].obs : -1;
+      const to = nextDiagObs >= 0 ? 2 * alignedObs[nextDiagObs].start : (final ? heads.auxEnd : -1);
+      if (to < 0 || to > edge) continue;
+      const winFrom = articulatoryWindowStart(alignedObs, s.obs);
+      const span = wordSpans.get(s.wi)!;
+      const ai = ayahOf[s.wi];
+      const isAyahFirst = s.wi === ayahFirst[ai];
+      const isAyahLast = s.wi === ayahLast[ai];
+      const boundary: WordBoundaryState = {
+        pausedBefore: span.prevLastObs < 0 || isPausedBetween(alignedObs, span.prevLastObs, span.firstObs, isAyahFirst ? 80 : 160, isAyahFirst ? 160 : 200),
+        pausedAfter: span.nextFirstObs < 0 ? final : isPausedBetween(alignedObs, span.lastObs, span.nextFirstObs, isAyahLast ? 80 : 160, isAyahLast ? 160 : 200),
+        waslVowel: waslVowelAfter(alignedObs, span.lastObs),
+      };
       for (const head of ["tafkheem", "ghunna", "qalqalah"] as ArticulatoryHead[]) {
-        const label = Number(index.aux[head][s.ref]);
-        if (label) report(index.wordAt(s.ref), `${head}${s.ref}`, () => scoreArticulatorySite(heads, head, label, from, to, cfg));
+        const label = effectiveArticulatoryClass(index, head, s.wi, s.ref, boundary);
+        if (label) report(s.wi, `${head}${s.ref}`, () => scoreArticulatorySite(heads, head, label, winFrom, to, cfg));
       }
     }
   };
@@ -3058,9 +3193,9 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
       } else {
         const window = obs;
         evaluate(out, false);
-        const measured = measureDurations();
-        // A commit re-cuts `obs` under the alignment's indices; the next push realigns.
-        if (pronunciationCfg) judgePronunciation(out, measured, false, obs !== window);
+        const measured = measureDurations(window);
+        // `steps` indexes into the pre-commit `window` even when `commit` sliced `obs`.
+        if (pronunciationCfg) judgePronunciation(out, measured, false, window);
       }
       if (frames && obs.length) {
         const floor = ledgerFloor();
@@ -3075,7 +3210,8 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
       anchorOn(next, events);
       const window = obs;
       evaluate(out, true);
-      if (pronunciationCfg && anchor !== null && obs.length && obs === window) judgePronunciation(out, [], true);
+      const measured = anchor !== null && window.length ? measureDurations(window, true) : [];
+      if (pronunciationCfg && anchor !== null && window.length) judgePronunciation(out, measured, true, window);
       return out;
     },
     mistakes() {

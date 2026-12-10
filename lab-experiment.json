@@ -1,13 +1,13 @@
 {
- "id": "checker-pron-madd-voiced-span",
+ "id": "checker-pron-madd-recall",
  "component": "checker",
- "hypothesis": "Pronunciation Mode madd_natural false flags on studio reciters come from the madd measurement: speech_state reads a held vowel as silence, so spans are cut short, and bands in short-vowel units flag long held madds. Measuring each word-internal madd from its onset to the next phone's onset, judging only obligatory long madds (muttasil, lazim) against the reciter's own natural madd, and accepting every permitted Hafs length removes them; memorization is untouched.",
+ "hypothesis": "Re-enable shortened aarid madd detection and tune muttasil and lazim onset-span thresholds on the madd-recall-v1 practice split to raise madd mistake recall while keeping studio false flags near zero; memorization is unchanged.",
  "expected": {
   "component": 0,
   "overall": 0
  },
  "listener": "spliced-clean-int8",
  "testSet": "lab-v1.5u",
- "created": "2026-12-10T03:08:40+00:00",
+ "created": "2026-12-10T07:09:39+00:00",
  "author": "Yazin"
 }
