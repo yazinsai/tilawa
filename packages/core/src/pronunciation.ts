@@ -20,8 +20,10 @@ export interface PronunciationConfig {
   alpha?: number;
   /** The early head's own LLR must reach this share of `slipNeed`. Default 0.5. */
   agreeShare?: number;
-  /** An obligatory long madd (muttasil, lazim) held under this many of the reciter's madd tabii. Default 1.25. */
+  /** Minimum onset-span ratio (in reciter madd tabii units) for obligatory 4-5 harakat madds (muttasil, muttasil_waqf). Default 1.6. */
   maddShort?: number;
+  /** Per-`ref-v3` madd class minimum onset-span ratio overrides (`null` or `<= 0` disables that class). Overrides {@link MADD_SHORT_RATIO}. */
+  maddShortByClass?: Partial<Record<number, number | null>>;
   /** @deprecated No effect: reciters hold long madds far past their nominal count, so an upper length isn't judged. */
   maddLong?: number;
   /** Harakat per `ref-v3` madd class, overriding {@link MADD_HARAKAT}. */
@@ -77,6 +79,18 @@ export const MADD_HARAKAT: Readonly<Record<number, { name: string; min: number; 
   7: { name: "muttasil_waqf", min: 4, max: 6 },
 };
 
+/**
+ * Default minimum onset-span ratio (in reciter madd tabii units) below which a madd class is flagged as shortened.
+ * Classes absent from this table (`tabii`, `munfasil`, `leen`) are not judged because their permitted lengths overlap
+ * natural studio variation.
+ */
+export const MADD_SHORT_RATIO: Readonly<Record<number, number>> = {
+  3: 1.6,
+  4: 2.5,
+  5: 0.82,
+  7: 1.6,
+};
+
 export type ArticulatoryHead = "tafkheem" | "ghunna" | "qalqalah";
 
 /** `ref-v3` `aux_schema` class names, by head, in the heads' class order. */
@@ -127,16 +141,31 @@ export function scorePhonemeSlip(input: SlipInput, cfg: PronunciationConfig = {}
 }
 
 /**
- * A delayed duration ratio against its rule. An obligatory long madd (a class whose shortest length is over two
- * harakat) held no longer than this reciter's madd tabii is `madd_natural`; a madd of any other class passes, since each
- * length it permits is accepted. A written shadda that the `gem` head and the consonant's length both miss is
- * `missing_shadda`. A gem site without the `gem` head is not judged.
+ * A delayed duration ratio against its rule. Obligatory long madds (`muttasil`, `muttasil_waqf`, `lazim`) and paused
+ * `'arid` madds held below their class ratio ({@link MADD_SHORT_RATIO}) are `madd_natural`; `tabii`, `munfasil` and
+ * `leen` pass. A written shadda that the `gem` head and the consonant's length both miss is `missing_shadda`. A gem
+ * site without the `gem` head is not judged.
  */
 export function scoreDurationSlip(r: DurationRatio, conf: number | undefined, cfg: PronunciationConfig = {}): PronunciationJudgment | null {
   if (r.kind === "madd") {
-    const band = r.maddClass === undefined ? undefined : (cfg.maddHarakat?.[r.maddClass] ?? MADD_HARAKAT[r.maddClass]);
-    if (!band || band.min <= 2) return null;
-    return r.ratio < (cfg.maddShort ?? 1.25) ? { errorClass: "madd_natural", state: state(conf, cfg), confidence: conf ?? 0, score: r.ratio } : null;
+    if (r.maddClass === undefined) return null;
+    const band = cfg.maddHarakat?.[r.maddClass] ?? MADD_HARAKAT[r.maddClass];
+    if (!band) return null;
+    const override = cfg.maddShortByClass?.[r.maddClass];
+    let minRatio: number | null;
+    if (override !== undefined) {
+      minRatio = override;
+    } else if (r.maddClass === 5) {
+      minRatio = MADD_SHORT_RATIO[5];
+    } else if (band.min >= 6) {
+      minRatio = MADD_SHORT_RATIO[r.maddClass] ?? MADD_SHORT_RATIO[4];
+    } else if (band.min > 2) {
+      minRatio = cfg.maddShort ?? MADD_SHORT_RATIO[r.maddClass] ?? MADD_SHORT_RATIO[3];
+    } else {
+      minRatio = null;
+    }
+    if (minRatio === null || minRatio <= 0) return null;
+    return r.ratio < minRatio ? { errorClass: "madd_natural", state: state(conf, cfg), confidence: conf ?? 0, score: r.ratio } : null;
   }
   if (r.kind === "gem" && r.gemProb !== undefined) {
     const dropped = r.gemProb < (cfg.gemProbBelow ?? 0.25) && r.ratio < (cfg.gemRatioBelow ?? 0.85);
