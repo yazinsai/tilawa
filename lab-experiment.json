@@ -1,13 +1,13 @@
 {
- "id": "checker-pron-combined",
+ "id": "checker-pron-madd-recall",
  "component": "checker",
- "hypothesis": "Combine the shadda pre-spike/post-pause idgham fix (checker-pron-shadda-window) and the boundary-aware articulatory/waqf-madd fix (checker-pron-boundary-articulatory) with a single pre-commit window indexing fix covering both measureDurations and judgePronunciation, eliminating studio Pronunciation Mode false flags across shadda, ghunna, qalqalah, tafkheem, and madd without changing memorization or dropping recall.",
+ "hypothesis": "Re-enable shortened aarid madd detection and tune muttasil and lazim onset-span thresholds on the madd-recall-v1 practice split to raise madd mistake recall while keeping studio false flags near zero; memorization is unchanged.",
  "expected": {
   "component": 0,
   "overall": 0
  },
  "listener": "spliced-clean-int8",
  "testSet": "lab-v1.5u",
- "created": "2026-12-10T06:27:25+00:00",
+ "created": "2026-12-10T07:09:39+00:00",
  "author": "Yazin"
 }
