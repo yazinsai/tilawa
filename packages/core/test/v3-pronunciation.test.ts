@@ -57,19 +57,27 @@ describe("pronunciation scorers", () => {
     expect(scoreDurationSlip(madd, undefined)?.state).toBe("uncertain");
   });
 
-  it("flags only an obligatory long madd held no longer than a madd tabii", () => {
+  it("flags shortened muttasil, lazim, and aarid madds at per-class thresholds while leaving tabii, munfasil, and leen unjudged", () => {
     const madd = (maddClass: number, ratio: number, cfg = {}) =>
       scoreDurationSlip({ kind: "madd", ref: 0, token: 1, from: 0, to: 2, frames: 2, ratio, maddClass }, 0.9, cfg);
-    expect(madd(3, 1)).toMatchObject({ errorClass: "madd_natural", state: "confirmed", score: 1 });
-    expect(madd(3, 2)).toBeNull();
-    expect(madd(4, 1.2)?.errorClass).toBe("madd_natural");
-    expect(madd(4, 3)).toBeNull();
-    expect(madd(7, 1)?.errorClass).toBe("madd_natural");
-    // Every length an optional madd permits passes, and no madd is judged too long.
-    for (const c of [1, 2, 5, 6]) for (const r of [0.2, 1, 9]) expect(madd(c, r)).toBeNull();
+    expect(madd(3, 1.5)).toMatchObject({ errorClass: "madd_natural", state: "confirmed", score: 1.5 });
+    expect(madd(3, 1.7)).toBeNull();
+    expect(madd(4, 2.2)?.errorClass).toBe("madd_natural");
+    expect(madd(4, 2.6)).toBeNull();
+    expect(madd(5, 0.75)?.errorClass).toBe("madd_natural");
+    expect(madd(5, 0.85)).toBeNull();
+    expect(madd(7, 1.5)?.errorClass).toBe("madd_natural");
+    expect(madd(7, 1.7)).toBeNull();
+    // tabii, munfasil, and leen pass at any length, and no madd is judged too long.
+    for (const c of [1, 2, 6]) for (const r of [0.2, 1, 9]) expect(madd(c, r)).toBeNull();
     expect(madd(3, 20)).toBeNull();
+    expect(madd(4, 20)).toBeNull();
+    expect(madd(5, 20)).toBeNull();
     expect(madd(0, 1)).toBeNull();
+    expect(madd(3, 1.4, { maddShort: 1.3 })).toBeNull();
     expect(madd(3, 1.4, { maddShort: 1.5 })?.errorClass).toBe("madd_natural");
+    expect(madd(5, 0.5, { maddShortByClass: { 5: null } })).toBeNull();
+    expect(madd(4, 2.2, { maddShortByClass: { 4: 2.0 } })).toBeNull();
     expect(madd(2, 1, { maddHarakat: { 2: { min: 4, max: 5 } } })?.errorClass).toBe("madd_natural");
   });
 
@@ -583,7 +591,7 @@ describe("the checker's Pronunciation Mode", () => {
     expect(joined51).toEqual([]);
   });
 
-  it("applies mid-ayah waqfMadd (wm) only when stopped, without downgrading earlier obligatory madds", () => {
+  it("applies mid-ayah waqfMadd (wm) only when stopped, downgrades joined ayah-final aarid to tabii, and never downgrades earlier obligatory madds", () => {
     // 1:1:3 ٱلرَّحْمَـٰنِ (رaحمAنi, wm=5): tabii (1) connected, aarid (5) on mid-ayah pause.
     const rahman = i3.words.findIndex((x) => x.surah === 1 && x.ayah === 1 && x.word === 3);
     const rahmanA = i3.words[rahman].start + i3.phonemes.slice(i3.words[rahman].start, i3.words[rahman].end).indexOf("A");
@@ -600,6 +608,122 @@ describe("the checker's Pronunciation Mode", () => {
     const binaa = i3.words.findIndex((x) => x.surah === 2 && x.ayah === 22 && x.word === 7);
     const binaaA = i3.words[binaa].start + i3.phonemes.slice(i3.words[binaa].start, i3.words[binaa].end).indexOf("A");
     expect(effectiveMaddClass(i3, binaa, binaaA, true)).toBe(3);
+
+    // 1:2:4 ٱلْعَـٰلَمِينَ (ayah-final raw aarid=5, we ends in a): aarid on pause, tabii when joined or followed by case vowel a.
+    const alamin = i3.words.findIndex((x) => x.surah === 1 && x.ayah === 2 && x.word === 4);
+    const alaminI = i3.words[alamin].start + i3.phonemes.slice(i3.words[alamin].start, i3.words[alamin].end).indexOf("I");
+    expect(effectiveMaddClass(i3, alamin, alaminI, true)).toBe(5);
+    expect(effectiveMaddClass(i3, alamin, alaminI, false)).toBe(1);
+    expect(effectiveMaddClass(i3, alamin, alaminI, true, "a")).toBe(1);
+  });
+
+  it("catches shortened paused aarid, skips joined ayah-final wasl, and does not promote connected mid-ayah wm=5 words to aarid", () => {
+    const W = i3.tokens.size + 1;
+    const id = (p: string) => [...i3.tokens].indexOf(p) + 1;
+    const pFrom = w(1, 1, 1), pTo = w(1, 7, 9);
+    const baseRef = find(pFrom).start;
+    // Target 1:6:3 ٱلْمُسْتَقِيمَ (ayah-final aarid I) and 1:5:1 إِيَّاكَ (mid-ayah wm=5 tabii A).
+    const mustaqim = find(w(1, 6, 3));
+    const mustaqimI = mustaqim.start + i3.phonemes.slice(mustaqim.start, mustaqim.end).indexOf("I") - baseRef;
+    const iyyaka = find(w(1, 5, 1));
+    const iyyakaA = iyyaka.start + i3.phonemes.slice(iyyaka.start, iyyaka.end).indexOf("A") - baseRef;
+    const iyyakaEnd = iyyaka.end - baseRef;
+    const mustaqimEnd = mustaqim.end - baseRef;
+
+    const runAarid = (opts: { shortenAarid: boolean; pauseAfterAarid: boolean; shortenConnectedWm5?: boolean }) => {
+      const f = syntheticFixture(i3, { id: "aarid", from: pFrom, to: pTo });
+      const basePhones = f.evidence[0].phonemes;
+      const phonemes: DecodedPhoneme[] = [];
+      const silent20 = new Set<number>();
+      let at = 0;
+      for (let i = 0; i < basePhones.length; i++) {
+        const p = basePhones[i]!;
+        const refPos = baseRef + i;
+        const m = i3.aux!.madd[refPos];
+        // Tabii = 6 x 40ms (12 x 20ms), lazim = 20 x 40ms (so lazim doesn't fire), normal aarid = 12 x 40ms.
+        let len40 = 2;
+        if ("AIU".includes(p.p)) {
+          if (m === "4") len40 = 20;
+          else if (i === mustaqimI) len40 = opts.shortenAarid ? 3 : 12;
+          else if (opts.shortenConnectedWm5 && i === iyyakaA) len40 = 3;
+          else if (m === "5") len40 = 12;
+          else len40 = 6;
+        }
+        // Put a 240 ms pause after every ayah end except 1:6:3 when testing wasl, and after connected 1:5:1 to test geminate-like gap.
+        if (i === iyyakaEnd && opts.shortenConnectedWm5) {
+          for (let a = 2 * at; a < 2 * (at + 6); a++) silent20.add(a);
+          at += 6;
+        } else if (i === mustaqimEnd && opts.pauseAfterAarid) {
+          for (let a = 2 * at; a < 2 * (at + 6); a++) silent20.add(a);
+          at += 6;
+        }
+        phonemes.push({ ...p, start: at, end: at });
+        at += len40;
+      }
+      // 320 ms trailing silence so the final ayah's right context always lands.
+      at += 8;
+      const whole = withPosteriors(i3, { ...f.evidence[0], frameMs: 40, phonemes });
+      const n40 = Math.max(whole.posteriors!.nFrames, at);
+      const timing: number[] = [];
+      const speechState: number[] = [];
+      let k = 0;
+      for (let a = 0; a < 2 * n40; a++) {
+        while (k + 1 < phonemes.length && 2 * phonemes[k + 1].start <= a) k++;
+        const r = Array(W).fill(Math.log(1e-4));
+        r[silent20.has(a) ? 0 : id(phonemes[k].p)] = Math.log(0.9);
+        timing.push(...r);
+        speechState.push(...(silent20.has(a) ? [0.95, 0.03, 0.02] : [0.02, 0.96, 0.02]));
+      }
+      const tracker = createTracker(i3, { mode: "memorization", passage: { from: pFrom, to: pTo } });
+      const checker = createChecker(i3, { mode: "pronunciation", passage: { from: pFrom, to: pTo }, pronunciation: { classes: ["madd_natural"] } });
+      const events: CheckerEvent[] = [];
+      const kTop = whole.posteriors!.k;
+      const chunkPhones = 12;
+      let fc = 0;
+      for (let i = 0; i < phonemes.length; i += chunkPhones) {
+        const slice = phonemes.slice(i, i + chunkPhones);
+        const endF = i + chunkPhones < phonemes.length ? phonemes[i + chunkPhones].start : n40;
+        const nf = endF - fc;
+        const pEnd = Math.min(endF, whole.posteriors!.nFrames);
+        const cell: PhonemeEvidence = {
+          inventory: whole.inventory,
+          frameMs: 40,
+          phonemes: slice,
+          posteriors: {
+            k: kTop,
+            startFrame: fc,
+            nFrames: Math.max(0, pEnd - fc),
+            ids: whole.posteriors!.ids.slice(fc * kTop, pEnd * kTop),
+            probs: whole.posteriors!.probs.slice(fc * kTop, pEnd * kTop),
+          },
+          heads: {
+            startFrame: fc,
+            nFrames: nf,
+            vocab: W,
+            aux: {
+              startFrame: 2 * fc,
+              nFrames: 2 * nf,
+              timing: timing.slice(2 * fc * W, 2 * endF * W),
+              speechState: speechState.slice(2 * fc * 3, 2 * endF * 3),
+              conf: Array(2 * nf).fill(0.95),
+            },
+          },
+        };
+        events.push(...checker.push(cell, tracker.push(cell)));
+        fc = endF;
+      }
+      events.push(...checker.end(tracker.end()));
+      return events.filter((ev) => ev.errorClass === "madd_natural");
+    };
+
+    // Shortened paused ayah-final aarid (ratio 0.5 < 0.82) is confirmed.
+    expect(runAarid({ shortenAarid: true, pauseAfterAarid: true }).map((e) => [e.state, e.location])).toEqual([["confirmed", w(1, 6, 3)]]);
+    // Normal paused ayah-final aarid passes.
+    expect(runAarid({ shortenAarid: false, pauseAfterAarid: true })).toEqual([]);
+    // Joined ayah-final word (no pause = wasl) downgrades to tabii and is not flagged as shortened aarid.
+    expect(runAarid({ shortenAarid: true, pauseAfterAarid: false })).toEqual([]);
+    // Connected mid-ayah wm=5 word (final vowel 'a' pronounced) stays tabii even with a 240 ms gap before the next word.
+    expect(runAarid({ shortenAarid: false, pauseAfterAarid: true, shortenConnectedWm5: true })).toEqual([]);
   });
 
   it("reads the pre-commit window in measureDurations so sliding-window commits do not corrupt gem measurements", () => {
