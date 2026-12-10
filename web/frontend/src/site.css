@@ -55,6 +55,9 @@ main { background: radial-gradient(130% 900px at 50% 0, var(--blue-lit) 0, var(-
 nav { display: flex; gap: 22px; font-size: 15px; font-weight: 500; }
 nav a { padding-block: 10px; }
 nav a:hover, .release:hover .release-more { text-decoration: underline; text-underline-offset: 4px; }
+nav .nav-app { align-self: center; white-space: nowrap; padding: 6px 14px; border-radius: 999px; box-shadow: inset 0 0 0 1.5px rgb(252 251 247 / .55); }
+nav .nav-app:hover { text-decoration: none; background: rgb(252 251 247 / .12); }
+@media (max-width: 379px) { nav .nav-blog { display: none; } }
 .wide-only { display: none; }
 
 h1, h2 { font-weight: 650; font-stretch: 86%; letter-spacing: -0.02em; text-wrap: balance; }
