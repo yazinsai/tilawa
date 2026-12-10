@@ -113,6 +113,8 @@ export interface ReferenceIndex {
   waqfForms?: readonly (readonly string[])[];
   /** `ref-v3` only. The ayah-final word as joined to the next ayah (wasl); undefined for other words. */
   waslForms?: readonly (string | undefined)[];
+  /** `ref-v3` only. Pausal madd class (`aux_schema.madd`) for each word when stopped on, in word order. */
+  waqfMadd?: readonly number[];
   /** `ref-v3` only. Aux metadata aligned 1:1 with `phonemes`. */
   aux?: AuxStrings;
 }
@@ -205,6 +207,7 @@ function loadV3(asset: ReferenceAssetV3): ReferenceIndex {
   const isolatedWordForms: string[] = [];
   const waqfForms: (readonly string[])[] = [];
   const waslForms: (string | undefined)[] = [];
+  const waqfMadd: number[] = [];
   const wordText: string[] = [];
   const pParts: string[] = [];
   const auxGem: string[] = [];
@@ -220,6 +223,7 @@ function loadV3(asset: ReferenceAssetV3): ReferenceIndex {
     const p = ayah.p;
     const aWaqf = ayah.waqf;
     const aIso = ayah.iso;
+    const aWm = ayah.wm;
     const aAux = ayah.aux;
     const wLen = w.length;
     for (let i = 0; i < wLen; i++) {
@@ -244,6 +248,7 @@ function loadV3(asset: ReferenceAssetV3): ReferenceIndex {
       isolatedWordForms.push(is?.[0] ?? connected);
       waqfForms.push(wq ?? EMPTY_STRINGS);
       waslForms.push(wasl);
+      waqfMadd.push(aWm?.[i] ?? 0);
       wordText.push(w[i]);
     }
   }
@@ -255,7 +260,7 @@ function loadV3(asset: ReferenceAssetV3): ReferenceIndex {
     qalqalah: auxQalqalah.join(""),
   };
   return finish(asset.version, asset.inventory.id, asset.inventory.compact_tokens, pParts.join(""), words, {
-    wordForms, isolatedWordForms, wordText, boundary: WORD_BOUNDARY, waqfForms, waslForms, aux,
+    wordForms, isolatedWordForms, wordText, boundary: WORD_BOUNDARY, waqfForms, waslForms, waqfMadd, aux,
   });
 }
 

@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.4.0
+
+Engine re-vendored at `56b0bbc0`. Memorization events are unchanged without Pronunciation Mode (the parity golden is identical).
+
+- **Pronunciation Mode is quiet on correct recitation.** On 32 held-out studio reciters (`pron-ff-v1`, 4,678 words), notes on correct recitation fell from about 270-307 per 1,000 words to about 1-2 per 1,000 on both tiers. Madds are measured from their onset to the next sound, against the reciter's own natural madd, and a held vowel is no longer read as silence. Only obligatory long madds (muttasil, lazim) held too short are flagged; optional lengths (munfasil, 'arid, leen) pass. Shadda and ghunna checks follow late model spikes back to the letter, and qalqalah and ra follow the reciter's actual stops and joins. Durations are no longer dropped when a commit re-cuts its window.
+- **Changed word endings are caught.** With a model that has the `inter1` head (v3), a recited case ending that swaps -ūna/-īna or -āni/-ayni (مؤمنون for مؤمنين) is reported as `wrong_word`; the final head alone smoothed it over.
+- **Madd recall** on synthetic shortened madds (`madd-recall-v1`): muttasil 80-95%, lazim 75-86%, 'arid 33-47%, at about 2 false notes per 6,800 words.
+- `ref-v3.json` is unchanged.
+
 ## 2.3.0
 
 Engine re-vendored at `2f176b4a`.
