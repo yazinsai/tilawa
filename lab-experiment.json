@@ -1,13 +1,13 @@
 {
- "id": "checker-pron-madd-voiced-span",
+ "id": "checker-pron-combined",
  "component": "checker",
- "hypothesis": "Pronunciation Mode madd_natural false flags on studio reciters come from the madd measurement: speech_state reads a held vowel as silence, so spans are cut short, and bands in short-vowel units flag long held madds. Measuring each word-internal madd from its onset to the next phone's onset, judging only obligatory long madds (muttasil, lazim) against the reciter's own natural madd, and accepting every permitted Hafs length removes them; memorization is untouched.",
+ "hypothesis": "Combine the shadda pre-spike/post-pause idgham fix (checker-pron-shadda-window) and the boundary-aware articulatory/waqf-madd fix (checker-pron-boundary-articulatory) with a single pre-commit window indexing fix covering both measureDurations and judgePronunciation, eliminating studio Pronunciation Mode false flags across shadda, ghunna, qalqalah, tafkheem, and madd without changing memorization or dropping recall.",
  "expected": {
   "component": 0,
   "overall": 0
  },
  "listener": "spliced-clean-int8",
  "testSet": "lab-v1.5u",
- "created": "2026-12-10T03:08:40+00:00",
+ "created": "2026-12-10T06:27:25+00:00",
  "author": "Yazin"
 }
