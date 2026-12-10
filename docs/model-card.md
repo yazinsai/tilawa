@@ -203,7 +203,7 @@ Use the warnings as prompts for the reader, not as verdicts. Each one says "this
 
 ## Out of scope
 
-- **Pronunciation and tajweed.** The models don't judge vowels, letter articulation, shadda, madd or any tajweed rule. Those error classes are listed in `capabilities.unsupported` and never emitted.
+- **Pronunciation and tajweed by default.** Out of the box, sessions don't judge vowels, letter articulation, shadda, madd or any tajweed rule. With the v3 models, the opt-in Pronunciation Mode (`policy.pronunciation`) checks harakat, confusable letters, shadda, obligatory long madds, tafkheem, ghunna and qalqalah. It doesn't judge a natural madd cut short or a short vowel stretched.
 - **Other qira'at.** The reference is Hafs only.
 - **Grading or certifying** a reader, or any decision about a person, without a human teacher.
 - **Identifying speakers**, and any use outside Quran recitation.
@@ -211,7 +211,7 @@ Use the warnings as prompts for the reader, not as verdicts. Each one says "this
 ## Limitations
 
 - **Hafs only.** Recitation in another riwayah will be followed poorly and produce false warnings.
-- **Memorization classes only.** A pronunciation mistake that doesn't change the word may go unflagged, or show up as `wrong_word`.
+- **Memorization classes by default.** Without Pronunciation Mode, a pronunciation mistake that doesn't change the word may go unflagged, or show up as `wrong_word`.
 - **Adult reciters.** Training and evaluation audio is mostly adult recitation. **Children's voices have not been evaluated.**
 - **Recording conditions.** Noise, echo, distance from the microphone and very fast recitation (hadr) reduce accuracy. Fast recitation is not part of the evaluation.
 - **Repeated and near-identical ayahs.** Passages that recur across the Quran (for example in Ar-Rahman or Ash-Shu'ara) can be ambiguous in free recitation until the reader reaches a word that tells the copies apart. Declaring the passage (`startMemorization`) helps.

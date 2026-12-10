@@ -174,7 +174,7 @@ Not yet measured. The target floor is a 2020 mid-range Android phone (Snapdragon
 | Following the reciter, word by word, anywhere in the Quran | Yes |
 | Wrong, omitted and added words | Yes |
 | Skipped passages | Yes |
-| Pronunciation and tajweed (vowels, letters, shadda, madd) | **No.** These classes are listed in `capabilities.unsupported` and never emitted. |
+| Pronunciation and tajweed (vowels, letters, shadda, madd, tafkheem, ghunna, qalqalah) | **Opt-in, v3 models (2.2+).** Off by default; turn it on with `policy.pronunciation`. A natural madd cut short and a short vowel stretched are not judged. |
 | Qira'at other than Hafs | No |
 | Children's voices | Not evaluated |
 
