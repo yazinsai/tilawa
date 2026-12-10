@@ -72,7 +72,7 @@ function runCase(id: string, cells: PhonemeEvidence[]) {
   const flaggedAt = new Set(notes.filter((n) => n.errorClass === "madd_natural").map((n) => n.at));
   const madds: Madd[] = checker.durations().filter((r) => r.kind === "madd").map((r) => {
     const at = key(index.words[index.wordAt(r.ref)]);
-    return { at, maddClass: MADD_HARAKAT[r.maddClass ?? 0]?.name ?? String(r.maddClass), frames: r.frames, ratio: +r.ratio.toFixed(2),
+    return { at, maddClass: MADD_HARAKAT[r.maddClass ?? 0]?.name ?? String(r.maddClass), frames: r.frames, span: r.to - r.from, final: r.ref === index.words[index.wordAt(r.ref)].end - 1, ratio: +r.ratio.toFixed(2),
       median: +(r.frames / r.ratio).toFixed(2), flagged: flaggedAt.has(at) };
   });
   const memorization = all.filter((e) => MEMORIZATION.has(e.errorClass) && e.state === "confirmed").map((e) => `${e.errorClass}@${key(e.location)}`);
