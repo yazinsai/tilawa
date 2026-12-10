@@ -266,3 +266,29 @@ describe("curated published posts", () => {
     expect([...usedWidgets].sort()).toEqual([...WIDGET_IDS].sort());
   });
 });
+
+describe("llms.txt", () => {
+  it("serves an llmstxt.org index as UTF-8 text, with the SDK version and every blog post", async () => {
+    const { app } = fakeApi();
+    const res = await app.request("/llms.txt");
+    expect(res.headers.get("content-type")).toMatch(/^text\/plain; ?charset=utf-8$/i);
+    const text = await res.text();
+    expect(text).toMatch(/^# Tilawa\n\n> \S/);
+    expect(text).toMatch(/`@tilawa\/core` on npm, version \d+\.\d+\.\d+\./);
+    expect(text).toContain("## SDK docs");
+    expect(text).toContain("- [How to memorize faster](https://tilawa.dev/blog/memorize-faster): A short guide.");
+    expect(text).toContain("(https://tilawa.dev/blog/tilawa-v2)"); // a local post
+  });
+
+  it("serves the full text with the latest release notes and the README, headings under its own H1", async () => {
+    const { app } = fakeApi();
+    const res = await app.request("/llms-full.txt");
+    expect(res.headers.get("content-type")).toMatch(/^text\/plain; ?charset=utf-8$/i);
+    const text = await res.text();
+    expect(text.match(/^# /gm)).toHaveLength(1);
+    expect(text).toMatch(/^## Latest release: @tilawa\/core \d+\.\d+\.\d+$/m);
+    expect(text).toContain("### Install");
+    expect(text).toContain('import { createTilawa } from "@tilawa/core/web";');
+    expect(text).not.toContain("[!IMPORTANT]");
+  });
+});
