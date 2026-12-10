@@ -124,8 +124,12 @@ describe("case-ending swaps", () => {
   const from7 = ref(1, 7, 1), to7 = ref(1, 7, 10);
   const off7 = (r: WordRef, ch: string) => atomicIndex.phonemes.indexOf(ch, wordOf(atomicIndex, r).start) - wordOf(atomicIndex, from7).start;
 
-  it("catches -īna -> -ūna when the final head hears it", () => {
-    expect(runSession({ from: from6, to: to6, said: [{ kind: "sub", at: vowel6, to: "U" }] }))
+  it("catches -īna -> -ūna when both heads hear it, and abstains without inter1 evidence", () => {
+    const swap: Edit[] = [{ kind: "sub", at: vowel6, to: "U" }];
+    // Without inter1 (final-head-only model like legacy v2), case-ending swaps stay off.
+    expect(runSession({ from: from6, to: to6, said: swap })).toEqual([]);
+    // With inter1 agreeing, the dual-head gate confirms the swap.
+    expect(runSession({ from: from6, to: to6, said: swap, early: swap }))
       .toEqual(["wrong_word 6:2 مuءمiنUنa"]);
   });
 
@@ -140,74 +144,69 @@ describe("case-ending swaps", () => {
 
   it("catches proclitic-prefixed -īna -> -ūna when only the bare stem is attested", () => {
     const at = off7(ref(1, 7, 2), "I");
-    expect(runSession({ from: from7, to: to7, said: [{ kind: "sub", at, to: "U" }] }))
+    const swap: Edit[] = [{ kind: "sub", at, to: "U" }];
+    expect(runSession({ from: from7, to: to7, said: swap, early: swap }))
       .toEqual(["wrong_word 7:2 بiمuءمiنUنa"]);
   });
 
-  it("catches plural-to-dual -ūna -> -āni, dual -āni -> -ayni, and word-final -ū -> -ā", () => {
+  it("catches plural-to-dual -ūna -> -āni and dual -āni -> -ayni, and excludes word-final long vowels", () => {
     const atPl = off7(ref(1, 7, 3), "U");
-    expect(runSession({
-      from: from7, to: to7,
-      said: [{ kind: "sub", at: atPl, to: "A" }, { kind: "sub", at: atPl + 2, to: "i" }],
-    })).toEqual(["wrong_word 7:3 تuكaذiبAنi"]);
+    const plSwap: Edit[] = [{ kind: "sub", at: atPl, to: "A" }, { kind: "sub", at: atPl + 2, to: "i" }];
+    expect(runSession({ from: from7, to: to7, said: plSwap, early: plSwap }))
+      .toEqual(["wrong_word 7:3 تuكaذiبAنi"]);
 
     const atDual = off7(ref(1, 7, 4), "A");
-    expect(runSession({
-      from: from7, to: to7,
-      said: [{ kind: "sub", at: atDual, to: "a" }, { kind: "ins", at: atDual + 1, text: "ي" }],
-    })).toEqual(["wrong_word 7:4 رaجuلaينi"]);
+    const dualSwap: Edit[] = [{ kind: "sub", at: atDual, to: "a" }, { kind: "ins", at: atDual + 1, text: "ي" }];
+    expect(runSession({ from: from7, to: to7, said: dualSwap, early: dualSwap }))
+      .toEqual(["wrong_word 7:4 رaجuلaينi"]);
 
+    // Word-final long vowels (قAلU -> قAلA/قAلI) have no trailing ن to anchor against inter1 lag and stay excluded.
     const atFinal = off7(ref(1, 7, 5), "U");
-    expect(runSession({ from: from7, to: to7, said: [{ kind: "sub", at: atFinal, to: "A" }] }))
-      .toEqual(["wrong_word 7:5 قAلA"]);
-    // When a word has two attested swaps (قAلA and قAلI), the acoustically stronger swap wins.
-    expect(runSession({ from: from7, to: to7, said: [{ kind: "sub", at: atFinal, to: "I" }] }))
-      .toEqual(["wrong_word 7:5 قAلI"]);
+    const finalA: Edit[] = [{ kind: "sub", at: atFinal, to: "A" }];
+    expect(runSession({ from: from7, to: to7, said: finalA, early: finalA })).toEqual([]);
+    const finalI: Edit[] = [{ kind: "sub", at: atFinal, to: "I" }];
+    expect(runSession({ from: from7, to: to7, said: finalI, early: finalI })).toEqual([]);
   });
 
-  it("does not leak a following word's long vowel into a word-final long-vowel swap", () => {
+  it("does not leak a following word's long vowel into clean recitation", () => {
     // 1:7:5 قAلU is followed immediately by 1:7:6 فI; clean recitation with 0-lag inter1 must stay silent.
     expect(runSession({ from: from7, to: to7, said: [], early: [] })).toEqual([]);
   });
 
   it("accepts legitimate waqf forms: sukun, dropped tanwin, and -ā for tanwin fath", () => {
     // Sukun on -īna (drop final 'a') and on dual -āni (drop final 'i').
-    expect(runSession({ from: from6, to: to6, said: [{ kind: "del", at: vowel6 + 2, count: 1 }], early: [{ kind: "del", at: vowel6 + 2, count: 1 }] }))
-      .toEqual([]);
+    const del6: Edit[] = [{ kind: "del", at: vowel6 + 2, count: 1 }];
+    expect(runSession({ from: from6, to: to6, said: del6, early: del6 })).toEqual([]);
     const dualEnd = wordOf(atomicIndex, ref(1, 7, 4)).end - 1 - wordOf(atomicIndex, from7).start;
-    expect(runSession({ from: from7, to: to7, said: [{ kind: "del", at: dualEnd, count: 1 }] })).toEqual([]);
+    const delDual: Edit[] = [{ kind: "del", at: dualEnd, count: 1 }];
+    expect(runSession({ from: from7, to: to7, said: delDual, early: delDual })).toEqual([]);
 
     // Tanwin fath (رaغaدaن) paused as -ā (رaغaدA), even though رaغaدI is attested.
     const raghStart = wordOf(atomicIndex, ref(1, 7, 7)).start - wordOf(atomicIndex, from7).start;
-    expect(runSession({
-      from: from7, to: to7,
-      said: [{ kind: "del", at: raghStart + 4, count: 2 }, { kind: "ins", at: raghStart + 4, text: "A" }],
-    })).toEqual([]);
+    const raghWaqf: Edit[] = [{ kind: "del", at: raghStart + 4, count: 2 }, { kind: "ins", at: raghStart + 4, text: "A" }];
+    expect(runSession({ from: from7, to: to7, said: raghWaqf, early: raghWaqf })).toEqual([]);
 
     // Dropped tanwin (عaذAبuن -> عaذAب).
     const adhabStart = wordOf(atomicIndex, ref(1, 7, 8)).start - wordOf(atomicIndex, from7).start;
-    expect(runSession({
-      from: from7, to: to7,
-      said: [{ kind: "del", at: adhabStart + 4, count: 2 }],
-    })).toEqual([]);
+    const adhabWaqf: Edit[] = [{ kind: "del", at: adhabStart + 4, count: 2 }];
+    expect(runSession({ from: from7, to: to7, said: adhabWaqf, early: adhabWaqf })).toEqual([]);
   });
 
   it("abstains on self-correction when the reciter repeats the written ending", () => {
     const w6 = wordOf(atomicIndex, ref(1, 6, 2));
     const base6 = wordOf(atomicIndex, from6).start;
-    expect(runSession({
-      from: from6, to: to6,
-      said: [
-        { kind: "sub", at: vowel6, to: "U" },
-        { kind: "repeat", from: w6.start - base6, to: w6.end - base6 },
-      ],
-    })).toEqual([]);
+    const selfCorr: Edit[] = [
+      { kind: "sub", at: vowel6, to: "U" },
+      { kind: "repeat", from: w6.start - base6, to: w6.end - base6 },
+    ];
+    expect(runSession({ from: from6, to: to6, said: selfCorr, early: selfCorr })).toEqual([]);
   });
 
   it("abstains on unattested swaps, strong final-head contradiction, and non-speech/high-uncertainty spans", () => {
     // يaعلaمUنa -> *يaعلaمIنa is not attested.
     const atUnatt = off7(ref(1, 7, 9), "U");
-    expect(runSession({ from: from7, to: to7, said: [{ kind: "sub", at: atUnatt, to: "I" }] })).toEqual([]);
+    const unatt: Edit[] = [{ kind: "sub", at: atUnatt, to: "I" }];
+    expect(runSession({ from: from7, to: to7, said: unatt, early: unatt })).toEqual([]);
 
     const swap: Edit[] = [{ kind: "sub", at: vowel6, to: "U" }];
     // Final head strongly backs written I (~99.9%) -> llrFinal < -CASE_FINAL_FLOOR -> abstain.
@@ -241,7 +240,7 @@ describe("case-ending swaps", () => {
     })).toEqual([]);
   });
 
-  it("supports legacy ref-v2 double-madd spellings for -ūna/-īna and dual -āni/-ayni", () => {
+  it("supports legacy ref-v2 double-madd spellings for -ūna/-īna and dual -āni/-ayni when inter1 is present", () => {
     const legacyAsset: ReferenceAsset = {
       version: "case-ending-v2-test",
       text: "synthetic",
@@ -269,32 +268,29 @@ describe("case-ending swaps", () => {
     const f = ref(1, 6, 1), t = ref(1, 6, 4);
     const baseStart = wordOf(v2Idx, f).start;
     const iAt = v2Idx.phonemes.indexOf("ِۦۦ", wordOf(v2Idx, ref(1, 6, 2)).start) - baseStart;
-    expect(runSession({
-      index: v2Idx, from: f, to: t,
-      said: [
-        { kind: "sub", at: iAt, to: "ُ" },
-        { kind: "sub", at: iAt + 1, to: "ۥ" },
-        { kind: "sub", at: iAt + 2, to: "ۥ" },
-      ],
-    })).toEqual(["wrong_word 6:2 مُءمِنُۥۥنَ"]);
+    const plEdit: Edit[] = [
+      { kind: "sub", at: iAt, to: "ُ" },
+      { kind: "sub", at: iAt + 1, to: "ۥ" },
+      { kind: "sub", at: iAt + 2, to: "ۥ" },
+    ];
+    expect(runSession({ index: v2Idx, from: f, to: t, said: plEdit })).toEqual([]);
+    expect(runSession({ index: v2Idx, from: f, to: t, said: plEdit, early: plEdit }))
+      .toEqual(["wrong_word 6:2 مُءمِنُۥۥنَ"]);
 
     const aAt = v2Idx.phonemes.indexOf("َاان", wordOf(v2Idx, ref(1, 6, 3)).start) - baseStart;
-    expect(runSession({
-      index: v2Idx, from: f, to: t,
-      said: [
-        { kind: "sub", at: aAt + 1, to: "ي" },
-        { kind: "del", at: aAt + 2, count: 1 },
-      ],
-    })).toEqual(["wrong_word 6:3 رَجُلَينِ"]);
+    const dualEdit: Edit[] = [
+      { kind: "sub", at: aAt + 1, to: "ي" },
+      { kind: "del", at: aAt + 2, count: 1 },
+    ];
+    expect(runSession({ index: v2Idx, from: f, to: t, said: dualEdit, early: dualEdit }))
+      .toEqual(["wrong_word 6:3 رَجُلَينِ"]);
 
     // Waqf (dropping trailing short vowel) stays clean.
-    expect(runSession({
-      index: v2Idx, from: f, to: t,
-      said: [{ kind: "del", at: iAt + 4, count: 1 }],
-    })).toEqual([]);
+    const waqfEdit: Edit[] = [{ kind: "del", at: iAt + 4, count: 1 }];
+    expect(runSession({ index: v2Idx, from: f, to: t, said: waqfEdit, early: waqfEdit })).toEqual([]);
   });
 
-  it("matches real ref-v3 words for attested swaps while excluding waqf collisions and unattested forms", () => {
+  it("matches real ref-v3 words for attested swaps while excluding word-final long vowels and non-inflectional -āna/-ayna", () => {
     const refV3 = JSON.parse(readFileSync(new URL("../assets/ref-v3.json", import.meta.url), "utf8")) as ReferenceAssetV3;
     const idx = loadReferenceIndex(refV3);
     const lex = lexicalWords(idx);
@@ -321,6 +317,15 @@ describe("case-ending swaps", () => {
     // Unattested verb يَعْلَمُونَ must not propose *يَعْلَمِينَ.
     const yalamuna = idx.words.findIndex((_, i) => idx.wordText?.[i] === "يَعْلَمُونَ");
     expect(lex.caseEndingSwaps(yalamuna)?.swaps.some((s) => s.observed.includes("Iن")) ?? false).toBe(false);
+
+    // Word-final long vowels (79:46:3 يَرَوْنَهَا, 2:11:5 قَالُوٓا۟) stay excluded.
+    expect(lex.caseEndingSwaps(wiOf(79, 46, 3))).toBeNull();
+    const qalu = idx.words.findIndex((_, i) => idx.wordText?.[i] === "قَالُوا۟");
+    expect(lex.caseEndingSwaps(qalu)).toBeNull();
+
+    // Non-inflectional -āna (مَكَانَ, أَكُونَ -> *أَكَانِ) stay excluded.
+    const akuna = idx.words.findIndex((_, i) => idx.wordText?.[i] === "أَكُونَ");
+    expect(lex.caseEndingSwaps(akuna)?.swaps.some((s) => s.observed.includes("Aن")) ?? false).toBe(false);
   });
 });
 
