@@ -7,7 +7,7 @@ This repo is public. It holds the research engine and its lab, and ships two thi
 - **`@tilawa/core`** (`packages/tilawa-core/`), the published SDK. Its `src/engine/` and `src/runtime/` are copies of the research engine (`packages/core/`, `packages/sdk/`) at the commit in `packages/tilawa-core/scripts/pin.mjs`. ONNX Runtime is an optional peer dependency, one per platform subpath.
 - **Web demo** (`web/`), tilawa.dev and /help, deployed with `git push dokku main:main`.
 
-Never commit user audio, /help server data or anything from `.scratch/help-v2/`.
+Never commit user audio, /help server data, /help clip ids or anything from `.scratch/help-v2/`. `.githooks/pre-commit` blocks new clip ids (`git config core.hooksPath .githooks` in a fresh clone; CI checks too).
 
 ## Talking with the user
 
