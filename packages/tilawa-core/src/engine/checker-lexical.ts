@@ -178,6 +178,8 @@ export interface CaseEndingSwaps {
 
 type EndingKind = "U" | "I" | "A" | "ay";
 const N_ENDINGS: readonly EndingKind[] = ["U", "I", "A", "ay"];
+const VERB_PREFIXES = ["ي", "ت", "ن", "ء"] as const;
+const VERB_PROCLITICS_ATOMIC = ["", "وa", "فa", "لa", "لi", "سa", "وaلa", "فaلa", "وaسa", "فaسa"] as const;
 const PROCLITICS_ATOMIC = [
   "ل", "ءaل", "وa", "فa", "بi", "لi", "كa",
   "وaل", "فaل", "بiل", "لiل", "كaل", "وaءaل", "فaءaل",
@@ -271,10 +273,12 @@ function build(index: ReferenceIndex) {
   // Lazy whole-Quran vocabulary tables: built only when a mismatch triggers the rule that needs them.
   let attestedCache: Set<string> | null = null;
   let attestedBareCache: Set<string> | null = null;
+  let attestedWordsBareCache: Set<string> | null = null;
   let stemCache: { byStem: Map<string, string[]>; rawByForm: Map<string, string[]> } | null = null;
   let skelCache: Map<string, string[]> | null = null;
   let altCache: { isolated: Set<string>; connected: Map<string, Set<string>> } | null = null;
   const caseSwapCache = new Map<number, CaseEndingSwaps | null>();
+  const prefixSwapCache = new Map<number, CaseEndingSwaps | null>();
 
   const getAttested = (): Set<string> => {
     if (attestedCache) return attestedCache;
@@ -621,10 +625,70 @@ function build(index: ReferenceIndex) {
     return result;
   };
 
+  const getAttestedWordsBare = (): Set<string> => {
+    if (attestedWordsBareCache) return attestedWordsBareCache;
+    const out = new Set<string>();
+    for (const f of getAttested()) {
+      const bare = stripTrailVowel(norm(f), atomic);
+      if (bare) out.add(bare);
+    }
+    attestedWordsBareCache = out;
+    return out;
+  };
+
+  /**
+   * Attested imperfect-verb prefix swaps (ي/ت/ن/ء, optionally after a proclitic like و/ف/ل/س), such as تَسْتَوِي ↔ يَسْتَوِي.
+   * Atomic (`ref-v3`) only; excludes any form already among the word's own legal readings.
+   */
+  const prefixSwaps = (wi: number): CaseEndingSwaps | null => {
+    if (!atomic) return null;
+    if (prefixSwapCache.has(wi)) return prefixSwapCache.get(wi)!;
+    const ownRaw = ownRawOf(wi);
+    if (!ownRaw.length) { prefixSwapCache.set(wi, null); return null; }
+    const primary = form(ownRaw[0]);
+    let proclitic = "";
+    let prefix = "";
+    let tail = "";
+    for (const p of VERB_PROCLITICS_ATOMIC) {
+      if (!primary.startsWith(p)) continue;
+      const rest = primary.slice(p.length);
+      if (rest.length < 4 || !VERB_PREFIXES.includes(rest[0] as (typeof VERB_PREFIXES)[number])) continue;
+      const t = rest.slice(1);
+      if (!"aiu".includes(t[0]!) || consonantsOf(t).length < 2) continue;
+      proclitic = p;
+      prefix = rest[0]!;
+      tail = t;
+      break;
+    }
+    if (!prefix) { prefixSwapCache.set(wi, null); return null; }
+    const ownBare = new Set(ownRaw.map((raw) => stripTrailVowel(norm(raw), true)));
+    const attestedBare = getAttestedWordsBare();
+    const tailBare = stripTrailVowel(norm(tail), true);
+    const swaps: CaseEndingSwap[] = [];
+    for (const alt of VERB_PREFIXES) {
+      if (alt === prefix) continue;
+      const altBareWithProc = proclitic + alt + tailBare;
+      const altBareStem = alt + tailBare;
+      if (ownBare.has(altBareWithProc)) continue;
+      if (!attestedBare.has(altBareWithProc) && !attestedBare.has(altBareStem)) continue;
+      const forms: string[] = [];
+      for (const raw of ownRaw) {
+        if (!raw.startsWith(proclitic + prefix)) continue;
+        const swapped = proclitic + alt + raw.slice(proclitic.length + 1);
+        if (forms.indexOf(swapped) < 0) forms.push(swapped);
+      }
+      if (forms.length) swaps.push({ observed: forms[0], forms });
+    }
+    const result = swaps.length ? { written: ownRaw, swaps } : null;
+    prefixSwapCache.set(wi, result);
+    return result;
+  };
+
   return {
     matches,
     ending,
     caseEndingSwaps,
+    prefixSwaps,
     droppedSuffixes,
     surplusWord,
     /** A substring of the nearby text can leave enough of its word to beat total omission.
