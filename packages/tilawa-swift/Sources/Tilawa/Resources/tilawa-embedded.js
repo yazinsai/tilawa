@@ -5783,7 +5783,8 @@ var Tilawa = (() => {
     const setWindow = () => {
       const a = ayahOf[anchor];
       lo = words[ayahFirst[Math.max(0, a - 1)]].start;
-      const f = ayahOf[Math.max(anchor, furthest)];
+      const cursorAyah = cursor >= 0 && words[cursor].surah === words[anchor].surah && ayahOf[cursor] >= a && ayahOf[cursor] - a <= 6 ? ayahOf[cursor] : a;
+      const f = Math.max(ayahOf[Math.max(anchor, furthest)], cursorAyah);
       hi = words[ayahLast[Math.min(ayahLast.length - 1, f + AHEAD_AYAHS2)]].end;
     };
     let costLo = -1;
@@ -7007,8 +7008,6 @@ var Tilawa = (() => {
     };
     const readOnPast = (o, visits) => {
       const skip = o.issue.cls === "skipped_passage";
-      const delay = confirm.after === "delay" ? skip ? Math.min(confirm.ms, 500) : Math.min(confirm.ms, 1e3) : 0;
-      if (nowMs - o.sinceMs < delay) return false;
       const tail = visits.at(-1);
       if (!tail || tail.word <= o.issue.last) return false;
       const after = /* @__PURE__ */ new Set();
@@ -7018,8 +7017,15 @@ var Tilawa = (() => {
         after.add(v.word);
         if (obs[v.obsFrom].start * frameMs >= o.sinceMs) afterSince.add(v.word);
       }
-      const movedOn = skip ? after.size >= 3 || afterSince.size >= 2 : afterSince.size >= 2;
-      return movedOn && sureOf(o);
+      const trackerPast = trackerLocked && cursor > o.issue.last;
+      if (skip) {
+        const delay2 = confirm.after === "delay" && !trackerPast ? Math.min(confirm.ms, 500) : 0;
+        if (nowMs - o.sinceMs < delay2) return false;
+        return after.size >= 2 && sureOf(o);
+      }
+      const delay = confirm.after === "delay" ? Math.min(confirm.ms, 300) : 0;
+      if (nowMs - o.sinceMs < delay) return false;
+      return after.size >= 2 && (afterSince.size >= 1 || trackerPast) && sureOf(o);
     };
     const parallelCandidates = (aligned) => {
       if (!frames || frames.startFrame < 0 || !parallels.size) return [];
