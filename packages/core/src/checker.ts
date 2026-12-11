@@ -1242,7 +1242,11 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
   const setWindow = () => {
     const a = ayahOf[anchor!];
     lo = words[ayahFirst[Math.max(0, a - 1)]].start;
-    const f = ayahOf[Math.max(anchor!, furthest)];
+    const cursorAyah =
+      cursor >= 0 && words[cursor].surah === words[anchor!].surah && ayahOf[cursor] >= a && ayahOf[cursor] - a <= 6
+        ? ayahOf[cursor]
+        : a;
+    const f = Math.max(ayahOf[Math.max(anchor!, furthest)], cursorAyah);
     hi = words[ayahLast[Math.min(ayahLast.length - 1, f + AHEAD_AYAHS)]].end;
   };
 
@@ -2514,13 +2518,12 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
 
   /**
    * refinements.omissionDue: the reciter has read on past a suspected omission. For a skipped passage (3+ words),
-   * alert quickly (500 ms + 3 right words past the gap, or 2 begun after suspicion) once `sureOf(o)` passes. For a
-   * single omitted word, wait up to 1000 ms and 2 right words begun after suspicion so brief stumbles can still recover.
+   * alert as soon as 2 words after the gap are heard right and `sureOf(o)` passes (no extra timer when the tracker
+   * itself is already locked past the gap; 500 ms otherwise). For a single omitted word, wait up to 300 ms once 2
+   * words after it are heard right (with at least 1 begun after suspicion, or the tracker past it) and `sureOf(o)`.
    */
   const readOnPast = (o: Open, visits: Visit[]): boolean => {
     const skip = o.issue.cls === "skipped_passage";
-    const delay = confirm.after === "delay" ? (skip ? Math.min(confirm.ms, 500) : Math.min(confirm.ms, 1000)) : 0;
-    if (nowMs - o.sinceMs < delay) return false;
     const tail = visits.at(-1);
     if (!tail || tail.word <= o.issue.last) return false;
     const after = new Set<number>();
@@ -2530,8 +2533,15 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
       after.add(v.word);
       if (obs[v.obsFrom].start * frameMs >= o.sinceMs) afterSince.add(v.word);
     }
-    const movedOn = skip ? (after.size >= 3 || afterSince.size >= 2) : afterSince.size >= 2;
-    return movedOn && sureOf(o);
+    const trackerPast = trackerLocked && cursor > o.issue.last;
+    if (skip) {
+      const delay = confirm.after === "delay" && !trackerPast ? Math.min(confirm.ms, 500) : 0;
+      if (nowMs - o.sinceMs < delay) return false;
+      return after.size >= 2 && sureOf(o);
+    }
+    const delay = confirm.after === "delay" ? Math.min(confirm.ms, 300) : 0;
+    if (nowMs - o.sinceMs < delay) return false;
+    return after.size >= 2 && (afterSince.size >= 1 || trackerPast) && sureOf(o);
   };
 
   /**
