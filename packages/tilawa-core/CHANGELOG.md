@@ -2,10 +2,10 @@
 
 ## Unreleased
 
-Engine re-vendored at `3a61c5f9`.
+Engine re-vendored at `c124a05c`.
 
 - **Madd count details on `CheckerEvent.madd`.** Shortened `madd_natural` events now include `madd: { held, expected: { min, max }, direction, rule }` so apps can show how long the elongation was held versus the Hafs target.
-- **Faster skip alerts (`omissionDue`).** `skipped_passage` marks skips as owed after 500 ms and three right words past the gap (or two begun after suspicion); `omitted_word` waits up to 1,000 ms instead of 2,500 ms.
+- **Faster skip alerts (`omissionDue`) and wider jump window.** The checker alignment window now expands with the tracker cursor up to 6 ayahs ahead in the same surah so multi-ayah jumps are seen right away; `skipped_passage` marks skips as owed once two words past the gap are heard right (with no extra delay once the tracker is past the gap), and `omitted_word` waits up to 300 ms.
 - **Verb-prefix swaps caught (`تَسْتَوِي` ↔ `يَسْتَوِي`).** With `inter1` evidence, attested single-letter imperfect-verb prefix swaps (`ي`/`ت`/`ن`/`ء`) are reported as `wrong_word`.
 - **Active mid-word short-vowel scoring in Pronunciation Mode.** When the final head auto-corrects an interior short vowel back to the written text, Pronunciation Mode checks `inter1` for strong short-vowel slips.
 
