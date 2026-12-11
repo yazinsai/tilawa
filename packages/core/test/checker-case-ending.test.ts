@@ -327,6 +327,26 @@ describe("case-ending swaps", () => {
     const akuna = idx.words.findIndex((_, i) => idx.wordText?.[i] === "أَكُونَ");
     expect(lex.caseEndingSwaps(akuna)?.swaps.some((s) => s.observed.includes("Aن")) ?? false).toBe(false);
   });
+
+  it("catches attested imperfect-verb prefix swaps (13:16:26 تَسْتَوِي -> يَسْتَوِي) with both heads or inter1 alone", () => {
+    const refV3 = JSON.parse(readFileSync(new URL("../assets/ref-v3.json", import.meta.url), "utf8")) as ReferenceAssetV3;
+    const idx = loadReferenceIndex(refV3);
+    const from = ref(13, 16, 24), to = ref(13, 16, 28);
+    const target = ref(13, 16, 26);
+    const at = wordOf(idx, target).start - wordOf(idx, from).start;
+    const swap: Edit[] = [{ kind: "sub", at, to: "ي" }];
+    // Clean recitation stays quiet.
+    expect(runSession({ index: idx, from, to, said: [], early: [] })).toEqual([]);
+    // Without inter1, stays off.
+    expect(runSession({ index: idx, from, to, said: swap })).toEqual([]);
+    // With both heads hearing يَسْتَوِي, confirmed wrong_word.
+    expect(runSession({ index: idx, from, to, said: swap, early: swap }))
+      .toEqual(["wrong_word 16:26 يaستaوi"]);
+    // Even when the final head auto-corrects to تَسْتَوِي, a strong inter1 catches يَسْتَوِي.
+    const odds = new Map<number, [string, number][]>([[at, [["ت", 0.85], ["ي", 0.1]]]]);
+    expect(runSession({ index: idx, from, to, said: [], early: swap, odds }))
+      .toEqual(["wrong_word 16:26 يaستaوi"]);
+  });
 });
 
 describe("HeadFrames.inter1Nll cache", () => {
