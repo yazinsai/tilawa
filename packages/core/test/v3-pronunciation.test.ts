@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
-  HeadFrames, MAKHARIJ_TABLE, createChecker, createTracker, effectiveArticulatoryClass, effectiveMaddClass,
+  HeadFrames, MAKHARIJ_TABLE, PosteriorFrames, createChecker, createTracker, effectiveArticulatoryClass, effectiveMaddClass,
   loadReferenceIndex, scoreArticulatorySite, scoreDurationSlip, scorePhonemeSlip,
 } from "../src/index.js";
 import type { CheckerEvent, CheckerOptions, DecodedPhoneme, DurationRatio, MultiHeadPosteriors, PhonemeEvidence, ReferenceAssetV3, WordRef } from "../src/index.js";
@@ -60,9 +60,17 @@ describe("pronunciation scorers", () => {
   it("flags shortened muttasil, lazim, and aarid madds at per-class thresholds while leaving tabii, munfasil, and leen unjudged", () => {
     const madd = (maddClass: number, ratio: number, cfg = {}) =>
       scoreDurationSlip({ kind: "madd", ref: 0, token: 1, from: 0, to: 2, frames: 2, ratio, maddClass }, 0.9, cfg);
-    expect(madd(3, 1.5)).toMatchObject({ errorClass: "madd_natural", state: "confirmed", score: 1.5 });
+    expect(madd(3, 1.5)).toMatchObject({
+      errorClass: "madd_natural",
+      state: "confirmed",
+      score: 1.5,
+      madd: { held: 3, expected: { min: 4, max: 5 }, direction: "short", rule: "muttasil" },
+    });
     expect(madd(3, 1.7)).toBeNull();
-    expect(madd(4, 2.2)?.errorClass).toBe("madd_natural");
+    expect(madd(4, 2.2)).toMatchObject({
+      errorClass: "madd_natural",
+      madd: { held: 4.4, expected: { min: 6, max: 6 }, direction: "short", rule: "lazim" },
+    });
     expect(madd(4, 2.6)).toBeNull();
     expect(madd(5, 0.75)?.errorClass).toBe("madd_natural");
     expect(madd(5, 0.85)).toBeNull();
@@ -777,5 +785,50 @@ describe("the checker's Pronunciation Mode", () => {
     }
     events.push(...checker.end(tracker.end()));
     expect(events.filter((e) => e.errorClass === "missing_shadda")).toEqual([]);
+  });
+
+  it("catches an interior short-vowel swap via inter1 even when the final head auto-corrects", () => {
+    const pFrom = w(2, 255, 1), pTo = w(2, 255, 6);
+    const target = w(2, 255, 4); // الحَيُّ -> لحaيu
+    const wordText = text(target);
+    const vowelIdx = [...wordText].findIndex((ch, i) => i > 0 && i < wordText.length - 1 && "aiu".includes(ch));
+    expect(vowelIdx).toBeGreaterThan(0);
+    const altVowel = wordText[vowelIdx] === "a" ? "i" : "a";
+    const at = find(target).start + vowelIdx - find(pFrom).start;
+    const clean = syntheticFixture(i3, { id: "sv-clean", from: pFrom, to: pTo });
+    const swapped = syntheticFixture(i3, { id: "sv-swap", from: pFrom, to: pTo, edits: [{ kind: "sub", at, to: altVowel }] });
+    const V = i3.tokens.size + 1;
+    const cChunk = withPosteriors(i3, clean.evidence[0], (j) => (j === at ? [[wordText[vowelIdx], 0.85], [altVowel, 0.1]] : undefined));
+    const eChunk = withPosteriors(i3, swapped.evidence[0]);
+    const p = cChunk.posteriors!;
+    const ep = eChunk.posteriors!;
+    const eFrames = new PosteriorFrames(i3.tokens.size);
+    eFrames.append(ep);
+    const inter1: number[] = [];
+    const blankRow = Array(V).fill(-20);
+    blankRow[0] = Math.log(1 - (V - 1) * Math.exp(-20));
+    for (let f = p.startFrame; f < p.startFrame + p.nFrames; f++) {
+      inter1.push(...(f >= ep.startFrame && f < ep.startFrame + ep.nFrames ? Array.from(eFrames.row(f)) : blankRow));
+    }
+    const ev: PhonemeEvidence = {
+      ...cChunk,
+      heads: {
+        startFrame: p.startFrame,
+        nFrames: p.nFrames,
+        vocab: V,
+        inter1,
+        aux: { startFrame: 2 * p.startFrame, nFrames: 2 * p.nFrames, conf: Array(2 * p.nFrames).fill(0.95) },
+      },
+    };
+    const tracker = createTracker(i3, { mode: "memorization", passage: { from: pFrom, to: pTo } });
+    const checker = createChecker(i3, { mode: "pronunciation", passage: { from: pFrom, to: pTo }, pronunciation: { classes: ["short_vowel"] } });
+    const out = [...checker.push(ev, tracker.push(ev)), ...checker.end(tracker.end())];
+    expect(out.filter((e) => e.errorClass === "short_vowel" && e.state === "confirmed")).toEqual([
+      expect.objectContaining({
+        location: target,
+        expected: wordText,
+        observed: wordText.slice(0, vowelIdx) + altVowel + wordText.slice(vowelIdx + 1),
+      }),
+    ]);
   });
 });
