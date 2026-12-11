@@ -618,3 +618,41 @@ describe("a lock the tracker reaches only at the end of the session", () => {
     expect(summary(confirmed(events))).toEqual(["confirmed omitted_word 94:5:2"]);
   });
 });
+
+describe("fast jump due alerts", () => {
+  it("flags a skipped ayah or two-ayah jump as due within two words of the landing ayah", () => {
+    const checkDueWord = (passFrom: WordRef, passTo: WordRef, skipFrom: WordRef, skipTo: WordRef) => {
+      const base = find(passFrom).start;
+      const s0 = find(skipFrom).start - base;
+      const s1 = find(skipTo).end - base;
+      const fx = syntheticFixture(index, {
+        id: "fast-jump",
+        from: passFrom,
+        to: passTo,
+        edits: [{ kind: "del", at: s0, count: s1 - s0 }],
+        chunkSize: 4,
+      });
+      const tracker = createTracker(index, { mode: "memorization", passage: { from: passFrom, to: passTo } });
+      const checker = createChecker(index, { passage: { from: passFrom, to: passTo } });
+      let lastWord: WordRef | undefined;
+      for (const raw of fx.evidence) {
+        const ev = withPosteriors(index, raw);
+        const pos = tracker.push(ev);
+        for (const p of pos) if (p.type === "position" && p.state === "locked" && p.observed[0]) lastWord = p.observed[0].word;
+        const chk = checker.push(ev, pos);
+        const due = chk.find((c) => c.due && c.errorClass === "skipped_passage");
+        if (due) return { location: due.location, atWord: lastWord };
+      }
+      return null;
+    };
+    const oneAyah = checkDueWord(w(13, 10, 1), w(13, 13, 5), w(13, 11, 1), w(13, 11, 35));
+    expect(oneAyah?.location).toEqual(w(13, 11, 1));
+    expect(oneAyah?.atWord?.ayah).toBe(12);
+    expect(oneAyah?.atWord?.word).toBeLessThanOrEqual(2);
+
+    const twoAyahs = checkDueWord(w(13, 10, 1), w(13, 14, 5), w(13, 11, 1), w(13, 12, 9));
+    expect(twoAyahs?.location).toEqual(w(13, 11, 1));
+    expect(twoAyahs?.atWord?.ayah).toBe(13);
+    expect(twoAyahs?.atWord?.word).toBeLessThanOrEqual(3);
+  });
+});

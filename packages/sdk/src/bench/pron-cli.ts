@@ -61,7 +61,13 @@ function runCase(id: string, cells: PhonemeEvidence[]) {
   const tracker = createTracker(index, { mode, phrases, acquireMs: TRACKER_ACQUIRE_MS, ...(!values.free && { passage }) });
   const checker = createChecker(index, { phrases, ...(!values.free && { passage }), mode: "pronunciation", pronunciation });
   const latest = new Map<string, CheckerEvent>();
-  const take = (events: ReturnType<typeof checker.push>) => { for (const e of events) latest.set(e.id, e); };
+  const dueEvents: string[] = [];
+  const take = (events: ReturnType<typeof checker.push>) => {
+    for (const e of events) {
+      latest.set(e.id, e);
+      if (e.due) dueEvents.push(`${e.errorClass}@${key(e.location)}`);
+    }
+  };
   for (const e of cells) take(checker.push(e, tracker.push(trackerInput(e))));
   take(checker.end(tracker.end()));
   const all = [...latest.values()].filter((e) => e.state === "confirmed" || e.state === "uncertain");
@@ -76,7 +82,7 @@ function runCase(id: string, cells: PhonemeEvidence[]) {
       median: +(r.frames / r.ratio).toFixed(2), flagged: flaggedAt.has(at) };
   });
   const memorization = all.filter((e) => MEMORIZATION.has(e.errorClass) && e.state === "confirmed").map((e) => `${e.errorClass}@${key(e.location)}`);
-  return { id, passage: `${key(passage.from)}-${key(passage.to)}`, words: words.length, notes, memorization, madds };
+  return { id, passage: `${key(passage.from)}-${key(passage.to)}`, words: words.length, notes, memorization, due: dueEvents, madds };
 }
 
 const files = readdirSync(dir).filter((f) => f.endsWith(".evidence.json")).sort();
