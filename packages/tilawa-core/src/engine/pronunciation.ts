@@ -1,4 +1,4 @@
-import type { PronunciationErrorClass } from "./events.js";
+import type { MaddDetail, PronunciationErrorClass } from "./events.js";
 import type { DurationRatio } from "./duration.js";
 import type { HeadFrames } from "./multihead.js";
 import { ayahLayout } from "./reference.js";
@@ -44,6 +44,7 @@ export interface PronunciationJudgment {
   score: number;
   expected?: string;
   observed?: string;
+  madd?: MaddDetail;
 }
 
 /** Sounds learners confuse, by articulation point: any two of one group heard for each other is its class. */
@@ -165,7 +166,19 @@ export function scoreDurationSlip(r: DurationRatio, conf: number | undefined, cf
       minRatio = null;
     }
     if (minRatio === null || minRatio <= 0) return null;
-    return r.ratio < minRatio ? { errorClass: "madd_natural", state: state(conf, cfg), confidence: conf ?? 0, score: r.ratio } : null;
+    if (!(r.ratio < minRatio)) return null;
+    return {
+      errorClass: "madd_natural",
+      state: state(conf, cfg),
+      confidence: conf ?? 0,
+      score: r.ratio,
+      madd: {
+        held: Math.round(r.ratio * 20) / 10,
+        expected: { min: band.min, max: band.max },
+        direction: "short",
+        rule: MADD_HARAKAT[r.maddClass]?.name ?? "madd",
+      },
+    };
   }
   if (r.kind === "gem" && r.gemProb !== undefined) {
     const dropped = r.gemProb < (cfg.gemProbBelow ?? 0.25) && r.ratio < (cfg.gemRatioBelow ?? 0.85);
