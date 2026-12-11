@@ -2090,20 +2090,22 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
         wordLocal: true,
       });
     }
-    // Attested -ن case-ending swaps stay below the two-hard-edit bar, so propose them when inter1 evidence is available.
+    // Attested -ن case-ending swaps and imperfect-verb prefix swaps (تستوي ↔ يستوي) stay below the two-hard-edit bar,
+    // so propose them when inter1 evidence is available.
     if (heads.hasInter1) for (let i = 0; i < settled.length; i++) {
       const v = settled[i], wi = v.word;
       if (v.covered !== length(wi) || v.obsTo <= v.obsFrom || decided.has(wi) || issues.has(wi) || candidates.some(c => c.word === wi)) continue;
       if (obs.slice(v.obsFrom, v.obsTo).some(p => p.junk)) continue;
-      const cs = lexical.caseEndingSwaps(wi);
-      if (!cs) continue;
       // Another visit heard as written is a repeat or a self-correction.
       if (settled.some(o => o !== v && o.word === wi && lexical.matches(wi, heard(o)))) continue;
-      for (const swap of cs.swaps) {
-        candidates.push({
-          cls: "wrong_word", word: wi, last: wi, obsFrom: v.obsFrom, obsTo: v.obsTo, observed: swap.observed,
-          caseEnding: { written: cs.written, swapped: swap.forms },
-        });
+      for (const group of [lexical.caseEndingSwaps(wi), lexical.prefixSwaps(wi)]) {
+        if (!group) continue;
+        for (const swap of group.swaps) {
+          candidates.push({
+            cls: "wrong_word", word: wi, last: wi, obsFrom: v.obsFrom, obsTo: v.obsTo, observed: swap.observed,
+            caseEnding: { written: group.written, swapped: swap.forms },
+          });
+        }
       }
     }
     // The other direction: the ending consonant was not said. A jump to the next word is cheaper than deleting it,
@@ -2511,20 +2513,25 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
   };
 
   /**
-   * refinements.omissionDue: the reciter has read on past a suspected omission. The confirmation delay has passed since it
-   * was suspected, the alignment ends after the gap, two words after it were heard right and both began after the
-   * suspicion (a pause at the gap can still end in going back to say what was left out), and the omission is sure.
+   * refinements.omissionDue: the reciter has read on past a suspected omission. For a skipped passage (3+ words),
+   * alert quickly (500 ms + 3 right words past the gap, or 2 begun after suspicion) once `sureOf(o)` passes. For a
+   * single omitted word, wait up to 1000 ms and 2 right words begun after suspicion so brief stumbles can still recover.
    */
   const readOnPast = (o: Open, visits: Visit[]): boolean => {
-    if (confirm.after === "delay" && nowMs - o.sinceMs < confirm.ms) return false;
+    const skip = o.issue.cls === "skipped_passage";
+    const delay = confirm.after === "delay" ? (skip ? Math.min(confirm.ms, 500) : Math.min(confirm.ms, 1000)) : 0;
+    if (nowMs - o.sinceMs < delay) return false;
     const tail = visits.at(-1);
     if (!tail || tail.word <= o.issue.last) return false;
     const after = new Set<number>();
+    const afterSince = new Set<number>();
     for (const v of visits) {
-      if (v.word <= o.issue.last || v.obsFrom < 0 || obs[v.obsFrom].start * frameMs < o.sinceMs || wrong(v)) continue;
+      if (v.word <= o.issue.last || v.obsFrom < 0 || wrong(v)) continue;
       after.add(v.word);
+      if (obs[v.obsFrom].start * frameMs >= o.sinceMs) afterSince.add(v.word);
     }
-    return after.size >= 2 && sureOf(o);
+    const movedOn = skip ? (after.size >= 3 || afterSince.size >= 2) : afterSince.size >= 2;
+    return movedOn && sureOf(o);
   };
 
   /**
@@ -3082,6 +3089,7 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
         expected: j.expected ?? ref.slice(words[wi].start, words[wi].end),
         ...(j.observed !== undefined ? { observed: j.observed } : {}),
         confidence: j.confidence, ...(occurrencesOn ? { occurrence } : {}),
+        ...(j.madd ? { madd: j.madd } : {}),
       };
       emitted.push(e);
       out.push(e);
@@ -3103,18 +3111,60 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
     for (const [wi, at] of heardAt) {
       const expected = ref.slice(words[wi].start, words[wi].end);
       const heard = at.map((k) => alignedObs[k].p).join("");
-      if (!frames || heard === expected || broken.has(wi) || at.length !== expected.length || !(final || reached >= words[wi].end)) continue;
+      if (!frames || broken.has(wi) || at.length !== expected.length || !(final || reached >= words[wi].end)) continue;
       const f0 = alignedObs[at[0]].start, f1 = alignedObs[at.at(-1)! + 1]?.start ?? alignedObs[at.at(-1)!].end + 1;
       if (f0 < frames.startFrame || f1 > frames.endFrame) continue;
-      report(wi, `w${wi}`, () => {
-        const e = heads.inter1Nll(ids(expected), f0, f1), h = heads.inter1Nll(ids(heard), f0, f1);
-        const conf = heads.stats(f0, f1).confMean ?? at.reduce((a, k) => a + alignedObs[k].conf, 0) / at.length;
-        return scorePhonemeSlip({
-          expected, heard, conf,
-          llrFinal: frames.nll(ids(expected), f0, f1) - frames.nll(ids(heard), f0, f1),
-          llrInter1: e !== null && h !== null ? e - h : null,
-        }, cfg);
-      });
+      if (heard !== expected) {
+        report(wi, `w${wi}`, () => {
+          const e = heads.inter1Nll(ids(expected), f0, f1), h = heads.inter1Nll(ids(heard), f0, f1);
+          const conf = heads.stats(f0, f1).confMean ?? at.reduce((a, k) => a + alignedObs[k].conf, 0) / at.length;
+          return scorePhonemeSlip({
+            expected, heard, conf,
+            llrFinal: frames.nll(ids(expected), f0, f1) - frames.nll(ids(heard), f0, f1),
+            llrInter1: e !== null && h !== null ? e - h : null,
+          }, cfg);
+        });
+      } else if (heads.hasInter1 && (!allowedPronunciation || allowedPronunciation.has("short_vowel"))) {
+        // When the final head auto-corrected an interior short vowel back to the written text, check whether the
+        // early acoustic head strongly prefers another short vowel without a strong final-head contradiction.
+        report(wi, `w${wi}`, () => {
+          const conf = heads.stats(f0, f1).confMean ?? at.reduce((a, k) => a + alignedObs[k].conf, 0) / at.length;
+          if (conf < (cfg.minConf ?? 0.75)) return null;
+          const b1 = Math.min(heads.end, f1 + CASE_INTER1_LAG);
+          if (b1 <= f0) return null;
+          const wEarly = heads.inter1Nll(ids(expected), f0, b1);
+          if (wEarly === null || !Number.isFinite(wEarly)) return null;
+          const wFinal = frames.nll(ids(expected), f0, f1);
+          if (!Number.isFinite(wFinal)) return null;
+          const need = cfg.slipNeed ?? 5;
+          let best: { alt: string; llrEarly: number } | null = null;
+          for (let pos = 1; pos < expected.length - 1; pos++) {
+            const ch = expected[pos]!;
+            if (ch !== "a" && ch !== "i" && ch !== "u") continue;
+            for (const v of ["a", "i", "u"] as const) {
+              if (v === ch) continue;
+              const alt = expected.slice(0, pos) + v + expected.slice(pos + 1);
+              const altIds = ids(alt);
+              const sEarly = heads.inter1Nll(altIds, f0, b1);
+              if (sEarly === null || !Number.isFinite(sEarly)) continue;
+              const llrEarly = wEarly - sEarly;
+              if (llrEarly < need) continue;
+              const sFinal = frames.nll(altIds, f0, f1);
+              if (!Number.isFinite(sFinal) || wFinal - sFinal < -CASE_FINAL_FLOOR) continue;
+              if (!best || llrEarly > best.llrEarly) best = { alt, llrEarly };
+            }
+          }
+          if (!best) return null;
+          return {
+            errorClass: "short_vowel",
+            state: "confirmed",
+            confidence: conf,
+            score: best.llrEarly,
+            expected,
+            observed: best.alt,
+          };
+        });
+      }
     }
     if (!heads.hasArticulatory || !index.aux) return;
     // Same right context as the delayed durations: a site is scored once 200 ms past its end has landed.

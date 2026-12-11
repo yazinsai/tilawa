@@ -31,6 +31,7 @@ export type {
   CheckerEvent,
   CheckerState,
   ErrorClass,
+  MaddDetail,
   MemorizationErrorClass,
   PositionCandidate,
   PositionEvent,
