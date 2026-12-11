@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+Engine re-vendored at `3a61c5f9`.
+
+- **Madd count details on `CheckerEvent.madd`.** Shortened `madd_natural` events now include `madd: { held, expected: { min, max }, direction, rule }` so apps can show how long the elongation was held versus the Hafs target.
+- **Faster skip alerts (`omissionDue`).** `skipped_passage` marks skips as owed after 500 ms and three right words past the gap (or two begun after suspicion); `omitted_word` waits up to 1,000 ms instead of 2,500 ms.
+- **Verb-prefix swaps caught (`تَسْتَوِي` ↔ `يَسْتَوِي`).** With `inter1` evidence, attested single-letter imperfect-verb prefix swaps (`ي`/`ت`/`ن`/`ء`) are reported as `wrong_word`.
+- **Active mid-word short-vowel scoring in Pronunciation Mode.** When the final head auto-corrects an interior short vowel back to the written text, Pronunciation Mode checks `inter1` for strong short-vowel slips.
+
 ## 2.4.0
 
 Engine re-vendored at `56b0bbc0`. Memorization events are unchanged without Pronunciation Mode (the parity golden is identical).

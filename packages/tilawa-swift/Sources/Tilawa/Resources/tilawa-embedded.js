@@ -3809,6 +3809,8 @@ var Tilawa = (() => {
     return closed[cell(r.length, o.length, 0)];
   }
   var N_ENDINGS = ["U", "I", "A", "ay"];
+  var VERB_PREFIXES = ["\u064A", "\u062A", "\u0646", "\u0621"];
+  var VERB_PROCLITICS_ATOMIC = ["", "\u0648a", "\u0641a", "\u0644a", "\u0644i", "\u0633a", "\u0648a\u0644a", "\u0641a\u0644a", "\u0648a\u0633a", "\u0641a\u0633a"];
   var PROCLITICS_ATOMIC = [
     "\u0644",
     "\u0621a\u0644",
@@ -3923,10 +3925,12 @@ var Tilawa = (() => {
     };
     let attestedCache = null;
     let attestedBareCache = null;
+    let attestedWordsBareCache = null;
     let stemCache = null;
     let skelCache2 = null;
     let altCache = null;
     const caseSwapCache = /* @__PURE__ */ new Map();
+    const prefixSwapCache = /* @__PURE__ */ new Map();
     const getAttested = () => {
       if (attestedCache) return attestedCache;
       const seenRaw = /* @__PURE__ */ new Set();
@@ -4249,10 +4253,70 @@ var Tilawa = (() => {
       caseSwapCache.set(wi, result);
       return result;
     };
+    const getAttestedWordsBare = () => {
+      if (attestedWordsBareCache) return attestedWordsBareCache;
+      const out = /* @__PURE__ */ new Set();
+      for (const f of getAttested()) {
+        const bare = stripTrailVowel(norm(f), atomic);
+        if (bare) out.add(bare);
+      }
+      attestedWordsBareCache = out;
+      return out;
+    };
+    const prefixSwaps = (wi) => {
+      if (!atomic) return null;
+      if (prefixSwapCache.has(wi)) return prefixSwapCache.get(wi);
+      const ownRaw = ownRawOf(wi);
+      if (!ownRaw.length) {
+        prefixSwapCache.set(wi, null);
+        return null;
+      }
+      const primary = form(ownRaw[0]);
+      let proclitic = "";
+      let prefix = "";
+      let tail = "";
+      for (const p of VERB_PROCLITICS_ATOMIC) {
+        if (!primary.startsWith(p)) continue;
+        const rest = primary.slice(p.length);
+        if (rest.length < 4 || !VERB_PREFIXES.includes(rest[0])) continue;
+        const t = rest.slice(1);
+        if (!"aiu".includes(t[0]) || consonantsOf(t).length < 2) continue;
+        proclitic = p;
+        prefix = rest[0];
+        tail = t;
+        break;
+      }
+      if (!prefix) {
+        prefixSwapCache.set(wi, null);
+        return null;
+      }
+      const ownBare = new Set(ownRaw.map((raw) => stripTrailVowel(norm(raw), true)));
+      const attestedBare = getAttestedWordsBare();
+      const tailBare = stripTrailVowel(norm(tail), true);
+      const swaps = [];
+      for (const alt of VERB_PREFIXES) {
+        if (alt === prefix) continue;
+        const altBareWithProc = proclitic + alt + tailBare;
+        const altBareStem = alt + tailBare;
+        if (ownBare.has(altBareWithProc)) continue;
+        if (!attestedBare.has(altBareWithProc) && !attestedBare.has(altBareStem)) continue;
+        const forms = [];
+        for (const raw of ownRaw) {
+          if (!raw.startsWith(proclitic + prefix)) continue;
+          const swapped = proclitic + alt + raw.slice(proclitic.length + 1);
+          if (forms.indexOf(swapped) < 0) forms.push(swapped);
+        }
+        if (forms.length) swaps.push({ observed: forms[0], forms });
+      }
+      const result = swaps.length ? { written: ownRaw, swaps } : null;
+      prefixSwapCache.set(wi, result);
+      return result;
+    };
     return {
       matches,
       ending,
       caseEndingSwaps,
+      prefixSwaps,
       droppedSuffixes,
       surplusWord,
       /** A substring of the nearby text can leave enough of its word to beat total omission.
@@ -4803,7 +4867,19 @@ var Tilawa = (() => {
         minRatio = null;
       }
       if (minRatio === null || minRatio <= 0) return null;
-      return r.ratio < minRatio ? { errorClass: "madd_natural", state: state(conf, cfg), confidence: conf ?? 0, score: r.ratio } : null;
+      if (!(r.ratio < minRatio)) return null;
+      return {
+        errorClass: "madd_natural",
+        state: state(conf, cfg),
+        confidence: conf ?? 0,
+        score: r.ratio,
+        madd: {
+          held: Math.round(r.ratio * 20) / 10,
+          expected: { min: band.min, max: band.max },
+          direction: "short",
+          rule: MADD_HARAKAT[r.maddClass]?.name ?? "madd"
+        }
+      };
     }
     if (r.kind === "gem" && r.gemProb !== void 0) {
       const dropped = r.gemProb < (cfg.gemProbBelow ?? 0.25) && r.ratio < (cfg.gemRatioBelow ?? 0.85);
@@ -6487,19 +6563,20 @@ var Tilawa = (() => {
         const v = settled2[i], wi = v.word;
         if (v.covered !== length(wi) || v.obsTo <= v.obsFrom || decided.has(wi) || issues.has(wi) || candidates.some((c) => c.word === wi)) continue;
         if (obs.slice(v.obsFrom, v.obsTo).some((p) => p.junk)) continue;
-        const cs = lexical.caseEndingSwaps(wi);
-        if (!cs) continue;
         if (settled2.some((o) => o !== v && o.word === wi && lexical.matches(wi, heard(o)))) continue;
-        for (const swap of cs.swaps) {
-          candidates.push({
-            cls: "wrong_word",
-            word: wi,
-            last: wi,
-            obsFrom: v.obsFrom,
-            obsTo: v.obsTo,
-            observed: swap.observed,
-            caseEnding: { written: cs.written, swapped: swap.forms }
-          });
+        for (const group of [lexical.caseEndingSwaps(wi), lexical.prefixSwaps(wi)]) {
+          if (!group) continue;
+          for (const swap of group.swaps) {
+            candidates.push({
+              cls: "wrong_word",
+              word: wi,
+              last: wi,
+              obsFrom: v.obsFrom,
+              obsTo: v.obsTo,
+              observed: swap.observed,
+              caseEnding: { written: group.written, swapped: swap.forms }
+            });
+          }
         }
       }
       for (let i = 0; i < settled2.length - 1; i++) {
@@ -6929,15 +7006,20 @@ var Tilawa = (() => {
       return n >= Math.min(ONSET, words[next].end - words[next].start);
     };
     const readOnPast = (o, visits) => {
-      if (confirm.after === "delay" && nowMs - o.sinceMs < confirm.ms) return false;
+      const skip = o.issue.cls === "skipped_passage";
+      const delay = confirm.after === "delay" ? skip ? Math.min(confirm.ms, 500) : Math.min(confirm.ms, 1e3) : 0;
+      if (nowMs - o.sinceMs < delay) return false;
       const tail = visits.at(-1);
       if (!tail || tail.word <= o.issue.last) return false;
       const after = /* @__PURE__ */ new Set();
+      const afterSince = /* @__PURE__ */ new Set();
       for (const v of visits) {
-        if (v.word <= o.issue.last || v.obsFrom < 0 || obs[v.obsFrom].start * frameMs < o.sinceMs || wrong(v)) continue;
+        if (v.word <= o.issue.last || v.obsFrom < 0 || wrong(v)) continue;
         after.add(v.word);
+        if (obs[v.obsFrom].start * frameMs >= o.sinceMs) afterSince.add(v.word);
       }
-      return after.size >= 2 && sureOf(o);
+      const movedOn = skip ? after.size >= 3 || afterSince.size >= 2 : afterSince.size >= 2;
+      return movedOn && sureOf(o);
     };
     const parallelCandidates = (aligned) => {
       if (!frames || frames.startFrame < 0 || !parallels.size) return [];
@@ -7442,7 +7524,8 @@ var Tilawa = (() => {
           expected: j.expected ?? ref.slice(words[wi].start, words[wi].end),
           ...j.observed !== void 0 ? { observed: j.observed } : {},
           confidence: j.confidence,
-          ...occurrencesOn ? { occurrence } : {}
+          ...occurrencesOn ? { occurrence } : {},
+          ...j.madd ? { madd: j.madd } : {}
         };
         emitted.push(e);
         out.push(e);
@@ -7463,20 +7546,60 @@ var Tilawa = (() => {
       for (const [wi, at] of heardAt) {
         const expected = ref.slice(words[wi].start, words[wi].end);
         const heard = at.map((k) => alignedObs[k].p).join("");
-        if (!frames || heard === expected || broken.has(wi) || at.length !== expected.length || !(final || reached >= words[wi].end)) continue;
+        if (!frames || broken.has(wi) || at.length !== expected.length || !(final || reached >= words[wi].end)) continue;
         const f0 = alignedObs[at[0]].start, f1 = alignedObs[at.at(-1) + 1]?.start ?? alignedObs[at.at(-1)].end + 1;
         if (f0 < frames.startFrame || f1 > frames.endFrame) continue;
-        report(wi, `w${wi}`, () => {
-          const e = heads.inter1Nll(ids(expected), f0, f1), h = heads.inter1Nll(ids(heard), f0, f1);
-          const conf = heads.stats(f0, f1).confMean ?? at.reduce((a, k) => a + alignedObs[k].conf, 0) / at.length;
-          return scorePhonemeSlip({
-            expected,
-            heard,
-            conf,
-            llrFinal: frames.nll(ids(expected), f0, f1) - frames.nll(ids(heard), f0, f1),
-            llrInter1: e !== null && h !== null ? e - h : null
-          }, cfg);
-        });
+        if (heard !== expected) {
+          report(wi, `w${wi}`, () => {
+            const e = heads.inter1Nll(ids(expected), f0, f1), h = heads.inter1Nll(ids(heard), f0, f1);
+            const conf = heads.stats(f0, f1).confMean ?? at.reduce((a, k) => a + alignedObs[k].conf, 0) / at.length;
+            return scorePhonemeSlip({
+              expected,
+              heard,
+              conf,
+              llrFinal: frames.nll(ids(expected), f0, f1) - frames.nll(ids(heard), f0, f1),
+              llrInter1: e !== null && h !== null ? e - h : null
+            }, cfg);
+          });
+        } else if (heads.hasInter1 && (!allowedPronunciation || allowedPronunciation.has("short_vowel"))) {
+          report(wi, `w${wi}`, () => {
+            const conf = heads.stats(f0, f1).confMean ?? at.reduce((a, k) => a + alignedObs[k].conf, 0) / at.length;
+            if (conf < (cfg.minConf ?? 0.75)) return null;
+            const b1 = Math.min(heads.end, f1 + CASE_INTER1_LAG);
+            if (b1 <= f0) return null;
+            const wEarly = heads.inter1Nll(ids(expected), f0, b1);
+            if (wEarly === null || !Number.isFinite(wEarly)) return null;
+            const wFinal = frames.nll(ids(expected), f0, f1);
+            if (!Number.isFinite(wFinal)) return null;
+            const need = cfg.slipNeed ?? 5;
+            let best = null;
+            for (let pos = 1; pos < expected.length - 1; pos++) {
+              const ch = expected[pos];
+              if (ch !== "a" && ch !== "i" && ch !== "u") continue;
+              for (const v of ["a", "i", "u"]) {
+                if (v === ch) continue;
+                const alt = expected.slice(0, pos) + v + expected.slice(pos + 1);
+                const altIds = ids(alt);
+                const sEarly = heads.inter1Nll(altIds, f0, b1);
+                if (sEarly === null || !Number.isFinite(sEarly)) continue;
+                const llrEarly = wEarly - sEarly;
+                if (llrEarly < need) continue;
+                const sFinal = frames.nll(altIds, f0, f1);
+                if (!Number.isFinite(sFinal) || wFinal - sFinal < -CASE_FINAL_FLOOR) continue;
+                if (!best || llrEarly > best.llrEarly) best = { alt, llrEarly };
+              }
+            }
+            if (!best) return null;
+            return {
+              errorClass: "short_vowel",
+              state: "confirmed",
+              confidence: conf,
+              score: best.llrEarly,
+              expected,
+              observed: best.alt
+            };
+          });
+        }
       }
       if (!heads.hasArticulatory || !index.aux) return;
       const edge = final ? Infinity : heads.auxEnd - 10;
