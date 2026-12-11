@@ -119,6 +119,18 @@ export type ErrorClass = MemorizationErrorClass | PronunciationErrorClass;
  */
 export type CheckerState = "suspected" | "confirmed" | "resolved" | "uncertain";
 
+/** Measured versus expected elongation counts for a `madd_natural` pronunciation note. */
+export interface MaddDetail {
+  /** Approximate counts (harakat) the reciter held, scaled by their own madd tabii (2 harakat). */
+  held: number;
+  /** Permitted Hafs range in harakat. */
+  expected: { min: number; max: number };
+  /** Whether the madd was cut short or overheld. */
+  direction: "short" | "long";
+  /** Reference madd rule name (e.g. "muttasil", "lazim", "aarid", "muttasil_waqf"). */
+  rule: string;
+}
+
 export interface CheckerEvent {
   type: "checker";
   v: typeof EVENT_SCHEMA_VERSION;
@@ -137,13 +149,14 @@ export interface CheckerEvent {
   occurrence?: number;
   /**
    * Set on a `suspected` omission (`omitted_word`, `skipped_passage`) in a declared passage once the reciter has read
-   * on past it (two words after it heard right, both begun after the suspicion; `refinements.omissionDue`). The same id
-   * was sent `suspected` before; confirmation still waits for the usual rule and the mistake can still end `resolved`
-   * (the reciter goes back and says it, or the reading that follows explains it). Provisional: an app may show it (as a
-   * word still owed) and must take it down when the same id ends `resolved` or `uncertain`. Absent on every other
-   * event.
+   * on past it (`refinements.omissionDue`). The same id was sent `suspected` before; confirmation still waits for the
+   * usual rule and the mistake can still end `resolved` (the reciter goes back and says it, or the reading that follows
+   * explains it). Provisional: an app may show it (as a word still owed) and must take it down when the same id ends
+   * `resolved` or `uncertain`. Absent on every other event.
    */
   due?: true;
+  /** Measured and expected counts for `madd_natural` events. Absent on every other event. */
+  madd?: MaddDetail;
 }
 
 export interface CapabilityEvent {
