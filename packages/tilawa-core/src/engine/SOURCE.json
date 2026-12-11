@@ -1,6 +1,6 @@
 {
   "repo": "github.com/yazinsai/tilawa",
-  "commit": "3a61c5f9d9239febfddc5e04a311b88146bb9503",
+  "commit": "c124a05cfb53c34528c81c06dedbfa4eb877fdc2",
   "files": {
     "assets/phrases-v1.json": "0277d8dd78d6042795c1332b5a322d08eb71e262a79ce8887b6d66b08c53f688",
     "assets/ref-v2.json": "f236384ea91e81ad554ba2777bc4073c3ff41e34120343a8a474571c577b7727",
@@ -10,7 +10,7 @@
     "src/engine/boundary-windows.ts": "f2a58f86ca752ab323331671ec22f9aa1a354bd2601b44526bd9ff94c854b8dd",
     "src/engine/checker-lexical.ts": "52a76092eed380995e74aae9ffec7d68f68f51ca01641aa7127b6089fb9537ed",
     "src/engine/checker-swap-tail.ts": "af5be23ceb7f09db75817939183d189842b99387d1d8d7a9077cd24d899d9b98",
-    "src/engine/checker.ts": "82ef1bfb03f67f09fc418681824a17eb59a02308b24bc9078ae40cd3671a2339",
+    "src/engine/checker.ts": "90f68073a2c47810a1a86d581ca8eb6be2cb9f0faf000a22fdeafda4d5260b42",
     "src/engine/ctc.ts": "09ea5d952cfdfd7bf3b2d9370ba409ff14717e9f908db4a617ba7be5bf438589",
     "src/engine/disambiguation.ts": "da3a304ea07eea81ad8e34e649f354129a54ca2ed64eea1a3b235378dbe44ef3",
     "src/engine/duration.ts": "ce7911ed9b4217e96a8efb47cec3dff0f5648a233abed36322b4ac7a059c218e",
