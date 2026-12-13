@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **`providers` on Node.** `createTilawa({ providers })` from `@tilawa/core/node` passes the ONNX Runtime execution providers through (e.g. `["cuda", "cpu"]` on a Linux server), as React Native already does; the default stays `["cpu"]`. It applies now to models loaded from a custom `storage`, and to `modelDir` and the cache directory once the runtime is next re-vendored (`packages/sdk` already takes it).
+
 ## 2.4.0
 
 Engine re-vendored at `56b0bbc0`. Memorization events are unchanged without Pronunciation Mode (the parity golden is identical).
