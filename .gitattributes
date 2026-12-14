@@ -1,0 +1,4 @@
+# Windows checkouts with core.autocrlf=true turn scripts and vendored files into CRLF,
+# which breaks the SOURCE.json digests and the shebang in scripts/*.mjs under vitest.
+* text=auto eol=lf
+*.bat text eol=crlf
