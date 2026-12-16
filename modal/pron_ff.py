@@ -170,7 +170,8 @@ def main(stage: str = "all", tiers: str = "lite,full", config: str = "", out: st
         cases = json.loads(b"".join(vol.read_file(f"data/{SET}/cases.json")))["cases"]
         cmds = [decode_cmd(t, c) for t in tiers_ for c in cases]
         run = f"pron-ff-decode-{sha}-{int(t0)}"
-        sts = list(lab_run.shard.starmap([(src, c, run, i, len(cmds)) for i, c in enumerate(cmds)], return_exceptions=True, wrap_returned_exceptions=False))
+        staged = lab_run.stage_source(src, run)
+        sts = list(lab_run.shard.starmap([(staged, c, run, i, len(cmds)) for i, c in enumerate(cmds)], return_exceptions=True, wrap_returned_exceptions=False))
         bad = [s for s in sts if isinstance(s, Exception) or s["code"]]
         print(f"decode: {len(cmds) - len(bad)}/{len(cmds)} ok ({run})")
         for s in bad[:5]:
@@ -182,7 +183,8 @@ def main(stage: str = "all", tiers: str = "lite,full", config: str = "", out: st
         cfg = f" --config {shlex.quote(config)}" if config else ""
         cmds = [f"set -e; pnpm --filter @tilawa/core build; pnpm --filter @tilawa/sdk pron --evidence {OUT}/evidence/{t} "
                 f"--cases {OUT}/cases.json --out $LAB_OUT/{t}.json{cfg} > /dev/null" for t in tiers_]
-        sts = list(lab_run.shard.starmap([(src, c, run, i, len(cmds)) for i, c in enumerate(cmds)]))
+        staged = lab_run.stage_source(src, run)
+        sts = list(lab_run.shard.starmap([(staged, c, run, i, len(cmds)) for i, c in enumerate(cmds)]))
         for t, s in zip(tiers_, sts):
             if s["code"]:
                 raise SystemExit(f"{t}: {s['tail'][-1500:]}")
