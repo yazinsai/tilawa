@@ -35,6 +35,7 @@ import modal
 ROOT = Path(os.environ.get("LAB_SRC") or Path(__file__).resolve().parent.parent)
 PNPM = "pnpm@10.18.0"
 FILTER = "--filter @tilawa/core... --filter @tilawa/sdk..."
+SOURCE_PREFIXES = ("packages/core/", "packages/sdk/", "tools/")
 manifests = lambda root: ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", *(str(p.relative_to(root)) for p in sorted(root.glob("packages/*/package.json")))]
 MANIFESTS = manifests(ROOT)
 
@@ -66,13 +67,13 @@ lock_hash = lambda: hashlib.sha256(Path("/app/pnpm-lock.yaml").read_bytes()).hex
 
 
 @app.function(cpu=2, memory=4096, volumes={"/lab": vol}, timeout=30 * 60)
-def shard(src: bytes, cmd: str, run: str, i: int, n: int, out_dir: str = "") -> dict:
+def shard(src: bytes | str, cmd: str, run: str, i: int, n: int, out_dir: str = "") -> dict:
+    vol.reload()
     baked = lock_hash()
-    with tarfile.open(fileobj=io.BytesIO(src)) as t:
+    with (tarfile.open(src) if isinstance(src, str) else tarfile.open(fileobj=io.BytesIO(src))) as t:
         t.extractall("/app", filter="data")
     if lock_hash() != baked:
         subprocess.run(f"cd /app && CI=1 pnpm install --frozen-lockfile {FILTER}", shell=True, check=True)
-    vol.reload()
     out = Path(out_dir or f"/lab/runs/{run}/{i}")
     out.mkdir(parents=True, exist_ok=True)
     Path("/lab/data").mkdir(exist_ok=True)
@@ -88,8 +89,14 @@ def shard(src: bytes, cmd: str, run: str, i: int, n: int, out_dir: str = "") -> 
 
 
 @app.function(cpu=0.25, memory=1024, volumes={"/lab": vol}, timeout=6 * 60 * 60)
-def fanout(src: bytes, cmd: str, shards: int, run: str, merge: str = "") -> dict:
+def fanout(src: bytes | str, cmd: str, shards: int, run: str, merge: str = "") -> dict:
     """`main` without a local process: every shard, then `merge` if they all succeed. Returns {run, shards, merge, ok}."""
+    if isinstance(src, bytes):
+        staged = Path(f"/lab/runs/{run}/src.tar.gz")
+        staged.parent.mkdir(parents=True, exist_ok=True)
+        staged.write_bytes(src)
+        commit()
+        src = str(staged)
     failed = lambda i, e: {"shard": i, "code": -1, "seconds": 0, "tail": f"{type(e).__name__}: {e}"[-2000:]}
     results = [failed(i, s) if isinstance(s, BaseException) else s
                for i, s in enumerate(shard.starmap([(src, cmd, run, i, shards) for i in range(shards)], return_exceptions=True, wrap_returned_exceptions=False))]
@@ -102,10 +109,18 @@ def fanout(src: bytes, cmd: str, shards: int, run: str, merge: str = "") -> dict
     return {"run": run, "shards": results, "merge": m, "ok": not any(s["code"] for s in results) and not (m and m["code"])}
 
 
+def stage_source(src: bytes, run: str) -> str:
+    """Upload `src` once onto the tilawa-lab volume and return its in-container path."""
+    rel = f"/runs/{run}/src.tar.gz"
+    with vol.batch_upload(force=True) as batch:
+        batch.put_file(io.BytesIO(src), rel)
+    return f"/lab{rel}"
+
+
 def source(root: Path = ROOT) -> tuple[bytes, str]:
     git = lambda *a: subprocess.run(["git", *a], cwd=root, capture_output=True, text=True, check=True).stdout
     keep = manifests(root)
-    files = [f for f in git("ls-files", "-co", "--exclude-standard").splitlines() if f in keep or f.startswith(("packages/", "tools/")) and "/node_modules/" not in f]
+    files = [f for f in git("ls-files", "-co", "--exclude-standard").splitlines() if f in keep or f.startswith(SOURCE_PREFIXES) and "/node_modules/" not in f]
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode="w:gz") as t:
         for f in files:
@@ -127,13 +142,14 @@ def main(cmd: str, shards: int = 1, name: str = "adhoc", merge: str = "", run_fi
     if run_file:
         Path(run_file).write_text(run)
     print(f"run {run}: {shards} shard(s), source {len(src) / 1e6:.1f} MB")
-    results = sorted(shard.starmap([(src, cmd, run, i, shards) for i in range(shards)]), key=lambda s: s["shard"])
+    staged = stage_source(src, run)
+    results = sorted(shard.starmap([(staged, cmd, run, i, shards) for i in range(shards)]), key=lambda s: s["shard"])
     for s in results:
         print(f"shard {s['shard']}: exit {s['code']} in {s['seconds']} s")
         if s["code"]:
             print(s["tail"])
     if merge and not any(s["code"] for s in results):
-        m = shard.remote(src, merge, run, 0, 1, f"/lab/runs/{run}/merge")
+        m = shard.remote(staged, merge, run, 0, 1, f"/lab/runs/{run}/merge")
         print(f"merge: exit {m['code']} in {m['seconds']} s")
         if m["code"]:
             print(m["tail"])

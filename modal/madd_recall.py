@@ -1300,7 +1300,7 @@ def source_at_ref(git_ref: str) -> tuple[bytes, str]:
     ).stdout
     # Overlay HEAD's pron-cli.ts and packages/sdk/package.json (which adds the `pron` script) onto git_ref's untouched core!
     buf = io.BytesIO()
-    keep_prefixes = ("packages/", "tools/")
+    keep_prefixes = lab_run.SOURCE_PREFIXES
     keep_roots = {"package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"}
     overlay = {
         "packages/sdk/src/bench/pron-cli.ts": ROOT / "packages/sdk/src/bench/pron-cli.ts",
@@ -1372,9 +1372,10 @@ def main(
                 cmds.append(_decode_batch_cmd(out_dir, t, cases[i : i + batch_size]))
         run = f"madd-recall-decode-{sha}-{int(t0)}"
         print(f"decode: {len(cases)} cases x {len(tiers_)} tiers -> {len(cmds)} shards ({run})", flush=True)
+        staged = lab_run.stage_source(src, run)
         sts = list(
             lab_run.shard.starmap(
-                [(src, c, run, i, len(cmds)) for i, c in enumerate(cmds)],
+                [(staged, c, run, i, len(cmds)) for i, c in enumerate(cmds)],
                 return_exceptions=True,
                 wrap_returned_exceptions=False,
             )
@@ -1434,7 +1435,8 @@ def main(
                 cmd_meta.append((t, "warmed", 0))
 
         print(f"score ({ref} -> {sha}): {len(decl_ids)} declared + {len(warm_ids)} warmed x {len(tiers_)} tiers -> {len(cmds)} shards ({run})", flush=True)
-        sts = list(lab_run.shard.starmap([(src, c, run, i, len(cmds)) for i, c in enumerate(cmds)]))
+        staged = lab_run.stage_source(src, run)
+        sts = list(lab_run.shard.starmap([(staged, c, run, i, len(cmds)) for i, c in enumerate(cmds)]))
         for (t, mode, bi), s in zip(cmd_meta, sts):
             if s["code"]:
                 raise SystemExit(f"{t}/{mode}#{bi}: {s['tail'][-1500:]}")
