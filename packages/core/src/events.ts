@@ -78,7 +78,8 @@ export interface PositionEvent {
    * Words shown earlier that the reader said as another place, when a take's start moves from the declared opening to
    * the ayah the reader started at (`TrackerRefinements.declaredMove`): show them dark again. Set on the locked event
    * that first shows the run the reader moved to, which never covers them. A later locked event whose run covers one of
-   * them (from its span's start to its word) shows it again.
+   * them (from its span's start to its word) shows it again. The opt-in terminalSkip refinement also uses
+   * this field to retract a premature penultimate lock at the end of a take.
    */
   withdrawn?: WordRef[];
   /** Present only when the tracker was created with `trace: true`. */
