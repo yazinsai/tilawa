@@ -30,3 +30,10 @@ export const EXPLAIN: Record<ErrorClass, { label: string; text: string }> = {
 
 export const isShown = (e: CheckerEvent): e is CheckerEvent & { errorClass: ErrorClass } =>
   e.errorClass in EXPLAIN;
+
+export function noteText(e: Pick<CheckerEvent, "expected" | "observed"> & { errorClass: ErrorClass }): string {
+  if (e.errorClass === "short_vowel" && e.expected && e.observed && e.expected.length === e.observed.length + 1) {
+    return t("A short vowel inside this word sounded missing.", "يبدو أن حركةً سقطت في وسط هذه الكلمة.");
+  }
+  return EXPLAIN[e.errorClass].text;
+}

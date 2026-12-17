@@ -1,6 +1,6 @@
 {
   "repo": "github.com/yazinsai/tilawa",
-  "commit": "44908900a416f6eb25d72a11edab190fa268bd43",
+  "commit": "4ec29242feb9e1f6b2ec6acb7714f7ee93d8ee30",
   "files": {
     "assets/phrases-v1.json": "0277d8dd78d6042795c1332b5a322d08eb71e262a79ce8887b6d66b08c53f688",
     "assets/ref-v2.json": "f236384ea91e81ad554ba2777bc4073c3ff41e34120343a8a474571c577b7727",
@@ -10,7 +10,7 @@
     "src/engine/boundary-windows.ts": "f2a58f86ca752ab323331671ec22f9aa1a354bd2601b44526bd9ff94c854b8dd",
     "src/engine/checker-lexical.ts": "17e676bb3e93c09926618913e483598434d05d5f4f750ebdce6b0feb8618a87c",
     "src/engine/checker-swap-tail.ts": "af5be23ceb7f09db75817939183d189842b99387d1d8d7a9077cd24d899d9b98",
-    "src/engine/checker.ts": "8d4240c6dc27e17a1886841d356727ae8c60889289b71ca4e9ee572dbd9e7b7e",
+    "src/engine/checker.ts": "93252cb9f24ead60df5ebb63ebb4dc9d7847ab8815efa6f981a004861c8c7f61",
     "src/engine/ctc.ts": "09ea5d952cfdfd7bf3b2d9370ba409ff14717e9f908db4a617ba7be5bf438589",
     "src/engine/disambiguation.ts": "da3a304ea07eea81ad8e34e649f354129a54ca2ed64eea1a3b235378dbe44ef3",
     "src/engine/duration.ts": "ce7911ed9b4217e96a8efb47cec3dff0f5648a233abed36322b4ac7a059c218e",
@@ -56,7 +56,7 @@
     "src/runtime/snr.ts": "1432b2e11d764d9276d746b738797450ffc993b9189ea4172258342783431766",
     "src/runtime/wav.ts": "6ed9ba467f10563ca4bacb371aa4dea05a632964dd126dc7934bbb9c818fab5a",
     "src/runtime/web.ts": "289468345e082ece4f689556d34d01de87f0a7e961775f76e0644dc8c0df4b89",
-    "src/runtime/word-verifier.ts": "a88aaea4e36ee278217c87ef0223a133877a0bb629d27ee47222efd442a2b8f1",
+    "src/runtime/word-verifier.ts": "000cd46330fb8440922cb16d40423ceae6980743eb38da8382a54711dccaf896",
     "test/fixtures/synthetic.ts": "4628f26f0829eccfc84d005eda6e529b27e031558740730265a65d68665237d2",
     "test/fixtures/tiny-v2/manifest.json": "b168c7dff5e77f4132685b2f63126fa2ee49da7426d356a1270c8d5e2530bd64",
     "test/fixtures/tiny-v2/model.onnx": "b74a70cf3b8bf836b5d486458282e36ed3779f8b487d29c1cde7b15b979dcd6e",

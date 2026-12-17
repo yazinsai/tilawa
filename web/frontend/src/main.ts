@@ -10,7 +10,7 @@ import { createField, type Field } from "./field";
 import { createMushaf, type Mushaf } from "./mushaf";
 import { startIllustrations } from "./illustrations";
 import { AR, t } from "./i18n";
-import { EXPLAIN, isShown } from "./lib/explain";
+import { EXPLAIN, isShown, noteText } from "./lib/explain";
 import { ayahKey, displayIndex, indexQuran, surahList, type QuranText, type QuranVerse } from "./lib/quran-words";
 import { prepareMic } from "./lib/mic";
 import { VoiceMonitor, type VoiceInputState } from "./lib/voice-meter";
@@ -529,7 +529,7 @@ class RecitationView {
     if (!span || !isShown(e)) return;
     span.classList.add("mark");
     span.dataset.mark = e.errorClass;
-    span.title = EXPLAIN[e.errorClass].text;
+    span.title = noteText(e);
   }
 
   private addNote(e: CheckerEvent & { errorClass: keyof typeof EXPLAIN }) {
@@ -552,7 +552,7 @@ class RecitationView {
     }
     const body = document.createElement("span");
     body.className = "note-text";
-    body.textContent = EXPLAIN[e.errorClass].text;
+    body.textContent = noteText(e);
     li.append(head, body);
     $("notes").append(li);
     $("notes-wrap").hidden = false;
