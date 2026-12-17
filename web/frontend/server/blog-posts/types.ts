@@ -7,6 +7,8 @@ export const WIDGET_IDS = [
   "hifz-program-matcher",
   "quran-app-finder",
   "hifz-stack-builder",
+  "v5-results",
+  "v5-results-ar",
   "tilawa-tracker-demo",
   "tilawa-model-picker",
 ] as const;
@@ -16,6 +18,8 @@ export type WidgetId = (typeof WIDGET_IDS)[number];
 /** A post written in this repo. It replaces the RankFirst article with the same slug. */
 export type LocalArticle = {
   slug: string;
+  lang?: "en" | "ar";
+  alternateSlug?: string;
   headline: string;
   excerpt: string;
   coverImage: string | null;

@@ -19,7 +19,7 @@ The listener models behind `@tilawa/core`. They turn recitation audio into a str
 | Quantized from (fp32 sha256) | `d8bd1bc46a0372ae32bbf92a030a0e391c676582088673deecebaf6107ec903c` | `89766f821f2e43e410e5edf9b8513fb5075783d04aa1c04ed6504a40a48911cd` |
 | Reference | `ref-v3` (inventory `tilawa-atomic-v3`, 6-ayah fix) | `ref-v3` |
 | Default for | browsers and Node | low-memory devices, iPhone and iPad, other mobile browsers, React Native |
-| Licence | CC BY 4.0 | CC BY 4.0 |
+| Licence | MIT | MIT |
 
 The hashes and manifests are in `packages/tilawa-core/src/models-v3.json`, which the SDK bundles and checks every download against.
 
@@ -189,7 +189,9 @@ Not measured yet: latency and memory on phones and in browsers, long sessions wi
 
 ## Licence
 
-The model weights (v3, v2 and 1.0) are released under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Credit "Tilawa (tilawa.dev)" and the sources above when you redistribute them.
+The [MIT licence](../LICENSE) covers the v5 pronunciation verifier (`tilawa-v5-word-microscope-int8@1`) and both v3 tracker weights (Full and Lite). You can use, modify and distribute them in commercial apps. Include the copyright and permission notice. The earlier CC BY 4.0 grant for v3 remains available. Third-party materials retain their own terms. See [NOTICE.md](../NOTICE.md).
+
+The older model weights (v2 and 1.0) are released under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Credit "Tilawa (tilawa.dev)" and the sources above when you redistribute them.
 
 The SDK code is MIT.
 

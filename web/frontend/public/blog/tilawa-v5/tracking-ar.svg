@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 400" role="img" font-family="Arial,sans-serif" text-anchor="middle">
+<title>يتابع موضعك كلمةً كلمة</title>
+<style>
+@keyframes follow{0%,24%{transform:translateX(0)}25%,49%{transform:translateX(-195px)}50%,74%{transform:translateX(-390px)}75%,100%{transform:translateX(-585px)}}
+@keyframes scan{from{transform:translateX(85px)}to{transform:translateX(-85px)}}
+@media(prefers-reduced-motion:no-preference){.cursor{animation:follow 4s infinite steps(1)}.scan{animation:scan 2s ease-in-out infinite alternate}}
+</style>
+<rect width="960" height="400" rx="24" fill="#efefeb"/>
+<text x="480" y="77" font-size="36" font-weight="bold" fill="#14151a">يتابع موضعك كلمةً كلمة</text>
+<rect class="cursor" x="681" y="135" width="184" height="143" rx="20" fill="#cdd4ff"/>
+<text x="773" y="224" font-size="55" fill="#101114">ٱلْحَمْدُ</text>
+<text x="578" y="224" font-size="55" fill="#101114">لِلَّهِ</text>
+<text x="383" y="224" font-size="55" fill="#101114">رَبِّ</text>
+<text x="188" y="224" font-size="55" fill="#101114">ٱلْعَٰلَمِينَ</text>
+<text x="480" y="352" fill="#1b29e0" font-size="26" font-weight="bold">Tilawa v3</text>
+</svg>
