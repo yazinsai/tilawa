@@ -104,6 +104,8 @@ export type PronunciationErrorClass =
   | "consonant_zha_dhal"
   | "consonant_kha_ha"
   | "consonant_shin_sin"
+  /** A consonant swap outside the pairs above (و/ف, or any that makes another word of the reference). */
+  | "consonant_other"
   | "missing_shadda"
   | "madd_natural"
   | "tafkheem"

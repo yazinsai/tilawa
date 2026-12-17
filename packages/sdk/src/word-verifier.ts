@@ -55,6 +55,11 @@ const MAX_DROP_GAP_20MS = 20; // 400 ms or less between consonants to avoid scor
 const DROP_VOWEL_LOGP = -2.5; // a peak above ~8% is enough to veto a deletion
 const MIN_LOCAL_DROP_LLR = 2; // require local support even when the early head is very confident
 
+/** Nats by which a word with one consonant replaced must beat the word as written. */
+const WAW_FA_NEED = 5;
+const ATTESTED_SWAP_NEED = 9;
+
+const CONSONANTS = [..."ءبتثجحخدذرزسشصضطظعغفقكلمنهوي"];
 const SHORT_VOWELS = new Set(["a", "i", "u"]);
 const ALL_VOWELS = new Set(["a", "i", "u", "A", "I", "U"]);
 const NASALS = new Set(["ن", "م", "ں"]);
@@ -198,6 +203,45 @@ export function wordCtcPhoneLlr(
   return { llr: bestPeak - expPeak, bestId };
 }
 
+interface ConsonantSwap {
+  word: string;
+  at: number;
+  letter: string;
+  need: number;
+}
+
+const swapCache = new WeakMap<ReferenceIndex, { words: Set<string>; swaps: Map<string, ConsonantSwap[]> }>();
+
+/**
+ * Readings of `word` with one consonant replaced, outside `MAKHARIJ_TABLE`: a word-initial و or ف as the other, and
+ * any replacement that is itself a word of the reference. Two equal letters in a row are left out.
+ */
+function consonantSwaps(index: ReferenceIndex, word: string): ConsonantSwap[] {
+  let cache = swapCache.get(index);
+  if (!cache) {
+    cache = { words: new Set(index.words.map(w => index.phonemes.slice(w.start, w.end))), swaps: new Map() };
+    swapCache.set(index, cache);
+  }
+  let swaps = cache.swaps.get(word);
+  if (!swaps) {
+    swaps = [];
+    for (let at = 0; at < word.length; at++) {
+      const ch = word[at];
+      if (!CONSONANTS.includes(ch) || word[at - 1] === ch || word[at + 1] === ch) continue;
+      for (const letter of CONSONANTS) {
+        if (letter === ch || confusionClass(ch, letter)) continue;
+        const heard = word.slice(0, at) + letter + word.slice(at + 1);
+        const wawFa = at === 0 && (ch + letter === "وف" || ch + letter === "فو");
+        if (wawFa || cache.words.has(heard)) {
+          swaps.push({ word: heard, at, letter, need: wawFa ? WAW_FA_NEED : ATTESTED_SWAP_NEED });
+        }
+      }
+    }
+    cache.swaps.set(word, swaps);
+  }
+  return swaps;
+}
+
 /** Creates a runtime-neutral Tilawa v5 LocalWordMicroscope verifier over any ONNX `InferenceBackend`. */
 export function createWordVerifier(spec: WordVerifierSpec, backend: InferenceBackend): WordVerifier {
   const charToId = new Map<string, number>();
@@ -308,6 +352,28 @@ export function createWordVerifier(spec: WordVerifierSpec, backend: InferenceBac
           const observed = curText.slice(0, position) + curText.slice(position + 1);
           if (site.isExactForm(observed)) continue;
           if (!bestSlip || llr > bestSlip.llr) bestSlip = { llr, errorClass: "short_vowel", observed };
+        }
+      }
+      // A consonant outside the table: compare the whole spelling over every timing, with its neighbours.
+      const swaps = bestSlip || (cfg.classes && !cfg.classes.includes("consonant_other")) ? [] : consonantSwaps(index, curText);
+      if (swaps.length) {
+        const row = (t: number) => logProbs.subarray(t * VOCAB_SIZE, (t + 1) * VOCAB_SIZE);
+        const written = ctcNll(row, ids, 0, t20);
+        const alone = index.isolatedWordForms?.[site.wi] ?? curText;
+        let bestOver = 0;
+        for (const swap of swaps) {
+          const need = cfg.slipNeed ?? swap.need;
+          // No spelling is likelier than certain, so most words stop here.
+          if (written < need) continue;
+          // The word said on its own may have this letter, where its edge is no longer merged with a neighbour.
+          if (alone[swap.at] === swap.letter || alone[swap.at - curText.length + alone.length] === swap.letter) continue;
+          if (site.isExactForm(swap.word)) continue;
+          const heard = ids.slice();
+          heard[curStart + swap.at] = charToId.get(swap.letter)!;
+          const llr = written - ctcNll(row, heard, 0, t20);
+          if (llr < need || (bestSlip && llr - need <= bestOver)) continue;
+          bestOver = llr - need;
+          bestSlip = { llr, errorClass: "consonant_other", observed: swap.word };
         }
       }
       if (bestSlip) {
