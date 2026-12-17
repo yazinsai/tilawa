@@ -3,7 +3,11 @@
 .hero-mushaf .layer { z-index: 3; }
 .hero-mushaf .verse-wrap { pointer-events: none; align-content: end; mask-image: none; padding-block: 0 18px; }
 .hero-mushaf .hint { font-size: 16px; box-shadow: 0 10px 30px -10px rgb(5 8 60 / 0.6); }
-.hero-mushaf .stage { min-height: 58svh; }
+.hero-mushaf .stage { min-height: 58svh; isolation: isolate; }
+.hero-mushaf .stage::before {
+  content: ""; position: absolute; inset: 10% 0 0; z-index: -1; pointer-events: none;
+  background: radial-gradient(closest-side, rgb(110 124 255 / 0.32), transparent);
+}
 .hero-mushaf .dock, .hero-mushaf .notes-wrap { position: relative; z-index: 4; }
 
 /* Until the book's first frame: its silhouette where it opens, sized as layout() in mushaf.ts sizes the pages. */
@@ -35,15 +39,17 @@
 /* Wide screens: the words on the left, the mushaf as large as the hero allows on the right. */
 @media (min-width: 1100px) {
   .hero-mushaf .hero {
-    display: grid; grid-template-columns: minmax(340px, 0.7fr) minmax(0, 1.3fr);
-    grid-template-rows: auto minmax(0, 1fr) auto auto; column-gap: clamp(24px, 3vw, 56px);
+    display: grid; grid-template-columns: minmax(350px, 0.8fr) minmax(0, 1.2fr);
+    grid-template-rows: auto 1fr auto 0.66fr; column-gap: clamp(24px, 3vw, 56px);
     height: calc(100svh - 35px); min-height: 680px;
   }
+  body.hero-mushaf[data-view="idle"] .hero { height: calc(100svh - 185px); min-height: clamp(610px, 43vw, 760px); }
+  .hero-mushaf h1 span { display: block; }
   .hero-mushaf .top { grid-column: 1 / -1; }
-  body.hero-mushaf h1 { grid-column: 1; grid-row: 2; align-self: end; font-size: clamp(44px, 4.4vw, 76px); padding-bottom: 28px; }
+  body.hero-mushaf h1 { grid-column: 1; grid-row: 2; align-self: end; font-size: clamp(44px, 4vw, 76px); font-stretch: 96%; line-height: 1.06; padding-bottom: 12px; }
   .hero-mushaf .stage { grid-column: 2; grid-row: 2 / 5; margin-block: 0; margin-inline: 0 calc(var(--pad) * -1); min-height: 0; }
   .hero-mushaf .notes-wrap { grid-column: 1; grid-row: 3; }
-  .hero-mushaf .dock { grid-column: 1; grid-row: 4; padding-bottom: 8px; }
+  .hero-mushaf .dock { grid-column: 1; grid-row: 4; align-self: start; padding-bottom: 8px; }
   .hero-mushaf .view { flex-direction: column; align-items: flex-start; gap: 14px; }
   .hero-mushaf #view-idle .demo-note { margin: 0; text-align: start; max-width: 26em; }
   .hero-mushaf #view-listening .live { order: 0; margin: 0; }
@@ -53,7 +59,7 @@
 
 /* Wide screens, during a take: the mushaf takes the whole width, centred, and the camera comes in on the page. */
 @media (min-width: 1100px) {
-  body.hero-mushaf:not([data-view="idle"]) .hero { grid-template-columns: minmax(0, 1fr); }
+  body.hero-mushaf:not([data-view="idle"]) .hero { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto auto; }
   body.hero-mushaf:not([data-view="idle"]) .stage { grid-column: 1; grid-row: 2; margin-inline: calc(var(--pad) * -1); }
   body.hero-mushaf:not([data-view="idle"]) .layer { padding-inline: var(--pad); }
   body.hero-mushaf:not([data-view="idle"]) .notes-wrap { grid-column: 1; grid-row: 3; }
@@ -64,10 +70,17 @@
 
 /* Phones: a smaller headline, so the page can take the width of the screen. */
 @media (max-width: 799px) {
-  body.hero-mushaf h1 { font-size: clamp(26px, 7.6vw, 34px); padding-block: 4px 10px; }
+  body.hero-mushaf h1 { font-size: clamp(28px, 8vw, 36px); line-height: 1.04; padding-block: 6px 12px; }
   .hero-mushaf .stage { min-height: 52svh; }
   /* Reading in close, the lines fade in below the place and the missed-word note, not under them. */
   .mushaf.leaning canvas {
     mask-image: linear-gradient(transparent calc(var(--lift, 0px) + 22px), #000 calc(var(--lift, 0px) + 58px), #000 calc(100% - 46px), transparent);
   }
 }
+
+@media (max-width: 379px) and (max-height: 640px) {
+  body.hero-mushaf[data-view="idle"] .stage { min-height: 42svh; }
+}
+
+/* Arabic joins and carries marks: keep its headline untracked, with room between lines. */
+html[lang="ar"] body.hero-mushaf h1 { letter-spacing: 0; line-height: 1.3; }
