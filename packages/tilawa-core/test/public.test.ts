@@ -44,7 +44,8 @@ describe("package", () => {
       "ALL_CLASSES", "DEFAULTS", "EVENT_SCHEMA_VERSION", "MEMORIZATION_CLASSES", "MODEL_BUDGET_BYTES", "MODEL_REGISTRY",
       "MODEL_REGISTRY_V1", "MODEL_REGISTRY_V2", "MicrophoneError", "ModelBudgetError", "ModelIntegrityError", "REFERENCE", "REFERENCES",
       "SDK_VERSION", "SessionEndedError",
-      "TilawaLoadError", "ayahsRecited", "createEngine", "fetchModel", "loadReferenceIndex", "memoryStorage", "ortBackend", "withBase",
+      "TilawaLoadError", "ayahsRecited", "createEngine", "createWordVerifier", "fetchModel", "fetchWordVerifier",
+      "loadReferenceIndex", "memoryStorage", "ortBackend", "verifierKey", "withBase",
     ]);
     for (const f of ["index.ts", "session.ts", "tilawa.ts", "recited.ts", "defaults.ts", "errors.ts", "registry.ts", "telemetry.ts"])
       expect(readFileSync(pkgFile(`src/${f}`), "utf8"), f).not.toMatch(/from "(node:|onnxruntime)/);

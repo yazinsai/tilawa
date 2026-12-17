@@ -128,6 +128,32 @@ export interface CheckerOptions {
    */
   mode?: "memorization" | "pronunciation";
   pronunciation?: PronunciationConfig;
+  /**
+   * Tilawa v5: delegate per-word vowel, letter, shadda and tajweed scoring to an external local word-level acoustic
+   * verifier (`LocalWordMicroscope`) while keeping duration-based madd checks synchronous inside the checker.
+   */
+  externalPronunciationVerifier?: boolean;
+}
+
+/** One completed aligned word queued for the Tilawa v5 local word-level acoustic verifier. */
+export interface CompletedPronunciationWord {
+  wi: number;
+  prevWi: number | null;
+  nextWi: number | null;
+  cropStartFrame40: number;
+  cropEndFrame40: number;
+  confidence: number;
+  boundary: WordBoundaryState;
+  occurrence: number;
+  isExactForm: (heard: string) => boolean;
+}
+
+/** One verified pronunciation or tajweed judgment produced by the external v5 word verifier. */
+export interface VerifiedPronunciationJudgment {
+  wi: number;
+  occurrence: number;
+  siteKey: string;
+  judgment: PronunciationJudgment;
 }
 
 export interface Checker {
@@ -139,6 +165,10 @@ export interface Checker {
   mistakes(): CheckerEvent[];
   /** Tilawa-v2: duration ratios measured so far (empty unless enabled and the evidence carries `timing`). */
   durations(): readonly DurationRatio[];
+  /** Tilawa-v5: completed aligned words ready for the external word verifier (empty unless enabled). */
+  drainPronunciationWords(): CompletedPronunciationWord[];
+  /** Tilawa-v5: records judgments from the external word verifier and returns the emitted `CheckerEvent`s. */
+  applyPronunciationJudgments(judgments: readonly VerifiedPronunciationJudgment[]): CheckerEvent[];
 }
 
 /** Leaving the current place for any word start in the window: a restart or repeat (back) or a skip (ahead). */
@@ -2094,15 +2124,15 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
         wordLocal: true,
       });
     }
-    // Attested -ن case-ending swaps and imperfect-verb prefix swaps (تستوي ↔ يستوي) stay below the two-hard-edit bar,
-    // so propose them when inter1 evidence is available.
+    // Attested -ن case-ending swaps, short case-vowel swaps, and imperfect-verb prefix swaps (تستوي ↔ يستوي) stay
+    // below the two-hard-edit bar, so propose them when inter1 evidence is available.
     if (heads.hasInter1) for (let i = 0; i < settled.length; i++) {
       const v = settled[i], wi = v.word;
       if (v.covered !== length(wi) || v.obsTo <= v.obsFrom || decided.has(wi) || issues.has(wi) || candidates.some(c => c.word === wi)) continue;
       if (obs.slice(v.obsFrom, v.obsTo).some(p => p.junk)) continue;
       // Another visit heard as written is a repeat or a self-correction.
       if (settled.some(o => o !== v && o.word === wi && lexical.matches(wi, heard(o)))) continue;
-      for (const group of [lexical.caseEndingSwaps(wi), lexical.prefixSwaps(wi)]) {
+      for (const group of [lexical.caseEndingSwaps(wi), lexical.caseVowelSwaps(wi), lexical.prefixSwaps(wi)]) {
         if (!group) continue;
         for (const swap of group.swaps) {
           candidates.push({
@@ -3076,9 +3106,31 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
   };
 
   const pronunciationCfg = options.mode === "pronunciation" ? (options.pronunciation ?? {}) : null;
+  const externalPronVerifier = !!(pronunciationCfg && options.externalPronunciationVerifier);
   const allowedPronunciation = pronunciationCfg?.classes ? new Set(pronunciationCfg.classes) : null;
   /** Sites already judged, per occurrence: a word, a duration site, or a tajweed site. */
   const judgedSites = new Set<string>();
+  /** Tilawa-v5: completed aligned words queued for the external LocalWordMicroscope verifier. */
+  const queuedPronWords = new Set<string>();
+  const pendingPronWords: CompletedPronunciationWord[] = [];
+  const emitPronJudgment = (
+    out: CheckerEvent[], wi: number, occ: number, key: string, j: PronunciationJudgment | null,
+  ) => {
+    const fullKey = `${occ}:${key}`;
+    if (judgedSites.has(fullKey) || open.has(wi) || decided.has(wi)) return;
+    judgedSites.add(fullKey);
+    if (!j || (allowedPronunciation && !allowedPronunciation.has(j.errorClass))) return;
+    const e: CheckerEvent = {
+      type: "checker", v: EVENT_SCHEMA_VERSION, id: `${words[wi].surah}:${words[wi].ayah}:${words[wi].word}#${++seq}`,
+      timeMs: nowMs, state: j.state, errorClass: j.errorClass, location: toRef(wi),
+      expected: j.expected ?? ref.slice(words[wi].start, words[wi].end),
+      ...(j.observed !== undefined ? { observed: j.observed } : {}),
+      confidence: j.confidence, ...(occurrencesOn ? { occurrence: occ } : {}),
+      ...(j.madd ? { madd: j.madd } : {}),
+    };
+    emitted.push(e);
+    out.push(e);
+  };
   /**
    * Pronunciation Mode: judge the aligned words without a memorization issue, once each, after their right context
    * landed. `alignedObs` is the pre-commit window `steps` indexes into.
@@ -3088,23 +3140,14 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
   ) => {
     const cfg = pronunciationCfg!;
     const report = (wi: number, key: string, judge: () => PronunciationJudgment | null) => {
-      key = `${occurrence}:${key}`;
-      if (judgedSites.has(key) || open.has(wi) || decided.has(wi)) return;
-      judgedSites.add(key);
-      const j = judge();
-      if (!j || (allowedPronunciation && !allowedPronunciation.has(j.errorClass))) return;
-      const e: CheckerEvent = {
-        type: "checker", v: EVENT_SCHEMA_VERSION, id: `${words[wi].surah}:${words[wi].ayah}:${words[wi].word}#${++seq}`,
-        timeMs: nowMs, state: j.state, errorClass: j.errorClass, location: toRef(wi),
-        expected: j.expected ?? ref.slice(words[wi].start, words[wi].end),
-        ...(j.observed !== undefined ? { observed: j.observed } : {}),
-        confidence: j.confidence, ...(occurrencesOn ? { occurrence } : {}),
-        ...(j.madd ? { madd: j.madd } : {}),
-      };
-      emitted.push(e);
-      out.push(e);
+      const fullKey = `${occurrence}:${key}`;
+      if (judgedSites.has(fullKey) || open.has(wi) || decided.has(wi)) return;
+      emitPronJudgment(out, wi, occurrence, key, judge());
     };
-    for (const r of measured) report(index.wordAt(r.ref), `d${r.ref}@${r.from}`, () => scoreDurationSlip(r, heads.stats(r.from >> 1, (r.to + 1) >> 1).confMean, cfg));
+    for (const r of measured) {
+      if (externalPronVerifier && r.kind !== "madd") continue;
+      report(index.wordAt(r.ref), `d${r.ref}@${r.from}`, () => scoreDurationSlip(r, heads.stats(r.from >> 1, (r.to + 1) >> 1).confMean, cfg));
+    }
     // A word is read once every phone of it was heard, with no insertion or deletion inside it.
     const heardAt = new Map<number, number[]>();
     const broken = new Set<number>();
@@ -3117,6 +3160,43 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
       } else if (s.op === "del") broken.add(index.wordAt(s.ref));
       else if (s.op === "ins" && s.at < ref.length && words[index.wordAt(s.at)].start < s.at) broken.add(index.wordAt(s.at));
     }
+    if (externalPronVerifier) {
+      const { wordSpans } = stepWordSpans(alignedObs);
+      for (const [wi, at] of heardAt) {
+        if (!at.length || open.has(wi) || decided.has(wi)) continue;
+        // Wait until the next word has landed (or end of session) so right context is present inside the 3-word crop.
+        const nextWordReady = wi + 1 < words.length && words[wi + 1].surah === words[wi].surah && heardAt.has(wi + 1) && reached >= words[wi + 1].end - 1;
+        if (!final && !nextWordReady && reached < words[wi].end + 2) continue;
+        const qk = `${occurrence}:wv:${wi}`;
+        if (queuedPronWords.has(qk)) continue;
+        const span = wordSpans.get(wi);
+        if (!span) continue;
+        const ai = ayahOf[wi];
+        const isAyahFirst = wi === ayahFirst[ai];
+        const isAyahLast = wi === ayahLast[ai];
+        const boundary: WordBoundaryState = {
+          pausedBefore: span.prevLastObs < 0 || isPausedBetween(alignedObs, span.prevLastObs, span.firstObs, isAyahFirst ? 80 : 160, isAyahFirst ? 160 : 200),
+          pausedAfter: span.nextFirstObs < 0 ? final : isPausedBetween(alignedObs, span.lastObs, span.nextFirstObs, isAyahLast ? 80 : 160, isAyahLast ? 160 : 200),
+          waslVowel: waslVowelAfter(alignedObs, span.lastObs),
+        };
+        const prevAt = !boundary.pausedBefore && wi > 0 && words[wi - 1].surah === words[wi].surah ? heardAt.get(wi - 1) : undefined;
+        const nextAt = !boundary.pausedAfter && wi + 1 < words.length && words[wi + 1].surah === words[wi].surah ? heardAt.get(wi + 1) : undefined;
+        const prevWi = prevAt?.length ? wi - 1 : null;
+        const nextWi = nextAt?.length ? wi + 1 : null;
+        const firstObsIdx = prevAt?.length ? prevAt[0] : at[0];
+        const lastObsIdx = nextAt?.length ? nextAt[nextAt.length - 1] : at[at.length - 1];
+        const cropStartFrame40 = alignedObs[firstObsIdx].start;
+        const cropEndFrame40 = alignedObs[lastObsIdx + 1]?.start ?? alignedObs[lastObsIdx].end + 1;
+        const f0 = alignedObs[at[0]].start, f1 = alignedObs[at.at(-1)! + 1]?.start ?? alignedObs[at.at(-1)!].end + 1;
+        const confidence = heads.stats(f0, f1).confMean ?? at.reduce((a, k) => a + alignedObs[k].conf, 0) / at.length;
+        queuedPronWords.add(qk);
+        pendingPronWords.push({
+          wi, prevWi, nextWi, cropStartFrame40, cropEndFrame40, confidence, boundary, occurrence,
+          isExactForm: (heard: string) => lexical.isExactForm(wi, heard),
+        });
+      }
+      return;
+    }
     const ids = (t: string) => [...t].map((p) => tokenId.get(p) ?? 0);
     for (const [wi, at] of heardAt) {
       const expected = ref.slice(words[wi].start, words[wi].end);
@@ -3124,7 +3204,7 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
       if (!frames || broken.has(wi) || at.length !== expected.length || !(final || reached >= words[wi].end)) continue;
       const f0 = alignedObs[at[0]].start, f1 = alignedObs[at.at(-1)! + 1]?.start ?? alignedObs[at.at(-1)!].end + 1;
       if (f0 < frames.startFrame || f1 > frames.endFrame) continue;
-      if (heard !== expected) {
+      if (heard !== expected && !lexical.isExactForm(wi, heard)) {
         report(wi, `w${wi}`, () => {
           const e = heads.inter1Nll(ids(expected), f0, f1), h = heads.inter1Nll(ids(heard), f0, f1);
           const conf = heads.stats(f0, f1).confMean ?? at.reduce((a, k) => a + alignedObs[k].conf, 0) / at.length;
@@ -3279,6 +3359,14 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
     },
     durations() {
       return durations?.all() ?? [];
+    },
+    drainPronunciationWords() {
+      return pendingPronWords.splice(0, pendingPronWords.length);
+    },
+    applyPronunciationJudgments(judgments) {
+      const out: CheckerEvent[] = [];
+      for (const item of judgments) emitPronJudgment(out, item.wi, item.occurrence, item.siteKey, item.judgment);
+      return out;
     },
   };
 }

@@ -55,8 +55,10 @@ export type { AyahRef, PhraseAsset, ReferenceAsset, ReferenceAssetV3, ReferenceI
 export { withBase } from "./runtime/registry.js";
 export { MODEL_REGISTRY, MODEL_REGISTRY_V2, MODEL_REGISTRY_V1 } from "./registry.js";
 export type { ModelSet } from "./registry.js";
-export { MODEL_BUDGET_BYTES, fetchModel, memoryStorage } from "./runtime/models.js";
-export type { FetchModelOptions, FetchedModel, ModelRegistry, ModelStorage, ModelTier, TierName } from "./runtime/models.js";
+export { MODEL_BUDGET_BYTES, fetchModel, fetchWordVerifier, memoryStorage, verifierKey } from "./runtime/models.js";
+export type { FetchModelOptions, FetchWordVerifierOptions, FetchedModel, FetchedWordVerifier, ModelRegistry, ModelStorage, ModelTier, TierName } from "./runtime/models.js";
+export { createWordVerifier } from "./runtime/word-verifier.js";
+export type { WordVerifier, WordVerifierSpec } from "./runtime/word-verifier.js";
 export { ortBackend } from "./runtime/ort.js";
 export type { OrtModule } from "./runtime/ort.js";
 export type { InferenceBackend, LoadedModel, ModelManifest, StateSpec, Tensor } from "./runtime/model.js";

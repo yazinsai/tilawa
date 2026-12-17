@@ -203,6 +203,44 @@ export async function prepare(o) {
     await placeText(out, join(rel, "manifest.json"), `${JSON.stringify(t.manifest, null, 1)}\n`, written);
   }
 
+  const v = d.registry.verifier;
+  if (v) {
+    const vRel = join("models", v.id, v.version);
+    const vFile = v.file;
+    let vSrc = null;
+    let vCleanup = null;
+    if (o.modelsDir) {
+      const dir = resolve(o.modelsDir);
+      vSrc = [
+        join(dir, v.id, v.version, vFile),
+        join(dir, `${v.id}-${v.version}`, vFile),
+        join(dir, `${v.id}.onnx`),
+        join(dir, `${v.id}-${v.version}.onnx`),
+        join(dir, "word-verifier.onnx"),
+      ].find((p) => existsSync(p)) ?? null;
+    } else if (o.modelsUrl) {
+      vSrc = vCleanup = join(out, `.download-${v.id}-${v.version}.onnx`);
+    }
+    if (vSrc) {
+      try {
+        if (o.modelsUrl) {
+          const url = /\{(id|version|file)\}/.test(o.modelsUrl)
+            ? o.modelsUrl.replaceAll("{id}", v.id).replaceAll("{version}", v.version).replaceAll("{file}", vFile)
+            : `${o.modelsUrl.replace(/\/?$/, "/")}models/${v.id}/${v.version}/${vFile}`;
+          await download(url, vSrc, log);
+        }
+        await verify(vSrc, v, `${v.id}@${v.version}`);
+        log(`verifier ${v.id}@${v.version}`);
+        await place(out, join(vRel, vFile), vSrc, v, written);
+      } catch (e) {
+        if (e instanceof AssetError && /sha256 mismatch|bytes, the registry says/.test(e.message)) throw e;
+        log(`verifier ${v.id}@${v.version} skipped (${e instanceof Error ? e.message : e})`);
+      } finally {
+        if (vCleanup) await rm(vCleanup, { force: true });
+      }
+    }
+  }
+
   log(`reference ${d.reference.rel}`);
   let refSrc = d.reference.path;
   let refCleanup = null;

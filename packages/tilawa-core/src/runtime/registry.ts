@@ -12,5 +12,10 @@ export const MODEL_REGISTRY: ModelRegistry = { ...registry as ModelRegistry, aux
 
 export function withBase(r: ModelRegistry, base: string): ModelRegistry {
   const root = base.endsWith("/") ? base : `${base}/`;
-  return { ...r, tiers: r.tiers.map((t) => ({ ...t, base: /^[a-z]+:/.test(t.base) ? t.base : root + t.base })) };
+  const resolve = (u: string) => (/^[a-z]+:/.test(u) ? u : root + u);
+  return {
+    ...r,
+    tiers: r.tiers.map((t) => ({ ...t, base: resolve(t.base) })),
+    ...(r.verifier ? { verifier: { ...r.verifier, base: resolve(r.verifier.base) } } : {}),
+  };
 }
