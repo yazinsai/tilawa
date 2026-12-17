@@ -15,6 +15,13 @@ export interface ListenerOptions {
    * single-head model has none, and its evidence is unchanged.
    */
   heads?: boolean;
+  /**
+   * Keep a rolling buffer of recent 10 ms fbank frames for the Tilawa v5 local word verifier (`fbankSlice`).
+   * Default false (~640 KB when enabled with default 20 s history).
+   */
+  keepFbank?: boolean;
+  /** Maximum 10 ms fbank frames retained when `keepFbank` is true. Default 2000 (20 s). */
+  fbankHistoryFrames?: number;
 }
 
 /** Tilawa-v2 head names in one streaming graph (`modal/v2_student_export.py`). */
@@ -34,6 +41,11 @@ export interface Listener {
   readonly frames: number;
   /** Output frames before this one are final: every phoneme starting earlier has been returned. */
   readonly decoded: number;
+  /**
+   * Flat `[endFrame10ms - startFrame10ms, mels]` slice of 10 ms fbank frames when `keepFbank` is enabled, or null
+   * if unavailable or evicted from the rolling history.
+   */
+  fbankSlice(startFrame10ms: number, endFrame10ms: number): Float32Array | null;
 }
 
 const round4 = (x: number) => Math.round(x * 1e4) / 1e4;
@@ -58,6 +70,19 @@ export function createListener(model: LoadedModel, options: ListenerOptions = {}
   let feats: Float32Array[] = [];
   let consumed = 0;
   let fbankFrames = 0;
+  const keepFbank = !!options.keepFbank;
+  const maxHistory = options.fbankHistoryFrames ?? 2000;
+  let fbankRing: Float32Array[] = [];
+  let fbankRingStart = 0;
+  const pushFbankHistory = (frames: Float32Array[]) => {
+    if (!keepFbank || !frames.length) return;
+    for (const f of frames) fbankRing.push(f);
+    const excess = fbankRing.length - maxHistory;
+    if (excess > 256) {
+      fbankRing = fbankRing.slice(excess);
+      fbankRingStart += excess;
+    }
+  };
   /** Output frames decoded so far, and the first frame not yet emitted. */
   let outFrames = 0;
   let emitted = 0;
@@ -200,6 +225,17 @@ export function createListener(model: LoadedModel, options: ListenerOptions = {}
     get decoded() {
       return emitted;
     },
+    fbankSlice(startFrame10ms, endFrame10ms) {
+      if (!keepFbank) return null;
+      const a = Math.floor(startFrame10ms);
+      const b = Math.floor(endFrame10ms);
+      if (b <= a || a < fbankRingStart || b > fbankRingStart + fbankRing.length) return null;
+      const mels = m.fbank.mels;
+      const out = new Float32Array((b - a) * mels);
+      const base = a - fbankRingStart;
+      for (let i = 0; i < b - a; i++) out.set(fbankRing[base + i], i * mels);
+      return out;
+    },
     async push(samples, sampleRate) {
       if (sampleRate !== m.sampleRate) {
         if (!resampler || resampler.from !== sampleRate) resampler = new Resampler(sampleRate, m.sampleRate);
@@ -208,6 +244,7 @@ export function createListener(model: LoadedModel, options: ListenerOptions = {}
       const f = fbank.push(samples);
       fbankFrames += f.length;
       feats.push(...f);
+      pushFbankHistory(f);
       if (wantHeads && (multi || outFrames === 0)) for (const x of f) snrFrames.push(snr.push(x));
       await drain();
       return flush(false);
@@ -217,6 +254,7 @@ export function createListener(model: LoadedModel, options: ListenerOptions = {}
         const f = fbank.push(resampler.flush());
         fbankFrames += f.length;
         feats.push(...f);
+        pushFbankHistory(f);
         if (wantHeads && (multi || outFrames === 0)) for (const x of f) snrFrames.push(snr.push(x));
       }
       const total = outputsFor(fbankFrames);
