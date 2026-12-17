@@ -1,5 +1,6 @@
 import type { ErrorClass } from "../engine/index.js";
 import type { ModelManifest } from "./model.js";
+import type { WordVerifierSpec } from "./word-verifier.js";
 
 /** PLAN.md: every tier a device holds, together, within 200 MB. */
 export const MODEL_BUDGET_BYTES = 200 * 1024 * 1024;
@@ -24,6 +25,8 @@ export interface ModelTier {
 export interface ModelRegistry {
   schema: 1;
   tiers: ModelTier[];
+  /** Optional Tilawa v5 local word-level acoustic verifier (2.2 MB int8 ONNX) for Pronunciation Mode. */
+  verifier?: WordVerifierSpec;
   auxiliary?: {
     id: string; purpose: "seam-insertion"; precision: "float32"; inventory: string;
     file: string; bytes: number; sha256: string;
@@ -114,6 +117,43 @@ async function sha256(bytes: Uint8Array): Promise<string | null> {
   if (!subtle) return null;
   const d = new Uint8Array(await subtle.digest("SHA-256", bytes as Uint8Array<ArrayBuffer>));
   return Array.from(d, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+export const verifierKey = (v: WordVerifierSpec) => `${v.id}@${v.version}/${v.file}`;
+
+export interface FetchWordVerifierOptions {
+  verifier: WordVerifierSpec;
+  storage: ModelStorage;
+  fetch?: (url: string) => Promise<Response>;
+  onProgress?: (loaded: number, total: number) => void;
+}
+
+export interface FetchedWordVerifier {
+  verifier: WordVerifierSpec;
+  bytes: Uint8Array;
+  fromCache: boolean;
+}
+
+/** Fetches and SHA-256-verifies the Tilawa v5 word verifier ONNX into `storage` (cached on subsequent loads). */
+export async function fetchWordVerifier(o: FetchWordVerifierOptions): Promise<FetchedWordVerifier> {
+  const v = o.verifier;
+  const key = verifierKey(v);
+  const cached = await o.storage.get(key);
+  if (cached && cached.length === v.bytes) return { verifier: v, bytes: cached, fromCache: true };
+  if (cached) await o.storage.delete(key);
+
+  const fetchFn = o.fetch ?? ((u: string) => fetch(u));
+  const res = await fetchFn(v.base + v.file);
+  if (!res.ok) throw new Error(`${res.status} fetching ${v.base + v.file}`);
+  const bytes = await readAll(res, v.bytes, o.onProgress);
+  if (bytes.length !== v.bytes) throw new ModelIntegrityError(`Truncated ${key}: ${bytes.length} of ${v.bytes} bytes`);
+  const digest = await sha256(bytes);
+  if (digest !== null && digest !== v.sha256) throw new ModelIntegrityError(`Checksum mismatch for ${key}`);
+
+  const held = (await o.storage.keys()).filter((k) => k !== key && k.startsWith(`${v.id}@`));
+  for (const k of held) await o.storage.delete(k);
+  await o.storage.put(key, bytes);
+  return { verifier: v, bytes, fromCache: false };
 }
 
 export function memoryStorage(): ModelStorage {

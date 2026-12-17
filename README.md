@@ -1,11 +1,9 @@
 # Tilawa
 
 > [!IMPORTANT]
-> **2.4 is out... and Tilawa finally does tajweed!** Turn on Pronunciation Mode and it listens for madd, shadda, ghunna, qalqalah and letters from the wrong makhraj, right as you recite.
+> **SDK 2.5 adds the Tilawa V5 word verifier.** In Pronunciation Mode it checks the sound of each word on the device. To reduce false missing-shadda warnings, it listens across the held consonant and accounts for pauses before words that would normally join.
 >
-> It also stays quiet when you get it right. We ran it over 32 professional reciters: only 1 or 2 notes per 1,000 words (it used to be ~300!). And it knows some madds are optional, so it won't nag you about how long you hold those.
->
-> Bonus: it now catches a changed word ending, like saying مؤمنون instead of مؤمنين. Full details in the [changelog](https://github.com/yazinsai/tilawa/blob/main/packages/tilawa-core/CHANGELOG.md).
+> The verifier downloads once alongside the v3 listener (about 2.2 MB extra). Pass `wordVerifier: false` to `createTilawa` to skip the download. See the [changelog](https://github.com/yazinsai/tilawa/blob/main/packages/tilawa-core/CHANGELOG.md).
 >
 > The Tilawa v3 models (68 MB `full`, 25 MB `lite`, since 2.2) follow the reciter word by word (68–70 ms median word-start timing) and catch memorization mistakes as you recite: wrong, missed and extra words, and skipped passages. On 388 held-out learner clips, **98.3%** of warnings were real mistakes with **0 false warnings on 225 clean clips**, catching **81.4%** (`full`) / **82.9%** (`lite`) of mistakes. The API and event schema are unchanged from 2.0.
 >
@@ -31,7 +29,7 @@ npm i @tilawa/core onnxruntime-node  # Node
 Native apps (experimental) run the same engine, with the same sessions and events:
 
 - **iOS and macOS:** add `https://github.com/yazinsai/tilawa` in Swift Package Manager, product `Tilawa`. See the [Swift SDK](https://github.com/yazinsai/tilawa/blob/main/packages/tilawa-swift/README.md).
-- **Android:** `implementation("dev.tilawa:tilawa-android:2.4.0")`, from Maven Central. See the [Android SDK](https://github.com/yazinsai/tilawa/blob/main/packages/tilawa-android/README.md).
+- **Android:** `implementation("dev.tilawa:tilawa-android:2.5.0")`, from Maven Central. See the [Android SDK](https://github.com/yazinsai/tilawa/blob/main/packages/tilawa-android/README.md).
 - **Flutter:** `flutter pub add tilawa_sdk`. See the [Flutter plugin](https://github.com/yazinsai/tilawa/blob/main/packages/tilawa-flutter/README.md).
 
 In the browser, onnxruntime-web's `.wasm` files load from `https://tilawa.dev/v3/runtime/ort/<your onnxruntime-web version>/` by default. The versions hosted there are listed in [`/v3/manifest.json`](https://tilawa.dev/v3/manifest.json) (1.30.0 at the time of writing). For any other version, pass `wasmPaths` or [self-host](https://github.com/yazinsai/tilawa/blob/main/docs/self-hosting.md).

@@ -91,6 +91,8 @@ export type MemorizationErrorClass = "wrong_word" | "omitted_word" | "added_word
 
 export type PronunciationErrorClass =
   | "short_vowel"
+  | "long_vowel"
+  | "vowel_length"
   | "consonant_h_ha"
   | "consonant_ain_hamza"
   | "consonant_sad_sin"
@@ -99,6 +101,9 @@ export type PronunciationErrorClass =
   | "consonant_qaf_kaf"
   | "consonant_dhal_zay"
   | "consonant_tha_sin"
+  | "consonant_zha_dhal"
+  | "consonant_kha_ha"
+  | "consonant_shin_sin"
   | "missing_shadda"
   | "madd_natural"
   | "tafkheem"

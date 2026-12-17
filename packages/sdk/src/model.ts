@@ -1,4 +1,5 @@
 import type { ErrorClass, PhonemeEvidence } from "@tilawa/core";
+import type { WordVerifier } from "./word-verifier.js";
 
 export interface StateSpec {
   name: string;
@@ -70,4 +71,6 @@ export interface LoadedModel {
   supported: ErrorClass[];
   /** Declared fp32 KD teacher; primary streaming outputs are preserved. */
   insertionTeacher?: { decode(samples: Float32Array, k: number): Promise<PhonemeEvidence> };
+  /** Tilawa v5 local word-level acoustic verifier (`LocalWordMicroscope`) for Pronunciation Mode. */
+  wordVerifier?: WordVerifier;
 }

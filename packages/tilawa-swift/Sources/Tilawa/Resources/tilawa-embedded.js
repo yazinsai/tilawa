@@ -33,6 +33,7 @@ var Tilawa = (() => {
   };
   var ModelIntegrityError = class extends Error {
   };
+  var verifierKey = (v) => `${v.id}@${v.version}/${v.file}`;
 
   // src/errors.ts
   var SessionEndedError = class extends Error {
@@ -4253,6 +4254,18 @@ var Tilawa = (() => {
       caseSwapCache.set(wi, result);
       return result;
     };
+    const caseVowelSwaps = (wi) => {
+      const w = words[wi], next = words[wi + 1];
+      if (!atomic || !next || next.surah !== w.surah || next.ayah !== w.ayah) return null;
+      const raw = word(wi);
+      const tanwin = /[\u064b-\u064d\u08f0-\u08f2]/.test(index.wordText?.[wi] ?? "");
+      const pos = "aiu".includes(raw.at(-1) ?? "") ? raw.length - 1 : tanwin && raw.length > 2 && "\u0646\u06BA".includes(raw.at(-1)) && "aiu".includes(raw.at(-2)) ? raw.length - 2 : -1;
+      if (pos < 0 || consonantsOf(form(raw)).length < 2) return null;
+      const written = ownRawOf(wi);
+      const swaps = [..."aiu"].filter((v) => v !== raw[pos]).map((v) => raw.slice(0, pos) + v + raw.slice(pos + 1)).filter((f) => !written.includes(f)).map((f) => ({ observed: f, forms: [f] }));
+      return swaps.length ? { written, swaps } : null;
+    };
+    const isExactForm = (wi, heard) => ownRawOf(wi).includes(heard);
     const getAttestedWordsBare = () => {
       if (attestedWordsBareCache) return attestedWordsBareCache;
       const out = /* @__PURE__ */ new Set();
@@ -4316,6 +4329,8 @@ var Tilawa = (() => {
       matches,
       ending,
       caseEndingSwaps,
+      caseVowelSwaps,
+      isExactForm,
       prefixSwaps,
       droppedSuffixes,
       surplusWord,
@@ -4800,11 +4815,23 @@ var Tilawa = (() => {
     { sounds: "\u0639\u0621", errorClass: "consonant_ain_hamza" },
     { sounds: "\u0630\u0632\u062F", errorClass: "consonant_dhal_zay" },
     { sounds: "\u062B\u0633\u062A", errorClass: "consonant_tha_sin" },
-    { sounds: "aiu", errorClass: "short_vowel" }
+    { sounds: "\u0638\u0630\u0632\u0636", errorClass: "consonant_zha_dhal" },
+    { sounds: "\u062E\u062D\u063A", errorClass: "consonant_kha_ha" },
+    { sounds: "\u0634\u0633", errorClass: "consonant_shin_sin" },
+    { sounds: "aiu", errorClass: "short_vowel" },
+    { sounds: "AIU", errorClass: "long_vowel" },
+    { sounds: "Aa", errorClass: "vowel_length" },
+    { sounds: "Ii", errorClass: "vowel_length" },
+    { sounds: "Uu", errorClass: "vowel_length" }
   ];
-  var CONFUSION = new Map(
-    MAKHARIJ_TABLE.flatMap(({ sounds, errorClass }) => [...sounds].flatMap((a) => [...sounds].filter((b) => b !== a).map((b) => [a + b, errorClass])))
-  );
+  var CONFUSION = /* @__PURE__ */ new Map();
+  for (const { sounds, errorClass } of MAKHARIJ_TABLE) {
+    for (const a of sounds) {
+      for (const b of sounds) {
+        if (a !== b && !CONFUSION.has(a + b)) CONFUSION.set(a + b, errorClass);
+      }
+    }
+  }
   var confusionClass = (expected, heard) => CONFUSION.get(expected + heard) ?? null;
   var MADD_HARAKAT = {
     1: { name: "tabii", min: 2, max: 2 },
@@ -4827,13 +4854,16 @@ var Tilawa = (() => {
     qalqalah: ["none", "sughra", "kubra"]
   };
   var state = (conf, cfg) => conf !== void 0 && conf >= (cfg.minConf ?? 0.75) ? "confirmed" : "uncertain";
+  var VOWEL_CLASSES = /* @__PURE__ */ new Set(["short_vowel", "long_vowel", "vowel_length"]);
   function scorePhonemeSlip(input, cfg = {}) {
     const { expected, heard } = input;
     if (expected.length !== heard.length) return null;
     const at = [...expected].flatMap((p, i) => p !== heard[i] ? [i] : []);
-    if (at.length !== 1) return null;
-    const errorClass = confusionClass(expected[at[0]], heard[at[0]]);
-    if (!errorClass) return null;
+    if (at.length === 0 || at.length > 2) return null;
+    const classes = at.map((i) => confusionClass(expected[i], heard[i]));
+    if (classes.some((c) => !c)) return null;
+    if (at.length === 2 && !classes.every((c) => VOWEL_CLASSES.has(c))) return null;
+    const errorClass = classes[0];
     const alpha = cfg.alpha ?? 0.5, need = cfg.slipNeed ?? 5;
     const inter1 = input.llrInter1 !== null && Number.isFinite(input.llrInter1) ? input.llrInter1 : null;
     const fused = inter1 === null ? input.llrFinal : alpha * input.llrFinal + (1 - alpha) * inter1;
@@ -6565,7 +6595,7 @@ var Tilawa = (() => {
         if (v.covered !== length(wi) || v.obsTo <= v.obsFrom || decided.has(wi) || issues.has(wi) || candidates.some((c) => c.word === wi)) continue;
         if (obs.slice(v.obsFrom, v.obsTo).some((p) => p.junk)) continue;
         if (settled2.some((o) => o !== v && o.word === wi && lexical.matches(wi, heard(o)))) continue;
-        for (const group of [lexical.caseEndingSwaps(wi), lexical.prefixSwaps(wi)]) {
+        for (const group of [lexical.caseEndingSwaps(wi), lexical.caseVowelSwaps(wi), lexical.prefixSwaps(wi)]) {
           if (!group) continue;
           for (const swap of group.swaps) {
             candidates.push({
@@ -7509,34 +7539,44 @@ var Tilawa = (() => {
       return durations.flush();
     };
     const pronunciationCfg = options.mode === "pronunciation" ? options.pronunciation ?? {} : null;
+    const externalPronVerifier = !!(pronunciationCfg && options.externalPronunciationVerifier);
     const allowedPronunciation = pronunciationCfg?.classes ? new Set(pronunciationCfg.classes) : null;
     const judgedSites = /* @__PURE__ */ new Set();
+    const queuedPronWords = /* @__PURE__ */ new Set();
+    const pendingPronWords = [];
+    const emitPronJudgment = (out, wi, occ, key, j) => {
+      const fullKey = `${occ}:${key}`;
+      if (judgedSites.has(fullKey) || open.has(wi) || decided.has(wi)) return;
+      judgedSites.add(fullKey);
+      if (!j || allowedPronunciation && !allowedPronunciation.has(j.errorClass)) return;
+      const e = {
+        type: "checker",
+        v: EVENT_SCHEMA_VERSION,
+        id: `${words[wi].surah}:${words[wi].ayah}:${words[wi].word}#${++seq}`,
+        timeMs: nowMs,
+        state: j.state,
+        errorClass: j.errorClass,
+        location: toRef(wi),
+        expected: j.expected ?? ref.slice(words[wi].start, words[wi].end),
+        ...j.observed !== void 0 ? { observed: j.observed } : {},
+        confidence: j.confidence,
+        ...occurrencesOn ? { occurrence: occ } : {},
+        ...j.madd ? { madd: j.madd } : {}
+      };
+      emitted.push(e);
+      out.push(e);
+    };
     const judgePronunciation = (out, measured, final, alignedObs) => {
       const cfg = pronunciationCfg;
       const report = (wi, key, judge2) => {
-        key = `${occurrence}:${key}`;
-        if (judgedSites.has(key) || open.has(wi) || decided.has(wi)) return;
-        judgedSites.add(key);
-        const j = judge2();
-        if (!j || allowedPronunciation && !allowedPronunciation.has(j.errorClass)) return;
-        const e = {
-          type: "checker",
-          v: EVENT_SCHEMA_VERSION,
-          id: `${words[wi].surah}:${words[wi].ayah}:${words[wi].word}#${++seq}`,
-          timeMs: nowMs,
-          state: j.state,
-          errorClass: j.errorClass,
-          location: toRef(wi),
-          expected: j.expected ?? ref.slice(words[wi].start, words[wi].end),
-          ...j.observed !== void 0 ? { observed: j.observed } : {},
-          confidence: j.confidence,
-          ...occurrencesOn ? { occurrence } : {},
-          ...j.madd ? { madd: j.madd } : {}
-        };
-        emitted.push(e);
-        out.push(e);
+        const fullKey = `${occurrence}:${key}`;
+        if (judgedSites.has(fullKey) || open.has(wi) || decided.has(wi)) return;
+        emitPronJudgment(out, wi, occurrence, key, judge2());
       };
-      for (const r of measured) report(index.wordAt(r.ref), `d${r.ref}@${r.from}`, () => scoreDurationSlip(r, heads.stats(r.from >> 1, r.to + 1 >> 1).confMean, cfg));
+      for (const r of measured) {
+        if (externalPronVerifier && r.kind !== "madd") continue;
+        report(index.wordAt(r.ref), `d${r.ref}@${r.from}`, () => scoreDurationSlip(r, heads.stats(r.from >> 1, r.to + 1 >> 1).confMean, cfg));
+      }
       const heardAt = /* @__PURE__ */ new Map();
       const broken = /* @__PURE__ */ new Set();
       let reached = -1;
@@ -7548,6 +7588,49 @@ var Tilawa = (() => {
         } else if (s.op === "del") broken.add(index.wordAt(s.ref));
         else if (s.op === "ins" && s.at < ref.length && words[index.wordAt(s.at)].start < s.at) broken.add(index.wordAt(s.at));
       }
+      if (externalPronVerifier) {
+        const { wordSpans: wordSpans2 } = stepWordSpans(alignedObs);
+        for (const [wi, at] of heardAt) {
+          if (!at.length || open.has(wi) || decided.has(wi)) continue;
+          const nextWordReady = wi + 1 < words.length && words[wi + 1].surah === words[wi].surah && heardAt.has(wi + 1) && reached >= words[wi + 1].end - 1;
+          if (!final && !nextWordReady && reached < words[wi].end + 2) continue;
+          const qk = `${occurrence}:wv:${wi}`;
+          if (queuedPronWords.has(qk)) continue;
+          const span = wordSpans2.get(wi);
+          if (!span) continue;
+          const ai = ayahOf[wi];
+          const isAyahFirst = wi === ayahFirst[ai];
+          const isAyahLast = wi === ayahLast[ai];
+          const boundary = {
+            pausedBefore: span.prevLastObs < 0 || isPausedBetween(alignedObs, span.prevLastObs, span.firstObs, isAyahFirst ? 80 : 160, isAyahFirst ? 160 : 200),
+            pausedAfter: span.nextFirstObs < 0 ? final : isPausedBetween(alignedObs, span.lastObs, span.nextFirstObs, isAyahLast ? 80 : 160, isAyahLast ? 160 : 200),
+            waslVowel: waslVowelAfter(alignedObs, span.lastObs)
+          };
+          const prevAt = !boundary.pausedBefore && wi > 0 && words[wi - 1].surah === words[wi].surah ? heardAt.get(wi - 1) : void 0;
+          const nextAt = !boundary.pausedAfter && wi + 1 < words.length && words[wi + 1].surah === words[wi].surah ? heardAt.get(wi + 1) : void 0;
+          const prevWi = prevAt?.length ? wi - 1 : null;
+          const nextWi = nextAt?.length ? wi + 1 : null;
+          const firstObsIdx = prevAt?.length ? prevAt[0] : at[0];
+          const lastObsIdx = nextAt?.length ? nextAt[nextAt.length - 1] : at[at.length - 1];
+          const cropStartFrame40 = alignedObs[firstObsIdx].start;
+          const cropEndFrame40 = alignedObs[lastObsIdx + 1]?.start ?? alignedObs[lastObsIdx].end + 1;
+          const f0 = alignedObs[at[0]].start, f1 = alignedObs[at.at(-1) + 1]?.start ?? alignedObs[at.at(-1)].end + 1;
+          const confidence = heads.stats(f0, f1).confMean ?? at.reduce((a, k) => a + alignedObs[k].conf, 0) / at.length;
+          queuedPronWords.add(qk);
+          pendingPronWords.push({
+            wi,
+            prevWi,
+            nextWi,
+            cropStartFrame40,
+            cropEndFrame40,
+            confidence,
+            boundary,
+            occurrence,
+            isExactForm: (heard) => lexical.isExactForm(wi, heard)
+          });
+        }
+        return;
+      }
       const ids = (t) => [...t].map((p) => tokenId.get(p) ?? 0);
       for (const [wi, at] of heardAt) {
         const expected = ref.slice(words[wi].start, words[wi].end);
@@ -7555,7 +7638,7 @@ var Tilawa = (() => {
         if (!frames || broken.has(wi) || at.length !== expected.length || !(final || reached >= words[wi].end)) continue;
         const f0 = alignedObs[at[0]].start, f1 = alignedObs[at.at(-1) + 1]?.start ?? alignedObs[at.at(-1)].end + 1;
         if (f0 < frames.startFrame || f1 > frames.endFrame) continue;
-        if (heard !== expected) {
+        if (heard !== expected && !lexical.isExactForm(wi, heard)) {
           report(wi, `w${wi}`, () => {
             const e = heads.inter1Nll(ids(expected), f0, f1), h = heads.inter1Nll(ids(heard), f0, f1);
             const conf = heads.stats(f0, f1).confMean ?? at.reduce((a, k) => a + alignedObs[k].conf, 0) / at.length;
@@ -7704,6 +7787,14 @@ var Tilawa = (() => {
       },
       durations() {
         return durations?.all() ?? [];
+      },
+      drainPronunciationWords() {
+        return pendingPronWords.splice(0, pendingPronWords.length);
+      },
+      applyPronunciationJudgments(judgments) {
+        const out = [];
+        for (const item of judgments) emitPronJudgment(out, item.wi, item.occurrence, item.siteKey, item.judgment);
+        return out;
       }
     };
   }
@@ -7796,6 +7887,341 @@ var Tilawa = (() => {
       beta = prev;
     }
     return Math.max(0, Math.min(1, Math.exp(used - z)));
+  }
+
+  // src/runtime/word-verifier.ts
+  var MEL_BINS = 80;
+  var VOCAB_SIZE = 38;
+  var MIN_CROP_10MS = 16;
+  var MAX_CROP_10MS = 380;
+  var CROP_PAD_10MS = 6;
+  var DEFAULT_SHIFT_10MS = 8;
+  var GEM_SPAN_PAD_20MS = 4;
+  var SHORT_VOWELS2 = /* @__PURE__ */ new Set(["a", "i", "u"]);
+  var ALL_VOWELS = /* @__PURE__ */ new Set(["a", "i", "u", "A", "I", "U"]);
+  var NASALS = /* @__PURE__ */ new Set(["\u0646", "\u0645", "\u06BA"]);
+  var QALQALAH_LETTERS = /* @__PURE__ */ new Set(["\u0642", "\u0637", "\u0628", "\u062C", "\u062F"]);
+  var sigmoid = (x) => 1 / (1 + Math.exp(-x));
+  function softmax3At(logits, frame) {
+    const o = frame * 3;
+    const a = logits[o], b = logits[o + 1], c = logits[o + 2];
+    const m = Math.max(a, b, c);
+    const ea = Math.exp(a - m), eb = Math.exp(b - m), ec = Math.exp(c - m);
+    const z = ea + eb + ec;
+    return [ea / z, eb / z, ec / z];
+  }
+  function normalizeCropFbank(raw, t10) {
+    const out = new Float32Array(t10 * MEL_BINS);
+    for (let m = 0; m < MEL_BINS; m++) {
+      let sum = 0;
+      for (let t = 0; t < t10; t++) sum += raw[t * MEL_BINS + m];
+      const mean = sum / t10;
+      let sq = 0;
+      for (let t = 0; t < t10; t++) {
+        const d = raw[t * MEL_BINS + m] - mean;
+        sq += d * d;
+      }
+      const invStd = 1 / (Math.sqrt(sq / t10) + 1e-5);
+      for (let t = 0; t < t10; t++) {
+        out[t * MEL_BINS + m] = (raw[t * MEL_BINS + m] - mean) * invStd;
+      }
+    }
+    return out;
+  }
+  function ctcViterbiAlign20ms(logProbs, t20, targetIds, vocabSize = VOCAB_SIZE) {
+    const L = targetIds.length;
+    if (L === 0 || t20 < L) return null;
+    const M = 2 * L + 1;
+    const S = new Int32Array(M);
+    for (let i = 0; i < L; i++) S[2 * i + 1] = targetIds[i];
+    const NEG_INF = -1e30;
+    let prev = new Float64Array(M).fill(NEG_INF);
+    let curr = new Float64Array(M).fill(NEG_INF);
+    const back = new Int8Array(t20 * M);
+    prev[0] = logProbs[S[0]];
+    if (M > 1) prev[1] = logProbs[S[1]];
+    for (let t = 1; t < t20; t++) {
+      curr.fill(NEG_INF);
+      const rowOff = t * vocabSize;
+      const bpOff = t * M;
+      for (let s2 = 0; s2 < M; s2++) {
+        let best = prev[s2];
+        let step = 0;
+        if (s2 > 0 && prev[s2 - 1] > best) {
+          best = prev[s2 - 1];
+          step = 1;
+        }
+        if (s2 > 1 && S[s2] !== 0 && S[s2] !== S[s2 - 2] && prev[s2 - 2] > best) {
+          best = prev[s2 - 2];
+          step = 2;
+        }
+        if (best > NEG_INF * 0.5) {
+          curr[s2] = best + logProbs[rowOff + S[s2]];
+          back[bpOff + s2] = step;
+        }
+      }
+      const tmp = prev;
+      prev = curr;
+      curr = tmp;
+    }
+    let s = M - 1;
+    if (M >= 2 && prev[M - 2] > prev[M - 1]) s = M - 2;
+    if (!(prev[s] > NEG_INF * 0.5)) return null;
+    const path = new Int32Array(t20);
+    path[t20 - 1] = s;
+    for (let t = t20 - 1; t > 0; t--) {
+      s -= back[t * M + s];
+      path[t - 1] = s;
+    }
+    const spans = Array.from({ length: L }, () => [-1, -1]);
+    for (let t = 0; t < t20; t++) {
+      const st = path[t];
+      if ((st & 1) === 1) {
+        const k = st >> 1;
+        if (spans[k][0] < 0) spans[k][0] = t;
+        spans[k][1] = t + 1;
+      }
+    }
+    for (let k = 0; k < L; k++) {
+      if (spans[k][0] < 0) return null;
+    }
+    return spans;
+  }
+  function wordCtcPhoneLlr(logProbs, t20, a20, b20, expectedId, vocabSize = VOCAB_SIZE) {
+    const a = Math.max(0, Math.min(t20 - 1, a20));
+    const b = Math.max(a + 1, Math.min(t20, b20));
+    let expPeak = -1e30;
+    let bestId = -1;
+    let bestPeak = -1e30;
+    const maxValid = vocabSize - 2;
+    for (let j = 2; j <= maxValid; j++) {
+      let peak = -1e30;
+      for (let t = a; t < b; t++) {
+        const v = logProbs[t * vocabSize + j];
+        if (v > peak) peak = v;
+      }
+      if (j === expectedId) {
+        expPeak = peak;
+      } else if (peak > bestPeak) {
+        bestPeak = peak;
+        bestId = j;
+      }
+    }
+    return { llr: bestPeak - expPeak, bestId };
+  }
+  function createWordVerifier(spec, backend) {
+    const charToId = /* @__PURE__ */ new Map();
+    const idToChar = [""];
+    for (let i = 0; i < spec.tokens.length; i++) {
+      const ch = spec.tokens[i];
+      charToId.set(ch, i + 1);
+      idToChar.push(ch);
+    }
+    const shift10 = spec.streamShift10ms ?? DEFAULT_SHIFT_10MS;
+    const wordText = (index, wi) => index.phonemes.slice(index.words[wi].start, index.words[wi].end);
+    const encodeWord = (text) => {
+      const ids = [];
+      for (const ch of text) {
+        const id = charToId.get(ch);
+        if (id === void 0 || id <= 1) return null;
+        ids.push(id);
+      }
+      return ids;
+    };
+    return {
+      spec,
+      backend,
+      async verifyWord(site, fbankSlice, totalFrames10ms, index, cfg) {
+        const curText = wordText(index, site.wi);
+        if (!curText.length) return [];
+        const prevText = site.prevWi !== null ? wordText(index, site.prevWi) : "";
+        const nextText = site.nextWi !== null ? wordText(index, site.nextWi) : "";
+        const ids = encodeWord(prevText + curText + nextText);
+        if (!ids || !ids.length) return [];
+        const s10 = Math.max(0, site.cropStartFrame40 * 4 - shift10 - CROP_PAD_10MS);
+        const e10 = Math.min(totalFrames10ms, site.cropEndFrame40 * 4 - shift10 + CROP_PAD_10MS);
+        const t10 = e10 - s10;
+        if (t10 < MIN_CROP_10MS || t10 > MAX_CROP_10MS) return [];
+        const raw = fbankSlice(s10, e10);
+        if (!raw || raw.length !== t10 * MEL_BINS) return [];
+        const norm2 = normalizeCropFbank(raw, t10);
+        const out = await backend.run({
+          fbank: { type: "float32", data: norm2, dims: [1, t10, MEL_BINS] },
+          lengths: { type: "int64", data: BigInt64Array.from([BigInt(t10)]), dims: [1] }
+        });
+        const logProbs = out.log_probs?.data;
+        const gemLogits = out.gem_logits?.data;
+        const tafLogits = out.tafkheem_logits?.data;
+        const ghLogits = out.ghunna_logits?.data;
+        const qalLogits = out.qalqalah_logits?.data;
+        const l20Arr = out.lengths_20ms?.data;
+        if (!logProbs) return [];
+        const t20 = l20Arr ? Number(l20Arr[0]) : Math.floor(logProbs.length / VOCAB_SIZE);
+        const spans = ctcViterbiAlign20ms(logProbs, t20, ids, VOCAB_SIZE);
+        if (!spans) return [];
+        const minConf = cfg.minConf ?? 0.75;
+        const judgeState = site.confidence >= minConf ? "confirmed" : "uncertain";
+        const curStart = prevText.length;
+        const wordInfo = index.words[site.wi];
+        const results = [];
+        let bestSlip = null;
+        for (let ci = 0; ci < curText.length; ci++) {
+          const ch = curText[ci];
+          const expId = ids[curStart + ci];
+          if (ci === curText.length - 1 && SHORT_VOWELS2.has(ch) && site.boundary.pausedAfter) continue;
+          const [a20, b20] = spans[curStart + ci];
+          const { llr, bestId } = wordCtcPhoneLlr(logProbs, t20, a20, b20, expId, VOCAB_SIZE);
+          if (bestId < 0) continue;
+          const obsCh = idToChar[bestId];
+          if (!obsCh) continue;
+          const errClass = confusionClass(ch, obsCh);
+          if (!errClass) continue;
+          const need = cfg.slipNeed ?? (errClass === "short_vowel" ? 6 : 6.8);
+          if (llr < need) continue;
+          const candidateWord = curText.slice(0, ci) + obsCh + curText.slice(ci + 1);
+          if (site.isExactForm(candidateWord)) continue;
+          if (!bestSlip || llr > bestSlip.llr) {
+            bestSlip = { llr, errorClass: errClass, observed: candidateWord };
+          }
+        }
+        if (bestSlip) {
+          results.push({
+            wi: site.wi,
+            occurrence: site.occurrence,
+            siteKey: `w${site.wi}`,
+            judgment: {
+              errorClass: bestSlip.errorClass,
+              state: judgeState,
+              confidence: site.confidence,
+              score: bestSlip.llr,
+              expected: curText,
+              observed: bestSlip.observed
+            }
+          });
+        }
+        const aux = index.aux;
+        if (!aux) return results;
+        const artBelow = cfg.articulatoryBelow ?? 0.2;
+        for (let ci = 0; ci < curText.length; ci++) {
+          const ch = curText[ci];
+          const refPos = wordInfo.start + ci;
+          const [a20Raw, b20Raw] = spans[curStart + ci];
+          const a20 = Math.max(0, Math.min(t20 - 1, a20Raw));
+          const b20 = Math.max(a20 + 1, Math.min(t20, b20Raw));
+          const nF = b20 - a20;
+          if (gemLogits && !ALL_VOWELS.has(ch) && aux.gem[refPos] === "1") {
+            const pausedIdgham = ci === 0 && site.boundary.pausedBefore && index.isolatedWordForms?.[site.wi]?.startsWith(ch);
+            const k = curStart + ci;
+            const left = k > 0 ? Math.floor((a20 + spans[k - 1][1]) / 2) : 0;
+            const right = k + 1 < spans.length ? Math.ceil((b20 + spans[k + 1][0]) / 2) : t20;
+            const start = Math.max(left, a20 - GEM_SPAN_PAD_20MS);
+            const end = Math.min(right, b20 + GEM_SPAN_PAD_20MS);
+            let pGem = 0;
+            for (let t = start; t < end; t++) {
+              pGem = Math.max(pGem, sigmoid(gemLogits[t * 2 + 1] - gemLogits[t * 2]));
+            }
+            const gemBelow = cfg.gemProbBelow ?? (ci > 0 && end - start <= 5 ? 0.12 : 5e-3);
+            if (!pausedIdgham && pGem < gemBelow) {
+              results.push({
+                wi: site.wi,
+                occurrence: site.occurrence,
+                siteKey: `gem${refPos}`,
+                judgment: {
+                  errorClass: "missing_shadda",
+                  state: judgeState,
+                  confidence: site.confidence,
+                  score: 1 - pGem
+                }
+              });
+            }
+          }
+          if (tafLogits && (ch === "\u0631" || ch === "\u0644")) {
+            const expectedTaf = effectiveArticulatoryClass(index, "tafkheem", site.wi, refPos, site.boundary);
+            const rawTaf = Number(aux.tafkheem[refPos]);
+            let sumHeavy = 0;
+            for (let t = a20; t < b20; t++) sumHeavy += softmax3At(tafLogits, t)[2];
+            const pHeavy = sumHeavy / nF;
+            if (expectedTaf === 2 && pHeavy < artBelow) {
+              results.push({
+                wi: site.wi,
+                occurrence: site.occurrence,
+                siteKey: `tafkheem${refPos}`,
+                judgment: {
+                  errorClass: "tafkheem",
+                  state: judgeState,
+                  confidence: site.confidence,
+                  score: 1 - pHeavy,
+                  expected: ARTICULATORY_CLASSES.tafkheem[2],
+                  observed: ARTICULATORY_CLASSES.tafkheem[0]
+                }
+              });
+            } else if (expectedTaf === null && rawTaf === 0 && pHeavy > 1 - Math.min(artBelow, 0.15)) {
+              results.push({
+                wi: site.wi,
+                occurrence: site.occurrence,
+                siteKey: `tafkheem${refPos}`,
+                judgment: {
+                  errorClass: "tafkheem",
+                  state: judgeState,
+                  confidence: site.confidence,
+                  score: pHeavy,
+                  expected: ARTICULATORY_CLASSES.tafkheem[0],
+                  observed: ARTICULATORY_CLASSES.tafkheem[2]
+                }
+              });
+            }
+          }
+          if (ghLogits && NASALS.has(ch)) {
+            const expectedGh = effectiveArticulatoryClass(index, "ghunna", site.wi, refPos, site.boundary);
+            if (expectedGh === 2) {
+              let sumHeld = 0;
+              for (let t = a20; t < b20; t++) sumHeld += softmax3At(ghLogits, t)[2];
+              const pHeld = sumHeld / nF;
+              if (pHeld < artBelow) {
+                results.push({
+                  wi: site.wi,
+                  occurrence: site.occurrence,
+                  siteKey: `ghunna${refPos}`,
+                  judgment: {
+                    errorClass: "ghunna",
+                    state: judgeState,
+                    confidence: site.confidence,
+                    score: 1 - pHeld,
+                    expected: ARTICULATORY_CLASSES.ghunna[2],
+                    observed: ARTICULATORY_CLASSES.ghunna[1]
+                  }
+                });
+              }
+            }
+          }
+          if (qalLogits && QALQALAH_LETTERS.has(ch)) {
+            const expectedQal = effectiveArticulatoryClass(index, "qalqalah", site.wi, refPos, site.boundary);
+            if (expectedQal === 1 || expectedQal === 2) {
+              let sumPresent = 0;
+              for (let t = a20; t < b20; t++) sumPresent += 1 - softmax3At(qalLogits, t)[0];
+              const pQal = sumPresent / nF;
+              if (pQal < Math.min(artBelow, 0.18)) {
+                results.push({
+                  wi: site.wi,
+                  occurrence: site.occurrence,
+                  siteKey: `qalqalah${refPos}`,
+                  judgment: {
+                    errorClass: "qalqalah",
+                    state: judgeState,
+                    confidence: site.confidence,
+                    score: 1 - pQal,
+                    expected: ARTICULATORY_CLASSES.qalqalah[expectedQal],
+                    observed: ARTICULATORY_CLASSES.qalqalah[0]
+                  }
+                });
+              }
+            }
+          }
+        }
+        return results;
+      },
+      release: () => backend.release()
+    };
   }
 
   // src/engine/phrases-v1.json
@@ -9552,7 +9978,12 @@ var Tilawa = (() => {
   }] };
   function withBase(r, base) {
     const root = base.endsWith("/") ? base : `${base}/`;
-    return { ...r, tiers: r.tiers.map((t) => ({ ...t, base: /^[a-z]+:/.test(t.base) ? t.base : root + t.base })) };
+    const resolve = (u) => /^[a-z]+:/.test(u) ? u : root + u;
+    return {
+      ...r,
+      tiers: r.tiers.map((t) => ({ ...t, base: resolve(t.base) })),
+      ...r.verifier ? { verifier: { ...r.verifier, base: resolve(r.verifier.base) } } : {}
+    };
   }
 
   // src/models-v2.json
@@ -13706,7 +14137,18 @@ var Tilawa = (() => {
         },
         note: "Tilawa v3 full, 16-frame chunks, left context 256, 10 heads, dynamic int8. Phase 5 holdout (p5-tilawa-v3-final)."
       }
-    ]
+    ],
+    verifier: {
+      id: "tilawa-v5-word-microscope-int8",
+      version: "1",
+      base: "models/tilawa-v5-word-microscope-int8/1/",
+      file: "model.onnx",
+      bytes: 2293351,
+      sha256: "419d9d508b8898e015043e64611961d63cbcee956f963f965b62f63827058013",
+      inventory: "tilawa-atomic-v3",
+      tokens: "|\u0621\u0628\u062A\u062B\u062C\u062D\u062E\u062F\u0630\u0631\u0632\u0633\u0634\u0635\u0636\u0637\u0638\u0639\u063A\u0641\u0642\u0643\u0644\u0645\u0646\u0647\u0648\u064A\u06BAaiuAIU~",
+      streamShift10ms: 8
+    }
   };
 
   // src/registry.ts
@@ -14110,7 +14552,7 @@ var Tilawa = (() => {
   // src/runtime/listener.ts
   var V2_HEADS = ["inter1_log_probs", "timing_log_probs", "gem", "boundary", "conf", "speech_state", "tafkheem", "ghunna", "qalqalah"];
   var isMultiHead = (outputs) => V2_HEADS.some((h) => h in outputs);
-  var sigmoid = (x) => 1 / (1 + Math.exp(-x));
+  var sigmoid2 = (x) => 1 / (1 + Math.exp(-x));
   var round4 = (x) => Math.round(x * 1e4) / 1e4;
   function createListener(model, options = {}) {
     const m = model.manifest;
@@ -14127,6 +14569,19 @@ var Tilawa = (() => {
     let feats = [];
     let consumed = 0;
     let fbankFrames = 0;
+    const keepFbank = !!options.keepFbank;
+    const maxHistory = options.fbankHistoryFrames ?? 2e3;
+    let fbankRing = [];
+    let fbankRingStart = 0;
+    const pushFbankHistory = (frames) => {
+      if (!keepFbank || !frames.length) return;
+      for (const f of frames) fbankRing.push(f);
+      const excess = fbankRing.length - maxHistory;
+      if (excess > 256) {
+        fbankRing = fbankRing.slice(excess);
+        fbankRingStart += excess;
+      }
+    };
     let outFrames = 0;
     let emitted = 0;
     let prev = 0;
@@ -14172,11 +14627,11 @@ var Tilawa = (() => {
       aux.timing = rows("timing_log_probs", vocab, nAux);
       aux.gem = rows("gem", 2, nAux, (d) => {
         const o = [];
-        for (let i = 0; i + 2 <= d.length; i += 2) o.push(sigmoid(d[i + 1] - d[i]));
+        for (let i = 0; i + 2 <= d.length; i += 2) o.push(sigmoid2(d[i + 1] - d[i]));
         return o;
       });
-      aux.boundary = rows("boundary", 1, nAux, (d) => Array.from(d, sigmoid));
-      aux.conf = rows("conf", 1, nAux, (d) => Array.from(d, sigmoid));
+      aux.boundary = rows("boundary", 1, nAux, (d) => Array.from(d, sigmoid2));
+      aux.conf = rows("conf", 1, nAux, (d) => Array.from(d, sigmoid2));
       aux.speechState = rows("speech_state", 3, nAux, softmax3);
       aux.tafkheem = rows("tafkheem", 3, nAux, softmax3);
       aux.ghunna = rows("ghunna", 3, nAux, softmax3);
@@ -14260,6 +14715,17 @@ var Tilawa = (() => {
       get decoded() {
         return emitted;
       },
+      fbankSlice(startFrame10ms, endFrame10ms) {
+        if (!keepFbank) return null;
+        const a = Math.floor(startFrame10ms);
+        const b = Math.floor(endFrame10ms);
+        if (b <= a || a < fbankRingStart || b > fbankRingStart + fbankRing.length) return null;
+        const mels = m.fbank.mels;
+        const out = new Float32Array((b - a) * mels);
+        const base = a - fbankRingStart;
+        for (let i = 0; i < b - a; i++) out.set(fbankRing[base + i], i * mels);
+        return out;
+      },
       async push(samples, sampleRate) {
         if (sampleRate !== m.sampleRate) {
           if (!resampler || resampler.from !== sampleRate) resampler = new Resampler(sampleRate, m.sampleRate);
@@ -14268,6 +14734,7 @@ var Tilawa = (() => {
         const f = fbank.push(samples);
         fbankFrames += f.length;
         feats.push(...f);
+        pushFbankHistory(f);
         if (wantHeads && (multi || outFrames === 0)) for (const x of f) snrFrames.push(snr.push(x));
         await drain();
         return flush(false);
@@ -14277,6 +14744,7 @@ var Tilawa = (() => {
           const f = fbank.push(resampler.flush());
           fbankFrames += f.length;
           feats.push(...f);
+          pushFbankHistory(f);
           if (wantHeads && (multi || outFrames === 0)) for (const x of f) snrFrames.push(snr.push(x));
         }
         const total = outputsFor(fbankFrames);
@@ -14459,6 +14927,8 @@ var Tilawa = (() => {
       const trackerOptions = { mode, phrases, acquireMs: TRACKER_ACQUIRE_MS, refinements: policy.refinements, ...passage && { passage } };
       const tracker = createTracker(index, trackerOptions);
       const recordLegacyGaps = options.recordEvidence && !index.boundary;
+      const useWordVerifier = !!(policy.pronunciation && model.wordVerifier && model.wordVerifier.spec.inventory === index.inventoryId);
+      const pronCfg = typeof policy.pronunciation === "object" ? policy.pronunciation : {};
       const checkerOptions = {
         phrases,
         policy: {
@@ -14470,11 +14940,12 @@ var Tilawa = (() => {
         ...passage && { passage },
         ...policy.pronunciation ? {
           mode: "pronunciation",
-          ...typeof policy.pronunciation === "object" && { pronunciation: policy.pronunciation }
+          ...typeof policy.pronunciation === "object" && { pronunciation: policy.pronunciation },
+          ...useWordVerifier && { externalPronunciationVerifier: true }
         } : {}
       };
       const checker = createChecker(index, checkerOptions);
-      const listener = createListener(model, { posteriors: true, ...options.listener });
+      const listener = createListener(model, { posteriors: true, ...useWordVerifier && { keepFbank: true }, ...options.listener });
       const wordIndex = recordLegacyGaps ? new Map(index.words.map((w, i) => [`${w.surah}:${w.ayah}:${w.word}`, i])) : null;
       const locks = [];
       const noteLocks = (events) => {
@@ -14518,6 +14989,25 @@ var Tilawa = (() => {
         if (recordLegacyGaps) noteLocks(out);
         return emit([...out, ...checker.end(out)]);
       };
+      const verifyQueuedWords = async () => {
+        if (!useWordVerifier || !model.wordVerifier) return [];
+        const words = checker.drainPronunciationWords();
+        if (!words.length) return [];
+        const emittedVerified = [];
+        for (const site of words) {
+          const judgments = await model.wordVerifier.verifyWord(
+            site,
+            listener.fbankSlice,
+            listener.frames,
+            index,
+            pronCfg
+          );
+          if (judgments.length) {
+            emittedVerified.push(...emit(checker.applyPronunciationJudgments(judgments)));
+          }
+        }
+        return emittedVerified;
+      };
       const serial = (f) => {
         const run = queue.then(f);
         queue = run.then(() => void 0, () => void 0);
@@ -14536,7 +15026,9 @@ var Tilawa = (() => {
           keepAudio(samples, sampleRate);
           const e = await listener.push(samples, sampleRate);
           if (e) cells.add(e);
-          return feed(cells.ready(listener.decoded));
+          const out = feed(cells.ready(listener.decoded));
+          const verified = await verifyQueuedWords();
+          return verified.length ? [...out, ...verified] : out;
         }),
         end: () => serial(async () => {
           if (pcmResampler) {
@@ -14546,6 +15038,8 @@ var Tilawa = (() => {
           const e = await listener.end();
           if (e) cells.add(e);
           const events = [...feed(cells.rest()), ...finish2()];
+          const verified = await verifyQueuedWords();
+          if (verified.length) events.push(...verified);
           if (pcmParts.length) {
             const n = pcmParts.reduce((s, p) => s + p.length, 0);
             const audio = new Float32Array(n);
@@ -14661,7 +15155,7 @@ var Tilawa = (() => {
   }
 
   // src/version.ts
-  var SDK_VERSION = "2.4.0";
+  var SDK_VERSION = "2.5.0";
 
   // src/session.ts
   var internals = /* @__PURE__ */ new WeakMap();
@@ -15035,7 +15529,14 @@ var Tilawa = (() => {
       sha256: model.manifest.sha256 ?? null,
       tier: t?.tier ?? null,
       backend: model.backend.name,
-      fallbacks
+      fallbacks,
+      ...model.wordVerifier ? {
+        wordVerifier: {
+          id: model.wordVerifier.spec.id,
+          version: model.wordVerifier.spec.version,
+          sha256: model.wordVerifier.spec.sha256
+        }
+      } : {}
     };
   }
   async function createTilawaWith(platform2, o) {
@@ -15083,13 +15584,25 @@ var Tilawa = (() => {
       loadReference(expected)
     ]);
     const owned = !o.model && m.status === "fulfilled" ? m.value.model : null;
+    const ownsVerifier = Boolean(owned && owned.wordVerifier && owned.wordVerifier !== o.wordVerifier);
     const fail = async (e) => {
+      if (ownsVerifier) await owned?.wordVerifier?.release().catch(() => {
+      });
       await owned?.backend.release().catch(() => {
       });
       throw e;
     };
     if (m.status === "rejected") return fail(m.reason);
-    const { model, info } = m.value;
+    const { model: loadedModel, info: rawInfo } = m.value;
+    const model = o.wordVerifier && typeof o.wordVerifier === "object" ? { ...loadedModel, wordVerifier: o.wordVerifier } : loadedModel;
+    const info = model.wordVerifier && !rawInfo.wordVerifier ? {
+      ...rawInfo,
+      wordVerifier: {
+        id: model.wordVerifier.spec.id,
+        version: model.wordVerifier.spec.version,
+        sha256: model.wordVerifier.spec.sha256
+      }
+    } : rawInfo;
     const r = model.manifest.inventory === expected ? first : (await Promise.allSettled([loadReference(model.manifest.inventory)]))[0];
     if (r.status === "rejected") return fail(r.reason);
     if (signal?.aborted) return fail(abortError(signal));
@@ -15143,6 +15656,8 @@ var Tilawa = (() => {
         disposed = true;
         for (const s of [...sessions]) s.dispose();
         telemetry.close();
+        if (ownsVerifier) await owned?.wordVerifier?.release().catch(() => {
+        });
         if (owned) await owned.backend.release();
       }
     };
@@ -16003,6 +16518,21 @@ var Tilawa = (() => {
         if (o.providers) file.providers = o.providers;
         const backend = hostBackend(host, await host.loadModel(file));
         const model = { manifest, backend, supported: tier?.supported ?? o.manifest?.supported ?? MEMORIZATION_CLASSES };
+        const vSpec = !o.manifest && o.wordVerifier === void 0 ? ctx.registry.verifier : void 0;
+        if (vSpec && vSpec.inventory === manifest.inventory) {
+          try {
+            const vFile = {
+              url: vSpec.base + vSpec.file,
+              key: verifierKey(vSpec),
+              bytes: vSpec.bytes,
+              sha256: vSpec.sha256,
+              ...o.threads !== void 0 && { threads: o.threads },
+              ...o.providers && { providers: o.providers }
+            };
+            model.wordVerifier = createWordVerifier(vSpec, hostBackend(host, await host.loadModel(vFile)));
+          } catch {
+          }
+        }
         return { model, info: infoFor(model, ctx.registry) };
       },
       loadReference: async (_o, ctx, ref) => JSON.parse(await host.loadText({ url: ctx.assetBase + ref.path, key: ref.path, bytes: ref.bytes, sha256: ref.sha256 })),

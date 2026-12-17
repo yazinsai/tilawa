@@ -124,6 +124,8 @@ export function createEngine(options: EngineOptions): Engine {
     const trackerOptions = { mode, phrases, acquireMs: TRACKER_ACQUIRE_MS, refinements: policy.refinements, ...(passage && { passage }) };
     const tracker = createTracker(index, trackerOptions);
     const recordLegacyGaps = options.recordEvidence && !index.boundary;
+    const useWordVerifier = !!(policy.pronunciation && model.wordVerifier && model.wordVerifier.spec.inventory === index.inventoryId);
+    const pronCfg: PronunciationConfig = typeof policy.pronunciation === "object" ? policy.pronunciation : {};
     const checkerOptions = {
       phrases,
       policy: {
@@ -134,11 +136,12 @@ export function createEngine(options: EngineOptions): Engine {
         ? {
             mode: "pronunciation" as const,
             ...(typeof policy.pronunciation === "object" && { pronunciation: policy.pronunciation }),
+            ...(useWordVerifier && { externalPronunciationVerifier: true }),
           }
         : {}),
     };
     const checker = createChecker(index, checkerOptions);
-    const listener = createListener(model, { posteriors: true, ...options.listener });
+    const listener = createListener(model, { posteriors: true, ...(useWordVerifier && { keepFbank: true }), ...options.listener });
     const wordIndex = recordLegacyGaps ? new Map(index.words.map((w, i) => [`${w.surah}:${w.ayah}:${w.word}`, i])) : null;
     const locks: { wi: number; timeMs: number }[] = [];
     const noteLocks = (events: EngineEvent[]) => {
@@ -183,6 +186,25 @@ export function createEngine(options: EngineOptions): Engine {
       if (recordLegacyGaps) noteLocks(out);
       return emit([...out, ...checker.end(out)]);
     };
+    const verifyQueuedWords = async (): Promise<EngineEvent[]> => {
+      if (!useWordVerifier || !model.wordVerifier) return [];
+      const words = checker.drainPronunciationWords();
+      if (!words.length) return [];
+      const emittedVerified: EngineEvent[] = [];
+      for (const site of words) {
+        const judgments = await model.wordVerifier.verifyWord(
+          site,
+          listener.fbankSlice,
+          listener.frames,
+          index,
+          pronCfg,
+        );
+        if (judgments.length) {
+          emittedVerified.push(...emit(checker.applyPronunciationJudgments(judgments)));
+        }
+      }
+      return emittedVerified;
+    };
     /** Audio calls run one at a time even when the caller doesn't await them (an AudioWorklet callback won't). */
     const serial = <T>(f: () => Promise<T>) => {
       const run = queue.then(f);
@@ -203,7 +225,9 @@ export function createEngine(options: EngineOptions): Engine {
           keepAudio(samples, sampleRate);
           const e = await listener.push(samples, sampleRate);
           if (e) cells.add(e);
-          return feed(cells.ready(listener.decoded));
+          const out = feed(cells.ready(listener.decoded));
+          const verified = await verifyQueuedWords();
+          return verified.length ? [...out, ...verified] : out;
         }),
       end: () =>
         serial(async () => {
@@ -214,6 +238,8 @@ export function createEngine(options: EngineOptions): Engine {
           const e = await listener.end();
           if (e) cells.add(e);
           const events = [...feed(cells.rest()), ...finish()];
+          const verified = await verifyQueuedWords();
+          if (verified.length) events.push(...verified);
           if (pcmParts.length) {
             const n = pcmParts.reduce((s, p) => s + p.length, 0);
             const audio = new Float32Array(n);

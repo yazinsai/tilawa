@@ -7,8 +7,9 @@
 import type { ErrorClass } from "./engine/index.js";
 import { MicrophoneError } from "./errors.js";
 import { MEMORIZATION_CLASSES } from "./runtime/capabilities.js";
-import type { InferenceBackend, ModelManifest, Tensor } from "./runtime/model.js";
-import { createTilawaWith, infoFor, tierKey } from "./tilawa.js";
+import type { InferenceBackend, LoadedModel, ModelManifest, Tensor } from "./runtime/model.js";
+import { createWordVerifier } from "./runtime/word-verifier.js";
+import { createTilawaWith, infoFor, tierKey, verifierKey } from "./tilawa.js";
 import type { Platform, Tilawa, TilawaOptions } from "./tilawa.js";
 import { SDK_VERSION } from "./version.js";
 import type { TelemetryStore } from "./telemetry.js";
@@ -104,7 +105,23 @@ function platform(host: Host): Platform<EmbeddedOptions> {
       if (o.threads !== undefined) file.threads = o.threads;
       if (o.providers) file.providers = o.providers;
       const backend = hostBackend(host, await host.loadModel(file));
-      const model = { manifest, backend, supported: tier?.supported ?? o.manifest?.supported ?? MEMORIZATION_CLASSES };
+      const model: LoadedModel = { manifest, backend, supported: tier?.supported ?? o.manifest?.supported ?? MEMORIZATION_CLASSES };
+      const vSpec = !o.manifest && o.wordVerifier === undefined ? ctx.registry.verifier : undefined;
+      if (vSpec && vSpec.inventory === manifest.inventory) {
+        try {
+          const vFile: HostModelFile = {
+            url: vSpec.base + vSpec.file,
+            key: verifierKey(vSpec),
+            bytes: vSpec.bytes,
+            sha256: vSpec.sha256,
+            ...(o.threads !== undefined && { threads: o.threads }),
+            ...(o.providers && { providers: o.providers }),
+          };
+          model.wordVerifier = createWordVerifier(vSpec, hostBackend(host, await host.loadModel(vFile)));
+        } catch {
+          // Optional on mirrors/tests that do not serve the v5 word verifier yet.
+        }
+      }
       return { model, info: infoFor(model, ctx.registry) };
     },
     loadReference: async (_o, ctx, ref) =>

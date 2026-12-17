@@ -102,4 +102,34 @@ describe("streaming listener on onnxruntime-node", () => {
     expect(frames).toBeGreaterThan(0);
     expect(frames).toBeLessThanOrEqual(reference.frames);
   });
+
+  it("streams overlapped right-context lookahead windows (chunk=16, right=8 -> window=61, shift=32)", async () => {
+    const tiny = await loadNodeModel(fixture("tiny").pathname);
+    const m = { ...tiny.manifest, window: 61, shift: 32 };
+    const vocab = m.tokens.length + 1;
+    const seenDims: (readonly number[])[] = [];
+    const backend: InferenceBackend = {
+      name: "stub-r8",
+      async run(feeds) {
+        seenDims.push(feeds.x.dims);
+        const out: Record<string, Tensor> = Object.fromEntries(m.states.map((s) => [`new_${s.name}`, feeds[s.name]]));
+        const lp = new Float32Array(8 * vocab).fill(-10);
+        for (let t = 0; t < 8; t++) lp[t * vocab + 2] = 0;
+        out.log_probs = { type: "float32", data: lp, dims: [1, 8, vocab] };
+        return out;
+      },
+      async release() {},
+    };
+    const listener = createListener({ ...tiny, manifest: m, backend }, { posteriors: true });
+    let totalFrames = 0;
+    for (let a = 0; a < wav.samples.length; a += 3200) {
+      const e = await listener.push(wav.samples.subarray(a, a + 3200), wav.sampleRate);
+      if (e?.posteriors) totalFrames += e.posteriors.nFrames;
+    }
+    const last = await listener.end();
+    if (last?.posteriors) totalFrames += last.posteriors.nFrames;
+    expect(seenDims.length).toBeGreaterThan(0);
+    for (const d of seenDims) expect(d).toEqual([1, 61, 80]);
+    expect(totalFrames).toBe(reference.frames);
+  });
 });

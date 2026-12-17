@@ -110,9 +110,11 @@ describe("@tilawa/core/embedded", () => {
       loadText: (file) => (asked.push(file), asset(file.key)),
     });
     const lite = MODEL_REGISTRY.tiers.find((x) => x.tier === "lite")!;
+    const v = MODEL_REGISTRY.verifier!;
     expect(JSON.parse(JSON.stringify(asked))).toEqual([
       { url: `https://tilawa.dev/v3/${lite.base}${lite.manifest.file}`, key: `${lite.id}@${lite.version}/${lite.manifest.file}`, bytes: lite.bytes, sha256: lite.sha256, threads: 2 },
       { url: `https://tilawa.dev/v3/${REFERENCE.path}`, key: REFERENCE.path, bytes: REFERENCE.bytes, sha256: REFERENCE.sha256 },
+      { url: `https://tilawa.dev/v3/${v.base}${v.file}`, key: `${v.id}@${v.version}/${v.file}`, bytes: v.bytes, sha256: v.sha256, threads: 2 },
     ]);
     expect(t.model).toMatchObject({ id: lite.id, version: lite.version, tier: "lite", backend: "onnxruntime-native" });
     const s = t.startFreeRecitation();
