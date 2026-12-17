@@ -31,8 +31,8 @@
   <!-- The Arabic page. Same structure and ids as ../index.html: change both together. -->
   <body data-view="idle">
     <script>if (new URLSearchParams(location.search).get("hero") !== "field") document.body.classList.add("hero-mushaf");</script>
-    <a class="release" href="/blog/tilawa-v2">
-      <span>صدر تلاوة V2: الأدق في مجاله، ويعمل على جهازك.</span>
+    <a class="release" href="/blog/tilawa-v5-ar">
+      <span>تلاوة V5 يراجع النطق والتجويد دون إنترنت.</span>
       <span class="release-more">اقرأ الإعلان</span>
     </a>
     <div id="app">
@@ -50,7 +50,7 @@
             </nav>
           </header>
 
-          <h1 id="intro-title">اقرأ من أي موضع في القرآن. تلاوة يعرف أين أنت.</h1>
+          <h1 id="intro-title">اقرأ من أي موضع في القرآن. <span>تلاوة يعرف أين أنت.</span></h1>
 
           <section id="stage" class="stage" aria-labelledby="demo-title">
             <h2 id="demo-title" class="sr">جرّب تلاوة</h2>
@@ -146,9 +146,16 @@
           </div>
         </div>
 
-        <div class="strip">
-          <details id="passage" class="disclosure">
-            <summary>راجع مقطعًا محددًا</summary>
+        <div class="strip" role="group" aria-label="خيارات التلاوة">
+          <div class="option">
+            <label class="switch">
+              <input id="toggle-pron" type="checkbox" role="switch" checked aria-describedby="pron-note" />
+              <span>النطق والتجويد</span>
+            </label>
+            <p id="pron-note" class="scope-note">مراجعة الحركات والحروف والشدّة والمدّ والتفخيم والغنّة والقلقلة.</p>
+          </div>
+          <details id="passage" class="disclosure option">
+            <summary><span>راجع مقطعًا محددًا<small>اختر السورة وحدّد أول آية وآخر آية.</small></span></summary>
             <form id="passage-form" class="passage-form">
               <p>اختر ما ستقرؤه. يلتزم تلاوة بالمقطع وينبّهك لأي كلمة ناقصة أو زائدة أو مختلفة.</p>
               <label>السورة <select id="passage-surah" required><option value="">جارٍ التحميل…</option></select></label>
@@ -159,13 +166,12 @@
               <button id="btn-passage" class="secondary-btn" type="submit">ابدأ هذا المقطع</button>
             </form>
           </details>
-          <details id="tech" class="disclosure tech">
-            <summary>تفاصيل تقنية</summary>
+          <details id="tech" class="disclosure option tech">
+            <summary><span>تفاصيل تقنية<small>تعرّف على طريقة عمل تلاوة على جهازك.</small></span></summary>
             <dl id="tech-list">
               <dt>يعمل على</dt><dd id="tech-backend">لم يُحمَّل بعد. يستخدم تلاوة WebGPU إن توفّر، وإلا WebAssembly.</dd>
             </dl>
           </details>
-          <p class="scope-note">ينبّه تلاوة للكلمات المختلفة والناقصة والزائدة وللمقاطع المتخطّاة. لا يقيّم النطق ولا التجويد حاليًا.</p>
         </div>
 
         <section class="paper about" aria-labelledby="about-title">

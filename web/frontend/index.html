@@ -30,8 +30,8 @@
   </head>
   <body data-view="idle">
     <script>if (new URLSearchParams(location.search).get("hero") !== "field") document.body.classList.add("hero-mushaf");</script>
-    <a class="release" href="/blog/tilawa-v2">
-      <span>Tilawa V2 is out. State of the art, on your device.</span>
+    <a class="release" href="/blog/tilawa-v5">
+      <span>Tilawa v5 checks pronunciation and Tajweed offline.</span>
       <span class="release-more">Read the release</span>
     </a>
     <div id="app">
@@ -49,7 +49,7 @@
             </nav>
           </header>
 
-          <h1 id="intro-title">Recite from anywhere in the Quran. Tilawa finds you.</h1>
+          <h1 id="intro-title">Recite from anywhere in the Quran. <span>Tilawa finds you.</span></h1>
 
           <section id="stage" class="stage" aria-labelledby="demo-title">
             <h2 id="demo-title" class="sr">Try Tilawa</h2>
@@ -145,9 +145,16 @@
           </div>
         </div>
 
-        <div class="strip">
-          <details id="passage" class="disclosure">
-            <summary>Practise a passage</summary>
+        <div class="strip" role="group" aria-label="Recitation options">
+          <div class="option">
+            <label class="switch">
+              <input id="toggle-pron" type="checkbox" role="switch" checked aria-describedby="pron-note" />
+              <span>Pronunciation &amp; Tajweed</span>
+            </label>
+            <p id="pron-note" class="scope-note">Check vowels, letters, shadda, madd, tafkheem, ghunna and qalqalah.</p>
+          </div>
+          <details id="passage" class="disclosure option">
+            <summary><span>Practise a passage<small>Choose a surah and a range of ayahs.</small></span></summary>
             <form id="passage-form" class="passage-form">
               <p>Pick what you're about to recite. Tilawa stays inside it and points out anything missed, added or different.</p>
               <label>Surah <select id="passage-surah" required><option value="">Loading…</option></select></label>
@@ -158,17 +165,12 @@
               <button id="btn-passage" class="secondary-btn" type="submit">Start this passage</button>
             </form>
           </details>
-          <details id="tech" class="disclosure tech">
-            <summary>Details</summary>
+          <details id="tech" class="disclosure option tech">
+            <summary><span>Technical details<small>See how Tilawa runs on this device.</small></span></summary>
             <dl id="tech-list">
               <dt>Runs on</dt><dd id="tech-backend">Not loaded yet. Tilawa uses WebGPU where it can and falls back to WebAssembly (WASM).</dd>
             </dl>
           </details>
-          <label class="disclosure" style="display:inline-flex;align-items:center;gap:0.45rem;cursor:pointer;">
-            <input id="toggle-pron" type="checkbox" checked />
-            <span>Pronunciation &amp; Tajweed (v5)</span>
-          </label>
-          <p class="scope-note">Tilawa notes wrong, missed and extra words, skipped passages, and (with Pronunciation &amp; Tajweed on) vowels, letters, shadda, madd, tafkheem, ghunna and qalqalah.</p>
         </div>
 
         <section class="paper about" aria-labelledby="about-title">
