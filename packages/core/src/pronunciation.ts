@@ -57,13 +57,24 @@ export const MAKHARIJ_TABLE: readonly { sounds: string; errorClass: Pronunciatio
   { sounds: "عء", errorClass: "consonant_ain_hamza" },
   { sounds: "ذزد", errorClass: "consonant_dhal_zay" },
   { sounds: "ثست", errorClass: "consonant_tha_sin" },
+  { sounds: "ظذزض", errorClass: "consonant_zha_dhal" },
+  { sounds: "خحغ", errorClass: "consonant_kha_ha" },
+  { sounds: "شس", errorClass: "consonant_shin_sin" },
   { sounds: "aiu", errorClass: "short_vowel" },
+  { sounds: "AIU", errorClass: "long_vowel" },
+  { sounds: "Aa", errorClass: "vowel_length" },
+  { sounds: "Ii", errorClass: "vowel_length" },
+  { sounds: "Uu", errorClass: "vowel_length" },
 ];
 
-const CONFUSION = new Map(
-  MAKHARIJ_TABLE.flatMap(({ sounds, errorClass }) =>
-    [...sounds].flatMap((a) => [...sounds].filter((b) => b !== a).map((b) => [a + b, errorClass] as const))),
-);
+const CONFUSION = new Map<string, PronunciationErrorClass>();
+for (const { sounds, errorClass } of MAKHARIJ_TABLE) {
+  for (const a of sounds) {
+    for (const b of sounds) {
+      if (a !== b && !CONFUSION.has(a + b)) CONFUSION.set(a + b, errorClass);
+    }
+  }
+}
 
 /** The class of hearing `heard` for `expected`; null for a pair outside the table. */
 export const confusionClass = (expected: string, heard: string): PronunciationErrorClass | null =>
@@ -114,17 +125,22 @@ export interface SlipInput {
   conf?: number;
 }
 
+const VOWEL_CLASSES = new Set<PronunciationErrorClass>(["short_vowel", "long_vowel", "vowel_length"]);
+
 /**
- * One consonant heard as its confusable neighbour, or one short vowel as another. Confirmed only when both heads
- * prefer the heard sound by `slipNeed` (fused) and the early head carries its share, on reliable frames.
+ * One consonant heard as its confusable neighbour, or one vowel (short/long/length) as another — or two vowel slips
+ * in the same word. Confirmed only when both heads prefer the heard sound by `slipNeed` (fused) and the early head
+ * carries its share, on reliable frames.
  */
 export function scorePhonemeSlip(input: SlipInput, cfg: PronunciationConfig = {}): PronunciationJudgment | null {
   const { expected, heard } = input;
   if (expected.length !== heard.length) return null;
   const at = [...expected].flatMap((p, i) => (p !== heard[i] ? [i] : []));
-  if (at.length !== 1) return null;
-  const errorClass = confusionClass(expected[at[0]], heard[at[0]]);
-  if (!errorClass) return null;
+  if (at.length === 0 || at.length > 2) return null;
+  const classes = at.map((i) => confusionClass(expected[i], heard[i]));
+  if (classes.some((c) => !c)) return null;
+  if (at.length === 2 && !classes.every((c) => VOWEL_CLASSES.has(c!))) return null;
+  const errorClass = classes[0]!;
   const alpha = cfg.alpha ?? 0.5, need = cfg.slipNeed ?? 5;
   const inter1 = input.llrInter1 !== null && Number.isFinite(input.llrInter1) ? input.llrInter1 : null;
   const fused = inter1 === null ? input.llrFinal : alpha * input.llrFinal + (1 - alpha) * inter1;

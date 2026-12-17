@@ -1,9 +1,11 @@
 # Changelog
 
-## Unreleased
+## 2.5.0
 
-Engine re-vendored at `c124a05c`.
+Engine re-vendored at `44908900`.
 
+- **Tilawa V5 word verifier.** Pronunciation Mode can check a completed word with a local 2.2 MB model. It uses the surrounding audio to check vowels, consonants and tajweed.
+- **Fewer false missing-shadda warnings.** The verifier checks the held part of the consonant and accounts for pauses before cross-word assimilation.
 - **Madd count details on `CheckerEvent.madd`.** Shortened `madd_natural` events now include `madd: { held, expected: { min, max }, direction, rule }` so apps can show how long the elongation was held versus the Hafs target.
 - **Faster skip alerts (`omissionDue`) and wider jump window.** The checker alignment window now expands with the tracker cursor up to 6 ayahs ahead in the same surah so multi-ayah jumps are seen right away; `skipped_passage` marks skips as owed once two words past the gap are heard right (with no extra delay once the tracker is past the gap), and `omitted_word` waits up to 300 ms.
 - **Verb-prefix swaps caught (`تَسْتَوِي` ↔ `يَسْتَوِي`).** With `inter1` evidence, attested single-letter imperfect-verb prefix swaps (`ي`/`ت`/`ن`/`ء`) are reported as `wrong_word`.

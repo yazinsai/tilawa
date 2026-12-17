@@ -2125,5 +2125,16 @@
    },
    "note": "Tilawa v3 full, 16-frame chunks, left context 256, 10 heads, dynamic int8. Phase 5 holdout (p5-tilawa-v3-final)."
   }
- ]
+ ],
+ "verifier": {
+  "id": "tilawa-v5-word-microscope-int8",
+  "version": "1",
+  "base": "models/tilawa-v5-word-microscope-int8/1/",
+  "file": "model.onnx",
+  "bytes": 2293351,
+  "sha256": "419d9d508b8898e015043e64611961d63cbcee956f963f965b62f63827058013",
+  "inventory": "tilawa-atomic-v3",
+  "tokens": "|ءبتثجحخدذرزسشصضطظعغفقكلمنهويںaiuAIU~",
+  "streamShift10ms": 8
+ }
 }

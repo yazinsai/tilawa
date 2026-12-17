@@ -4,7 +4,9 @@ import type { PhraseAsset, ReferenceAsset, ReferenceAssetV3 } from "./engine/ind
 import phrasesV1 from "./engine/phrases-v1.json" with { type: "json" };
 import type { VadOptions } from "./runtime/audio.js";
 import type { LoadedModel } from "./runtime/model.js";
+import type { WordVerifier } from "./runtime/word-verifier.js";
 import { withBase } from "./runtime/registry.js";
+import { verifierKey } from "./runtime/models.js";
 import type { ModelRegistry, ModelStorage, TierName } from "./runtime/models.js";
 import { MODEL_SETS } from "./registry.js";
 import type { ModelSet } from "./registry.js";
@@ -45,6 +47,11 @@ export interface TilawaOptions {
   phrases?: PhraseAsset;
   /** A model you loaded yourself. The app keeps ownership: `dispose()` won't release it. */
   model?: LoadedModel;
+  /**
+   * Tilawa v5 local word verifier (`LocalWordMicroscope`, 2.2 MB) for Pronunciation Mode.
+   * Default: loaded automatically alongside v3 models when present. Pass `false` to skip, or a pre-loaded `WordVerifier`.
+   */
+  wordVerifier?: false | WordVerifier;
   /** Where model (and, on web, reference) bytes are cached. */
   storage?: ModelStorage;
   providers?: string[];
@@ -72,6 +79,8 @@ export interface TilawaModelInfo {
   backend: string;
   /** Why each earlier execution provider was skipped (web). */
   fallbacks: string[];
+  /** Active Tilawa v5 local word verifier for Pronunciation Mode, when loaded. */
+  wordVerifier?: { id: string; version: string; sha256: string } | null;
 }
 
 export interface MicrophoneOptions {
@@ -150,6 +159,15 @@ export function infoFor(model: LoadedModel, registry: ModelRegistry, fallbacks: 
     tier: t?.tier ?? null,
     backend: model.backend.name,
     fallbacks,
+    ...(model.wordVerifier
+      ? {
+          wordVerifier: {
+            id: model.wordVerifier.spec.id,
+            version: model.wordVerifier.spec.version,
+            sha256: model.wordVerifier.spec.sha256,
+          },
+        }
+      : {}),
   };
 }
 
@@ -204,12 +222,29 @@ async function load<O extends TilawaOptions>(platform: Platform<O>, o: O, teleme
     loadReference(expected),
   ]);
   const owned = !o.model && m.status === "fulfilled" ? m.value.model : null;
+  const ownsVerifier = Boolean(owned && owned.wordVerifier && owned.wordVerifier !== o.wordVerifier);
   const fail = async (e: unknown) => {
+    if (ownsVerifier) await owned?.wordVerifier?.release().catch(() => {});
     await owned?.backend.release().catch(() => {});
     throw e;
   };
   if (m.status === "rejected") return fail(m.reason);
-  const { model, info } = m.value;
+  const { model: loadedModel, info: rawInfo } = m.value;
+  const model: LoadedModel =
+    o.wordVerifier && typeof o.wordVerifier === "object"
+      ? { ...loadedModel, wordVerifier: o.wordVerifier }
+      : loadedModel;
+  const info: TilawaModelInfo =
+    model.wordVerifier && !rawInfo.wordVerifier
+      ? {
+          ...rawInfo,
+          wordVerifier: {
+            id: model.wordVerifier.spec.id,
+            version: model.wordVerifier.spec.version,
+            sha256: model.wordVerifier.spec.sha256,
+          },
+        }
+      : rawInfo;
   const r = model.manifest.inventory === expected ? first : (await Promise.allSettled([loadReference(model.manifest.inventory)]))[0];
   if (r.status === "rejected") return fail(r.reason);
   if (signal?.aborted) return fail(abortError(signal));
@@ -266,6 +301,7 @@ async function load<O extends TilawaOptions>(platform: Platform<O>, o: O, teleme
       disposed = true;
       for (const s of [...sessions]) s.dispose();
       telemetry.close();
+      if (ownsVerifier) await owned?.wordVerifier?.release().catch(() => {});
       if (owned) await owned.backend.release();
     },
   };
@@ -322,3 +358,4 @@ export function holding(key: string, bytes: Uint8Array): ModelStorage {
 }
 
 export const tierKey = (t: ModelRegistry["tiers"][number]) => `${t.id}@${t.version}/${t.manifest.file}`;
+export { verifierKey };

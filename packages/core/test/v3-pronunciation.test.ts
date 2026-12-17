@@ -26,18 +26,23 @@ describe("pronunciation scorers", () => {
       ["ذ", "ز", "consonant_dhal_zay"], ["ذ", "د", "consonant_dhal_zay"], ["ز", "د", "consonant_dhal_zay"],
       ["ث", "س", "consonant_tha_sin"], ["ث", "ت", "consonant_tha_sin"], ["س", "ت", "consonant_tha_sin"],
       ["a", "i", "short_vowel"], ["u", "a", "short_vowel"],
+      ["A", "I", "long_vowel"], ["U", "I", "long_vowel"],
+      ["A", "a", "vowel_length"], ["I", "i", "vowel_length"], ["U", "u", "vowel_length"],
+      ["ظ", "ذ", "consonant_zha_dhal"], ["ظ", "ض", "consonant_zha_dhal"],
+      ["خ", "ح", "consonant_kha_ha"], ["خ", "غ", "consonant_kha_ha"],
+      ["ش", "س", "consonant_shin_sin"],
     ];
     for (const [a, b, cls] of cases) {
       expect(slip(`ب${a}ل`, `ب${b}ل`)).toMatchObject({ errorClass: cls, state: "confirmed", expected: `ب${a}ل`, observed: `ب${b}ل` });
       expect(slip(`ب${b}ل`, `ب${a}ل`)?.errorClass).toBe(cls);
     }
-    expect(MAKHARIJ_TABLE.length).toBe(9);
+    expect(MAKHARIJ_TABLE.length).toBe(16);
   });
 
-  it("ignores pairs outside the table, two slips in a word, and changes in length", () => {
+  it("ignores pairs outside the table, mixed consonant+vowel double slips, and changes in length", () => {
     expect(slip("بقل", "بمل")).toBeNull();
     expect(slip("قaل", "كiل")).toBeNull();
-    expect(slip("قAل", "قaل")).toBeNull();
+    expect(slip("قAل", "قiل")).toBeNull();
     expect(slip("قال", "قل")).toBeNull();
   });
 

@@ -625,6 +625,28 @@ function build(index: ReferenceIndex) {
     return result;
   };
 
+  /**
+   * Short case-vowel swaps for a mid-ayah word: its connected (wasl) form ends in a short vowel, or that vowel before a
+   * tanwin's ن, and the reciter said either other short vowel there (ٱلْكِتَـٰبُ as ٱلْكِتَـٰبَ). The written side keeps every
+   * legal form, so a pause that drops the vowel is the word. An ayah-final word is written in its pausal form, where
+   * dropping the vowel is the rule, so it has none.
+   */
+  const caseVowelSwaps = (wi: number): CaseEndingSwaps | null => {
+    const w = words[wi], next = words[wi + 1];
+    if (!atomic || !next || next.surah !== w.surah || next.ayah !== w.ayah) return null;
+    const raw = word(wi);
+    const tanwin = /[\u064b-\u064d\u08f0-\u08f2]/.test(index.wordText?.[wi] ?? "");
+    const pos = "aiu".includes(raw.at(-1) ?? "") ? raw.length - 1
+      : tanwin && raw.length > 2 && "نں".includes(raw.at(-1)!) && "aiu".includes(raw.at(-2)!) ? raw.length - 2 : -1;
+    if (pos < 0 || consonantsOf(form(raw)).length < 2) return null;
+    const written = ownRawOf(wi);
+    const swaps = [..."aiu"].filter((v) => v !== raw[pos]).map((v) => raw.slice(0, pos) + v + raw.slice(pos + 1))
+      .filter((f) => !written.includes(f)).map((f) => ({ observed: f, forms: [f] }));
+    return swaps.length ? { written, swaps } : null;
+  };
+
+  const isExactForm = (wi: number, heard: string): boolean => ownRawOf(wi).includes(heard);
+
   const getAttestedWordsBare = (): Set<string> => {
     if (attestedWordsBareCache) return attestedWordsBareCache;
     const out = new Set<string>();
@@ -683,11 +705,12 @@ function build(index: ReferenceIndex) {
     prefixSwapCache.set(wi, result);
     return result;
   };
-
   return {
     matches,
     ending,
     caseEndingSwaps,
+    caseVowelSwaps,
+    isExactForm,
     prefixSwaps,
     droppedSuffixes,
     surplusWord,
