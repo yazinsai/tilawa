@@ -28,6 +28,41 @@ function run(from: WordRef, to: WordRef, said: Edit[], mode: "memorization" | "p
   return events.filter((e) => e.state === "confirmed").map((e) => `${e.errorClass} ${e.location.ayah}:${e.location.word} ${e.observed ?? ""}`.trim());
 }
 
+describe("early acoustic evidence for the V5 word verifier", () => {
+  // Keep the final decode unchanged. Only the early head sees the acoustic edit.
+  function evidence(heard: string, word = ref(104, 2, 2), position = 3) {
+    const from = ref(word.surah, word.ayah, 1);
+    const to = ref(word.surah, word.ayah, word.word + 1);
+    const wi = idx.words.indexOf(wordOf(word));
+    const at = idx.words[wi].start - wordOf(from).start + position;
+    const checker = createChecker(idx, { passage: { from, to }, mode: "pronunciation", externalPronunciationVerifier: true });
+    const [input] = syntheticFixture(idx, { id: "inside-word", from, to, chunkSize: 256 }).evidence;
+    const chunk = withPosteriors(idx, input);
+    const p = withPosteriors(idx, input, j => j === at ? [[heard, 0.99]] : undefined).posteriors!;
+    const frames = new PosteriorFrames(idx.tokens.size);
+    frames.append(p);
+    const inter1: number[] = [];
+    for (let f = p.startFrame; f < p.startFrame + p.nFrames; f++) inter1.push(...frames.row(f));
+    chunk.heads = { startFrame: p.startFrame, nFrames: p.nFrames, vocab: idx.tokens.size + 1, inter1 };
+    checker.push(chunk, []);
+    checker.end();
+    const site = checker.drainPronunciationWords().find(s => s.wi === wi);
+    expect(site).toBeDefined();
+    return site?.internalVowelDrops;
+  }
+
+  it("separates silence at an internal vowel from a vowel substitution", () => {
+    expect(evidence("")).toMatchObject([{ position: 3, llr: expect.any(Number) }]);
+    for (const vowel of "aiuAIU") expect(evidence(vowel)).toBeUndefined();
+  });
+
+  it("leaves endings, geminates and long-vowel contexts alone", () => {
+    expect(evidence("", ref(104, 2, 2), 5)).toBeUndefined();
+    expect(evidence("", ref(79, 41, 1))).toBeUndefined();
+    expect(evidence("", ref(18, 61, 2))).toBeUndefined();
+  });
+});
+
 describe("word-final short vowels (case endings) under oracle evidence", () => {
   // 2:2 ذَٰلِكَ ٱلْكِتَـٰبُ لَا رَيْبَ ... : ٱلْكِتَـٰبُ recited as ٱلْكِتَـٰبَ, mid-ayah (wasl).
   const from = ref(2, 2, 1), to = ref(2, 2, 7);
