@@ -1,17 +1,17 @@
 # Tilawa
 
 > [!IMPORTANT]
-> **SDK 2.5 adds the Tilawa V5 word verifier.** In Pronunciation Mode it checks the sound of each word on the device. To reduce false missing-shadda warnings, it listens across the held consonant and accounts for pauses before words that would normally join.
+> **Tilawa v5 checks pronunciation and tajweed, offline.** As you recite, Tilawa follows you word by word, catches memorization mistakes, and now checks how each word was said: a wrong vowel, a dropped shadda, a short ghunna, a light ر that should be heavy. The pronunciation check is a **2.19 MB** model (2.1 million parameters) that takes about **2 ms per word** on one CPU thread. Everything runs on the device; no server, no API key.
 >
-> The verifier downloads once alongside the v3 listener (about 2.2 MB extra). Pass `wordVerifier: false` to `createTilawa` to skip the download. See the [changelog](https://github.com/yazinsai/tilawa/blob/main/packages/tilawa-core/CHANGELOG.md).
+> On phone audio it picked up **96.2%** of wrong vowels inside a word and told heavy ر/ل from light ones **92.8%** of the time (99.1% and 99.7% on studio audio), at about one false alarm per 100 correct examples. Letter swaps (58.8%) and qalqalah (61.4%) are the weak spots. On real learner recordings it caught 9 of 15 mistakes with no false alarms on 15 correct ones: a small sample, so treat it as practice help, not a teacher. Details in the [launch post](https://tilawa.dev/blog/tilawa-v5).
 >
-> The Tilawa v3 models (68 MB `full`, 25 MB `lite`, since 2.2) follow the reciter word by word (68–70 ms median word-start timing) and catch memorization mistakes as you recite: wrong, missed and extra words, and skipped passages. On 388 held-out learner clips, **98.3%** of warnings were real mistakes with **0 false warnings on 225 clean clips**, catching **81.4%** (`full`) / **82.9%** (`lite`) of mistakes. The API and event schema are unchanged from 2.0.
+> Memorization checks come from the v3 tracker (68 MB `full`, 25 MB `lite`): on 388 held-out learner clips, **98.3%** of warnings were real mistakes with **0 false warnings on 225 clean clips**, catching **81.4%** (`full`) / **82.9%** (`lite`) of mistakes, with 68–70 ms median word-start timing.
 >
-> Memorization mistakes are on by default and Pronunciation Mode is opt-in; fast hadr and kids' voices aren't supported yet.
+> Memorization checks are on by default; turn on Pronunciation Mode with `pronunciation: true` (SDK 2.5+). Hafs only; fast hadr and kids' voices aren't supported yet.
 >
 > **Help improve Tilawa:** recite 2–5 minutes the way you normally do at [tilawa.dev/help](https://tilawa.dev/help/), or try it live at [tilawa.dev](https://tilawa.dev).
 
-Offline, streaming Quran recitation engine. It follows a reciter word by word and flags memorization mistakes (wrong, omitted and added words, and skipped passages) as they happen, entirely on-device: in the browser, Node, and (soon) React Native. Audio never leaves the device unless your app sends a report.
+Offline, streaming Quran recitation engine. It follows a reciter word by word, flags memorization mistakes (wrong, omitted and added words, and skipped passages) as they happen, and in Pronunciation Mode checks each word's vowels, letters, shadda, madd and tajweed. All of it runs on-device: in the browser, Node, React Native, iOS, Android and Flutter. Audio never leaves the device unless your app sends a report.
 
 `@tilawa/core` is TypeScript with no runtime dependencies. You install the ONNX Runtime for your platform as a peer dependency.
 
@@ -106,7 +106,7 @@ The event schema is versioned (`v: 1`). Every session sends three kinds of event
 - `dispose()` drops a session's subscribers and buffers. `tilawa.dispose()` disposes every session and releases the model.
 - `session.id` is a uuid. `session.startedAt` is the wall-clock time of the first sample, and `session.policy` is the policy with its defaults filled in.
 - Policy: `confirm` (`{ after: "delay", ms }` or `{ after: "next-word" }`), `minConfidence` (default 0.6), `countSelfCorrections` (default false: resolved mistakes aren't in `mistakes()`), and `pronunciation` (off by default).
-- **Pronunciation Mode**: `pronunciation: true`, or `{ classes: [...] }` for chosen rules, also checks each aligned word for makharij, harakat, shadda, madd and tajweed (`tafkheem`, `ghunna`, `qalqalah`), as `checker` events alongside memorization mistakes. It needs the v3 models. Optional madd lengths (munfasil, 'arid, leen) are never flagged; only obligatory long madds held too short are.
+- **Pronunciation Mode**: `pronunciation: true`, or `{ classes: [...] }` for chosen rules, also checks each aligned word for makharij, harakat, shadda, madd and tajweed (`tafkheem`, `ghunna`, `qalqalah`), as `checker` events alongside memorization mistakes. It needs the v3 models. Each finished word is checked again by the V5 word verifier (2.2 MB, downloaded once alongside the tracker; `wordVerifier: false` on `createTilawa` skips it). Optional madd lengths (munfasil, 'arid, leen) are never flagged; only obligatory long madds held too short are.
 
 ## Models and hosting
 
@@ -114,6 +114,7 @@ The event schema is versioned (`v: 1`). Every session sends three kinds of event
 |---|---|---|---|
 | `full` | `tilawa-v3-full-c16-l256-int8@1` | 68 MB | default |
 | `lite` | `tilawa-v3-lite-c16-l256-int8@1` | 25 MB | `tier: "auto"` on a device reporting under 4 GB of memory, on iPhone and iPad, or on another phone or tablet |
+| word verifier | Tilawa V5 | 2.2 MB | with either tier, for Pronunciation Mode |
 
 By default the browser entry loads from `https://tilawa.dev/v3/`: models from `models/<id>/<version>/model.onnx`, the reference from `reference/ref-v3.json`, and the onnxruntime-web WASM files from `runtime/ort/<version>/`. These files are immutable; a new model or reference gets a new path. Downloads are checked against the sha256 in the bundled registry.
 
