@@ -80,7 +80,7 @@ describe.each([
     expect(sw.operatingSystem).toMatch(/iOS.*Android/);
     expect(sw.offers).toMatchObject({ price: "0" });
     expect(sw.featureList.length).toBeGreaterThan(4);
-    expect(sw.downloadUrl).toEqual([LINKS.testflight, LINKS.play]);
+    expect(sw.downloadUrl).toEqual([LINKS.appStore, LINKS.play]);
     for (const s of [sw.image, ...sw.screenshot]) expect(existsSync(`public${new URL(s).pathname}`)).toBe(true);
     const faq = graph.find((n) => n["@type"] === "FAQPage")!;
     const questions = [...doc.matchAll(/<summary>(.*?)<\/summary>/g)].map((m) => m[1]);

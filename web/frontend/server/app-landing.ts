@@ -2,9 +2,9 @@ import { Hono } from "hono";
 import { type Lang, page } from "./blog.js";
 
 /**
- * /app and /ar/app: the Tilawa app (tilawa-app, dev.tilawa.app) while it's in public betas, TestFlight on iPhone and
- * a Google Play closed test on Android, where joining a Google Group is the invite. Everything the page shows is
- * self-hosted in public/app/, since the site sends COEP require-corp:
+ * /app and /ar/app: the Tilawa app (tilawa-app, dev.tilawa.app) — live on the App Store for iPhone and iPad (with
+ * TestFlight for early builds) and in Google Play closed testing on Android, where joining a Google Group is the
+ * invite. Everything the page shows is self-hosted in public/app/, since the site sends COEP require-corp:
  * - screenshots: tilawa-app/store/media/raw/ios-*.png at 640px wide, as WebP
  * - qr-*.svg: `npx qrcode@1.5.4 -t svg -e M -q 2 -d '#101114' -l '#ffffff' -o public/app/qr-<name>.svg <url>`
  * - og-app.png, og-app-ar.png: `node scripts/app-og.mjs`
@@ -13,8 +13,8 @@ import { type Lang, page } from "./blog.js";
 const SITE = "https://tilawa.dev";
 
 export const LINKS = {
+  appStore: "https://apps.apple.com/app/id6843028659",
   testflight: "https://testflight.apple.com/join/RY1N7mzq",
-  testflightApp: "https://apps.apple.com/app/testflight/id899247664",
   group: "https://groups.google.com/g/tilawa-android-testers",
   optIn: "https://play.google.com/apps/testing/dev.tilawa.app",
   play: "https://play.google.com/store/apps/details?id=dev.tilawa.app",
@@ -31,23 +31,22 @@ const T = {
   en: {
     path: "/app", alt: "/ar/app", locale: "en_US", altLocale: "ar_AR", digits: ["1", "2", "3"],
     title: "Tilawa app: the Quran reader that listens as you recite",
-    description: "Recite and Tilawa follows you word by word, marks memorization slips and can check your tajweed. Free beta for iPhone and Android. Offline, no account, no ads.",
+    description: "Recite and Tilawa follows you word by word, catches memorization slips and checks pronunciation and tajweed. Free for iPhone, iPad and Android. Offline, no account, no ads.",
     ogImage: "/app/og-app.png",
     ogAlt: "Tilawa on iPhone, highlighting the word being recited on a Mushaf page. The Mushaf that listens.",
-    kicker: "<b>Tilawa</b> for iPhone and Android", badge: "Free beta",
+    kicker: "<b>Tilawa</b> for iPhone and Android", badge: "Free · Offline",
     h1: "The Mushaf that listens.",
-    lede: "Open the Mushaf, tap the mic and recite. Tilawa follows you word by word, marks the words you miss, and can check your pronunciation and tajweed. It all happens on your phone, even offline.",
+    lede: "Open the Mushaf, tap the mic and recite. Tilawa follows you word by word, catches missed words, and checks your pronunciation and tajweed. Everything runs on your phone, even offline.",
     heroAlt: "Tilawa on iPhone: a page of Surat Al-Mulk with the word being recited lit in gold",
-    getTitle: "Install the free beta", pickLabel: "Choose your phone", done: "Done", restart: "Start over",
+    getTitle: "Get Tilawa", pickLabel: "Choose your phone", done: "Done", restart: "Start over",
     allDone: "You’re all set. Open Tilawa from your home screen.",
     ios: {
       name: "iPhone and iPad",
-      intro: "Tilawa 1.1 is in review for the App Store. Until it’s out, TestFlight, Apple’s app for betas, is the quickest way to get it.",
-      qr: "/app/qr-iphone.svg", qrAlt: "QR code that opens the Tilawa beta in TestFlight",
-      qrText: "<b>On a computer?</b> Point your iPhone’s camera here to open Tilawa in TestFlight.",
+      intro: `Available now on the App Store for iPhone and iPad. Want early releases first? Join the <a href="${LINKS.testflight}" target="_blank" rel="noopener">TestFlight beta</a>.`,
+      qr: "/app/qr-iphone.svg", qrAlt: "QR code that opens Tilawa on the App Store",
+      qrText: "<b>On a computer?</b> Point your iPhone’s camera here to open Tilawa on the App Store.",
       steps: [
-        { title: "Install TestFlight", body: "Apple’s free app for betas. Already have it? Go to step 2.", cta: "Get TestFlight", href: LINKS.testflightApp },
-        { title: "Join the Tilawa beta", body: "It opens Tilawa in TestFlight. Tap Accept, then Install. No invite code needed.", cta: "Join on TestFlight", href: LINKS.testflight, primary: true },
+        { title: "Download from the App Store", body: "Free for iPhone and iPad. Works offline right after install, with no account needed.", cta: "Download on the App Store", href: LINKS.appStore, primary: true },
       ],
     } satisfies Flow,
     android: {
@@ -68,7 +67,7 @@ const T = {
     features: {
       follow: { kicker: "Follow-along", title: "Follows you word by word", body: "The word you’re on lights up as you say it, the words you’ve said fade a little, and the page turns as you go." },
       mistake: { kicker: "Memorization", title: "Catches the slips, then tests your hifz", body: "A missed, changed or added word gets a quiet underline. Tap it to see what was expected. Turn on Hide mode and the words disappear, then come back one by one as you recite them. Stuck? Hint shows the next one." },
-      pron: { kicker: "New in 1.1", title: "Pronunciation and tajweed, if you want them", body: "Turn on Pronunciation and Tilawa also listens to how each word is said. Choose what it checks. Its notes get a soft straight underline, so they never look like a memorization mistake." },
+      pron: { kicker: "Tilawa v5", title: "Pronunciation and tajweed, at your level", body: "Pick Easy, Normal or Strict to set how closely Tilawa listens. Normal is on by default and checks words, letters, vowels and madd as you recite, with live alerts and a short buzz on confirmed slips. Switch to Easy for words only, Strict for all six tajweed checks, or customize the rules yourself." },
       dark: { kicker: "Background listening", title: "Keep reciting with the screen locked", body: "Turn on Listen in the background and Tilawa keeps following you when you lock the phone or switch apps. At night, dark mode turns the page a deep green that’s easy on the eyes." },
     } satisfies Record<string, Feature>,
     alts: {
@@ -77,7 +76,13 @@ const T = {
       hide: "Hide mode: the page is blank except for the words recited so far",
       dark: "A Mushaf page in Tilawa’s dark mode, cream script on deep green",
     },
-    checksTitle: "Choose what to check",
+    levelsTitle: "Checking levels",
+    levels: [
+      ["Easy", "Words only, with 2 seconds to correct yourself."],
+      ["Normal", "Default. Checks words, letters, vowels and madd as you recite."],
+      ["Strict", "Checks words, pronunciation and all six tajweed rules more closely."],
+    ],
+    checksTitle: "Customize what to check",
     checks: [
       ["Letters", "مخارج الحروف", "Close letters kept apart, like ق and ك, or ص and س."],
       ["Vowels and shadda", "الحركات والشدة", "Fatḥa, kasra and ḍamma, and doubled letters given their full weight."],
@@ -102,11 +107,11 @@ const T = {
     faq: [
       ["Google Play says “Item not found”. What do I do?", `Google only shows Tilawa to testers. Open the <a href="${LINKS.group}" target="_blank" rel="noopener">testers group</a> and tap Join group, then open the <a href="${LINKS.optIn}" target="_blank" rel="noopener">invite page</a> and tap Become a tester. Do both with the Google account that’s signed in to the Play Store on your phone. If the phone has more than one account, switch to that one in the Play Store. Then try step 3 again. It can take a few minutes to show up.`],
       ["Why does Android need a Google Group?", "While an app is in testing, Google Play lets only invited testers install it. Joining the group is the invite: one tap adds your Google account to Tilawa’s testers. Testers who keep Tilawa installed for 14 days help unlock the public release on Google Play."],
-      ["Do I need an invite code for TestFlight?", "No. The link is a public invite. Install Apple’s TestFlight app, open the link on your iPhone or iPad, then tap Accept and Install. New betas arrive through TestFlight."],
+      ["Should I install from the App Store or TestFlight on iPhone?", `Most people should install directly from the <a href="${LINKS.appStore}">App Store</a>. If you want early builds before they finish App Store review, you can join the public <a href="${LINKS.testflight}" target="_blank" rel="noopener">TestFlight beta</a> with no invite code needed.`],
       ["Does my voice leave my phone?", "No. Tilawa listens only while the mic is on, and recognition runs on your phone. A short recording is sent only if you choose to send a report about a mistake the app made, and you can delete it later from Settings → Sent reports. There’s no account, no analytics and no ads."],
-      ["How do I turn on the pronunciation and tajweed checks?", "Go to Settings → Pronunciation, turn on Check pronunciation, and choose what to check: letters, vowels and shadda, madd, tafkhīm, ghunna and qalqalah. You can also switch it on from the Display sheet while reading. It starts with your next recitation."],
+      ["How do Easy, Normal and Strict checking levels work?", "Tilawa starts in Normal mode, checking words, letters, vowels and madd as you recite. Switch between Easy (words only, with 2 seconds to self-correct), Normal, and Strict (all six pronunciation and tajweed checks, more closely) anytime in Settings or from the Display sheet while reading. You can also customize individual rules."],
       ["Is Tilawa really free?", "Yes. No ads, no account and no subscription. The recognition engine inside it is open source."],
-      ["When will Tilawa be on the App Store and Google Play?", "Tilawa 1.1 is in Apple’s review now. On Android it opens to everyone on Google Play after the testing period, which testers who keep it installed for 14 days help it finish. Join the beta today and updates come to you."],
+      ["When will Tilawa open publicly on Google Play?", "Tilawa is already live on the Apple App Store for iPhone and iPad. On Android it is finishing Google Play’s closed testing period, which testers who keep it installed for 14 days help unlock. Join the Android test today and updates come to you automatically."],
     ] as [string, string][],
     ctaTitle: "Recite tonight with Tilawa.",
     ctaBody: "Free for iPhone, iPad and Android. No account, no ads.",
@@ -115,23 +120,22 @@ const T = {
   ar: {
     path: "/ar/app", alt: "/app", locale: "ar_AR", altLocale: "en_US", digits: ["١", "٢", "٣"],
     title: "تطبيق تلاوة: مصحفٌ يستمع إليك وأنت تتلو",
-    description: "اقرأ ويتابعك تلاوة كلمةً كلمة، وينبّهك إلى أخطاء الحفظ، ويراجع نطقك وتجويدك إن شئت. نسخة تجريبية مجانية للآيفون والأندرويد، تعمل دون إنترنت، بلا حساب ولا إعلانات.",
+    description: "اقرأ ويتابعك تلاوة كلمةً كلمة، وينبّهك إلى أخطاء الحفظ، ويراجع النطق والتجويد بمستويات مبسّط ومتوازن ودقيق. مجاني للآيفون والأندرويد، دون إنترنت، بلا حساب ولا إعلانات.",
     ogImage: "/app/og-app-ar.png",
     ogAlt: "تلاوة على الآيفون يُظلِّل الكلمة التي تُتلى في صفحة من المصحف. مصحفٌ يستمع إليك.",
-    kicker: "<b>تلاوة</b> للآيفون والأندرويد", badge: "نسخة تجريبية مجانية",
+    kicker: "<b>تلاوة</b> للآيفون والأندرويد", badge: "مجاني · دون إنترنت",
     h1: "مصحفٌ يستمع إليك.",
-    lede: "افتح المصحف، واضغط الميكروفون، واقرأ. يتابعك تلاوة كلمةً كلمة، وينبّهك إلى الكلمات التي فاتتك، ويراجع نطقك وتجويدك إن شئت. وكل ذلك على هاتفك، حتى دون إنترنت.",
+    lede: "افتح المصحف، واضغط الميكروفون، واقرأ. يتابعك تلاوة كلمةً كلمة، وينبّهك إلى الكلمات التي فاتتك، ويراجع نطقك وتجويدك. وكل ذلك على هاتفك، حتى دون إنترنت.",
     heroAlt: "تلاوة على الآيفون: صفحة من سورة الملك والكلمة التي تُتلى مضاءة بالذهبي",
-    getTitle: "ثبّت النسخة التجريبية المجانية", pickLabel: "اختر هاتفك", done: "تمّت", restart: "ابدأ من جديد",
+    getTitle: "حمّل تلاوة", pickLabel: "اختر هاتفك", done: "تمّت", restart: "ابدأ من جديد",
     allDone: "تمّ كل شيء. افتح تلاوة من الشاشة الرئيسية.",
     ios: {
       name: "آيفون وآيباد",
-      intro: "تلاوة 1.1 قيد المراجعة في App Store. وإلى أن يصدر، فأسرع طريقة لتثبيته هي TestFlight، تطبيق Apple للنسخ التجريبية.",
-      qr: "/app/qr-iphone.svg", qrAlt: "رمز QR يفتح تجربة تلاوة في TestFlight",
-      qrText: "<b>على الحاسوب؟</b> وجّه كاميرا الآيفون إلى الرمز ليفتح تلاوة في TestFlight.",
+      intro: `متاح الآن على App Store للآيفون والآيباد. وإن أردت تجربة التحديثات مبكرًا قبل وصولها إلى المتجر، يمكنك الانضمام إلى <a href="${LINKS.testflight}" target="_blank" rel="noopener">نسخة TestFlight التجريبية</a>.`,
+      qr: "/app/qr-iphone.svg", qrAlt: "رمز QR يفتح تلاوة في App Store",
+      qrText: "<b>على الحاسوب؟</b> وجّه كاميرا الآيفون إلى الرمز ليفتح تلاوة في <bdi>App Store</bdi>.",
       steps: [
-        { title: "ثبّت TestFlight", body: "تطبيق Apple المجاني للنسخ التجريبية. إن كان لديك فانتقل إلى الخطوة ٢.", cta: "حمّل TestFlight", href: LINKS.testflightApp },
-        { title: "انضم إلى تجربة تلاوة", body: "يفتح تلاوة في TestFlight مباشرةً. اضغط «قبول» ثم «تثبيت». لا تحتاج إلى رمز دعوة.", cta: "انضم عبر TestFlight", href: LINKS.testflight, primary: true },
+        { title: "حمّل من App Store", body: "مجاني للآيفون والآيباد. يعمل دون إنترنت فور التثبيت، وبلا حساب.", cta: "حمّل من App Store", href: LINKS.appStore, primary: true },
       ],
     } satisfies Flow,
     android: {
@@ -152,7 +156,7 @@ const T = {
     features: {
       follow: { kicker: "المتابعة", title: "يتابعك كلمةً كلمة", body: "تُضاء الكلمة الحالية حين تنطقها، وتخفت قليلًا الكلمات التي قرأتها، وتنتقل الصفحة معك." },
       mistake: { kicker: "الحفظ", title: "ينبّهك إلى الأخطاء، ثم يختبر حفظك", body: "إذا سقطت كلمة أو تغيّرت أو زيدت، يظهر تحتها خط هادئ. اضغطها لترى المتوقَّع. وفعّل وضع الإخفاء فتختفي الكلمات، ثم تظهر واحدةً واحدة كلما تلوتها. وإن توقفت، كشف لك التلميح الكلمة التالية." },
-      pron: { kicker: "جديد في 1.1", title: "النطق والتجويد، إن أردت", body: "فعّل «النطق والتجويد» فيصغي تلاوة أيضًا إلى كيفية نطق كل كلمة. اختر ما يُتحقَّق منه. وتظهر ملاحظاته بخط مستقيم هادئ، فلا تختلط بأخطاء الحفظ." },
+      pron: { kicker: "تلاوة v5", title: "النطق والتجويد، على المستوى الذي يناسبك", body: "اختر بين مبسّط ومتوازن ودقيق لتحديد دقة الاستماع. يعمل الوضع «متوازن» تلقائيًا ويراجع الكلمات ومخارج الحروف والحركات والمدود أثناء التلاوة، مع تنبيهات فورية واهتزاز قصير عند الأخطاء المؤكّدة. بدّل إلى «مبسّط» لأخطاء الحفظ فقط، أو «دقيق» لأحكام النطق والتجويد الستة، أو خصّص القواعد بنفسك." },
       dark: { kicker: "الاستماع في الخلفية", title: "واصل التلاوة والشاشة مقفلة", body: "فعّل «الاستماع في الخلفية» فيواصل تلاوة متابعتك حين تقفل الهاتف أو تنتقل إلى تطبيق آخر. وفي الليل يجعل المظهر الداكن الصفحة خضراء داكنة مريحة للعين." },
     } satisfies Record<string, Feature>,
     alts: {
@@ -161,7 +165,13 @@ const T = {
       hide: "وضع الإخفاء: الصفحة فارغة إلا من الكلمات التي تُليت",
       dark: "صفحة من المصحف في المظهر الداكن لتلاوة، خط فاتح على أخضر داكن",
     },
-    checksTitle: "اختر ما يُتحقَّق منه",
+    levelsTitle: "مستويات التدقيق",
+    levels: [
+      ["مبسّط", "أخطاء الحفظ فقط، مع ثانيتين لتصحيح قراءتك."],
+      ["متوازن", "الوضع الافتراضي. يراجع الكلمات والحروف والحركات والمدود أثناء التلاوة."],
+      ["دقيق", "يدقّق في الكلمات وأحكام النطق والتجويد الستة."],
+    ],
+    checksTitle: "خصّص ما يُتحقَّق منه",
     checks: [
       ["مخارج الحروف", "", "التمييز بين الحروف المتقاربة، كالقاف والكاف، والصاد والسين."],
       ["الحركات والشدة", "", "الفتحة والكسرة والضمة، وإعطاء الحرف المشدّد حقّه."],
@@ -186,11 +196,11 @@ const T = {
     faq: [
       ["متجر Play يقول إن التطبيق غير موجود (Item not found). ماذا أفعل؟", `لا يُظهر Google تلاوة إلا للمختبِرين. افتح <a href="${LINKS.group}" target="_blank" rel="noopener">مجموعة المختبِرين</a> واضغط «الانضمام إلى المجموعة»، ثم افتح <a href="${LINKS.optIn}" target="_blank" rel="noopener">صفحة الدعوة</a> واضغط «أصبح مختبِرًا». افعل الأمرين بحساب Google المسجَّل في متجر Play على هاتفك، وإن كان على الهاتف أكثر من حساب فبدّل إليه في متجر Play. ثم أعد الخطوة ٣، وقد يستغرق ظهوره بضع دقائق.`],
       ["لماذا يحتاج الأندرويد إلى مجموعة Google؟", "ما دام التطبيق في مرحلة الاختبار، لا يسمح Google Play بتثبيته إلا للمختبِرين المدعوّين. والانضمام إلى المجموعة هو الدعوة: ضغطة واحدة تضيف حسابك إلى مختبِري تلاوة. والمختبِرون الذين يُبقونه مثبّتًا ١٤ يومًا يساعدون على إطلاقه للجميع على Google Play."],
-      ["هل أحتاج إلى رمز دعوة في TestFlight؟", "لا. الرابط دعوة عامة. ثبّت تطبيق TestFlight من Apple، وافتح الرابط على الآيفون أو الآيباد، ثم اضغط «قبول» و«تثبيت». وتصلك الإصدارات التجريبية الجديدة عبر TestFlight."],
+      ["هل أثبّت التطبيق من App Store أم TestFlight على الآيفون؟", `الأفضل لمعظم المستخدمين التثبيت مباشرةً من <a href="${LINKS.appStore}">App Store</a>. وإن أردت تجربة التحديثات الجديدة مبكرًا قبل إتمام مراجعة المتجر، يمكنك الانضمام إلى <a href="${LINKS.testflight}" target="_blank" rel="noopener">نسخة TestFlight التجريبية</a> دون الحاجة إلى رمز دعوة.`],
       ["هل يغادر صوتي هاتفي؟", "لا. لا يستمع تلاوة إلا والميكروفون مفعّل، ويجري التعرّف على هاتفك. ولا يُرسَل تسجيل قصير إلا إذا اخترت إرسال بلاغ عن خطأ وقع فيه التطبيق، ويمكنك حذفه لاحقًا من الإعدادات ← البلاغات المرسلة. لا حساب ولا تحليلات ولا إعلانات."],
-      ["كيف أفعّل التحقّق من النطق والتجويد؟", "من الإعدادات ← النطق والتجويد فعّل «تحقّق من النطق»، ثم اختر ما يُتحقَّق منه: مخارج الحروف، والحركات والشدة، والمدود، والتفخيم، والغنة، والقلقلة. ويمكنك تفعيله أيضًا من لوحة «العرض» أثناء القراءة. ويبدأ مع تلاوتك القادمة."],
+      ["كيف تعمل مستويات التدقيق: مبسّط ومتوازن ودقيق؟", "يبدأ تلاوة على الوضع «متوازن» لمراجعة الكلمات ومخارج الحروف والحركات والمدود أثناء القراءة. يمكنك التبديل في أي وقت من الإعدادات أو من لوحة «العرض» أثناء التلاوة بين «مبسّط» (أخطاء الحفظ فقط مع ثانيتين للتصحيح)، و«متوازن»، و«دقيق» (أحكام النطق والتجويد الستة بدقة أعلى)، أو تخصيص القواعد واحدةً واحدة."],
       ["هل تلاوة مجاني فعلًا؟", "نعم. بلا إعلانات ولا حساب ولا اشتراك. ومحرّك التعرّف الذي يعمل بداخله مفتوح المصدر."],
-      ["متى يصل تلاوة إلى App Store وGoogle Play؟", "تلاوة 1.1 قيد المراجعة لدى Apple الآن. وعلى الأندرويد يُفتح للجميع على Google Play بعد فترة الاختبار، والمختبِرون الذين يُبقونه مثبّتًا ١٤ يومًا يساعدون على إتمامها. انضم إلى التجربة اليوم، وتصلك التحديثات تباعًا."],
+      ["متى يُتاح تلاوة للجميع على Google Play؟", "تلاوة متاح بالفعل على App Store للآيفون والآيباد. وعلى الأندرويد يوشك على إتمام فترة الاختبار المغلق في Google Play، والمختبِرون الذين يُبقونه مثبّتًا ١٤ يومًا يساعدون على إتاحته للجميع. انضم إلى التجربة اليوم، وتصلك التحديثات تباعًا."],
     ] as [string, string][],
     ctaTitle: "رتّل الليلة مع تلاوة.",
     ctaBody: "مجاني للآيفون والآيباد والأندرويد. بلا حساب ولا إعلانات.",
@@ -306,7 +316,9 @@ const feature = (f: Feature, cls: string, media: string) =>
   `<article class="feat ${cls}"><div class="feat-media">${media}</div><div class="feat-copy"><p class="eyebrow">${f.kicker}</p><h3>${f.title}</h3><p>${f.body}</p></div></article>`;
 
 const checks = (t: Copy) => `<div class="checks">
-<p class="checks-title">${t.checksTitle}</p>
+<p class="checks-title">${t.levelsTitle}</p>
+<div class="levels">${t.levels.map(([name, about], i) => `<div class="lvl${i === 1 ? " is-def" : ""}"><p><b>${name}</b></p><p>${about}</p></div>`).join("")}</div>
+<p class="checks-title checks-sub">${t.checksTitle}</p>
 <ul>${t.checks.map(([name, term, about]) => `<li>${CHECK}<div><p><b>${name}</b>${term ? ` <span lang="ar">${term}</span>` : ""}</p><p>${about}</p></div></li>`).join("")}</ul>
 <div class="legend"><p>${t.onPage}</p><span class="mark-mistake">${t.legendMistake}</span><span class="mark-note">${t.legendNote}</span></div>
 <p class="practice">${t.practice}</p>
@@ -343,11 +355,11 @@ const jsonLd = (t: Copy, lang: Lang) => ({
       image: `${SITE}/app/icon-512.png`,
       applicationCategory: "ReferenceApplication",
       operatingSystem: "iOS, iPadOS, Android",
-      softwareVersion: "1.1.0",
+      softwareVersion: "1.2.2",
       inLanguage: ["en", "ar"],
       isAccessibleForFree: true,
       offers: { "@type": "Offer", price: "0", priceCurrency: "USD" },
-      downloadUrl: [LINKS.testflight, LINKS.play],
+      downloadUrl: [LINKS.appStore, LINKS.play],
       featureList: [...Object.values(t.features).map((f) => f.title), ...t.more],
       screenshot: Object.values(SHOTS).map((s) => SITE + s),
       publisher: { "@type": "Organization", name: "Tilawa", url: SITE, logo: `${SITE}/icon-512.png` },
@@ -400,6 +412,7 @@ html{scroll-behavior:smooth}
 .js [data-os=iphone] .flow-iphone,.js [data-os=android] .flow-android{display:block;animation:rise .35s ease-out}
 .flow-name{font-size:18px;margin-bottom:6px}
 .flow-intro{color:var(--ink-2);font-size:15px;line-height:1.5}
+.flow-intro a{color:var(--link);text-decoration:underline;text-underline-offset:3px;font-weight:550}
 .qr{display:none;align-items:center;gap:18px;margin-top:16px;padding:14px;border-radius:18px;background:var(--panel);font-size:15px;line-height:1.45;color:var(--ink-2)}
 .qr b{color:var(--ink);font-weight:650}
 .qr img{flex:0 0 auto;width:116px;height:116px;padding:6px;border-radius:12px;background:#fff;box-shadow:0 0 0 1px var(--rule)}
@@ -474,6 +487,11 @@ html[lang=ar] .eyebrow{letter-spacing:0;font-size:15px}
 .feat-copy>p:last-child{font-size:clamp(17px,1.5vw,19px);line-height:1.6;color:var(--ink-2);margin-top:14px;max-width:31em}
 .checks{width:min(100%,440px);background:var(--paper);border-radius:22px;padding:22px;box-shadow:0 30px 60px -34px rgb(20 30 80/.55),0 0 0 1px color-mix(in srgb,var(--tint) 22%,transparent)}
 .checks-title{font-size:13px;font-weight:650;letter-spacing:.06em;text-transform:uppercase;color:var(--ink-2)}
+.checks-sub{margin-top:16px}
+.levels{display:grid;gap:8px;margin-top:10px}
+.lvl{padding:10px 12px;border-radius:12px;background:var(--panel);font-size:14px;line-height:1.4;color:var(--ink-2)}
+.lvl b{color:var(--ink);font-size:15px}
+.lvl.is-def{box-shadow:inset 0 0 0 1.5px var(--blue);background:color-mix(in srgb,var(--blue) 7%,var(--paper))}
 html[lang=ar] .checks-title{letter-spacing:0;font-size:14px}
 .checks ul{list-style:none;margin-top:10px}
 .checks li{display:flex;gap:12px;padding:10px 0;border-top:1px solid var(--rule)}

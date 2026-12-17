@@ -11,13 +11,13 @@ const shot = (name) => data(`app/${name}.webp`, "image/webp");
 const COPY = {
   en: {
     dir: "ltr", out: "app/og-app.png", h1: "The Mushaf that listens.",
-    body: "Recite and Tilawa follows you word by word, catches memorization slips and can check your tajweed. On your phone, offline.",
-    pills: ["Free beta", "iPhone and Android"],
+    body: "Recite and Tilawa follows you word by word, catches memorization slips and checks your tajweed. On your phone, offline.",
+    pills: ["Free · Offline", "iPhone and Android"],
   },
   ar: {
     dir: "rtl", out: "app/og-app-ar.png", h1: "مصحفٌ يستمع إليك.",
-    body: "اقرأ ويتابعك تلاوة كلمةً كلمة، وينبّهك إلى أخطاء الحفظ، ويراجع تجويدك إن شئت. على هاتفك، ودون إنترنت.",
-    pills: ["نسخة تجريبية مجانية", "آيفون وأندرويد"],
+    body: "اقرأ ويتابعك تلاوة كلمةً كلمة، وينبّهك إلى أخطاء الحفظ، ويراجع نطقك وتجويدك. على هاتفك، ودون إنترنت.",
+    pills: ["مجاني · دون إنترنت", "آيفون وأندرويد"],
   },
 };
 

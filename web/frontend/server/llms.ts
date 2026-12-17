@@ -31,14 +31,14 @@ Key facts:
 - Pronunciation Mode (opt-in, off by default) checks tajweed and pronunciation: makharij, harakat, shadda, madd, tafkheem, ghunna and qalqalah. On 32 held-out studio reciters it makes about 1-2 notes per 1,000 correctly recited words.
 - Limits: the Quran reference is the Hafs riwayah only (Uthmani text from Tanzil). Fast hadr recitation and children's voices aren't supported yet.
 - The SDK sends anonymous usage counts by default (never audio, words or Quran positions); \`telemetry: false\` turns them off.
-- The Tilawa app for iPhone, iPad and Android is a Mushaf (Madani, 604 pages) that listens: it follows recitation word by word, marks memorization mistakes, has a Hide mode for testing hifz, and can check pronunciation and tajweed. It is free, works offline, and has no account and no ads. It is in free beta; ${SITE}/app has the install steps.
+- The Tilawa app for iPhone, iPad and Android is a Mushaf (Madani, 604 pages) that listens: it follows recitation word by word, marks memorization mistakes, has a Hide mode for testing hifz, and checks pronunciation and tajweed with Easy, Normal and Strict levels. It is free, works offline, and has no account and no ads. It is live on the App Store for iPhone and iPad, and in Google Play closed testing on Android; ${SITE}/app has the install links.
 `;
 
 const links = (posts: Post[]) => `
 ## Site
 
 - [Tilawa](${SITE}/): try it in the browser. Recite from anywhere in the Quran and it follows you word by word, noting missed, extra and different words. Arabic: ${SITE}/ar/
-- [Tilawa app](${SITE}/app): the free iPhone, iPad and Android beta, its features and how to install it. Arabic: ${SITE}/ar/app
+- [Tilawa app](${SITE}/app): the free iPhone, iPad and Android app (live on App Store, testing on Google Play), its features and how to install it. Arabic: ${SITE}/ar/app
 - [Apps built with Tilawa](${SITE}/apps): Quran apps that use the Tilawa engine
 - [Help improve Tilawa](${SITE}/help/): recite up to 5 minutes and mark where Tilawa got it wrong; no account needed
 - [Blog](${SITE}/blog): guides on hifz, revision and recitation, and how Tilawa works
