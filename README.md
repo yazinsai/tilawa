@@ -29,7 +29,7 @@ npm i @tilawa/core onnxruntime-node  # Node
 Native apps (experimental) run the same engine, with the same sessions and events:
 
 - **iOS and macOS:** add `https://github.com/yazinsai/tilawa` in Swift Package Manager, product `Tilawa`. See the [Swift SDK](https://github.com/yazinsai/tilawa/blob/main/packages/tilawa-swift/README.md).
-- **Android:** `implementation("dev.tilawa:tilawa-android:2.5.0")`, from Maven Central. See the [Android SDK](https://github.com/yazinsai/tilawa/blob/main/packages/tilawa-android/README.md).
+- **Android:** `implementation("dev.tilawa:tilawa-android:2.5.1")`, from Maven Central. See the [Android SDK](https://github.com/yazinsai/tilawa/blob/main/packages/tilawa-android/README.md).
 - **Flutter:** `flutter pub add tilawa_sdk`. See the [Flutter plugin](https://github.com/yazinsai/tilawa/blob/main/packages/tilawa-flutter/README.md).
 
 In the browser, onnxruntime-web's `.wasm` files load from `https://tilawa.dev/v3/runtime/ort/<your onnxruntime-web version>/` by default. The versions hosted there are listed in [`/v3/manifest.json`](https://tilawa.dev/v3/manifest.json) (1.30.0 at the time of writing). For any other version, pass `wasmPaths` or [self-host](https://github.com/yazinsai/tilawa/blob/main/docs/self-hosting.md).
@@ -163,7 +163,7 @@ Apps built on Tilawa are listed at [tilawa.dev/apps](https://tilawa.dev/apps/).
 
 ## Licence and credits
 
-The code is MIT. The v3 and v2 models are trained on `tarteel-ai/tlog` (Tarteel, CC-BY-4.0); `Salama1429/tarteel-ai-everyayah-Quran`, `azizbekphd/ikhlas_recitations`, `obadx/muaalem-annotated-v3`, `obadx/qdat` and `sobolev210/quran-recitation-errors` (MIT); `fawazahmed0/quran-audio` (CC0-1.0); `rabah2026/Quran-Ayah-Corpus` and `zaibihassan/Quranic-Recitation-Data` (Apache-2.0); and consented contributor recordings (`help/v1`, `field-dev-v2`). The list is in each model's manifest (`trainingSources`). The 1.0 listener model is trained and evaluated on tlog (Tarteel, CC-BY) and Quranic Universal Ayahs / the QUD alignment benchmark (QUD Technologies, CC-BY). It is distilled from `obadx/muaalem-model-v3_2` (MIT) and uses the `quran-transcript` phoneme inventory (MIT). The architecture and export follow k2-fsa icefall (Apache-2.0). The Quran text derives from Tanzil. Full notices: [NOTICE.md](https://github.com/yazinsai/tilawa/blob/main/NOTICE.md).
+The SDK code, v3 tracker weights (Full and Lite) and v5 pronunciation verifier weights are free for commercial use under the [MIT license](LICENSE). Include the license and retain applicable third-party notices when redistributing them. The v3 and v2 models are trained on `tarteel-ai/tlog` (Tarteel, CC-BY-4.0); `Salama1429/tarteel-ai-everyayah-Quran`, `azizbekphd/ikhlas_recitations`, `obadx/muaalem-annotated-v3`, `obadx/qdat` and `sobolev210/quran-recitation-errors` (MIT); `fawazahmed0/quran-audio` (CC0-1.0); `rabah2026/Quran-Ayah-Corpus` and `zaibihassan/Quranic-Recitation-Data` (Apache-2.0); and consented contributor recordings (`help/v1`, `field-dev-v2`). The list is in each model's manifest (`trainingSources`). The 1.0 listener model is trained and evaluated on tlog (Tarteel, CC-BY) and Quranic Universal Ayahs / the QUD alignment benchmark (QUD Technologies, CC-BY). It is distilled from `obadx/muaalem-model-v3_2` (MIT) and uses the `quran-transcript` phoneme inventory (MIT). The architecture and export follow k2-fsa icefall (Apache-2.0). The Quran text derives from Tanzil. Full notices: [NOTICE.md](https://github.com/yazinsai/tilawa/blob/main/NOTICE.md).
 
 ## This repository
 

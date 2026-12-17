@@ -86,6 +86,18 @@ describe("verifySignature", () => {
 });
 
 describe("blog routes", () => {
+  it("links matching v5 translations and sets Arabic reading direction", async () => {
+    const app = createBlog({});
+    const ar = await (await app.request("/blog/tilawa-v5-ar")).text();
+    expect(ar).toContain('<html lang="ar" dir="rtl">');
+    expect(ar).toContain('href="/blog/tilawa-v5" lang="en"');
+    expect(ar).toContain('data-widget="v5-results-ar"');
+    expect(ar).not.toContain('class="release"');
+    const en = await (await app.request("/blog/tilawa-v5")).text();
+    expect(en).toContain('href="/blog/tilawa-v5-ar" lang="ar"');
+    expect(en).not.toContain('class="release"');
+  });
+
   it("lists posts, renders a post with JSON-LD, 404s unknown slugs", async () => {
     const { app } = fakeApi();
     expect(await (await app.request("/blog")).text()).toContain('href="/blog/memorize-faster"');
@@ -96,7 +108,7 @@ describe("blog routes", () => {
     expect(post).toContain('<img class="cover" src="https://cdn.example/cover.png"');
     expect(post).toContain('href="/ar/"'); // the site header, not a blog-only one
     expect(post).toContain('class="cta"');
-    expect(post).toContain('href="/blog/tilawa-v2"'); // release banner
+    expect(post).toContain('href="/blog/tilawa-v5"'); // release banner
     expect((await app.request("/blog/nope")).status).toBe(404);
     expect(await (await app.request("/sitemap.xml")).text()).toContain("<loc>https://tilawa.dev/blog/memorize-faster</loc>");
   });
@@ -209,10 +221,12 @@ describe("curated published posts", () => {
     "how-read-quran-5-simple-steps",
     "how-recite-quran-fluently-5-simple-steps",
     "tilawa-v2",
+    "tilawa-v5",
+    "tilawa-v5-ar",
     "what-hifz-how-know-if-youre-ready-start",
   ];
 
-  it("includes all 8 published posts and registers a mounter for every widget", () => {
+  it("includes all published posts and registers a mounter for every widget", () => {
     expect([...LOCAL_POSTS.keys()].sort()).toEqual(expectedSlugs);
     for (const id of WIDGET_IDS) expect(typeof REGISTRY[id]).toBe("function");
   });

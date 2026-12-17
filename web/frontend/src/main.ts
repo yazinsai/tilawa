@@ -10,7 +10,7 @@ import { createField, type Field } from "./field";
 import { createMushaf, type Mushaf } from "./mushaf";
 import { startIllustrations } from "./illustrations";
 import { AR, t } from "./i18n";
-import { EXPLAIN, isShown } from "./lib/explain";
+import { EXPLAIN, isShown, noteText } from "./lib/explain";
 import { ayahKey, displayIndex, indexQuran, surahList, type QuranText, type QuranVerse } from "./lib/quran-words";
 import { prepareMic } from "./lib/mic";
 import { VoiceMonitor, type VoiceInputState } from "./lib/voice-meter";
@@ -151,6 +151,9 @@ function renderTech(t: Tilawa) {
   const rows: [string, string][] = [
     ["Runs on", runsOn],
     ["Model", `${t.model.id}@${t.model.version} (${t.model.tier} tier)`],
+    ...(t.model.wordVerifier
+      ? [["Word verifier", `${t.model.wordVerifier.id}@${t.model.wordVerifier.version}`] as [string, string]]
+      : []),
     ["Engine", `@tilawa/core ${t.capabilities.sdkVersion ?? ""}, onnxruntime-web ${ortVersion}`],
     ["Reference", t.capabilities.referenceVersion],
     ["Cross-origin isolated", globalThis.crossOriginIsolated ? "yes" : "no"],
@@ -194,9 +197,11 @@ async function start(passage?: MemorizationPassage) {
     const [tilawa, quran] = await Promise.all([loadTilawa(), loadQuran()]);
     mushaf?.setText(quran);
     show("mic-pending");
+    const pronToggle = document.getElementById("toggle-pron") as HTMLInputElement | null;
+    const pronunciation = pronToggle ? pronToggle.checked : true;
     const session = passage
-      ? tilawa.startMemorization(passage, { confirm: { after: "next-word" } })
-      : tilawa.startFreeRecitation();
+      ? tilawa.startMemorization(passage, { confirm: { after: "next-word" }, pronunciation })
+      : tilawa.startFreeRecitation({ pronunciation });
     const current: Take = { session, mic: null, events: [], view: new RecitationView(quran, passage ?? null) };
     session.subscribe((e) => {
       current.events.push(e);
@@ -524,7 +529,7 @@ class RecitationView {
     if (!span || !isShown(e)) return;
     span.classList.add("mark");
     span.dataset.mark = e.errorClass;
-    span.title = EXPLAIN[e.errorClass].text;
+    span.title = noteText(e);
   }
 
   private addNote(e: CheckerEvent & { errorClass: keyof typeof EXPLAIN }) {
@@ -547,7 +552,7 @@ class RecitationView {
     }
     const body = document.createElement("span");
     body.className = "note-text";
-    body.textContent = EXPLAIN[e.errorClass].text;
+    body.textContent = noteText(e);
     li.append(head, body);
     $("notes").append(li);
     $("notes-wrap").hidden = false;

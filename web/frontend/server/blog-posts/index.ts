@@ -4,6 +4,7 @@ import { post as memorizationApps } from "./7-best-quran-memorization-apps-compa
 import { post as howLongMemorize } from "./how-long-does-it-take-memorize-quran-find-your-pace.js";
 import { post as howReadQuran } from "./how-read-quran-5-simple-steps.js";
 import { post as howReciteFluently } from "./how-recite-quran-fluently-5-simple-steps.js";
+import { post as tilawaV5, arabic as tilawaV5Arabic } from "./tilawa-v5.js";
 import { post as tilawaV2 } from "./tilawa-v2.js";
 import { post as whatIsHifz } from "./what-hifz-how-know-if-youre-ready-start.js";
 import type { LocalArticle } from "./types.js";
@@ -17,6 +18,8 @@ const ALL_POSTS: readonly LocalArticle[] = [
   memorizationApps,
   howReciteFluently,
   tilawaV2,
+  tilawaV5,
+  tilawaV5Arabic,
 ];
 
 /** Curated posts by slug. A slug here overrides RankFirst's article of the same slug. */

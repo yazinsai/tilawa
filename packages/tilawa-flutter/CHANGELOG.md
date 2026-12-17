@@ -1,3 +1,7 @@
+## 2.5.1
+
+- Update the web bundle and native SDK dependencies to 2.5.1. The V5 word verifier now checks for missing internal short vowels in supported contexts.
+
 ## 2.5.0
 
 - Update the bundled web engine and Android dependency to SDK 2.5.0 with the V5 word verifier and revised shadda checks.

@@ -53,6 +53,20 @@ export const WIDGET_META: Record<WidgetId, WidgetMeta> = {
     subtitle: "Pick your biggest bottleneck, current stage and Mushaf to get a small two-tool stack.",
     fallback: "Turn on JavaScript to build your toolkit. Most plans pair a fixed 15-line Mushaf with daily active recall, scheduled revision and a regular teacher check-in.",
   },
+  "v5-results": {
+    id: "v5-results",
+    kicker: "Streaming INT8",
+    title: "How well can v5 tell sounds apart?",
+    subtitle: "Select a recording source to see recall by category.",
+    fallback: "Enable JavaScript to compare phone and studio results.",
+  },
+  "v5-results-ar": {
+    id: "v5-results-ar",
+    kicker: "اختبار التلاوة المباشرة",
+    title: "كيف يميّز تلاوة بين الأصوات؟",
+    subtitle: "اختر مصدر التسجيل لعرض النتائج لكل فئة.",
+    fallback: "فعّل جافاسكربت لمقارنة تسجيلات الهاتف والاستوديو.",
+  },
   "tilawa-tracker-demo": {
     id: "tilawa-tracker-demo",
     kicker: "Live demo",

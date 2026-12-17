@@ -8,6 +8,7 @@ import { mount as hifzStackBuilder } from "./hifz-stack-builder";
 import { mount as quranAppFinder } from "./quran-app-finder";
 import { mount as tilawaModelPicker } from "./tilawa-model-picker";
 import { mount as tilawaTrackerDemo } from "./tilawa-tracker-demo";
+import { mount as v5Results } from "./v5-results";
 import { mount as vowelTimingTrainer } from "./vowel-timing-trainer";
 
 /** /blog/widgets.js: fills each server-rendered `[data-widget]` frame with its interactive UI. */
@@ -20,6 +21,8 @@ export const REGISTRY: Record<WidgetId, WidgetMount> = {
   "quran-app-finder": quranAppFinder,
   "hifz-stack-builder": hifzStackBuilder,
   "tilawa-tracker-demo": tilawaTrackerDemo,
+  "v5-results": v5Results,
+  "v5-results-ar": v5Results,
   "tilawa-model-picker": tilawaModelPicker,
 };
 

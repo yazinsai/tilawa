@@ -1,6 +1,7 @@
 import {
   ARTICULATORY_CLASSES,
   confusionClass,
+  ctcNll,
   effectiveArticulatoryClass,
 } from "@tilawa/core";
 import type {
@@ -50,6 +51,9 @@ const MAX_CROP_10MS = 380;
 const CROP_PAD_10MS = 6;
 const DEFAULT_SHIFT_10MS = 8;
 const GEM_SPAN_PAD_20MS = 4;
+const MAX_DROP_GAP_20MS = 20; // 400 ms or less between consonants to avoid scoring interruptions
+const DROP_VOWEL_LOGP = -2.5; // a peak above ~8% is enough to veto a deletion
+const MIN_LOCAL_DROP_LLR = 2; // require local support even when the early head is very confident
 
 const SHORT_VOWELS = new Set(["a", "i", "u"]);
 const ALL_VOWELS = new Set(["a", "i", "u", "A", "I", "U"]);
@@ -203,6 +207,7 @@ export function createWordVerifier(spec: WordVerifierSpec, backend: InferenceBac
     charToId.set(ch, i + 1);
     idToChar.push(ch);
   }
+  const vowelIds = [...ALL_VOWELS].map(v => charToId.get(v)!);
   const shift10 = spec.streamShift10ms ?? DEFAULT_SHIFT_10MS;
 
   const wordText = (index: ReferenceIndex, wi: number) => index.phonemes.slice(index.words[wi].start, index.words[wi].end);
@@ -279,6 +284,30 @@ export function createWordVerifier(spec: WordVerifierSpec, backend: InferenceBac
         if (site.isExactForm(candidateWord)) continue;
         if (!bestSlip || llr > bestSlip.llr) {
           bestSlip = { llr, errorClass: errClass, observed: candidateWord };
+        }
+      }
+      // A substitution takes precedence. For a deletion, both acoustic models must favor
+      // the shortened word. A vowel spike near either consonant vetoes a forced alignment
+      // that placed the expected vowel on a blank frame.
+      if (!bestSlip && site.internalVowelDrops && (!cfg.classes || cfg.classes.includes("short_vowel"))) {
+        const row = (t: number) => logProbs.subarray(t * VOCAB_SIZE, (t + 1) * VOCAB_SIZE);
+        const written = ctcNll(row, ids, 0, t20);
+        for (const { position, llr: early } of site.internalVowelDrops) {
+          if (position < 2 || position + 2 >= curText.length || !SHORT_VOWELS.has(curText[position])) continue;
+          const k = curStart + position;
+          if (spans[k + 1][0] - spans[k - 1][1] > MAX_DROP_GAP_20MS) continue;
+          const from = spans[k - 1][0], to = spans[k + 1][1];
+          let peak = -Infinity;
+          for (let t = from; t < to; t++) {
+            for (const id of vowelIds) peak = Math.max(peak, logProbs[t * VOCAB_SIZE + id]);
+          }
+          if (!Number.isFinite(peak) || peak >= DROP_VOWEL_LOGP) continue;
+          const local = written - ctcNll(row, ids.filter((_, j) => j !== k), 0, t20);
+          const llr = local + early;
+          if (local < MIN_LOCAL_DROP_LLR || !Number.isFinite(llr) || llr < (cfg.slipNeed ?? 5)) continue;
+          const observed = curText.slice(0, position) + curText.slice(position + 1);
+          if (site.isExactForm(observed)) continue;
+          if (!bestSlip || llr > bestSlip.llr) bestSlip = { llr, errorClass: "short_vowel", observed };
         }
       }
       if (bestSlip) {

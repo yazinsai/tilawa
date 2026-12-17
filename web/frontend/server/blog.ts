@@ -102,7 +102,7 @@ export function faqFromMarkdown(content: string): { q: string; a: string }[] {
     if (t.type === "hr" || (t.type === "heading" && t.depth <= 2)) {
       flush();
       cur = null;
-      inFaq = t.type === "heading" && t.depth === 2 && /^(faq|frequently asked questions)\b/i.test(t.text);
+      inFaq = t.type === "heading" && t.depth === 2 && /^(faq\b|frequently asked questions\b|أسئلة شائعة$)/i.test(t.text);
     } else if (inFaq && t.type === "heading" && t.depth === 3) {
       flush();
       cur = { q: plain(t.text), a: [] };
@@ -122,7 +122,7 @@ export function verifySignature(secret: string, body: string, sig: string | unde
   return given.length === expected.length && timingSafeEqual(given, expected);
 }
 
-const date = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString("en-GB", { year: "numeric", month: "long", day: "numeric" }) : "");
+const date = (iso: string | null, locale = "en-GB") => (iso ? new Date(iso).toLocaleDateString(locale, { year: "numeric", month: "long", day: "numeric" }) : "");
 
 const GITHUB = "https://github.com/yazinsai/tilawa";
 
@@ -214,6 +214,7 @@ nav .nav-app{align-self:center;white-space:nowrap;padding:6px 14px;border-radius
 export function page(o: { title: string; description: string; path: string; image?: string | null; hero: string; body: string; cover?: boolean; jsonLd?: object; cta?: boolean; css?: string; scripts?: string; lang?: Lang; alt?: string; head?: string; release?: boolean }): string {
   const url = SITE + o.path;
   const t = UI[o.lang ?? "en"];
+  const release = t.lang === "ar" ? "/blog/tilawa-v5-ar" : "/blog/tilawa-v5";
   return `<!doctype html>
 <html lang="${t.lang}" dir="${t.dir}">
 <head>
@@ -232,7 +233,7 @@ ${o.jsonLd ? `<script type="application/ld+json">${JSON.stringify(o.jsonLd).repl
 <style>${CSS}${o.css ?? ""}</style>
 </head>
 <body${o.cover ? ` class="with-cover"` : ""}>
-${o.path === RELEASE || o.release === false ? "" : `<a class="release" href="${RELEASE}"><span>${t.release}</span><span class="release-more">${t.releaseMore}</span></a>`}
+${o.path === release || o.release === false ? "" : `<a class="release" href="${release}"><span>${t.release}</span><span class="release-more">${t.releaseMore}</span></a>`}
 <header class="hero">
 <div class="top">
 <a class="wordmark" href="/" aria-label="Tilawa"><span>tilawa</span><span lang="ar">تلاوة</span></a>
@@ -251,7 +252,7 @@ ${o.scripts ?? ""}
 </html>`;
 }
 
-const RELEASE = "/blog/tilawa-v2";
+
 const cta = (h: string, p: string, btn: string, href: string) => `<aside class="cta"><h2>${h}</h2><p>${p}</p><a class="btn" href="${href}">${btn}</a></aside>`;
 
 // The shell's words in each language. Arabic strings match ar/index.html.
@@ -259,14 +260,14 @@ export type Lang = "en" | "ar";
 const UI = {
   en: {
     lang: "en", dir: "ltr", home: "/", app: "/app", appLabel: "Get the app", apps: "/apps", appsLabel: "Apps", developers: "Developers", blog: "Blog", mainNav: "Main navigation", footerNav: "Footer",
-    release: "Tilawa V2 is out. State of the art, on your device.", releaseMore: "Read the release",
+    release: "Tilawa v5 checks pronunciation and tajweed offline.", releaseMore: "Read the release",
     colophon: "Free and open source. Runs on your device; your audio is never uploaded.", help: "Help improve Tilawa",
     cta: cta("Recite, and be followed word by word.", "Tilawa listens on your device, finds your place anywhere in the Quran and notes missed, added or different words. Nothing is uploaded.", "Start reciting", "/"),
     other: { lang: "ar", name: "العربية", home: "/ar/" },
   },
   ar: {
     lang: "ar", dir: "rtl", home: "/ar/", app: "/ar/app", appLabel: "حمّل التطبيق", apps: "/ar/apps", appsLabel: "التطبيقات", developers: "للمطورين", blog: "المدونة", mainNav: "التنقل الرئيسي", footerNav: "روابط التذييل",
-    release: "صدر تلاوة V2: الأدق في مجاله، ويعمل على جهازك.", releaseMore: "اقرأ الإعلان",
+    release: "تلاوة v5 يراجع النطق والتجويد على جهازك.", releaseMore: "اقرأ الإعلان",
     colophon: "مجاني ومفتوح المصدر. يعمل على جهازك، وصوتك لا يُرفع أبدًا.", help: "ساعدنا في تحسين تلاوة",
     cta: cta("رتّل، ويتابعك كلمة بكلمة.", "تلاوة يستمع على جهازك، ويجد موضعك في أي مكان من القرآن، وينبّهك إلى الكلمات الناقصة أو الزائدة أو المختلفة. لا يُرفع شيء.", "ابدأ التلاوة", "/ar/"),
     other: { lang: "en", name: "English", home: "/" },
@@ -305,7 +306,7 @@ export function createBlog(cfg: BlogConfig) {
     const items = await list();
     const hero = `<p class="kicker">Blog</p><h1>Notes on reciting and memorizing the Quran.</h1><p class="lede">Guides on hifz and revision, and how the technology that listens to you works.</p>`;
     const body = items.length
-      ? `<ol class="posts">${items.map((a) => `<li><a href="/blog/${encodeURIComponent(a.slug)}">${a.coverImage ? `<img class="thumb" src="${esc(a.coverImage)}" alt="" loading="lazy" />` : `<span class="thumb"></span>`}<time${a.publishedAt ? ` datetime="${esc(a.publishedAt)}"` : ""}>${date(a.publishedAt)}</time><h2>${esc(a.headline)}</h2><p>${esc(a.excerpt)}</p></a></li>`).join("")}</ol>`
+      ? `<ol class="posts">${items.map((a) => `<li><a${localPosts.get(a.slug)?.lang === "ar" ? ' lang="ar" dir="rtl"' : ""} href="/blog/${encodeURIComponent(a.slug)}">${a.coverImage ? `<img class="thumb" src="${esc(a.coverImage)}" alt="" loading="lazy" />` : `<span class="thumb"></span>`}<time${a.publishedAt ? ` datetime="${esc(a.publishedAt)}"` : ""}>${date(a.publishedAt)}</time><h2>${esc(a.headline)}</h2><p>${esc(a.excerpt)}</p></a></li>`).join("")}</ol>`
       : `<p class="empty">The first posts are on their way.</p>`;
     return c.html(page({ title: "Blog · Tilawa", description: "Guides on Quran memorization, recitation practice and on-device recitation tracking.", path: "/blog", hero, body }));
   });
@@ -325,7 +326,9 @@ export function createBlog(cfg: BlogConfig) {
     const a: Article | null = local ? { ...local, wordCount: wordCount(local.content) } : await api<Article>(`/articles/${encodeURIComponent(slug)}`);
     if (!a) return c.html(page({ title: "Not found · Tilawa", description: "", path: c.req.path, hero: `<p class="kicker"><a href="/blog">Blog</a></p><h1>This post isn't here.</h1><p class="lede">It may have moved. <a href="/blog">See all posts</a>.</p>`, body: "" }), 404);
     const path = `/blog/${encodeURIComponent(a.slug)}`;
-    const hero = `<p class="kicker"><a href="/blog">Blog</a>${a.publishedAt ? ` · <time datetime="${esc(a.publishedAt)}">${date(a.publishedAt)}</time>` : ""}</p><h1>${esc(a.headline)}</h1>`; // the excerpt is the first paragraph, so the hero leaves it to the post
+    const lang = local?.lang ?? "en";
+    const alt = local?.alternateSlug ? `/blog/${local.alternateSlug}` : undefined;
+    const hero = `<p class="kicker"><a href="/blog">${UI[lang].blog}</a>${a.publishedAt ? ` · <time datetime="${esc(a.publishedAt)}">${date(a.publishedAt, lang === "ar" ? "ar" : "en-GB")}</time>` : ""}</p><h1>${esc(a.headline)}</h1>`; // the excerpt is the first paragraph, so the hero leaves it to the post
     const { html, widgets } = renderMarkdownWithWidgets(a);
     const body = `<article>${a.coverImage ? `<img class="cover" src="${esc(a.coverImage)}" alt="" />` : ""}<div class="prose">${html}</div></article>`;
     const rawImage = a.coverImage?.startsWith("/") ? SITE + a.coverImage : a.coverImage; // share cards need an absolute URL
@@ -346,7 +349,7 @@ export function createBlog(cfg: BlogConfig) {
     const faq = faqFromMarkdown(a.content);
     const faqPage = faq.length > 1 && { "@type": "FAQPage", mainEntity: faq.map((f) => ({ "@type": "Question", name: f.q, acceptedAnswer: { "@type": "Answer", text: f.a } })) };
     const jsonLd = { "@context": "https://schema.org", "@graph": faqPage ? [posting, faqPage] : [posting] };
-    return c.html(page({ title: `${a.headline} · Tilawa`, description: a.excerpt, path, image, hero, body, cover: !!a.coverImage, jsonLd, ...(widgets.length ? { css: WIDGET_CSS, scripts: WIDGETS_SCRIPT } : {}) }));
+    return c.html(page({ title: `${a.headline} · Tilawa`, description: a.excerpt, path, image, hero, body, lang, alt, cover: !!a.coverImage, jsonLd, ...(widgets.length ? { css: WIDGET_CSS, scripts: WIDGETS_SCRIPT } : {}) }));
   });
 
   app.get("/sitemap.xml", async (c) => {
