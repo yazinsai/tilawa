@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import type { CompletedPronunciationWord, ReferenceIndex } from "@tilawa/core";
+import type { CompletedPronunciationWord, PronunciationConfig, ReferenceIndex } from "@tilawa/core";
 import {
   createWordVerifier,
   ctcViterbiAlign20ms,
@@ -141,13 +141,17 @@ describe("v5 LocalWordMicroscope verifier", () => {
     gemByFrame: Record<number, number>;
     isolatedWordForms?: string[];
     pausedBefore?: boolean;
-    cfg?: { gemProbBelow?: number };
+    cfg?: PronunciationConfig;
+    site?: Partial<CompletedPronunciationWord>;
+    spoken?: string;
   }) => {
     const vocab = 38;
     const lp = new Float32Array(opts.t20 * vocab).fill(-12);
     for (let t = 0; t < opts.t20; t++) lp[t * vocab] = -0.1;
     for (let i = 0; i < opts.word.length; i++) {
-      const id = TOKENS.indexOf(opts.word[i]) + 1;
+      const ch = opts.spoken?.[i] ?? opts.word[i];
+      if (ch === "-") continue;
+      const id = TOKENS.indexOf(ch) + 1;
       const t = opts.spikes[i];
       lp[t * vocab] = -10;
       lp[t * vocab + id] = -0.05;
@@ -204,9 +208,41 @@ describe("v5 LocalWordMicroscope verifier", () => {
       isExactForm: () => false,
     };
     const rawFbank = new Float32Array(38 * 80);
-    const res = await verifier.verifyWord(site, (a, b) => rawFbank.subarray(0, (b - a) * 80), 40, index, opts.cfg ?? {});
+    const res = await verifier.verifyWord({ ...site, ...opts.site }, (a, b) => rawFbank.subarray(0, (b - a) * 80), 40, index, opts.cfg ?? {});
     return res;
   };
+
+  describe("an omitted internal short vowel", () => {
+    const site = { internalVowelDrops: [{ position: 3, llr: 5 }] };
+    const drop = { word: "كaتaبa", spoken: "كaت-بa", gemAux: "000000", spikes: [1, 4, 7, 10, 13, 16], t20: 20, gemByFrame: {}, site };
+
+    it.each(["a", "i", "u"])("reports the shortened word for a missing %s", async (v) => {
+      const word = "كaت" + v + "بa";
+      const out = await runWordCase({ ...drop, word });
+      expect(out.map(r => r.judgment)).toMatchObject([
+        { errorClass: "short_vowel", expected: word, observed: "كaتبa", state: "confirmed" },
+      ]);
+    });
+
+    it("needs both heads and preserves accepted forms and pauses", async () => {
+      expect(await runWordCase({ ...drop, site: {} })).toEqual([]);
+      expect(await runWordCase({ ...drop, spoken: drop.word })).toEqual([]);
+      expect(await runWordCase({ ...drop, spikes: [1, 4, 7, 10, 32, 35], t20: 38 })).toEqual([]);
+      expect(await runWordCase({ ...drop, site: { ...site, isExactForm: s => s === "كaتبa" } })).toEqual([]);
+      expect(await runWordCase({ ...drop, spoken: "كaتaب-", site: {
+        internalVowelDrops: [{ position: 5, llr: 10 }], boundary: { pausedBefore: false, pausedAfter: true },
+      } })).toEqual([]);
+    });
+
+    it("keeps a real replacement and honors the selected classes and thresholds", async () => {
+      const swap = await runWordCase({ ...drop, spoken: "كaتiبa" });
+      expect(swap.map(r => r.judgment.observed)).toEqual(["كaتiبa"]);
+      expect(await runWordCase({ ...drop, cfg: { classes: ["missing_shadda"] } })).toEqual([]);
+      expect(await runWordCase({ ...drop, cfg: { slipNeed: 50 } })).toEqual([]);
+      const low = await runWordCase({ ...drop, cfg: { minConf: 0.99 } });
+      expect(low.map(r => r.judgment.state)).toEqual(["uncertain"]);
+    });
+  });
 
   it("requires stronger evidence of omission on long holds and at word boundaries", async () => {
     const base = { word: "بaنi", gemAux: "0010", t20: 20, spikes: [1, 3, 8, 11], gemByFrame: { 8: 0.08 } };

@@ -7541,6 +7541,31 @@ var Tilawa = (() => {
     const pronunciationCfg = options.mode === "pronunciation" ? options.pronunciation ?? {} : null;
     const externalPronVerifier = !!(pronunciationCfg && options.externalPronunciationVerifier);
     const allowedPronunciation = pronunciationCfg?.classes ? new Set(pronunciationCfg.classes) : null;
+    const vowelIds = [..."aiuAIU"].map((ch) => tokenId.get(ch) ?? 0);
+    const minDropMargin = 2;
+    const internalVowelDrops = (wi, from, to) => {
+      if (!heads.hasInter1 || vowelIds.includes(0) || allowedPronunciation && !allowedPronunciation.has("short_vowel")) return;
+      const { start, end } = words[wi];
+      const text = ref.slice(start, end);
+      const drops = [];
+      for (let i = 2; i + 2 < text.length; i++) {
+        if (!"aiu".includes(text[i]) || !"aiu".includes(text[i - 2]) || !"aiu".includes(text[i + 2])) continue;
+        if (!CONSONANTS.has(text[i - 1]) || !CONSONANTS.has(text[i + 1])) continue;
+        if (index.aux?.gem[start + i - 1] === "1" || index.aux?.gem[start + i + 1] === "1") continue;
+        const ids = [...text].map((ch) => tokenId.get(ch) ?? 0);
+        if (ids.includes(0)) continue;
+        const dropped = heads.inter1Nll(ids.filter((_, j) => j !== i), from, to);
+        if (dropped === null || !Number.isFinite(dropped)) continue;
+        const written = heads.inter1Nll(ids, from, to);
+        if (written === null || !Number.isFinite(written) || written - dropped < minDropMargin) continue;
+        const alternatives = vowelIds.filter((id) => id !== ids[i]).map((id) => ids.map((v, j) => j === i ? id : v));
+        const other = minNll((form2) => heads.inter1Nll(form2, from, to), alternatives);
+        if (other === null || !Number.isFinite(other)) continue;
+        const llr = Math.min(written, other) - dropped;
+        if (llr >= minDropMargin) drops.push({ position: i, llr });
+      }
+      return drops.length ? drops : void 0;
+    };
     const judgedSites = /* @__PURE__ */ new Set();
     const queuedPronWords = /* @__PURE__ */ new Set();
     const pendingPronWords = [];
@@ -7626,6 +7651,7 @@ var Tilawa = (() => {
             confidence,
             boundary,
             occurrence,
+            internalVowelDrops: internalVowelDrops(wi, f0, f1),
             isExactForm: (heard) => lexical.isExactForm(wi, heard)
           });
         }
@@ -7897,6 +7923,9 @@ var Tilawa = (() => {
   var CROP_PAD_10MS = 6;
   var DEFAULT_SHIFT_10MS = 8;
   var GEM_SPAN_PAD_20MS = 4;
+  var MAX_DROP_GAP_20MS = 20;
+  var DROP_VOWEL_LOGP = -2.5;
+  var MIN_LOCAL_DROP_LLR = 2;
   var SHORT_VOWELS2 = /* @__PURE__ */ new Set(["a", "i", "u"]);
   var ALL_VOWELS = /* @__PURE__ */ new Set(["a", "i", "u", "A", "I", "U"]);
   var NASALS = /* @__PURE__ */ new Set(["\u0646", "\u0645", "\u06BA"]);
@@ -8017,6 +8046,7 @@ var Tilawa = (() => {
       charToId.set(ch, i + 1);
       idToChar.push(ch);
     }
+    const vowelIds = [...ALL_VOWELS].map((v) => charToId.get(v));
     const shift10 = spec.streamShift10ms ?? DEFAULT_SHIFT_10MS;
     const wordText = (index, wi) => index.phonemes.slice(index.words[wi].start, index.words[wi].end);
     const encodeWord = (text) => {
@@ -8082,6 +8112,27 @@ var Tilawa = (() => {
           if (site.isExactForm(candidateWord)) continue;
           if (!bestSlip || llr > bestSlip.llr) {
             bestSlip = { llr, errorClass: errClass, observed: candidateWord };
+          }
+        }
+        if (!bestSlip && site.internalVowelDrops && (!cfg.classes || cfg.classes.includes("short_vowel"))) {
+          const row = (t) => logProbs.subarray(t * VOCAB_SIZE, (t + 1) * VOCAB_SIZE);
+          const written = ctcNll(row, ids, 0, t20);
+          for (const { position, llr: early } of site.internalVowelDrops) {
+            if (position < 2 || position + 2 >= curText.length || !SHORT_VOWELS2.has(curText[position])) continue;
+            const k = curStart + position;
+            if (spans[k + 1][0] - spans[k - 1][1] > MAX_DROP_GAP_20MS) continue;
+            const from = spans[k - 1][0], to = spans[k + 1][1];
+            let peak = -Infinity;
+            for (let t = from; t < to; t++) {
+              for (const id of vowelIds) peak = Math.max(peak, logProbs[t * VOCAB_SIZE + id]);
+            }
+            if (!Number.isFinite(peak) || peak >= DROP_VOWEL_LOGP) continue;
+            const local = written - ctcNll(row, ids.filter((_, j) => j !== k), 0, t20);
+            const llr = local + early;
+            if (local < MIN_LOCAL_DROP_LLR || !Number.isFinite(llr) || llr < (cfg.slipNeed ?? 5)) continue;
+            const observed = curText.slice(0, position) + curText.slice(position + 1);
+            if (site.isExactForm(observed)) continue;
+            if (!bestSlip || llr > bestSlip.llr) bestSlip = { llr, errorClass: "short_vowel", observed };
           }
         }
         if (bestSlip) {
@@ -15155,7 +15206,7 @@ var Tilawa = (() => {
   }
 
   // src/version.ts
-  var SDK_VERSION = "2.5.0";
+  var SDK_VERSION = "2.5.1";
 
   // src/session.ts
   var internals = /* @__PURE__ */ new WeakMap();

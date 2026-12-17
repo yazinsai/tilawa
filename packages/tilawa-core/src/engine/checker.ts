@@ -145,6 +145,8 @@ export interface CompletedPronunciationWord {
   confidence: number;
   boundary: WordBoundaryState;
   occurrence: number;
+  /** Internal short vowels whose deletion the early acoustic head prefers to every vowel realization. */
+  internalVowelDrops?: readonly { position: number; llr: number }[];
   isExactForm: (heard: string) => boolean;
 }
 
@@ -3108,6 +3110,36 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
   const pronunciationCfg = options.mode === "pronunciation" ? (options.pronunciation ?? {}) : null;
   const externalPronVerifier = !!(pronunciationCfg && options.externalPronunciationVerifier);
   const allowedPronunciation = pronunciationCfg?.classes ? new Set(pronunciationCfg.classes) : null;
+  const vowelIds = [..."aiuAIU"].map(ch => tokenId.get(ch) ?? 0);
+  const minDropMargin = 2; // nats in favor of deletion, even against the strongest alternative vowel
+  // The final listener can restore a missing vowel from context. Preserve contrary acoustic evidence
+  // before the streaming window advances, for a second check against the local verifier's audio.
+  const internalVowelDrops = (wi: number, from: number, to: number) => {
+    if (!heads.hasInter1 || vowelIds.includes(0) || (allowedPronunciation && !allowedPronunciation.has("short_vowel"))) return;
+    const { start, end } = words[wi];
+    const text = ref.slice(start, end);
+    const drops: { position: number; llr: number }[] = [];
+    for (let i = 2; i + 2 < text.length; i++) {
+      // Restrict to short V-C-V-C-V sequences. Long vowels and geminates
+      // have different timing, and a word-final vowel can legally disappear at waqf.
+      if (!"aiu".includes(text[i]) || !"aiu".includes(text[i - 2]) || !"aiu".includes(text[i + 2])) continue;
+      if (!CONSONANTS.has(text[i - 1]) || !CONSONANTS.has(text[i + 1])) continue;
+      if (index.aux?.gem[start + i - 1] === "1" || index.aux?.gem[start + i + 1] === "1") continue;
+      const ids = [...text].map(ch => tokenId.get(ch) ?? 0);
+      if (ids.includes(0)) continue;
+      const dropped = heads.inter1Nll(ids.filter((_, j) => j !== i), from, to);
+      if (dropped === null || !Number.isFinite(dropped)) continue;
+      // Test the written vowel first. Clean recitations usually need only two scores.
+      const written = heads.inter1Nll(ids, from, to);
+      if (written === null || !Number.isFinite(written) || written - dropped < minDropMargin) continue;
+      const alternatives = vowelIds.filter(id => id !== ids[i]).map(id => ids.map((v, j) => j === i ? id : v));
+      const other = minNll(form => heads.inter1Nll(form, from, to), alternatives);
+      if (other === null || !Number.isFinite(other)) continue;
+      const llr = Math.min(written, other) - dropped;
+      if (llr >= minDropMargin) drops.push({ position: i, llr });
+    }
+    return drops.length ? drops : undefined;
+  };
   /** Sites already judged, per occurrence: a word, a duration site, or a tajweed site. */
   const judgedSites = new Set<string>();
   /** Tilawa-v5: completed aligned words queued for the external LocalWordMicroscope verifier. */
@@ -3192,6 +3224,7 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
         queuedPronWords.add(qk);
         pendingPronWords.push({
           wi, prevWi, nextWi, cropStartFrame40, cropEndFrame40, confidence, boundary, occurrence,
+          internalVowelDrops: internalVowelDrops(wi, f0, f1),
           isExactForm: (heard: string) => lexical.isExactForm(wi, heard),
         });
       }
