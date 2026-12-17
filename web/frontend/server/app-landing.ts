@@ -55,7 +55,7 @@ const T = {
       qr: "/app/qr-android.svg", qrAlt: "QR code that opens these steps on your phone",
       qrText: "<b>On a computer?</b> Scan this with your Android phone to open these steps there, or do steps 1 and 2 here with the Google account on your phone.",
       steps: [
-        { title: "Join the testers group", body: "Tap <b>Join group</b>. It’s instant.", cta: "Join the Google Group", href: LINKS.group, newTab: true },
+        { title: "Join the testers group", body: "If you see “You don’t have permission”, tap <b>Sign in</b> at the top first, using the Google account on your Play Store. Then tap <b>Join group</b>.", cta: "Join the Google Group", href: LINKS.group, newTab: true },
         { title: "Become a tester", body: "Tap <b>Become a tester</b> on Google Play’s page.", cta: "Accept the invite", href: LINKS.optIn, newTab: true },
         { title: "Install from Google Play", body: "Tilawa now shows up in the Play Store. Tap <b>Install</b>.", cta: "Open Google Play", href: LINKS.play },
       ],
@@ -144,7 +144,7 @@ const T = {
       qr: "/app/qr-android-ar.svg", qrAlt: "رمز QR يفتح هذه الخطوات على هاتفك",
       qrText: "<b>على الحاسوب؟</b> امسح الرمز بهاتف الأندرويد لتفتح هذه الخطوات عليه، أو نفّذ الخطوتين ١ و٢ هنا بحساب Google الذي على هاتفك.",
       steps: [
-        { title: "انضم إلى مجموعة المختبِرين", body: "اضغط «الانضمام إلى المجموعة» <bdi>(Join group)</bdi>. يتم ذلك فورًا.", cta: "انضم إلى مجموعة Google", href: LINKS.group, newTab: true },
+        { title: "انضم إلى مجموعة المختبِرين", body: "إن ظهرت رسالة «ليس لديك إذن» <bdi>(You don’t have permission)</bdi>، فاضغط أولًا «تسجيل الدخول» <bdi>(Sign in)</bdi> في الأعلى بحساب Google الذي في متجر Play، ثم اضغط «الانضمام إلى المجموعة» <bdi>(Join group)</bdi>.", cta: "انضم إلى مجموعة Google", href: LINKS.group, newTab: true },
         { title: "كن مختبِرًا", body: "اضغط «أصبح مختبِرًا» <bdi>(Become a tester)</bdi> في صفحة Google Play.", cta: "اقبل الدعوة", href: LINKS.optIn, newTab: true },
         { title: "ثبّت من Google Play", body: "سيظهر تلاوة الآن في متجر Play. اضغط «تثبيت».", cta: "افتح Google Play", href: LINKS.play },
       ],
