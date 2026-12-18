@@ -513,7 +513,7 @@ class RecitationView {
       document.querySelector(`[data-note="${CSS.escape(e.id)}"]`)?.remove();
       this.spanFor(e.location)?.classList.remove("mark");
       mushaf?.mark(e.location.surah, e.location.ayah, displayIndex(e.location.surah, e.location.ayah, e.location.word), false);
-      $("notes-wrap").hidden = !$("notes").childElementCount;
+      syncNotes();
     }
   }
 
@@ -554,9 +554,18 @@ class RecitationView {
     body.className = "note-text";
     body.textContent = noteText(e);
     li.append(head, body);
-    $("notes").append(li);
-    $("notes-wrap").hidden = false;
+    // Newest first, in one row that scrolls sideways: the list never pushes the page or the verse out of view.
+    $("notes").prepend(li);
+    $("notes").scrollTo({ left: 0, behavior: "smooth" });
+    syncNotes();
   }
+}
+
+/** Shows the notes row only when it has notes, with their count beside the title. */
+function syncNotes() {
+  const n = $("notes").childElementCount;
+  $("notes-wrap").hidden = !n;
+  document.querySelector<HTMLElement>(".notes-title")!.dataset.count = String(n);
 }
 
 const toArabicDigits = (n: number) => String(n).replace(/\d/g, (d) => "٠١٢٣٤٥٦٧٨٩"[Number(d)]);
