@@ -161,14 +161,9 @@ class TilawaPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, EventChanne
                 val s = session().session
                 val samples = call.argument<FloatArray>("samples")!!
                 val rate = call.argument<Int>("sampleRate")!!
-                // Queued in call order (each push enters the engine's queue before this returns). Its events, and an
-                // inference failure that ends the session, go to `events`.
-                scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                    try {
-                        s.pushAudio(samples, rate)
-                    } catch (_: TilawaException) {
-                    }
-                }
+                // Preserve the native suspend call's acknowledgement: the Dart push completes after the serialized
+                // engine lane consumes this audio, or fails with the engine's error. Events still go to `events`.
+                s.pushAudio(samples, rate)
                 null
             }
             // Ended now, not once the engine's `ended` arrives: a listen after this fails at once.
