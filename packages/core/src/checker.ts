@@ -2240,6 +2240,16 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
       const raw = obs.slice(best.left.obsTo, best.right.obsFrom).filter((p) => !p.junk).map((p) => p.p).join("");
       const said = stripEdge(raw);
       if (!said || phraseSpan(said)) continue;
+      // A backward visit can fill a hole in the passage (#72). The seam
+      // detector sees those same phones as surplus. Only exempt one complete
+      // first visit occupying the entire gap, with its original slot skipped.
+      if (v3 && declared && !latched && visits.some(v =>
+        v.word >= first && v.word < prev && !decided.has(v.word) &&
+        v.obsFrom === best.left.obsTo && v.obsTo === best.right.obsFrom &&
+        complete(v) && !wrong(v) && !issues.has(v.word) && heard(v) === said &&
+        visits.some(x => x.word === prevWord(v.word) && x.obsTo <= best.left.obsFrom && complete(x)) &&
+        !visits.some(x => x.word === v.word && x.obsFrom < v.obsFrom && counts(x))
+      )) continue;
       const spelled = lexical.surplusWord(w1, said);
       if (!spelled) continue;
       const existing = issues.get(w1);
@@ -2818,6 +2828,32 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
           (confirm.after === "next-word" || nowMs - o.sinceMs >= confirm.ms || (final && declared && (!latched || (policy.finaliseFree ?? true)) && [...right].some((wi) => wi > issue.last)));
       // A slot the two copies disagree on stays open until the continuation picks a copy.
       if (heldSlot(issue.word)) continue;
+      // A short prefix of a resumed word can temporarily steal the end of
+      // the previous ayah and look like the start of the confirming ayah.
+      // Wait only while the suffix after an intact ayah ending is a strict
+      // prefix of the one missing word. Never infer a correction from it.
+      if (due && !final && v3 && declared && !latched && issue.cls === "omitted_word" &&
+          issue.word === issue.last && ayahOf[reached] === ayahOf[issue.word] + 2) {
+        const prev = ayahLast[ayahOf[reached] - 1];
+        const ending = ref.slice(words[prev].start, words[prev].end);
+        const missing = ref.slice(words[issue.word].start, words[issue.word].end);
+        const tail = obs.slice(1 - ending.length - missing.length).map(p => p.p).join("");
+        const at = tail.lastIndexOf(ending);
+        const suffix = tail.slice(at + ending.length);
+        if (at >= 0 && suffix.length && missing.startsWith(suffix)) continue;
+        // A pausal ending may differ from the connected reference. In that
+        // case use the decoder's word boundary after the preceding visit.
+        const visit = judged?.visits.slice().reverse().find(v => v.word === prev);
+        if (visit && visit.obsFrom >= 0 && boundaryFrames.length) {
+          const boundary = boundaryFrames.at(-1)!;
+          if (boundary > obs[visit.obsFrom].start && boundary < obs.at(-1)!.start) {
+            let start = obs.length;
+            while (start > 0 && obs[start - 1].start > boundary) start--;
+            if (obs.length - start < missing.length &&
+                missing.startsWith(obs.slice(start).map(p => p.p).join(""))) continue;
+          }
+        }
+      }
       if (due) decide(o, out);
       // The session ended first. A declared passage (or a latched free one, with `finaliseFree`) confirms once a later
       // word was recited right; otherwise it ends uncertain.
