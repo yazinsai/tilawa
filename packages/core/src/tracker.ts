@@ -193,6 +193,10 @@ export interface TrackerRefinements {
    * word begins.
    */
   consonantConfirm?: boolean;
+  /** Opt in to revisiting a premature penultimate lock at end of a declared v3 take (#68).
+   * A single consonant onset fused to an intact final word can shift the final lock.
+   * Off by default. A missing decoder boundary between two real words is a risk. */
+  terminalSkip?: boolean;
   /**
    * A misheard opening that fits a word further on does not advance the run. While what was heard of a later word of
    * the run is not all as written, and the opening of another word that a skip forward lands on (a later word of its
@@ -2015,6 +2019,37 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
     return events;
   };
 
+  // The final lock is normally repeated. Check the last decoder token for
+  // one false onset followed by a complete, distinct ayah-final word.
+  const terminalSkip = (event: PositionEvent): PositionEvent => {
+    if (!refine.terminalSkip || !memorization || !passage || !index.wordForms ||
+        event.state !== "locked" || event.spanHold || event.hold || event.relocated ||
+        event.observed.length !== 1 || frozen || !boundaryFrames.length) return event;
+    const old = event.observed[0];
+    const wi = wordOf(old.word);
+    const next = spokenStep(wi, 1);
+    const after = spokenStep(next, 1);
+    if (wi <= passage.from || next < 0 || next > passage.to || opensAyah(wi) ||
+        opensAyah(next) || (after >= 0 && !opensAyah(after)) || wordOf(old.span.start) >= wi) return event;
+    const start = Math.max(...boundaryObs());
+    if (!Number.isFinite(start)) return event;
+    const token = observed.slice(start);
+    const forms = index.wordForms[wi];
+    if (forms.some(f => f.startsWith(token) || token.startsWith(f))) return event;
+    for (const form of index.wordForms[next]) {
+      if (!form || !token.endsWith(form) || token === form) continue;
+      const prefix = token.slice(0, -form.length);
+      if (!forms.some(f => f.startsWith(prefix)) ||
+          [...prefix].filter(p => CONSONANTS.has(p)).length !== 1 ||
+          new Set([...form].filter(p => CONSONANTS.has(p))).size < 2) continue;
+      const word = ref(next);
+      const confidence = Math.min(...observedConf.slice(-form.length));
+      return { ...event, expected: expectedFor(word), withdrawn: [old.word],
+        observed: [{ word, span: { start: word, end: word }, confidence, cost: 0, per: 0 }] };
+    }
+    return event;
+  };
+
   const endLocal = (): PositionEvent[] => {
     const timeMs = lastFrame * (frameMs ?? 0);
     // The search never committed. The anchor was held; give it up now.
@@ -2027,7 +2062,7 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
       const e = { ...settled(lockEvent!), timeMs };
       return [e.trace ? { ...e, trace: { ...e.trace, transition: { from: "locked" as const, to: "locked" as const } } } : e];
     }
-    const final = { ...settled(last!), timeMs };
+    const final = terminalSkip({ ...settled(last!), timeMs });
     return [options.trace ? { ...final, trace: quietTrace(final.state, final.state) } : final];
   };
 
