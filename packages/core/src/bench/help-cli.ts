@@ -1,6 +1,6 @@
 /** Provisional help-recording evaluation. See tools/help_eval_labels.py for audit filtering. */
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { createChecker } from "../checker.js";
 import { createTracker } from "../tracker.js";
@@ -12,7 +12,7 @@ import { chunk } from "./index.js";
 
 const { values } = parseArgs({ options: {
   dir: { type: "string", default: "../../.scratch/help" },
-  report: { type: "string", default: "../../docs/benchmarks/help-memorization-v1" },
+  report: { type: "string", default: "../../.scratch/bench/help-memorization-v1" },
   prior: { type: "boolean", default: false },
 } });
 const dir = resolve(values.dir!);
@@ -107,6 +107,7 @@ const all = summarize(results), verified = summarize(results.filter(r => r.audit
 const output = { version: 1, provisional: true, reference: index.version, policy: "default; 1 s chunks; no passage prior; memorization mode",
   labels: labels.length, excluded: labels.filter(l => l.exclude).length, missingEvidence: missing,
   all, verified, results };
+mkdirSync(dirname(report), { recursive: true });
 writeFileSync(`${report}.json`, JSON.stringify(output, null, 2));
 const pct = (n: number | null) => n === null ? "unmeasured" : `${(100 * n).toFixed(1)}%`;
 const lines = ["# Help recordings: provisional memorization evaluation v1", "",

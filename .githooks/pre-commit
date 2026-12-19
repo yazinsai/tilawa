@@ -1,6 +1,20 @@
 #!/bin/sh
-# Blocks /help clip ids (mu??????_????????) in staged additions: this repo is public. Old ids already in history stay.
-if git diff --cached -U0 --no-color | grep '^+' | grep -qE 'mu[a-z0-9]{6}_[0-9a-f]{8}'; then
-  echo "pre-commit: staged changes contain a /help clip id (mu??????_????????). Anonymize it (e.g. real-help-clip-N) or keep the list on Modal." >&2
+# This repo is public. Blocks, in staged changes:
+#  - /help clip ids (m???????_????????). Old ids already in history stay.
+#  - internal plans (PLAN*.md), /help server data and user audio paths.
+#  - files over 10 MB.
+if git diff --cached -U0 --no-color | grep '^+' | grep -qE '(^|[^a-z0-9])m[a-z0-9]{7}_[0-9a-f]{8}'; then
+  echo "pre-commit: staged changes contain a /help clip id (m???????_????????). Anonymize it (e.g. real-help-clip-N) or keep the list on Modal." >&2
   exit 1
 fi
+added=$(git diff --cached --name-only --diff-filter=AR)
+if echo "$added" | grep -qE '(^|/)PLAN[^/]*\.md$|^\.scratch/(help-v2|v6)/|^web/frontend/storage/'; then
+  echo "pre-commit: internal plan or private data staged (PLAN*.md, .scratch/help-v2, .scratch/v6, web/frontend/storage). Keep it in ../tilawa-private." >&2
+  exit 1
+fi
+for f in $added; do
+  if [ -f "$f" ] && [ "$(wc -c < "$f")" -gt 10485760 ]; then
+    echo "pre-commit: $f is over 10 MB. Keep large outputs on Modal or in .scratch (gitignored)." >&2
+    exit 1
+  fi
+done

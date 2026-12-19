@@ -42,8 +42,7 @@ Clean tracker acquisition is 190/225 within five seconds (84.4%, below 95%); no 
 
 ## Evidence and reproduction
 
-- [Per-clip mistake results](acceptance-combo-libri-soft5-full-v1.json)
-- [Short-vowel evidence results](acceptance-combo-libri-soft5-full-v1-e1.json)
+- Per-clip results name /help clips, so they are kept privately.
 - [Gold phoneme scores](gold-per-v1-scores.json)
 - [Scoreboard](scoreboard.json)
 - [Teacher acceptance](acceptance-v3.md)

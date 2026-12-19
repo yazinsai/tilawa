@@ -37,7 +37,7 @@ const LINK_ORDER: Link[] = ["appStore", "googlePlay", "testflight", "web", "gith
 const X = "https://x.com/";
 // Checked and left out (tweet id: reason). One comes back only if a name and a working public link now exist.
 // 2107796533655617838 @M_GamaIEldin: no name or link
-// 2125537412004618244 @manextech Musmi: the live site recognizes recitation with Quran Lab's TajweedFormer, not Tilawa
+// 2125537412004618244 @manextech Musmi: the live site doesn't use Tilawa
 // 2128120034941894756 @devsamlak: no app name or link
 // 2128517286080258153 @fares_lass Qumemo: closed testing on Google Play, invite only
 // 2129948561680871690 @DiNaMo__909 Criterion Quran: not released yet

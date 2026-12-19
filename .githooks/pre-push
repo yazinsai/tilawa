@@ -1,0 +1,10 @@
+#!/bin/sh
+# History before 2026-12-19 was rewritten to drop lab/. Blocks pushing a branch built on an old copy,
+# which would put the removed files back on GitHub.
+while read -r _ sha _ _; do
+  case "$sha" in 0000000000000000000000000000000000000000) continue ;; esac
+  if [ -n "$(git rev-list -1 "$sha" -- lab)" ]; then
+    echo "pre-push: this branch is built on the old history; rebase it onto origin/main." >&2
+    exit 1
+  fi
+done

@@ -60,4 +60,4 @@ Shipped int8 runtime on this laptop (onnxruntime-node): RTF went from 0.0494 to 
 - Dev evidence is a CPU fp32 decode, not the GPU bf16 one; the measured difference is 0.1% of phonemes.
 - One held-out replay on short clips. Long-session false warnings still need phase 2.
 
-Files: `local-window-v1-dev.json` and `local-window-v1-dev-high.json` (train sweep), `local-window-v1-teacher.json` and `local-window-v1-int8.json` (held-out, per false positive and newly missed). Rerun: `tsx src/bench/local-window-cli.ts --split eval --nats off,10 [--evidence <dir>]` from `packages/core`.
+The per-clip result files name /help clips, so they are kept privately. Rerun: `tsx src/bench/local-window-cli.ts --split eval --nats off,10 [--evidence <dir>]` from `packages/core`.

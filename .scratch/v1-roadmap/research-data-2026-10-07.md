@@ -11,7 +11,7 @@ Yes: several practical sources exceed or complement the current approximately 22
 
 **Small specialised resource:** [obadx/qdat](https://huggingface.co/datasets/obadx/qdat) has1,505 recordings from160 reciters,9–10 repeated attempts per person at one verse, with age/gender and three Tajweed labels. MIT tag; hours unspecified. Useful targeted error evidence, not a broad large corpus or complete as-said phoneme ground truth. Card lists duplicate/conflicting metadata and says its `target` field is not understood. Keep qdat_bench and its source recordings/speakers held out if already used for evaluation.
 
-**EveryAyah / EA collections:** permitted at project risk in PLAN, but avoid treating mirrors as fresh independent hours. [Maqra](https://github.com/Abdalla-Eldoumani/maqra) documents upstream recording ownership and no published EveryAyah license; no validated current EA-DI/EA-UD totals found in this pass. Existing Tilawa splice evaluation already uses Husary and Minshawy Juz29–30. Exclude those evaluation source recordings and donors before training. Quran-Lab/NC assets, Tadabur and the other PLAN exclusions remain excluded even when larger.
+**EveryAyah / EA collections:** avoid treating mirrors as fresh independent hours. [Maqra](https://github.com/Abdalla-Eldoumani/maqra) documents upstream recording ownership and no published EveryAyah license; no validated current EA-DI/EA-UD totals found in this pass. Existing Tilawa splice evaluation already uses Husary and Minshawy Juz29–30. Exclude those evaluation source recordings and donors before training. Quran-Lab/NC assets, Tadabur and the other PLAN exclusions remain excluded even when larger.
 
 ## Concrete next step (proposal only)
 

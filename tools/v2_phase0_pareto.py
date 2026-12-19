@@ -23,8 +23,8 @@ import sys
 import wave
 
 ROOT = Path(__file__).resolve().parents[1]
-FROZEN = "6510c794add402585a169b284918e9ab0db6cfbc"
-ENGINE = "8cb52cb4af3a6697d600a6f0292c86e17956a246"
+FROZEN = "ecc3316e4e49600ac53f193bf0044aa1dc6cc7a5"
+ENGINE = "67488c342cfc356ecb8582660b9413ee176a56bf"
 SCHEMA = "tilawa.v2.eval-manifest/1"
 # Juz is a fixed corpus; help-v2 grows with each server snapshot (108 at Phase 0.3
 # design time, 168 at first replay), so it has a floor rather than an exact count.

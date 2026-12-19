@@ -302,7 +302,7 @@ else {
 }
 source = studentV2.runs.includes(run) ? "student-v2.md" : "student-v1.md";
 const teacherPer = student.runs[0]?.teacherPerVsRef ?? null;
-add({ id: "listener.perRef", group: LISTENER, name: "Raw PER vs reference (tlog clean-match test)", value: teacher ? teacherPer : run?.perVsRef ?? null, unit: "%", status: "info", note: teacher ? "mostly clip edges and madd/ghunna length, not mishearing (teacher-per-breakdown-v1)" : "Quran-Lab zipformer 3.65% on phone audio: reference only, not a gate" });
+add({ id: "listener.perRef", group: LISTENER, name: "Raw PER vs reference (tlog clean-match test)", value: teacher ? teacherPer : run?.perVsRef ?? null, unit: "%", status: "info", note: teacher ? "mostly clip edges and madd/ghunna length, not mishearing (teacher-per-breakdown-v1)" : "info only, not a gate" });
 add({ id: "listener.perTeacher", group: LISTENER, name: "Raw PER vs teacher", value: teacher ? 0 : run?.perVsTeacher ?? null, unit: "%", status: "info" });
 source = "acceptance-v1.md";
 if (rows.length) {

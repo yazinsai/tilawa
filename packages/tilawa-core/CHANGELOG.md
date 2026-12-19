@@ -2,7 +2,7 @@
 
 ## 2.5.1
 
-Engine re-vendored at `4ec29242`.
+Engine re-vendored at `ca958aec`.
 
 - **Missing short vowels inside a word.** In Pronunciation Mode, the V5 verifier can flag a missing fatḥa, kasra or ḍamma between two single consonants when the surrounding vowels are short. Both acoustic checks must agree. Word endings and the existing shadda checks are unchanged.
 - A `short_vowel` event can now have an `observed` form one sound shorter than `expected`. Apps that compare the two forms should handle omissions as well as substitutions.

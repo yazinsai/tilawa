@@ -1,6 +1,6 @@
 # `pronun-bench-v3`: pronunciation error benchmark
 
-Phase 0 item 2 of [`PLAN-v3.md`](../../PLAN-v3.md) §6. It covers seven pronunciation categories plus a post-pause onset stress slice, in two splits:
+Phase 0 item 2 of the v3 plan (§6). It covers seven pronunciation categories plus a post-pause onset stress slice, in two splits:
 
 - **`pronun-bench-v3-dev`** is for tuning, calibration and Checkpoint 2.
 - **`pronun-bench-v3-eval`** is frozen and read once, in the Phase 5 pass.

@@ -135,7 +135,7 @@ Newest first. Each run is judged against its parent: the previous run of the sam
 | Listener | Gold raw PER vs spliced reference | 7.5% |  | info | 0 |  |
 | Listener | Gold PER: never in tlog train | 8.88% (62 clips) |  | info | 0 | help clips plus tlog test/val gold clips; fair for students trained before the gold exclusion |
 | Listener | Fair PER on tlog clean-match test (canon vs spliced) | — |  | pending |  | not in the PER breakdown; run tools/per_breakdown.py on this run's decode |
-| Listener | Raw PER vs reference (tlog clean-match test) | — |  | info |  | Quran-Lab zipformer 3.65% on phone audio: reference only, not a gate |
+| Listener | Raw PER vs reference (tlog clean-match test) | — |  | info |  | info only, not a gate |
 | Listener | Raw PER vs teacher | — |  | info |  |  |
 | Listener | Planted memorization errors visible in the decode | 68.8% (44/64) |  | info |  | E0 heuristic: under half the planted word's consonants decode as written |
 | Listener | E1 help clips: short vowel greedy recall | — |  | pending |  | E1/E1b not run on spliced-clean-int8's posteriors |

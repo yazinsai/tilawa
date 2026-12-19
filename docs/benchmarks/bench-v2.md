@@ -1,6 +1,6 @@
 # `bench-v2` — Frozen Evaluation Specification & Unified Blocklist
 
-Frozen: **2026-11-24** (Phase 0.4 of [`PLAN-v2.md`](../../PLAN-v2.md)).  
+Frozen: **2026-11-24**.  
 Machine-readable blocklist & helper: [`tools/bench_v2_blocklist.json`](../../tools/bench_v2_blocklist.json) / [`tools/bench_v2_blocklist.py`](../../tools/bench_v2_blocklist.py).  
 Phoneme reference contract: [`packages/core/assets/ref-v3.json`](../../packages/core/assets/ref-v3.json) (`tilawa-atomic-v3`, 38 atomic tokens, IDs `0..37`, MIT clean-room).
 
@@ -21,20 +21,20 @@ Phoneme reference contract: [`packages/core/assets/ref-v3.json`](../../packages/
 
 ---
 
-## 2. Target Scorecard (`PLAN-v2.md` Section 5)
+## 2. Target Scorecard
 
-| Metric | Primary Suite(s) | Quran-Lab 3.1 | TajweedFormer V4 | Tilawa v1 (`rc.1`) | **Tilawa v2 Target (`full` / `lite`)** |
-|---|---|---:|---:|---:|---:|
-| **Studio PER** (`c24` / `c16`) | `lab-exam` studio + `zaibihassan` 15-reciter | 1.43% – 1.70% | 0.57% / 1.23% | 4.94% / 7.14% (`c16`) | **≤ 0.8% / ≤ 1.5%** (`c24`); **≤ 1.1% / ≤ 1.9%** (`c16`) |
-| **Real Phone PER** | `field-eval-v2`, `help` 388, `gold-per-v1` (phone/laptop/tlog), `lab-exam` phone | 3.65% | 1.98% (`c24_l256`) | 4.82% gold (10.1% phone) | **≤ 1.8% / ≤ 2.8%** (gold phone ≤ 3.5%) |
-| **Learner As-Said PER** | `obadx/qdat_bench` (159 learners, 5:109) | — | — | *(v1 teacher/student E1)* | Tracked as-said PER & error retention (no canonicalization drift) |
-| **Everyday / Phone False Warnings (Long Clean)** | Juz 1–13 continuous (450 min, 14 files) + `field-eval-v2` clean stretches | — | ~10× studio degradation on phone/child | *(Phase 0.3 baseline)* | **≤ 0.15 / ≤ 0.30 FW per 5 min** |
-| **Stitched / Lead-Out False Warnings** | `stitched-warnings-v1` (743 min) & `leadin-v2` (354 lead-outs, 53.2 min) | — | — | 1.35 / 1.69 per 5 min | **≤ 0.35 / ≤ 0.45 per 5 min** (bar ≤ 1.0) |
-| **Memorization Precision / Recall (`help` free+leadin)** | `/help/v1` 388 eval clips (free with lead-in/out & declared) | — | — | 81.2% / 87.5% | **≥ 93% / ≥ 90%** (bar ≥ 90% / ≥ 80%) |
-| **Held-Out Substitutions / Real-Error Recall** | `help` wrong_word (29), `lab-exam` phone (532), `E1b` spliced probe, `field-eval-v2` | 7/30 (23% w/ Muhaffidh) | 46% L2-KSU cons / 32% vowel | 18/30 (60%); 41.7% E1b canon | **≥ 25/30 (83%+) at ≤ 2 false reds; E1b canon ≤ 22%; beat V4 on real-error recall** |
-| **Tracker Correct Ayah ≤ 5 s / False Jumps** | `help` clean (225 clips) + `lab-exam` + `zaibihassan` + `Juz 1–13` | — | — | 84.0% / 0.0% | **≥ 95.0% / ≤ 0.5%** |
-| **Model Size (int8) & Latency** | Streaming ONNX export + B1 device floor | 72.7 MB / 620 ms | 56.5 MB / 480–620 ms | 67.8 MB & 24.7 MB / 480 ms | **≤ 65 MB & ≤ 25 MB / 480 ms (`c16`) or 600 ms (`c24`)** |
-| **License** | Full artifact + training + ref-v3 provenance audit | NPL-1.3 | NPL-1.3 | MIT + CC BY 4.0 | **100% Clean-Room MIT + CC BY 4.0** |
+| Metric | Primary Suite(s) | Tilawa v1 (`rc.1`) | **Tilawa v2 Target (`full` / `lite`)** |
+|---|---|---:|---:|
+| **Studio PER** (`c24` / `c16`) | `lab-exam` studio + `zaibihassan` 15-reciter | 4.94% / 7.14% (`c16`) | **≤ 0.8% / ≤ 1.5%** (`c24`); **≤ 1.1% / ≤ 1.9%** (`c16`) |
+| **Real Phone PER** | `field-eval-v2`, `help` 388, `gold-per-v1` (phone/laptop/tlog), `lab-exam` phone | 4.82% gold (10.1% phone) | **≤ 1.8% / ≤ 2.8%** (gold phone ≤ 3.5%) |
+| **Learner As-Said PER** | `obadx/qdat_bench` (159 learners, 5:109) | *(v1 teacher/student E1)* | Tracked as-said PER & error retention (no canonicalization drift) |
+| **Everyday / Phone False Warnings (Long Clean)** | Juz 1–13 continuous (450 min, 14 files) + `field-eval-v2` clean stretches | *(Phase 0.3 baseline)* | **≤ 0.15 / ≤ 0.30 FW per 5 min** |
+| **Stitched / Lead-Out False Warnings** | `stitched-warnings-v1` (743 min) & `leadin-v2` (354 lead-outs, 53.2 min) | 1.35 / 1.69 per 5 min | **≤ 0.35 / ≤ 0.45 per 5 min** (bar ≤ 1.0) |
+| **Memorization Precision / Recall (`help` free+leadin)** | `/help/v1` 388 eval clips (free with lead-in/out & declared) | 81.2% / 87.5% | **≥ 93% / ≥ 90%** (bar ≥ 90% / ≥ 80%) |
+| **Held-Out Substitutions / Real-Error Recall** | `help` wrong_word (29), `lab-exam` phone (532), `E1b` spliced probe, `field-eval-v2` | 18/30 (60%); 41.7% E1b canon | **≥ 25/30 (83%+) at ≤ 2 false reds; E1b canon ≤ 22%** |
+| **Tracker Correct Ayah ≤ 5 s / False Jumps** | `help` clean (225 clips) + `lab-exam` + `zaibihassan` + `Juz 1–13` | 84.0% / 0.0% | **≥ 95.0% / ≤ 0.5%** |
+| **Model Size (int8) & Latency** | Streaming ONNX export + B1 device floor | 67.8 MB & 24.7 MB / 480 ms | **≤ 65 MB & ≤ 25 MB / 480 ms (`c16`) or 600 ms (`c24`)** |
+| **License** | Full artifact + training + ref-v3 provenance audit | MIT + CC BY 4.0 | **100% Clean-Room MIT + CC BY 4.0** |
 
 ---
 

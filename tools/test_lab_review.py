@@ -15,7 +15,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from lab_review_core import (  # noqa: E402
-    byte_range, empty_reviews, fixture, pcm16_wav, safe_rel, tally, upsert, validate_queue, wav_bytes, wav_info, wav_slice,
+    basic_auth_ok, byte_range, empty_reviews, fixture, pcm16_wav, safe_rel, tally, upsert, validate_queue, wav_bytes, wav_info, wav_slice,
 )
 
 
@@ -141,3 +141,15 @@ def test_validate_queue_reports_problems():
 def test_pcm16_wav_roundtrip():
     rate, s = samples(pcm16_wav([0, 0.5, -0.5, 2], 8000))
     assert rate == 8000 and s == [0, 16384, -16384, 32767]
+
+
+def test_basic_auth_ok():
+    import base64
+    hdr = lambda up: "Basic " + base64.b64encode(up.encode()).decode()
+    assert basic_auth_ok(hdr("anyone:s3cret"), "s3cret")
+    assert basic_auth_ok(hdr(":s3cret"), "s3cret")
+    assert not basic_auth_ok(hdr("anyone:wrong"), "s3cret")
+    assert not basic_auth_ok(hdr("anyone:"), "")  # no password configured: closed
+    assert not basic_auth_ok("", "s3cret")
+    assert not basic_auth_ok("Bearer s3cret", "s3cret")
+    assert not basic_auth_ok("Basic !!notbase64", "s3cret")

@@ -38,7 +38,7 @@ describe('component replay', () => {
     expect(JSON.stringify(evidence)).toBe(before);
   });
   it('preserves a real skipped-passage report and its intermediate updates', () => {
-    const evidence = JSON.parse(readFileSync(new URL('./fixtures/help/help-clip-redacted.evidence.json', import.meta.url), 'utf8'));
+    const evidence = JSON.parse(readFileSync(new URL('./fixtures/help/real-help-clip-1.evidence.json', import.meta.url), 'utf8'));
     const expected = scoreClip(index, { ...clip, evidence, events: [{ errorClass: 'skipped_passage', state: 'suspected', location: { surah: 109, ayah: 3, word: 1 } }] }, { arm: 'declared', phrases });
     const result = replayComponents(index, phrases, evidence, { from, to }, REPLAY_DEFAULTS);
     expect(expected.final.length).toBeGreaterThan(0);

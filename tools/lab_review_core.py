@@ -3,6 +3,8 @@
 Served by modal/lab_review.py; tested by tools/test_lab_review.py. Standard library only.
 """
 
+import base64
+import hmac
 import math
 import random
 import re
@@ -22,6 +24,17 @@ KINDS = {"splice", "case"}
 LABELS = {"wrong_word", "omitted_word", "added_word", "skipped_passage", "repeat", "restart", "self_correction", "clean"}
 SAFE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 MAX_NOTE = 20_000
+
+
+def basic_auth_ok(header: str, password: str) -> bool:
+    """An HTTP Basic `Authorization` header carries `password` (any user name). An empty password lets no one in."""
+    if not password or not header.startswith("Basic "):
+        return False
+    try:
+        given = base64.b64decode(header[6:], validate=True).decode().partition(":")[2]
+    except ValueError:
+        return False
+    return hmac.compare_digest(given.encode(), password.encode())
 
 
 def safe_rel(path: str) -> str:

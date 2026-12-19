@@ -1,6 +1,6 @@
 # Tilawa
 
-Offline, streaming Quran recitation engine and SDK: word-level position tracking and memorization-mistake detection, fully on-device (web / node / React Native). See `PLAN.md`.
+Offline, streaming Quran recitation engine and SDK: word-level position tracking and memorization-mistake detection, fully on-device (web / node / React Native). Internal plans (`PLAN*.md`) are kept out of this public repo, in `../tilawa-private/`.
 
 This repo is public. It holds the research engine and its lab, and ships two things built from it:
 

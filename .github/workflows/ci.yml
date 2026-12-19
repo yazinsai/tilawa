@@ -12,7 +12,7 @@ concurrency:
 
 jobs:
   help-ids:
-    # This repo is public: no new /help clip ids (mu??????_????????). Ids already in history stay.
+    # This repo is public: no new /help clip ids (m???????_????????). Ids already in history stay.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -21,8 +21,12 @@ jobs:
       - run: |
           base=${{ github.event.pull_request.base.sha || github.event.before }}
           git cat-file -e "$base" 2>/dev/null || base=HEAD~1
-          if git diff "$base" HEAD -U0 --no-color | grep '^+' | grep -qE 'mu[a-z0-9]{6}_[0-9a-f]{8}'; then
+          if git diff "$base" HEAD -U0 --no-color | grep '^+' | grep -qE '(^|[^a-z0-9])m[a-z0-9]{7}_[0-9a-f]{8}'; then
             echo "::error::New /help clip ids added; anonymize them (e.g. real-help-clip-N)." && exit 1
+          fi
+          # History before 2026-12-19 was rewritten to drop lab/; a commit touching lab/ is from an old copy.
+          if [ -n "$(git rev-list -1 HEAD -- lab)" ]; then
+            echo "::error::This branch is built on the old history. Rebase it onto the current main." && exit 1
           fi
 
   core:

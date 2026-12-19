@@ -910,7 +910,7 @@
      "value": 0.0988,
      "unit": "%",
      "status": "info",
-     "note": "Quran-Lab zipformer 3.65% on phone audio: reference only, not a gate"
+     "note": "info only, not a gate"
     },
     {
      "source": "student-v1.md",
@@ -1262,7 +1262,7 @@
       "op": "<=",
       "target": 0.0365
      },
-     "note": "bar: Quran-Lab zipformer 3.65% (phone audio; a reference, not a gate)",
+     "note": "info only, not a gate",
      "status": "fail"
     },
     {
@@ -2086,7 +2086,7 @@
       "op": "<=",
       "target": 0.0365
      },
-     "note": "bar: Quran-Lab zipformer 3.65% (phone audio; a reference, not a gate)",
+     "note": "info only, not a gate",
      "status": "fail"
     },
     {
@@ -2910,7 +2910,7 @@
       "op": "<=",
       "target": 0.0365
      },
-     "note": "bar: Quran-Lab zipformer 3.65% (phone audio; a reference, not a gate)",
+     "note": "info only, not a gate",
      "status": "fail"
     },
     {
@@ -5754,7 +5754,7 @@
      "value": 0.1178,
      "unit": "%",
      "status": "info",
-     "note": "Quran-Lab zipformer 3.65% on phone audio: reference only, not a gate"
+     "note": "info only, not a gate"
     },
     {
      "source": "student-v1.md",
@@ -6676,7 +6676,7 @@
      "value": 0.1044,
      "unit": "%",
      "status": "info",
-     "note": "Quran-Lab zipformer 3.65% on phone audio: reference only, not a gate"
+     "note": "info only, not a gate"
     },
     {
      "source": "student-v1.md",
@@ -7598,7 +7598,7 @@
      "value": 0.1206,
      "unit": "%",
      "status": "info",
-     "note": "Quran-Lab zipformer 3.65% on phone audio: reference only, not a gate"
+     "note": "info only, not a gate"
     },
     {
      "source": "student-v1.md",
@@ -8520,7 +8520,7 @@
      "value": 0.0988,
      "unit": "%",
      "status": "info",
-     "note": "Quran-Lab zipformer 3.65% on phone audio: reference only, not a gate"
+     "note": "info only, not a gate"
     },
     {
      "source": "student-v1.md",
@@ -9442,7 +9442,7 @@
      "value": 0.08739263583510778,
      "unit": "%",
      "status": "info",
-     "note": "Quran-Lab zipformer 3.65% on phone audio: reference only, not a gate"
+     "note": "info only, not a gate"
     },
     {
      "source": "acceptance-combo-libri-soft5-full-v1.md",
@@ -10410,7 +10410,7 @@
      "value": 0.0874,
      "unit": "%",
      "status": "info",
-     "note": "Quran-Lab zipformer 3.65% on phone audio: reference only, not a gate"
+     "note": "info only, not a gate"
     },
     {
      "source": "student-v2.md",
@@ -11357,7 +11357,7 @@
      "value": 0.0872,
      "unit": "%",
      "status": "info",
-     "note": "Quran-Lab zipformer 3.65% on phone audio: reference only, not a gate"
+     "note": "info only, not a gate"
     },
     {
      "source": "student-v2.md",
@@ -12304,7 +12304,7 @@
      "value": 0.0938,
      "unit": "%",
      "status": "info",
-     "note": "Quran-Lab zipformer 3.65% on phone audio: reference only, not a gate"
+     "note": "info only, not a gate"
     },
     {
      "source": "student-v2.md",
@@ -13160,7 +13160,7 @@
      "value": null,
      "unit": "%",
      "status": "info",
-     "note": "Quran-Lab zipformer 3.65% on phone audio: reference only, not a gate"
+     "note": "info only, not a gate"
     },
     {
      "source": "student-v1.md",
@@ -15121,7 +15121,7 @@
      "value": null,
      "unit": "%",
      "status": "info",
-     "note": "Quran-Lab zipformer 3.65% on phone audio: reference only, not a gate"
+     "note": "info only, not a gate"
     },
     {
      "source": "student-v1.md",
@@ -16075,7 +16075,7 @@
      "value": null,
      "unit": "%",
      "status": "info",
-     "note": "Quran-Lab zipformer 3.65% on phone audio: reference only, not a gate"
+     "note": "info only, not a gate"
     },
     {
      "source": "student-v1.md",
@@ -17029,7 +17029,7 @@
      "value": null,
      "unit": "%",
      "status": "info",
-     "note": "Quran-Lab zipformer 3.65% on phone audio: reference only, not a gate"
+     "note": "info only, not a gate"
     },
     {
      "source": "student-v1.md",
@@ -17983,7 +17983,7 @@
      "value": null,
      "unit": "%",
      "status": "info",
-     "note": "Quran-Lab zipformer 3.65% on phone audio: reference only, not a gate"
+     "note": "info only, not a gate"
     },
     {
      "source": "student-v1.md",
@@ -18937,7 +18937,7 @@
      "value": null,
      "unit": "%",
      "status": "info",
-     "note": "Quran-Lab zipformer 3.65% on phone audio: reference only, not a gate"
+     "note": "info only, not a gate"
     },
     {
      "source": "student-v1.md",
@@ -23094,7 +23094,7 @@
      "value": null,
      "unit": "%",
      "status": "info",
-     "note": "Quran-Lab zipformer 3.65% on phone audio: reference only, not a gate"
+     "note": "info only, not a gate"
     },
     {
      "source": "student-v1.md",
@@ -25619,7 +25619,7 @@
      "value": null,
      "unit": "%",
      "status": "info",
-     "note": "Quran-Lab zipformer 3.65% on phone audio: reference only, not a gate"
+     "note": "info only, not a gate"
     },
     {
      "source": "student-v1.md",
@@ -28301,7 +28301,7 @@
      "value": null,
      "unit": "%",
      "status": "info",
-     "note": "Quran-Lab zipformer 3.65% on phone audio: reference only, not a gate"
+     "note": "info only, not a gate"
     },
     {
      "source": "student-v1.md",
@@ -31008,7 +31008,7 @@
      "value": null,
      "unit": "%",
      "status": "info",
-     "note": "Quran-Lab zipformer 3.65% on phone audio: reference only, not a gate"
+     "note": "info only, not a gate"
     },
     {
      "source": "student-v1.md",
@@ -33477,7 +33477,7 @@
      "value": null,
      "unit": "%",
      "status": "info",
-     "note": "Quran-Lab zipformer 3.65% on phone audio: reference only, not a gate"
+     "note": "info only, not a gate"
     },
     {
      "source": "student-v1.md",
@@ -34804,7 +34804,7 @@
      "value": null,
      "unit": "%",
      "status": "info",
-     "note": "Quran-Lab zipformer 3.65% on phone audio: reference only, not a gate"
+     "note": "info only, not a gate"
     },
     {
      "source": "student-v1.md",
@@ -39621,7 +39621,7 @@
      "value": null,
      "unit": "%",
      "status": "info",
-     "note": "Quran-Lab zipformer 3.65% on phone audio: reference only, not a gate"
+     "note": "info only, not a gate"
     },
     {
      "source": "student-v1.md",
@@ -44108,7 +44108,7 @@
      "value": null,
      "unit": "%",
      "status": "info",
-     "note": "Quran-Lab zipformer 3.65% on phone audio: reference only, not a gate"
+     "note": "info only, not a gate"
     },
     {
      "source": "student-v1.md",
@@ -46000,7 +46000,7 @@
      "value": null,
      "unit": "%",
      "status": "info",
-     "note": "Quran-Lab zipformer 3.65% on phone audio: reference only, not a gate"
+     "note": "info only, not a gate"
     },
     {
      "source": "student-v1.md",
@@ -47549,7 +47549,7 @@
      "value": null,
      "unit": "%",
      "status": "info",
-     "note": "Quran-Lab zipformer 3.65% on phone audio: reference only, not a gate"
+     "note": "info only, not a gate"
     },
     {
      "source": "student-v1.md",

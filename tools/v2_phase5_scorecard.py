@@ -19,26 +19,26 @@ SCHEMA = "tilawa.v2.phase5-scorecard/1"
 TIERS = ("full", "lite")
 VARIANTS = ("c24", "c16")
 
-# family, metric id, label, op, (full bar, lite bar), unit, (Quran-Lab 3.1, TajweedFormer V4, Tilawa v1 rc.1), variant
+# family, metric id, label, op, (full bar, lite bar), unit, (Tilawa v1 rc.1,), variant
 # variant: None = shipping variant; "c24"/"c16" = gated on that variant's models.
 ROWS = [
-    ("Studio PER", "per.studio", "Studio PER (c24)", "<=", (0.008, 0.015), "%", ("1.43% – 1.70%", "0.57%", "—"), "c24"),
-    ("Studio PER", "per.studio", "Studio PER (c16)", "<=", (0.011, 0.019), "%", ("—", "1.23%", "4.94% / 7.14%"), "c16"),
-    ("Real phone PER", "per.phone", "Real phone PER", "<=", (0.018, 0.028), "%", ("3.65%", "1.98% (c24_l256)", "4.82% gold (10.1% phone)"), None),
-    ("Real phone PER", "per.goldPhone", "Gold phone PER", "<=", (0.035, 0.035), "%", ("—", "—", "—"), None),
-    ("Juz 1-13 FW", "fw5.juz", "Juz 1-13 false warnings / 5 min (450 min)", "<=", (0.15, 0.30), "", ("—", "~10× studio on phone", "(Phase 0 baseline)"), None),
-    ("Stitched / lead-out FW", "fw5.stitched", "Stitched false warnings / 5 min", "<=", (0.35, 0.45), "", ("—", "—", "1.35"), None),
-    ("Stitched / lead-out FW", "fw5.leadout", "Lead-out false warnings / 5 min", "<=", (0.35, 0.45), "", ("—", "—", "1.69"), None),
-    ("Memorization", "mem.precision", "Memorization precision (help free+leadin)", ">=", (0.93, 0.93), "%", ("—", "—", "81.2%"), None),
-    ("Memorization", "mem.recall", "Memorization recall (help free+leadin)", ">=", (0.90, 0.90), "%", ("—", "—", "87.5%"), None),
-    ("Substitutions", "subs", "Held-out substitutions caught (≥ 25/30 at ≤ 2 false reds)", "subs", (25, 25), "", ("7/30 (23%)", "46% cons / 32% vowel", "18/30 (60%)"), None),
-    ("Substitutions", "e1b.canonRate", "E1b canonicalization rate", "<=", (0.22, 0.22), "%", ("—", "—", "41.7%"), None),
-    ("Tracker", "tracker.within5s", "Tracker correct ayah ≤ 5 s", ">=", (0.95, 0.95), "%", ("—", "—", "84.0%"), None),
-    ("Tracker", "tracker.falseJumps", "Tracker false jumps", "<=", (0.005, 0.005), "%", ("—", "—", "0.0%"), None),
-    ("Size & latency", "model.mb", "Model size int8 (MB)", "<=", (65, 25), "MB", ("72.7 MB", "56.5 MB", "67.8 MB / 24.7 MB"), None),
-    ("Size & latency", "latency.hopMs", "Streaming hop latency c24 (ms)", "<=", (600, 600), "ms", ("620 ms", "480–620 ms", "—"), "c24"),
-    ("Size & latency", "latency.hopMs", "Streaming hop latency c16 (ms)", "<=", (480, 480), "ms", ("—", "480 ms", "480 ms"), "c16"),
-    ("License", "license.cleanRoom", "Clean-room MIT + CC-BY-4.0 audit", "==", (True, True), "", ("NPL-1.3", "NPL-1.3", "MIT + CC BY 4.0"), None),
+    ("Studio PER", "per.studio", "Studio PER (c24)", "<=", (0.008, 0.015), "%", ("—",), "c24"),
+    ("Studio PER", "per.studio", "Studio PER (c16)", "<=", (0.011, 0.019), "%", ("4.94% / 7.14%",), "c16"),
+    ("Real phone PER", "per.phone", "Real phone PER", "<=", (0.018, 0.028), "%", ("4.82% gold (10.1% phone)",), None),
+    ("Real phone PER", "per.goldPhone", "Gold phone PER", "<=", (0.035, 0.035), "%", ("—",), None),
+    ("Juz 1-13 FW", "fw5.juz", "Juz 1-13 false warnings / 5 min (450 min)", "<=", (0.15, 0.30), "", ("(Phase 0 baseline)",), None),
+    ("Stitched / lead-out FW", "fw5.stitched", "Stitched false warnings / 5 min", "<=", (0.35, 0.45), "", ("1.35",), None),
+    ("Stitched / lead-out FW", "fw5.leadout", "Lead-out false warnings / 5 min", "<=", (0.35, 0.45), "", ("1.69",), None),
+    ("Memorization", "mem.precision", "Memorization precision (help free+leadin)", ">=", (0.93, 0.93), "%", ("81.2%",), None),
+    ("Memorization", "mem.recall", "Memorization recall (help free+leadin)", ">=", (0.90, 0.90), "%", ("87.5%",), None),
+    ("Substitutions", "subs", "Held-out substitutions caught (≥ 25/30 at ≤ 2 false reds)", "subs", (25, 25), "", ("18/30 (60%)",), None),
+    ("Substitutions", "e1b.canonRate", "E1b canonicalization rate", "<=", (0.22, 0.22), "%", ("41.7%",), None),
+    ("Tracker", "tracker.within5s", "Tracker correct ayah ≤ 5 s", ">=", (0.95, 0.95), "%", ("84.0%",), None),
+    ("Tracker", "tracker.falseJumps", "Tracker false jumps", "<=", (0.005, 0.005), "%", ("0.0%",), None),
+    ("Size & latency", "model.mb", "Model size int8 (MB)", "<=", (65, 25), "MB", ("67.8 MB / 24.7 MB",), None),
+    ("Size & latency", "latency.hopMs", "Streaming hop latency c24 (ms)", "<=", (600, 600), "ms", ("—",), "c24"),
+    ("Size & latency", "latency.hopMs", "Streaming hop latency c16 (ms)", "<=", (480, 480), "ms", ("480 ms",), "c16"),
+    ("License", "license.cleanRoom", "Clean-room MIT + CC-BY-4.0 audit", "==", (True, True), "", ("MIT + CC BY 4.0",), None),
 ]
 FAMILIES = list(dict.fromkeys(r[0] for r in ROWS))
 
@@ -101,7 +101,7 @@ def score(results: dict, ship: str = "c16", baseline: dict | None = None, device
                 if actual[tier] is not None:
                     actual[tier] = f"{actual[tier]}/{m.get('subs.total', '?')}, {m.get('subs.falseReds', '?')} false reds"
         if mid == "fw5.juz" and baseline and (b := baseline_juz(baseline)):
-            refs = (*refs[:2], b)
+            refs = (b,)
         rows.append({"family": family, "id": mid, "label": label, "variant": variant or ship, "unit": unit, "op": op,
                      "targets": dict(zip(TIERS, bars)), "refs": refs, "actual": actual, "status": status,
                      "verdict": "PASS" if all(s == "PASS" for s in status.values()) else "FAIL"})
@@ -123,8 +123,8 @@ def markdown(card: dict) -> str:
     lines = [f"# Tilawa v2 Phase 5 scorecard: {card['verdict']}", "",
              f"Run `{card['runId']}` at frozen commit `{card['frozenSha']}`; non-variant rows use `{card['ship']}`. "
              "A missing metric fails its gate.", "",
-             "| Metric | Quran-Lab 3.1 | TajweedFormer V4 | Tilawa v1 rc.1 | Target full | Target lite | Actual full | Actual lite | Gate |",
-             "|---|---:|---:|---:|---:|---:|---:|---:|---|"]
+             "| Metric | Tilawa v1 rc.1 | Target full | Target lite | Actual full | Actual lite | Gate |",
+             "|---|---:|---:|---:|---:|---:|---|"]
     for r in card["rows"]:
         if r["verdict"] == "NOT EVALUATED":
             lines.append(f"| {r['label']} | {' | '.join(r['refs'])} | | | | | not evaluated |")

@@ -5,7 +5,7 @@ No baseline replay, model inference on private audio, or GPU worker was run.
 
 ## Frozen baseline
 
-`v2` was `6510c794add402585a169b284918e9ab0db6cfbc`. It contains all four
+`v2` was `ecc3316e4e49600ac53f193bf0044aa1dc6cc7a5`. It contains all four
 2026-11-22 folds, including in the SDK's vendored engine:
 
 | Fold | Merge |
@@ -17,7 +17,7 @@ No baseline replay, model inference on private audio, or GPU worker was run.
 
 The research `packages/core/src` and `packages/sdk/src` Git trees at that `v2`
 commit are identical to those at `8cb52cb4`. The package is `1.0.0-rc.1`, with
-engine pin `8cb52cb4af3a6697d600a6f0292c86e17956a246`. This is not a claim that
+engine pin `67488c342cfc356ecb8582660b9413ee176a56bf`. This is not a claim that
 all later `main` changes are on `v2`.
 
 | Tier | Frozen registry model | SHA-256 |

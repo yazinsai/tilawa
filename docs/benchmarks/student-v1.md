@@ -17,7 +17,7 @@ The scripted-error column is empty for now. `transcribe` in `modal/student_train
 
 - **E5:** soft top-5 targets beat top path only by 1.4 points (11.8% → 10.4%) at the same size, data and steps.
 - **E2:** initialising from a pretrained model helps `full` by 2.2 points (12.1% → 9.9%). That is the best run, 1.4 points above the teacher's 8.5%. The scratch `full` run did no better than scratch `lite` on this schedule: 8 epochs is too few for 65M parameters trained from scratch.
-- The bar: Quran-Lab's 3.65% PER on phone audio is on a different test set (its tlog_holdout is excluded from our data), so it can't be compared directly. Against our own reference labels even the teacher scores 8.5%, because those labels carry noise (bucket cutoff PER ≤ 0.12). PER vs teacher is the cleaner measure of distillation quality: 5.5% for the best run.
+- Against our own reference labels even the teacher scores 8.5%, because those labels carry noise (bucket cutoff PER ≤ 0.12). PER vs teacher is the cleaner measure of distillation quality: 5.5% for the best run.
 
 ## Deviations
 

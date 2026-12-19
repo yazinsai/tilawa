@@ -29,7 +29,7 @@ FLEURS is a useful separate read-speech evaluation source, not a large adaptatio
 - [SADA official release](https://www.kaggle.com/datasets/sdaiancai/sada2022), [mirror/card](https://huggingface.co/datasets/khaledalganem/sada2022). Official page did not expose readable contents in this search; detailed mirror claims need validation against release files before use.
 - [Casablanca original dataset](https://huggingface.co/datasets/UBC-NLP/Casablanca), [FLEURS original dataset](https://huggingface.co/datasets/google/fleurs), [ArVoice original dataset](https://huggingface.co/datasets/MBZUAI/ArVoice).
 
-## Explicit search: Arabic Zipformer besides Quran-Lab
+## Explicit search: open Arabic Zipformer checkpoints
 
 | Candidate | Verified evidence | Fit for Tilawa |
 |---|---|---|

@@ -12,6 +12,24 @@
 .env
 .env.*
 !.env.example
+*.env
+*.pem
+*.key
+*.p8
+*.p12
+*.jks
+*.keystore
+.npmrc
+modal.toml
+
+# ---------- Internal plans and notes (this repo is public; they live in ../tilawa-private) ----------
+PLAN*.md
+.private/
+.scratch/autolab/config.json
+.scratch/v6/
+.scratch/pron-ff/
+.scratch/cleanup/
+.impeccable/config.json
 
 # ---------- Python ----------
 __pycache__/
@@ -38,8 +56,18 @@ web/frontend/public/zipformer_quran.json
 *.m4a
 *.wav
 *.mp3
+*.webm
+*.ogg
+*.opus
+*.flac
+*.aac
 *.onnx
 *.onnx.data
+*.pt
+*.pth
+*.ckpt
+*.safetensors
+*.parquet
 
 # ---------- Research scratch outputs ----------
 .scratch/bookmark-tracker/review/audio/
@@ -76,6 +104,10 @@ packages/sample/public/ort/
 packages/sample/public/clips/
 # Raw /help server data and user audio: never public
 .scratch/help-v2/
+web/frontend/storage/
+# Regenerated on every e2e run
+web/frontend/test/help-screens/
+web/frontend/test/demo-screens/
 !packages/sdk/test/fixtures/tiny/model.onnx
 !packages/sdk/test/fixtures/tiny-v2/model.onnx
 !packages/tilawa-core/test/fixtures/tiny-v2/model.onnx

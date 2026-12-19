@@ -57,7 +57,7 @@ class Guard(unittest.TestCase):
     def test_frozen_commit_validation(self):
         with self.assertRaises(ValueError):
             ev.frozen_commit("abc123")
-        parent = "22f9e4cb49a9bb9f0eff5137686083db61bf4679"  # Phase 4 merge, predates the replay script
+        parent = "4adcabd5ea837093ad9ddd68ab6967f5d60f09c8"  # Phase 4 merge, predates the replay script
         with self.assertRaisesRegex(ValueError, "lacks"):
             ev.frozen_commit(parent)
 
@@ -425,9 +425,9 @@ class Scorecard(unittest.TestCase):
                                         {"suite": "juz-1-13", "tier": "lite", "reviewedFalseWarningsPer5min": 0.9, "fwComplete": True}]}}
         card = sc.score(results(), baseline=base)
         juz = next(r for r in card["rows"] if r["id"] == "fw5.juz")
-        self.assertEqual(juz["refs"][2], "full ≤ 1.23 (unreviewed) / lite 0.90")
+        self.assertEqual(juz["refs"][0], "full ≤ 1.23 (unreviewed) / lite 0.90")
         md = sc.markdown(card)
-        self.assertIn("| Metric | Quran-Lab 3.1 | TajweedFormer V4 | Tilawa v1 rc.1 | Target full | Target lite |", md)
+        self.assertIn("| Metric | Tilawa v1 rc.1 | Target full | Target lite |", md)
         self.assertIn("# Tilawa v2 Phase 5 scorecard: PASS", md)
         self.assertEqual(md.count("**PASS**"), len(card["rows"]))
 

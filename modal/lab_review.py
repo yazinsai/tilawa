@@ -15,6 +15,9 @@ Queues and audio are read from /lab/data on the tilawa-lab volume; verdicts go t
 The dashboard reads /lab/ledger.json and the latest main-line run's /lab/runs/<run>/score.json. The Autolab tab
 (/autolab) reads the supervisor's /lab/autolab/state.json, the tail of its events.jsonl and its ledger.json; its live
 progress page (/autolab/live) adds /lab/ledger.json and the autolab line's score.json.
+
+Every route asks for a login (HTTP Basic; any user name, the password is LAB_REVIEW_PASSWORD from the Modal secret
+tilawa-lab-review-auth). With no password set, every request is refused.
 """
 
 import os
@@ -53,7 +56,7 @@ vol = modal.Volume.from_name("tilawa-lab", create_if_missing=True)
 LAB, DATA, REVIEWS, WEB = Path("/lab"), Path("/lab/data"), Path("/lab/reviews"), Path("/root/lab_web")
 
 
-@app.function(volumes={"/lab": vol}, max_containers=1, scaledown_window=20 * 60, timeout=10 * 60)
+@app.function(volumes={"/lab": vol}, secrets=[modal.Secret.from_name("tilawa-lab-review-auth")], max_containers=1, scaledown_window=20 * 60, timeout=10 * 60)
 @modal.concurrent(max_inputs=32)
 @modal.asgi_app()
 def web():
@@ -75,6 +78,14 @@ def web():
     from fastapi.staticfiles import StaticFiles
 
     api = FastAPI(title="Tilawa listening review")
+    password = os.environ.get("LAB_REVIEW_PASSWORD", "")
+
+    @api.middleware("http")
+    async def require_login(request: Request, call_next):
+        if not core.basic_auth_ok(request.headers.get("authorization", ""), password):
+            return Response("Login required", status_code=401, headers={"WWW-Authenticate": 'Basic realm="Tilawa lab"'})
+        return await call_next(request)
+
     api.mount("/static", StaticFiles(directory=WEB), name="static")
     api.mount("/live", StaticFiles(directory="/root/live-dist", html=True), name="live")
 

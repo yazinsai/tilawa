@@ -26,4 +26,4 @@ while True:
 subprocess.run(["python3", str(ROOT / "tools/help_eval_labels.py")], cwd=ROOT, check=True)
 subprocess.run(["pnpm", "typecheck"], cwd=ROOT, check=True)
 subprocess.run(["node", str(ROOT / "packages/core/dist/bench/help-cli.js"), "--dir", str(DIR),
-                "--report", str(ROOT / "docs/benchmarks/help-memorization-v1")], cwd=ROOT, check=True)
+                "--report", str(ROOT / ".scratch/bench/help-memorization-v1")], cwd=ROOT, check=True)
