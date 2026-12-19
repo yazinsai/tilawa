@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+    <style>
+      @font-face { font-family: "Amiri Quran"; font-style: normal; font-weight: 400; font-display: block; src: url(data:font/woff2;base64,/*FONT*/) format("woff2"); }
+      html, body { margin: 0; height: 100%; overflow: hidden; background: transparent; -webkit-user-select: none; user-select: none; }
+      #stage { position: fixed; inset: 0; }
+      /* The demo leaves 40px above the book for the place line; the app draws its own chrome around the WebView. */
+      #stage .mushaf { inset: 0; }
+      /*CSS*/
+    </style>
+  </head>
+  <body>
+    <div id="stage"></div>
+    <script type="application/json" id="data-mushaf">/*MUSHAF*/</script>
+    <script type="application/json" id="data-field">/*FIELD*/</script>
+    <script type="text/plain" id="data-text">/*TEXT*/</script>
+    <script>/*JS*/</script>
+  </body>
+</html>
