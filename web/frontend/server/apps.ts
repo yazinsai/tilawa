@@ -43,7 +43,6 @@ const X = "https://x.com/";
 // 2129948561680871690 @DiNaMo__909 Criterion Quran: not released yet
 // 2129902529802887584 @yougraphoff: no app name or link
 // 2130563929525067873 @salim_sfi: no app name or link
-// 2131253987391222180 @Rahatcodes: hackathon build, no public link yet
 // 2131442937733263825 @Abdalrhmanifp kuran-five.vercel.app: doesn't say it uses Tilawa
 // 2130338698856120555 @hossamudin2: promotes tilawa.dev itself, not an app
 // 2130104118320758911 @mukhtharcm tilawa_flutter, 2130241402202452400 @ikismail7 react-native-tilawa: developer libraries, not apps
@@ -71,6 +70,9 @@ export const APPS: App[] = [
   { slug: "tasbih", name: "Tasbih", by: "@amsi96xl", ar: "موقع للذكر فيه صفحة تلاوة: اتلُ القرآن ويتابع موضعك كلمةً بكلمة.", blurb: "A remembrance site with a Tilawa page: recite the Quran and it follows your place word by word.", platforms: ["Web"], links: { web: "https://tasbih.om/en/tilawa/" }, tweet: `${X}amsi96xl/status/2130021985975668756` },
   { slug: "ayah", name: "Ayah", by: "@ibrmokdad", ar: "سمّع من حفظك وراجع الأخطاء المحتملة واحتفظ بمذكرة استماع. يعمل في المتصفح على جهازك.", blurb: "Practise from memory, review possible mistakes and keep a listening journal. Runs in the browser, on your device.", platforms: ["Web"], links: { web: "https://ayah.whhite.com", github: "https://github.com/ibrahimokdadov/ayah-quran" }, tweet: `${X}ibrmokdad/status/2128428578262159374` },
   { slug: "quran-tty", name: "quran-tty", by: "@abdussamadbello", ar: "مصحف يعمل في الطرفية. سمّع من حفظك فيتابعك وينبّه على الآيات التي تخطّيتها.", blurb: "A Quran reader for the terminal. Recite from memory and it follows along and flags skipped ayahs.", platforms: ["Mac", "Linux", "Windows"], links: { github: "https://github.com/Zulaiy/quran-tty" }, tweet: `${X}abdussamadbello/status/2129407336955473949` },
+  { slug: "saff", name: "Saff", by: "@Rahatcodes", ar: "يستمع إلى صلاة الجماعة ويعرض كل سورة وآية تلاها الإمام مع معناها، على جهازك ودون إنترنت.", blurb: "Listens to the congregational prayer and shows every surah and ayah the imam recited, with its meaning. On-device, offline.", platforms: ["iPhone"], links: { appStore: "https://apps.apple.com/app/id6845892912", web: "https://trysaff.com" }, tweet: `${X}Rahatcodes/status/2132841954044170532` },
+  { slug: "hasanah", name: "Hasanah", by: "@Amirobtw", ar: "تابع البث المباشر من الحرم المكي كلمةً بكلمة، واصنع مقاطع قرآنية بترجمة تلقائية، واحفظ القرآن مع ملاحظات ذكية.", blurb: "Follow the Makkah live stream word by word, make captioned Quran videos, and memorize with AI feedback.", platforms: ["Web"], links: { web: "https://hasanah.app" }, tweet: `${X}Amirobtw/status/2133554353889820732` },
+  { slug: "teacher-quran", name: "The Teacher Quran", by: "@alhlhli", ar: "المصحف المعلم كاملًا بتسعة من كبار القراء، بخطوط مصحف المدينة والتفسير والتسميع الذكي.", blurb: "The full teaching mushaf with nine master reciters, Madinah mushaf fonts, tafsir and smart recitation practice.", platforms: ["Web"], links: { web: "https://alhlhli.github.io/The-teacher-Quran/" }, tweet: `${X}alhlhli/status/2134010603253497931` },
 ].map((a) => ({ ...a, shot: `/apps/${a.slug}.jpg`, icon: ["islameco", "quran-tty"].includes(a.slug) ? undefined : `/apps/${a.slug}-icon.png` }));
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
