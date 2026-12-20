@@ -23,6 +23,7 @@ session.mistakes();
 
 - `startMemorization({ surah, fromAyah, toAyah })` declares the passage: the checker aligns against it and uses the tracker's lock only to follow a deliberate jump. `startFreeRecitation()` follows the tracker's lock.
 - Policy: `countSelfCorrections` (default false: a self-correction goes `suspected` then `resolved` and isn't a mistake), `confirm` (`{ after: "delay", ms }` or `{ after: "next-word" }`), `minConfidence`, `evidenceMs`.
+- In a declared passage, `confirmOmission: { afterWords: 2 }` can confirm a sure omitted word or skipped passage after two later words are heard correctly. The usual deadlines are two ayahs later and session end. A later repair leaves an already-confirmed mistake in the record. Free recitation uses the default wait.
 - Events don't depend on how you chunk audio or evidence: the session cuts the listener's output into `evidenceMs` cells on a fixed grid (default one 40 ms CTC frame), and the tracker searches for its first lock once per second of evidence on its own grid. Push whatever your audio callback delivers.
 - The first event of every session is `capabilities`. Every class the model's metadata doesn't list is in `unsupported`; the v1 model supports the four memorization classes only.
 - Node: `loadNodeModel(dir)` or `loadNodeTier({ tier, cacheDir })` from `@tilawa/sdk/node`, then `session.pushAudio(samples, sampleRate)` with WAV data from `readWav`. React Native: `loadNativeModel({ storage })` from `@tilawa/sdk/react-native`; the app supplies storage and microphone PCM.
