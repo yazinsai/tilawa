@@ -98,7 +98,7 @@ interface Tilawa {
 | `minConfidence` | `0.6` | Below this mean decoder confidence over a mistake's phonemes, it ends `uncertain` instead of `confirmed`. |
 | `countSelfCorrections` | `false` | Whether `resolved` mistakes (self-corrections, recovered skips) count in `session.mistakes()`. |
 | `evidenceMs` | one model frame (40 ms) | The tracker and checker read evidence in cells of this much audio on a fixed grid, so events don't depend on how you chunk audio. Leave it alone unless you know why. |
-| `pronunciation` | `false` | Pronunciation Mode (v3 models). `true` also checks the words read correctly for pronunciation and tajweed mistakes; a `PronunciationConfig` does the same with its own thresholds, and its `classes` limits which classes are reported. See [Error classes](#checker). Added in 2.2. |
+| `pronunciation` | `false` | Pronunciation Mode (v3 models). `true` adds pronunciation and tajweed checks for aligned words. A `PronunciationConfig` accepts custom thresholds and a `classes` filter for pronunciation classes. See [Error classes](#checker). Added in 2.2. |
 
 `session.policy` is the resolved policy, with every default filled in (`ResolvedSessionPolicy`).
 
@@ -257,6 +257,8 @@ Error classes (`ErrorClass` = `MemorizationErrorClass | PronunciationErrorClass`
 - **Pronunciation Mode only** (`PronunciationErrorClass`, added in 2.2): `short_vowel` and the `consonant_*` pairs (a harakah or a letter heard as a neighbour), `missing_shadda`, `madd_natural` (an obligatory long madd, muttasil or lazim, held no longer than the reader's natural madd), and the tajweed classes `tafkheem`, `ghunna` and `qalqalah`. Sent only when the session's `policy.pronunciation` is on, with the v3 models. A natural madd cut short and a short vowel stretched are not judged. `capabilities` still lists these classes under `unsupported`, because it reports what the model checks by default.
 
 `ALL_CLASSES` lists every class.
+
+The **V5 word verifier** evaluates pronunciation on completed, aligned words. The memorization checker handles changes in the word sequence and can emit `wrong_word`, `omitted_word`, `added_word`, or `skipped_passage`. Consume those classes from the session's `checker` events in both free recitation and declared memorization, including with `pronunciation: true`. The pronunciation `classes` filter applies only to pronunciation events.
 
 ---
 
