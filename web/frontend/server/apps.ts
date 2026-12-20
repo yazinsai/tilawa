@@ -2,19 +2,19 @@ import { Hono } from "hono";
 import { type Lang, page } from "./blog.js";
 
 /**
- * /apps and /ar/apps: apps built on Tilawa, from the running thread at https://x.com/yazinsai/status/2108073614545170558.
+ * /apps and /ar/apps: apps built on Tilawa, submitted through the running thread or GitHub.
  * Screenshots and icons live in public/apps/<slug>.* (self-hosted: the site sends COEP require-corp).
  */
 
-type Link = "web" | "appStore" | "googlePlay" | "testflight" | "github";
-type App = { slug: string; name: string; by: string; blurb: string; ar: string; platforms: string[]; links: Partial<Record<Link, string>>; shot: string; icon?: string; tweet: string };
+type Link = "web" | "webApp" | "appStore" | "googlePlay" | "testflight" | "github";
+type App = { slug: string; name: string; by: string; blurb: string; ar: string; platforms: string[]; links: Partial<Record<Link, string>>; shot: string; icon?: string; tweet?: string };
 
 const THREAD = "https://x.com/yazinsai/status/2108073614545170558";
 
 // The page's words in each language. Store names stay as the stores write them.
 const T = {
   en: {
-    path: "/apps", alt: "/ar/apps", by: "by", onX: "On X", shot: "screenshot", web: "Website",
+    path: "/apps", alt: "/ar/apps", by: "by", onX: "On X", shot: "screenshot", web: "Website", webApp: "Open web app",
     platform: (p: string) => p,
     title: "Apps built with Tilawa · Tilawa",
     description: "Quran apps that use Tilawa to follow recitation word by word, on the reader's own device.",
@@ -22,7 +22,7 @@ const T = {
     add: `Built something with Tilawa? <a href="${THREAD}" target="_blank" rel="noopener">Reply to the thread on X</a> and we'll add it here.`,
   },
   ar: {
-    path: "/ar/apps", alt: "/apps", by: "من", onX: "على X", shot: "لقطة شاشة", web: "الموقع",
+    path: "/ar/apps", alt: "/apps", by: "من", onX: "على X", shot: "لقطة شاشة", web: "الموقع", webApp: "افتح تطبيق الويب",
     platform: (p: string) => ({ iPhone: "آيفون", iPad: "آيباد", Android: "أندرويد", Web: "الويب", Mac: "ماك", Chrome: "كروم", Windows: "ويندوز", Linux: "لينكس" })[p] ?? p,
     title: "تطبيقات مبنية على تلاوة · تلاوة",
     description: "تطبيقات قرآنية تستخدم تلاوة لمتابعة التلاوة كلمةً بكلمة، على جهاز القارئ نفسه.",
@@ -31,8 +31,8 @@ const T = {
   },
 };
 
-const LINK_LABEL: Record<Exclude<Link, "web">, string> = { appStore: "App Store", googlePlay: "Google Play", testflight: "TestFlight", github: "GitHub" };
-const LINK_ORDER: Link[] = ["appStore", "googlePlay", "testflight", "web", "github"];
+const LINK_LABEL: Record<Exclude<Link, "web" | "webApp">, string> = { appStore: "App Store", googlePlay: "Google Play", testflight: "TestFlight", github: "GitHub" };
+const LINK_ORDER: Link[] = ["appStore", "googlePlay", "testflight", "web", "webApp", "github"];
 
 const X = "https://x.com/";
 // Checked and left out (tweet id: reason). One comes back only if a name and a working public link now exist.
@@ -73,12 +73,15 @@ export const APPS: App[] = [
   { slug: "saff", name: "Saff", by: "@Rahatcodes", ar: "يستمع إلى صلاة الجماعة ويعرض كل سورة وآية تلاها الإمام مع معناها، على جهازك ودون إنترنت.", blurb: "Listens to the congregational prayer and shows every surah and ayah the imam recited, with its meaning. On-device, offline.", platforms: ["iPhone"], links: { appStore: "https://apps.apple.com/app/id6845892912", web: "https://trysaff.com" }, tweet: `${X}Rahatcodes/status/2132841954044170532` },
   { slug: "hasanah", name: "Hasanah", by: "@Amirobtw", ar: "تابع البث المباشر من الحرم المكي كلمةً بكلمة، واصنع مقاطع قرآنية بترجمة تلقائية، واحفظ القرآن مع ملاحظات ذكية.", blurb: "Follow the Makkah live stream word by word, make captioned Quran videos, and memorize with AI feedback.", platforms: ["Web"], links: { web: "https://hasanah.app" }, tweet: `${X}Amirobtw/status/2133554353889820732` },
   { slug: "teacher-quran", name: "The Teacher Quran", by: "@alhlhli", ar: "المصحف المعلم كاملًا بتسعة من كبار القراء، بخطوط مصحف المدينة والتفسير والتسميع الذكي.", blurb: "The full teaching mushaf with nine master reciters, Madinah mushaf fonts, tafsir and smart recitation practice.", platforms: ["Web"], links: { web: "https://alhlhli.github.io/The-teacher-Quran/" }, tweet: `${X}alhlhli/status/2134010603253497931` },
-].map((a) => ({ ...a, shot: `/apps/${a.slug}.jpg`, icon: ["islameco", "quran-tty"].includes(a.slug) ? undefined : `/apps/${a.slug}-icon.png` }));
+  { slug: "tilawa-android", name: "تلاوة (Tilawa for Android)", by: "0Br19n", ar: "مصحف يتابع تلاوتك كلمةً بكلمة وينبّهك إلى الأخطاء، مع خطة يومية للحفظ والمراجعة، واختبارات بلا مصحف، وورد للختمة. يعمل دون إنترنت.", blurb: "An open-source, offline hifz app with an Arabic mushaf that follows your recitation and flags mistakes, a daily memorization and revision plan, tests without the mushaf, and a khatma wird.", platforms: ["Android", "Web"], links: { web: "https://0br19n.github.io/tilawa-web/", webApp: "https://0br19n.github.io/tilawa-web/app/", github: "https://github.com/0Br19n/tilawa-web" }, shot: "/apps/tilawa-android.webp" },
+].map((a) => ({ ...a, shot: a.shot ?? `/apps/${a.slug}.jpg`, icon: ["islameco", "quran-tty", "tilawa-android"].includes(a.slug) ? undefined : `/apps/${a.slug}-icon.png` }));
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
 const card = (t: (typeof T)[Lang]) => (a: App) => {
-  const links = LINK_ORDER.filter((k) => a.links[k]).map((k, i) => `<a class="${i === 0 ? "go" : ""}" href="${esc(a.links[k]!)}" target="_blank" rel="noopener">${k === "web" ? t.web : LINK_LABEL[k]}</a>`);
+  const labels = { ...LINK_LABEL, web: t.web, webApp: t.webApp };
+  const links = LINK_ORDER.filter((k) => a.links[k]).map((k, i) => `<a class="${i === 0 ? "go" : ""}" href="${esc(a.links[k]!)}" target="_blank" rel="noopener">${labels[k]}</a>`);
+  const tweet = a.tweet ? `<a class="tweet" href="${esc(a.tweet)}" target="_blank" rel="noopener" aria-label="${esc(a.name)} ${t.onX}">${t.onX}</a>` : "";
   const by = `<bdi>${a.by.startsWith("@") ? `<a href="https://x.com/${esc(a.by.slice(1))}" target="_blank" rel="noopener" dir="ltr">${esc(a.by)}</a>` : esc(a.by)}</bdi>`;
   return `<li class="app" id="${esc(a.slug)}">
 <div class="shot"><img src="${esc(a.shot)}" alt="${esc(a.name)} ${t.shot}" loading="lazy" decoding="async" /></div>
@@ -86,7 +89,7 @@ const card = (t: (typeof T)[Lang]) => (a: App) => {
 <div class="app-head">${a.icon ? `<img class="icon" src="${esc(a.icon)}" alt="" loading="lazy" />` : `<span class="icon" aria-hidden="true">${esc(a.name[0])}</span>`}<div><h2><bdi>${esc(a.name)}</bdi></h2><p class="by">${t.by} ${by}</p></div></div>
 <p class="blurb">${esc(t === T.ar ? a.ar : a.blurb)}</p>
 <ul class="platforms">${a.platforms.map((p) => `<li>${esc(t.platform(p))}</li>`).join("")}</ul>
-<div class="links">${links.join("")}<a class="tweet" href="${esc(a.tweet)}" target="_blank" rel="noopener" aria-label="${esc(a.name)} ${t.onX}">${t.onX}</a></div>
+<div class="links">${links.join("")}${tweet}</div>
 </div>
 </li>`;
 };

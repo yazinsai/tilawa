@@ -18,4 +18,17 @@ describe("/apps", () => {
     expect(html).toContain(APPS[0].ar);
     expect(html).toContain('href="/apps" lang="en"');
   });
+
+  it("lists Tilawa for Android with a localized web app link and no X post", async () => {
+    const app = createApps();
+    const pages = [["/apps", "Open web app", "On X"], ["/ar/apps", "افتح تطبيق الويب", "على X"]] as const;
+    for (const [path, webApp, onX] of pages) {
+      const html = await (await app.request(path)).text();
+      expect(html).toContain('id="tilawa-android"');
+      expect(html).toContain('href="https://0br19n.github.io/tilawa-web/"');
+      expect(html).toContain(`href="https://0br19n.github.io/tilawa-web/app/" target="_blank" rel="noopener">${webApp}</a>`);
+      expect(html).toContain('href="https://github.com/0Br19n/tilawa-web"');
+      expect(html).not.toContain(`aria-label="تلاوة (Tilawa for Android) ${onX}"`);
+    }
+  });
 });
