@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { levelFromDb, QUIET_AFTER_MS, SILENT_AFTER_MS, VoiceMonitor } from "../src/lib/voice-meter";
+import { IDLE_STOP_AFTER_MS, levelFromDb, QUIET_AFTER_MS, SILENT_AFTER_MS, VoiceMonitor } from "../src/lib/voice-meter";
 
 describe("levelFromDb", () => {
   it("returns 0 at or below the silence floor", () => {
@@ -50,5 +50,31 @@ describe("VoiceMonitor", () => {
     expect(m.setMuted(false, 5000)).toBe("waiting");
     expect(m.state(5000 + SILENT_AFTER_MS - 1)).toBe("waiting");
     expect(m.state(5000 + SILENT_AFTER_MS)).toBe("silent");
+  });
+
+  it("stops counting when a take ends and gives a new take its own quiet period", () => {
+    const m = new VoiceMonitor();
+    m.start(1000);
+    m.sample(-120, 2000);
+    expect(m.isIdle(1000 + IDLE_STOP_AFTER_MS - 1)).toBe(false);
+    expect(m.isIdle(1000 + IDLE_STOP_AFTER_MS)).toBe(true);
+
+    m.stop();
+    expect(m.isIdle(1000 + IDLE_STOP_AFTER_MS)).toBe(false);
+    m.start(40_000);
+    expect(m.isIdle(40_000)).toBe(false);
+    expect(m.isIdle(40_000 + IDLE_STOP_AFTER_MS)).toBe(true);
+  });
+
+  it("counts from the latest audible input and keeps counting while muted", () => {
+    const m = new VoiceMonitor();
+    m.start(0);
+    m.sample(-30, 20_000);
+    m.setMuted(true, 25_000);
+    m.sample(-30, 29_000);
+    m.setMuted(false, 31_000);
+
+    expect(m.isIdle(IDLE_STOP_AFTER_MS)).toBe(false);
+    expect(m.isIdle(20_000 + IDLE_STOP_AFTER_MS)).toBe(true);
   });
 });

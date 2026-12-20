@@ -9,6 +9,8 @@ const VOICE_DB = -52;
 export const SILENT_AFTER_MS = 4000;
 /** How long after the last audible sample before "hearing" settles back to "waiting". */
 export const QUIET_AFTER_MS = 1800;
+/** Close a live microphone after this long without audible input. */
+export const IDLE_STOP_AFTER_MS = 30_000;
 
 /** Maps a microphone RMS dBFS reading to a 0..1 visual meter level. */
 export function levelFromDb(db: number): number {
@@ -23,16 +25,16 @@ export function levelFromDb(db: number): number {
  * tell the user right away if their laptop microphone is silent or muted.
  */
 export class VoiceMonitor {
-  private startedAt = 0;
+  private silenceWarningSince = 0;
   private heard = false;
-  private lastVoiceAt = -Infinity;
+  private lastAudibleAt = 0;
   private muted = false;
   private active = false;
 
   start(now: number, muted = false): VoiceInputState {
-    this.startedAt = now;
+    this.silenceWarningSince = now;
     this.heard = false;
-    this.lastVoiceAt = -Infinity;
+    this.lastAudibleAt = now;
     this.muted = muted;
     this.active = true;
     return this.state(now);
@@ -46,7 +48,7 @@ export class VoiceMonitor {
 
   setMuted(muted: boolean, now: number): VoiceInputState {
     this.muted = muted;
-    if (!muted && !this.heard) this.startedAt = now;
+    if (!muted && !this.heard) this.silenceWarningSince = now;
     return this.state(now);
   }
 
@@ -54,7 +56,7 @@ export class VoiceMonitor {
     const level = this.muted ? 0 : levelFromDb(db);
     if (!this.muted && Number.isFinite(db) && db > VOICE_DB) {
       this.heard = true;
-      this.lastVoiceAt = now;
+      this.lastAudibleAt = now;
     }
     return { level, state: this.state(now) };
   }
@@ -62,7 +64,11 @@ export class VoiceMonitor {
   state(now: number): VoiceInputState {
     if (!this.active) return "waiting";
     if (this.muted) return "muted";
-    if (this.heard) return now - this.lastVoiceAt < QUIET_AFTER_MS ? "hearing" : "waiting";
-    return now - this.startedAt >= SILENT_AFTER_MS ? "silent" : "waiting";
+    if (this.heard) return now - this.lastAudibleAt < QUIET_AFTER_MS ? "hearing" : "waiting";
+    return now - this.silenceWarningSince >= SILENT_AFTER_MS ? "silent" : "waiting";
+  }
+
+  isIdle(now: number): boolean {
+    return this.active && now - this.lastAudibleAt >= IDLE_STOP_AFTER_MS;
   }
 }

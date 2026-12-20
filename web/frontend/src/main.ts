@@ -240,23 +240,28 @@ async function start(passage?: MemorizationPassage) {
   }
 }
 
-async function stop() {
-  const t = take;
-  if (!t) return;
-  $<HTMLButtonElement>("btn-stop").disabled = true;
+async function stop(reason: "manual" | "silence" = "manual") {
+  const current = take;
+  const button = $<HTMLButtonElement>("btn-stop");
+  if (!current || button.disabled) return;
+  button.disabled = true;
   stopVoiceMonitor();
   try {
-    await t.mic?.stop(); // ends the session: its final events arrive through subscribe
+    await current.mic?.stop(); // ends the session: its final events arrive through subscribe
   } catch (e) {
     console.error(e);
   }
   take = null;
-  $<HTMLButtonElement>("btn-stop").disabled = false;
-  const mistakes = t.session.mistakes().filter(isShown);
-  $("summary").textContent = summary(t.view.quran, ayahsRecited(t.events), mistakes.length);
-  t.session.dispose();
+  button.disabled = false;
+  const mistakes = current.session.mistakes().filter(isShown);
+  const recited = ayahsRecited(current.events);
+  if (!recited.length) $("place").textContent = t("Recitation ended", "انتهت جلسة التلاوة");
+  const result = summary(current.view.quran, recited, mistakes.length);
+  const stoppedForSilence = t("Listening stopped after 30 seconds of silence.", "توقّف الاستماع بعد ٣٠ ثانية من الصمت.");
+  $("summary").textContent = reason === "silence" ? `${stoppedForSilence} ${result}` : result;
+  current.session.dispose();
   show("stopped");
-  field?.lit(ayahsRecited(t.events).map((a) => field!.index(a.surah, a.ayah)));
+  field?.lit(recited.map((a) => field!.index(a.surah, a.ayah)));
 }
 
 function summary(quran: QuranText, recited: { surah: number; ayah: number }[], mistakes: number): string {
@@ -367,9 +372,13 @@ function startVoiceMonitor(streamPromise: Promise<MediaStream> | null) {
   stopVoiceMonitor();
   isLocked = false;
   micLabel = "";
-  voiceState = voice.start(Date.now());
+  voiceState = voice.start(performance.now());
   syncLiveStatus();
-  voiceTimer = window.setInterval(() => setVoiceState(voice.state(Date.now())), 400);
+  voiceTimer = window.setInterval(() => {
+    const now = performance.now();
+    if (voice.isIdle(now)) void stop("silence");
+    else setVoiceState(voice.state(now));
+  }, 400);
   if (!streamPromise) return;
   let cancelled = false;
   let cleanup: (() => void) | null = null;
@@ -382,8 +391,8 @@ function startVoiceMonitor(streamPromise: Promise<MediaStream> | null) {
     const track = stream.getAudioTracks()[0];
     if (!track) return;
     micLabel = track.label.trim();
-    const onMute = () => setVoiceState(voice.setMuted(true, Date.now()));
-    const onUnmute = () => setVoiceState(voice.setMuted(false, Date.now()));
+    const onMute = () => setVoiceState(voice.setMuted(true, performance.now()));
+    const onUnmute = () => setVoiceState(voice.setMuted(false, performance.now()));
     track.addEventListener("mute", onMute);
     track.addEventListener("unmute", onUnmute);
     track.addEventListener("ended", onMute);
@@ -413,7 +422,7 @@ function stopVoiceMonitor() {
 }
 
 function meter(db: number) {
-  const { level, state } = voice.sample(db, Date.now());
+  const { level, state } = voice.sample(db, performance.now());
   document.documentElement.style.setProperty("--level", String(level));
   setVoiceState(state);
 }

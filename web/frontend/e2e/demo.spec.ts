@@ -75,6 +75,48 @@ test("mobile: same clip on a phone-sized viewport", async ({ browser, baseURL })
   await context.close();
 });
 
+test("silence after recitation stops listening, releases the microphone and keeps the summary", async ({ page }) => {
+  await page.addInitScript(() => {
+    const devices = navigator.mediaDevices;
+    const getUserMedia = devices.getUserMedia.bind(devices);
+    const tracks: MediaStreamTrack[] = [];
+    Object.assign(window, { recitationTestTracks: tracks });
+    devices.getUserMedia = async (constraints) => {
+      const stream = await getUserMedia(constraints);
+      tracks.push(...stream.getAudioTracks());
+      return stream;
+    };
+  });
+  const trackStates = () => page.evaluate(() => {
+    const tracks = (window as unknown as { recitationTestTracks: MediaStreamTrack[] }).recitationTestTracks;
+    return tracks.map((track) => track.readyState);
+  });
+
+  await page.goto("/?tier=lite");
+  await page.locator("#btn-start").click();
+  await expect(page.locator("#view-listening")).toBeVisible({ timeout: 120_000 });
+  await expect(page.locator('#ayah[data-ref="36:5"]')).toHaveAttribute("data-word", "3", { timeout: 90_000 });
+  const lastWordAt = performance.now();
+  expect(await trackStates()).toEqual(["live"]);
+  await page.screenshot({ path: `${SCREENS}/silence-before-stop.png` });
+
+  // The recording is played once. Wait for the real quiet period without advancing the browser clock.
+  await expect(page.locator("#view-stopped")).toBeVisible({ timeout: 38_000 });
+  expect(performance.now() - lastWordAt).toBeGreaterThan(15_000);
+  expect(await trackStates()).toEqual(["ended"]);
+  await expect(page.locator("#summary")).toContainText("Listening stopped after 30 seconds of silence.");
+  await expect(page.locator("#summary")).toContainText(/You recited .*36:[1-4]–5\./);
+  await page.screenshot({ path: `${SCREENS}/silence-after-stop.png` });
+
+  await page.locator("#btn-again").click();
+  await expect(page.locator("#view-listening")).toBeVisible();
+  expect(await trackStates()).toEqual(["ended", "live"]);
+  await page.locator("#btn-stop").click();
+  await expect(page.locator("#view-stopped")).toBeVisible();
+  expect(await trackStates()).toEqual(["ended", "ended"]);
+  await expect(page.locator("#summary")).not.toContainText("Listening stopped after");
+});
+
 test("a stalled microphone can be retried and its late stream is released", async ({ page }) => {
   await page.clock.install();
   await page.addInitScript(() => {
