@@ -94,13 +94,15 @@ interface Tilawa {
 
 | Field | Default | Meaning |
 |---|---|---|
-| `confirm` | `{ after: "delay", ms: 2500 }` | When a suspected mistake is confirmed: a fixed delay after it, or `{ after: "next-word" }`, once the next word has begun. |
+| `confirm` | `{ after: "delay", ms: 2500 }` | When a suspected `wrong_word` or `added_word` is confirmed: a fixed delay after it, or `{ after: "next-word" }`, once the next word has begun. Missed words and skipped passages follow their own rule: see below. |
 | `minConfidence` | `0.6` | Below this mean decoder confidence over a mistake's phonemes, it ends `uncertain` instead of `confirmed`. |
 | `countSelfCorrections` | `false` | Whether `resolved` mistakes (self-corrections, recovered skips) count in `session.mistakes()`. |
 | `evidenceMs` | one model frame (40 ms) | The tracker and checker read evidence in cells of this much audio on a fixed grid, so events don't depend on how you chunk audio. Leave it alone unless you know why. |
 | `pronunciation` | `false` | Pronunciation Mode (v3 models). `true` adds pronunciation and tajweed checks for aligned words. A `PronunciationConfig` accepts custom thresholds and a `classes` filter for pronunciation classes. See [Error classes](#checker). Added in 2.2. |
 
 `session.policy` is the resolved policy, with every default filled in (`ResolvedSessionPolicy`).
+
+**Missed words and skipped passages are confirmed later than other mistakes.** An `omitted_word` or `skipped_passage` is `suspected` about as fast as any mistake, but it is `confirmed` only once the reader is two ayahs past it, or when the session ends. Until then a reader who goes back and says what they left out ends it `resolved`. In a long ayah that wait can be tens of seconds. In a declared passage, the `suspected` event is sent again with `due: true` once the reader has read on past the gap: show it as a word still owed, and take it down if the same `id` later ends `resolved` or `uncertain`.
 
 ### `MicrophoneOptions` and `Microphone` (web)
 
