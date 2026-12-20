@@ -254,7 +254,7 @@ A possible mistake.
 Error classes (`ErrorClass` = `MemorizationErrorClass | PronunciationErrorClass`):
 
 - **Supported in 1.0 and 2.0** (`MEMORIZATION_CLASSES`): `wrong_word`, `omitted_word`, `added_word`, `skipped_passage`.
-- **Pronunciation Mode only** (`PronunciationErrorClass`, added in 2.2): `short_vowel` and the `consonant_*` pairs (a harakah or a letter heard as a neighbour), `missing_shadda`, `madd_natural` (an obligatory long madd, muttasil or lazim, held no longer than the reader's natural madd), and the tajweed classes `tafkheem`, `ghunna` and `qalqalah`. Sent only when the session's `policy.pronunciation` is on, with the v3 models. A natural madd cut short and a short vowel stretched are not judged. `capabilities` still lists these classes under `unsupported`, because it reports what the model checks by default.
+- **Pronunciation Mode only** (`PronunciationErrorClass`, added in 2.2): `short_vowel` and the `consonant_*` pairs (a harakah or a letter heard as a neighbour), `consonant_other` (a swap outside those pairs: a word-initial و or ف read as the other, or a consonant whose replacement makes another word of the Quran), `missing_shadda`, `madd_natural` (an obligatory long madd, muttasil or lazim, held no longer than the reader's natural madd), and the tajweed classes `tafkheem`, `ghunna` and `qalqalah`. Sent only when the session's `policy.pronunciation` is on, with the v3 models. A natural madd cut short and a short vowel stretched are not judged. `capabilities` still lists these classes under `unsupported`, because it reports what the model checks by default.
 
 `ALL_CLASSES` lists every class.
 
