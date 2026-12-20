@@ -9,6 +9,7 @@
 # tilawa-v3-lite-c16-l256-int8 1). It takes the same forms as TILAWA_ASSETS_URL below, and "none" skips /v3/
 # (mount it and set ASSETS_V3_DIR).
 #
+# The v2 models were retired on 20 December 2026, so /v2/ is empty by default.
 # TILAWA_ASSETS_V2_URL is where web/frontend/scripts/prepare-assets.mjs --set v2 downloads the v2 models (and v2's
 # immutable ref-v3.json). Default: the immutable GitHub release models-v2 ({id}/{version} per tier:
 # tilawa-v2-full-c16-l128-int8 1, tilawa-v2-lite-c16-l128-int8 1). "none" skips /v2/ (mount it and set ASSETS_V2_DIR).
@@ -48,7 +49,7 @@ RUN npm run build && npm run build:server
 # 3. The immutable /v1/, /v2/ and /v3/ trees (models, reference, onnxruntime-web runtime for the locked version,
 #    manifest.json). After `vite build`, which empties dist/.
 ARG TILAWA_ASSETS_URL=https://github.com/yazinsai/tilawa/releases/download/models-v1/{id}-{version}.onnx
-ARG TILAWA_ASSETS_V2_URL=https://github.com/yazinsai/tilawa/releases/download/models-v2/{id}-{version}.onnx
+ARG TILAWA_ASSETS_V2_URL=none
 ARG TILAWA_ASSETS_V3_URL=https://github.com/yazinsai/tilawa/releases/download/models-v3/{id}-{version}.onnx
 RUN for pair in "v1 $TILAWA_ASSETS_URL" "v2 $TILAWA_ASSETS_V2_URL" "v3 $TILAWA_ASSETS_V3_URL"; do \
       set -- $pair; \

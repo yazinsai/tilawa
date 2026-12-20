@@ -6,11 +6,18 @@ This repository's code is MIT-licensed (`LICENSE`). The notices below cover the 
 
 The engine (`packages/tilawa-core/src/engine/`, `packages/tilawa-core/src/runtime/`) is copied from the research engine in this repository (`packages/core/`, `packages/sdk/`) at a pinned commit, unmodified apart from import paths, and released here under this repository's MIT licence. `packages/tilawa-core/src/engine/SOURCE.json` records the source commit and file hashes.
 
+### Design credit: Quran Lab
+
+The 38-symbol phoneme alphabet (`tilawa-atomic-v3`), the output-head layout of the v2 and v3 models, and the two-score confirmation rule in `packages/core/src/gating.ts` were informed by the public description in Quran Lab's TajweedFormer V4 model card. No Quran Lab code, weights, audio, labels or model outputs were used to train the v2, v3 or v5 models; their training data is listed below and in the [model card](docs/model-card.md).
+
 ### Tilawa v5
 
 The [MIT licence](LICENSE) covers Tilawa’s weights for the v5 word verifier (`tilawa-v5-word-microscope-int8@1`) and both v3 trackers (`tilawa-v3-full-c16-l256-int8@1` and `tilawa-v3-lite-c16-l256-int8@1`). Include the copyright and permission notice when redistributing these weights. Third-party data and reference assets retain their own terms. See the [model card](docs/model-card.md) for source credits.
 
-### The v2 models (the default in 2.x)
+### The v2 models (retired)
+
+The v2 models were retired on 20 December 2026 and are no longer distributed: `models: "v2"` no longer loads. Use the default model set.
+
 
 The v2 listener models (`tilawa-v2-full-c16-l128-int8`, `tilawa-v2-lite-c16-l128-int8`) are trained on the sources below, as listed in each model's manifest (`trainingSources` in `packages/tilawa-core/src/models-v2.json`). Their attribution terms apply to redistributions of the models. The weights are released under **CC BY 4.0** (see `docs/model-card.md`). Their reference, `assets/ref-v3.json`, is phonemized from the Tanzil text with quran-transcript (both credited below).
 
