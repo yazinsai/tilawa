@@ -226,14 +226,18 @@ Where the reader is.
 
 | Field | Meaning |
 |---|---|
-| `word: WordRef` | The most recently recited word. |
-| `span: WordSpan` | `{ start, end }`: the words covered by the evidence so far. It can cross ayahs. |
+| `word: WordRef` | The tracker's current word for this candidate, at `span.end`. |
+| `span: WordSpan` | The matched range from `start` to `end`. It can cross ayahs. |
 | `confidence: number` | 0..1. |
 | `cost: number` | Weighted alignment cost per phoneme, for ranking. 0 is an exact match. |
 | `per: number` | Phoneme error rate against the span. |
 | `prefix?: "basmala"` | A leading basmala was recited before the span. |
 
 `WordRef` is `{ surah, ayah, word }`. All three are 1-based. `word` indexes the words of the ayah as the reference lists them (Uthmani text). The engine returns no display text.
+
+In a declared passage, the default `refinements.declaredStart` rule can lock on the first word when the opening is clear enough. With `refinements: { declaredStart: false }`, the tracker starts with a wider search that usually needs a match spanning at least two words. The first lock can then put the cursor at `1:1:3` while `span.start` is `1:1:1`.
+
+Use `word` to place the cursor and `span` to show the matched range. A position update can cover several words at once. Use [`checker` events](#checker) for decisions about mistakes.
 
 `ayahsRecited(events)` turns a list of events into the ayahs recited, in order: the best word of every `locked` position, with consecutive repeats of one ayah collapsed.
 
