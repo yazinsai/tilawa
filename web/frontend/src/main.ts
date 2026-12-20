@@ -1,10 +1,10 @@
 import "@fontsource-variable/bricolage-grotesque/standard.css";
-import "@fontsource/amiri-quran/arabic-400.css";
+import "../fonts/quran-font.css";
 import "./arabic-font.css";
 import "./site.css";
 import { ayahsRecited, type CheckerEvent, type EngineEvent, type MemorizationPassage, type PositionEvent, type TilawaSession, type WordRef } from "@tilawa/core";
 // The engine (and onnxruntime-web, most of the JavaScript) loads when the user presses Start.
-import type { LoadProgress, Microphone, Tilawa } from "@tilawa/core/web";
+import type { LoadProgress, Microphone, PreparedMicrophone, Tilawa } from "@tilawa/core/web";
 import { createExample, createMushafExample } from "./example";
 import { createField, type Field } from "./field";
 import { createMushaf, type Mushaf } from "./mushaf";
@@ -12,7 +12,7 @@ import { startIllustrations } from "./illustrations";
 import { AR, t } from "./i18n";
 import { EXPLAIN, isShown, noteText } from "./lib/explain";
 import { ayahKey, displayIndex, indexQuran, surahList, type QuranText, type QuranVerse } from "./lib/quran-words";
-import { prepareMic } from "./lib/mic";
+import { prepareMic, waitForMicrophone } from "./lib/mic";
 import { VoiceMonitor, type VoiceInputState } from "./lib/voice-meter";
 import { cleanupOldClient } from "./migrate";
 
@@ -186,13 +186,16 @@ interface Take {
 
 let take: Take | null = null;
 let starting = false;
+let retryPassage: MemorizationPassage | undefined;
 
 async function start(passage?: MemorizationPassage) {
   if (starting || take) return;
   starting = true;
-  // Before any await: keeps the tap's user gesture for iOS audio (listen() takes ownership).
-  let prepared = prepareMic();
+  retryPassage = passage;
+  let prepared: PreparedMicrophone | null = null;
   try {
+    // Before any await: keeps the tap's user gesture for iOS audio (listen() takes ownership).
+    prepared = prepareMic();
     show("loading");
     const [tilawa, quran] = await Promise.all([loadTilawa(), loadQuran()]);
     mushaf?.setText(quran);
@@ -210,8 +213,14 @@ async function start(passage?: MemorizationPassage) {
     try {
       const streamPromise = prepared?.stream ?? null;
       const mic = prepared ? { onLevel: meter, prepared } : { onLevel: meter };
+      const listening = waitForMicrophone(tilawa.listen(session, mic), prepared);
       prepared = null;
-      current.mic = await tilawa.listen(session, mic);
+      current.mic = await listening;
+      if (!current.mic) {
+        session.dispose();
+        showMicError({ reason: "timeout" });
+        return;
+      }
       startVoiceMonitor(streamPromise);
     } catch (e) {
       session.dispose();
@@ -280,6 +289,7 @@ function surahLabel(ayah: { surahName: string; surahNameEn: string } | undefined
 const MIC_HELP_AR = {
   denied: ["الميكروفون محجوب.", "يحتاج تلاوة الميكروفون ليسمعك. اسمح به من الأيقونة بجانب شريط العنوان (أو من إعدادات الموقع في متصفحك)، ثم حاول مرة أخرى. على الآيفون: الإعدادات › Safari › الميكروفون."],
   unavailable: ["لم نجد ميكروفونًا.", "وصّل ميكروفونًا، أو أغلق التطبيقات التي قد تستخدمه، ثم حاول مرة أخرى."],
+  timeout: ["لم يبدأ تشغيل الميكروفون.", "إذا طلب المتصفح إذنًا، اسمح باستخدام الميكروفون. إذا كان الإذن مُفعّلًا، أغلق التطبيقات الأخرى التي تستخدمه، ثم حاول مرة أخرى."],
   "insecure-context": ["هذه الصفحة لا تستطيع استخدام الميكروفون.", "المتصفحات تسمح بالميكروفون في الصفحات الآمنة (https) فقط. افتح https://tilawa.dev مباشرة."],
 } as const;
 
@@ -291,6 +301,10 @@ const MIC_HELP = {
   unavailable: [
     "No microphone found.",
     "Connect a microphone, or close other apps that might be using it, then try again.",
+  ],
+  timeout: [
+    "The microphone didn't start.",
+    "If your browser asks, allow microphone access. If access is already allowed, close any other apps using the microphone, then try again.",
   ],
   "insecure-context": [
     "This page can't use the microphone.",
@@ -623,8 +637,8 @@ $<HTMLFormElement>("passage-form").addEventListener("submit", (ev) => {
 
 $("btn-start").addEventListener("click", () => void start());
 $("btn-again").addEventListener("click", () => void start());
-$("btn-retry-load").addEventListener("click", () => void start());
-$("btn-retry-mic").addEventListener("click", () => void start());
+$("btn-retry-load").addEventListener("click", () => void start(retryPassage));
+$("btn-retry-mic").addEventListener("click", () => void start(retryPassage));
 $("btn-stop").addEventListener("click", () => void stop());
 $("btn-cancel").addEventListener("click", () => loadAbort?.abort());
 window.addEventListener("pagehide", () => void take?.mic?.stop());

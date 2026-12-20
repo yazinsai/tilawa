@@ -124,7 +124,7 @@
       "refersTo": "arabic-frame",
       "description": "Double-hairline mushaf frame around recited Arabic; the labelled word underlined in gold.",
       "html": "<div class=\"ds-page\"><p class=\"ds-text\" lang=\"ar\" dir=\"rtl\">فَبِأَيِّ ءَالَآءِ رَبِّكُمَا <mark>تُكَذِّبَانِ</mark></p></div>",
-      "css": ".ds-page { padding: 3px; border: 1px solid var(--g-300); border-radius: 8px; background: #fff; } .ds-text { margin: 0; font-family: 'Amiri Quran', 'Amiri', 'Noto Naskh Arabic', 'Geeza Pro', serif; font-size: 36px; line-height: 2.1; text-align: center; padding: 24px 32px; border: 1px solid var(--g-200); border-radius: 6px; color: var(--g-900); } .ds-text mark { background: none; color: inherit; border-bottom: 2px solid var(--gold-400); padding: 0 2px; }"
+      "css": ".ds-page { padding: 3px; border: 1px solid var(--g-300); border-radius: 8px; background: #fff; } .ds-text { margin: 0; font-family: 'DigitalKhatt V2', 'Noto Naskh Arabic', 'Geeza Pro', serif; font-size: 36px; line-height: 2.1; text-align: center; padding: 24px 32px; border: 1px solid var(--g-200); border-radius: 6px; color: var(--g-900); } .ds-text mark { background: none; color: inherit; border-bottom: 2px solid var(--gold-400); padding: 0 2px; }"
     },
     {
       "name": "Decide Panel",
@@ -159,7 +159,7 @@
       { "name": "The Pigment Rule", "body": "Lapis, ochre and madder name a component and nothing else; they are never reused for status.", "section": "colors" },
       { "name": "The One Number Rule", "body": "One 96px figure per screen. The next step down is 36px; nothing sits between.", "section": "typography" },
       { "name": "The Tabular Rule", "body": "Every count is set in tabular figures so columns and sums align.", "section": "typography" },
-      { "name": "The Naskh Rule", "body": "Arabic is always set in Amiri Quran, right-to-left and isolated with `bdi`, never in Onest.", "section": "typography" },
+      { "name": "The Naskh Rule", "body": "Arabic is always set in DigitalKhatt V2, right-to-left and isolated with `bdi`, never in Onest.", "section": "typography" },
       { "name": "The Flat-At-Rest Rule", "body": "Nothing casts a shadow at rest except the play disc. Hover earns Lift; only floating things get Float.", "section": "elevation" },
       { "name": "The One Radius Rule", "body": "Surfaces are 8px. Round is reserved for markers, audio controls and status pills.", "section": "shapes" }
     ],

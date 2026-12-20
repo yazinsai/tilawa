@@ -17,7 +17,7 @@ Assumptions (no interview ran; subagent brief): direction taken unattended from 
 
 THESIS: the lab reads like one well-set mushaf page: one number set large with wide margins, everything else quiet beneath it. Refuses the metrics-dashboard default of a header strip, same-size cards and chips everywhere.
 
-OWN-WORLD: near-white ground with a faint green tint, mushaf green (hsl 162 55% 24%) only on things you can press, illumination pigments for the three components (lapis listener, ochre tracker, madder checker), gold tint only for "needs your decision". Onest for Latin UI and figures (Geist was dropped: overused), Amiri Quran for Arabic at 36px / 2.1. Hairline rules, one 8px radius, almost no shadow. A double-hairline frame around recited Arabic, as a mushaf page frame.
+OWN-WORLD: near-white ground with a faint green tint, mushaf green (hsl 162 55% 24%) only on things you can press, illumination pigments for the three components (lapis listener, ochre tracker, madder checker), gold tint only for "needs your decision". Onest for Latin UI and figures (Geist was dropped: overused), DigitalKhatt V2 for Arabic at 36px / 2.1. Hairline rules, one 8px radius, almost no shadow. A double-hairline frame around recited Arabic, as a mushaf page frame.
 
 STORY: see the overall score and whether it moved; see which component owns most of it; see what needs a decision; open a component, listen case by case, mark data or fault.
 

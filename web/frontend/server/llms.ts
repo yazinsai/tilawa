@@ -15,7 +15,7 @@ const RAW = "https://raw.githubusercontent.com/yazinsai/tilawa/main";
 type Post = { slug: string; headline: string; excerpt: string };
 
 // The newest `## x.y.z` section of the changelog: its version and notes.
-const latest = changelog.split(/^## /m)[1] ?? "";
+const latest = changelog.split(/^## /m).find((s) => /^\d+\.\d+\.\d+/.test(s)) ?? ""; // skips "## Unreleased"
 export const VERSION = latest.match(/^\d+\.\d+\.\d+/)?.[0] ?? "";
 const notes = latest.slice(latest.indexOf("\n")).trim();
 

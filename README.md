@@ -106,7 +106,8 @@ The event schema is versioned (`v: 1`). Every session sends three kinds of event
 - `dispose()` drops a session's subscribers and buffers. `tilawa.dispose()` disposes every session and releases the model.
 - `session.id` is a uuid. `session.startedAt` is the wall-clock time of the first sample, and `session.policy` is the policy with its defaults filled in.
 - Policy: `confirm` (`{ after: "delay", ms }` or `{ after: "next-word" }`), `minConfidence` (default 0.6), `countSelfCorrections` (default false: resolved mistakes aren't in `mistakes()`), and `pronunciation` (off by default).
-- **Pronunciation Mode**: `pronunciation: true`, or `{ classes: [...] }` for chosen rules, also checks each aligned word for makharij, harakat, shadda, madd and tajweed (`tafkheem`, `ghunna`, `qalqalah`), as `checker` events alongside memorization mistakes. It needs the v3 models. Each finished word is checked again by the V5 word verifier (2.2 MB, downloaded once alongside the tracker; `wordVerifier: false` on `createTilawa` skips it). Optional madd lengths (munfasil, 'arid, leen) are never flagged; only obligatory long madds held too short are.
+- **Pronunciation Mode**: `pronunciation: true`, or `{ classes: [...] }` for chosen rules, also checks aligned words for makharij, harakat, shadda, madd and tajweed (`tafkheem`, `ghunna`, `qalqalah`). It needs the v3 models. The V5 word verifier evaluates the pronunciation of completed, aligned words (2.2 MB, downloaded once alongside the tracker; `wordVerifier: false` on `createTilawa` skips it). Optional madd lengths (munfasil, 'arid, leen) are never flagged; only obligatory long madds held too short are.
+- **Word substitutions, omissions, additions, and skipped passages** are handled by the memorization checker, including when Pronunciation Mode is enabled. Read the `wrong_word`, `omitted_word`, `added_word`, and `skipped_passage` classes from the same `checker` event stream.
 
 ## Models and hosting
 

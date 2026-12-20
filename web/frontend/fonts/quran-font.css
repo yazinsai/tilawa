@@ -1,0 +1,8 @@
+/* The Quran text's font: DigitalKhatt V2 from Tarteel's QUL, built by tools/quran_font.py (license beside this file). */
+@font-face {
+  font-family: "DigitalKhatt V2";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("./digital-khatt-v2.woff2") format("woff2");
+}

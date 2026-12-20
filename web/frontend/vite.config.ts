@@ -42,7 +42,7 @@ function sdkAssets(set: "v1" | "v2" | "v3"): Plugin {
  */
 function preloadFonts(): Plugin {
   const pages = ["/index.html", "/ar/index.html"];
-  const quranFont = /\/amiri-quran-arabic-400-normal-[\w-]+\.woff2$/;
+  const quranFont = /\/digital-khatt-v2-[\w-]+\.woff2$/;
   return {
     name: "tilawa-preload-fonts",
     apply: "build",

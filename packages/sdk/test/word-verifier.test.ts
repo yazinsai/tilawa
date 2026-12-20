@@ -144,6 +144,7 @@ describe("v5 LocalWordMicroscope verifier", () => {
     cfg?: PronunciationConfig;
     site?: Partial<CompletedPronunciationWord>;
     spoken?: string;
+    otherWords?: string[];
   }) => {
     const vocab = 38;
     const lp = new Float32Array(opts.t20 * vocab).fill(-12);
@@ -187,12 +188,16 @@ describe("v5 LocalWordMicroscope verifier", () => {
       },
       fakeBackend,
     );
-    const zeros = "0".repeat(opts.word.length);
+    const others = opts.otherWords ?? [];
+    const phonemes = opts.word + others.join("");
+    let start = 0;
+    const words = [opts.word, ...others].map((w, i) => ({ surah: 1, ayah: 1, word: i + 1, start, end: (start += w.length) }));
+    const zeros = "0".repeat(phonemes.length);
     const index = {
       version: "ref-v3",
       inventoryId: "tilawa-atomic-v3",
-      phonemes: opts.word,
-      words: [{ surah: 1, ayah: 1, word: 1, start: 0, end: opts.word.length }],
+      phonemes,
+      words,
       ...(opts.isolatedWordForms ? { isolatedWordForms: opts.isolatedWordForms } : {}),
       aux: { gem: opts.gemAux, tafkheem: zeros, ghunna: zeros, qalqalah: zeros, madd: zeros },
     } as unknown as ReferenceIndex;
@@ -241,6 +246,37 @@ describe("v5 LocalWordMicroscope verifier", () => {
       expect(await runWordCase({ ...drop, cfg: { slipNeed: 50 } })).toEqual([]);
       const low = await runWordCase({ ...drop, cfg: { minConf: 0.99 } });
       expect(low.map(r => r.judgment.state)).toEqual(["uncertain"]);
+    });
+  });
+
+  describe("a consonant outside the makharij table", () => {
+    const waw = { word: "وaلA", spoken: "فaلA", gemAux: "0000", spikes: [2, 5, 8, 11], t20: 14, gemByFrame: {} };
+
+    it("reports a word-initial waw read as fa, and fa as waw", async () => {
+      for (const [word, spoken] of [["وaلA", "فaلA"], ["فaلA", "وaلA"]]) {
+        const out = await runWordCase({ ...waw, word, spoken });
+        expect(out.map(r => r.judgment)).toMatchObject([
+          { errorClass: "consonant_other", expected: word, observed: spoken, state: "confirmed" },
+        ]);
+      }
+    });
+
+    it("stays silent on the word as written, and on a swap that makes no word of the reference", async () => {
+      expect(await runWordCase({ ...waw, spoken: waw.word })).toEqual([]);
+      expect(await runWordCase({ ...waw, spoken: "وaمA" })).toEqual([]);
+      expect(await runWordCase({ ...waw, word: "بaلA", spoken: "فaلA" })).toEqual([]);
+    });
+
+    it("reports a swap that makes another word of the reference", async () => {
+      const out = await runWordCase({ ...waw, word: "قAلa", spoken: "مAلa", otherWords: ["مAلa"] });
+      expect(out.map(r => r.judgment)).toMatchObject([{ errorClass: "consonant_other", observed: "مAلa" }]);
+    });
+
+    it("honors accepted forms, the isolated form, the selected classes and thresholds", async () => {
+      expect(await runWordCase({ ...waw, site: { isExactForm: s => s === "فaلA" } })).toEqual([]);
+      expect(await runWordCase({ ...waw, isolatedWordForms: ["فaلA"] })).toEqual([]);
+      expect(await runWordCase({ ...waw, cfg: { classes: ["short_vowel"] } })).toEqual([]);
+      expect(await runWordCase({ ...waw, cfg: { slipNeed: 50 } })).toEqual([]);
     });
   });
 
