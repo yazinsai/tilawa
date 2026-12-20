@@ -14,7 +14,7 @@
   --black: #101114;
   --pad: clamp(20px, 5vw, 72px);
   --sans: "Bricolage Grotesque Variable", system-ui, sans-serif;
-  --quran: "Amiri Quran", "Amiri", serif;
+  --quran: "DigitalKhatt V2", "Noto Naskh Arabic", serif;
   --mono: ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }

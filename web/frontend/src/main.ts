@@ -1,5 +1,5 @@
 import "@fontsource-variable/bricolage-grotesque/standard.css";
-import "@fontsource/amiri-quran/arabic-400.css";
+import "../fonts/quran-font.css";
 import "./arabic-font.css";
 import "./site.css";
 import { ayahsRecited, type CheckerEvent, type EngineEvent, type MemorizationPassage, type PositionEvent, type TilawaSession, type WordRef } from "@tilawa/core";

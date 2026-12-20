@@ -80,7 +80,7 @@ typography:
     fontWeight: 600
     lineHeight: 1.5
   arabic:
-    fontFamily: "'Amiri Quran', 'Amiri', 'Noto Naskh Arabic', 'Geeza Pro', serif"
+    fontFamily: "'DigitalKhatt V2', 'Noto Naskh Arabic', 'Geeza Pro', serif"
     fontSize: "36px"
     fontWeight: 400
     lineHeight: 2.1
@@ -283,10 +283,10 @@ Green-tinted greys carry nearly everything; four colour families each have exact
 ## Typography
 
 **UI Font:** Onest (self-hosted variable 400–700, fallback `-apple-system, system-ui, 'Segoe UI', sans-serif`)
-**Arabic Font:** Amiri Quran (self-hosted, Arabic ranges only; fallback Amiri, Noto Naskh Arabic, Geeza Pro)
+**Arabic Font:** DigitalKhatt V2 (self-hosted, built by `tools/quran_font.py`, Arabic ranges only; fallback Noto Naskh Arabic, Geeza Pro)
 **Code Font:** system mono (`ui-monospace, 'SF Mono', Menlo`)
 
-**Character:** Onest's open forms and tabular figures sit calmly beside Naskh; Amiri Quran sets the recited text with full tashkil. Geist was rejected as overused.
+**Character:** Onest's open forms and tabular figures sit calmly beside Naskh; DigitalKhatt V2 sets the recited text with full tashkil. Geist was rejected as overused.
 
 ### Hierarchy
 - **Hero** (600, 96px, 0.82, -0.045em, tabular): the overall score only. 72px under 860px, 60px under 600px.
@@ -307,7 +307,7 @@ Scale: 12 / 14 / 16 / 18 / 20 / 24 / 30 / 36 / 96.
 
 **The Tabular Rule.** Every count is set in tabular figures so columns and sums align.
 
-**The Naskh Rule.** Arabic is always set in Amiri Quran, right-to-left and isolated with `bdi`, never in Onest.
+**The Naskh Rule.** Arabic is always set in DigitalKhatt V2, right-to-left and isolated with `bdi`, never in Onest.
 
 ## Layout
 

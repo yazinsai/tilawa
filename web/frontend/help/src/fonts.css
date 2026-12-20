@@ -1,12 +1,6 @@
+@import "../../fonts/quran-font.css";
 /* Self-hosted fonts (SIL OFL 1.1; licenses beside the files in ../fonts). Same-origin, so /help can run with
    COOP/COEP (HELP_ISOLATION=1). Subsets and ranges from @fontsource 5.3.0. */
-@font-face {
-  font-family: "Amiri Quran";
-  font-style: normal;
-  font-weight: 400;
-  font-display: swap;
-  src: url("../fonts/amiri-quran-arabic-400-normal.woff2") format("woff2");
-}
 @font-face {
   font-family: "IBM Plex Sans Arabic";
   font-style: normal;

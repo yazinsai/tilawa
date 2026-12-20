@@ -1,9 +1,12 @@
-// Builds the mushaf hero's data. public/mushaf.json: where each of the 604 Madani pages and 30 juz
-// start (Tanzil's metadata), how each page's 15 lines are set in the printed Madani mushaf (Quran.com's word
-// positions for the King Fahd 1405 mushaf), and the text of the pages the idle example turns to, for the first paint.
+// Builds the mushaf hero's data. public/mushaf.json: where each of the 30 juz starts (Tanzil's metadata), where each of
+// the 604 Madani pages starts and how its 15 lines are set (QUL's DigitalKhatt layout: the King Fahd 1421 print our font
+// is drawn after), and the text of the pages the idle example turns to, for the first paint.
 // public/quran-text.txt: every ayah's Uthmani text, one a line in mushaf order, loaded when the page is idle (the
-// 3 MB quran.json carries much more than the pages need). Run: node scripts/build-mushaf.mjs
+// 3 MB quran.json carries much more than the pages need).
+// Run: node scripts/build-mushaf.mjs <layout.db> <script.db>, the SQLite files of the two QUL resources below
+// (downloading them needs a free account).
 import { readFileSync, writeFileSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
 
 const SOURCE = "https://tanzil.net/res/text/metadata/quran-data.js";
 // The places src/example.ts visits (and the opening spread). Pages within two spreads of each are included.
@@ -16,31 +19,33 @@ const start = [0];
 for (const n of field.ayahs) start.push(start.at(-1) + n);
 const index = ([s, a]) => start[s - 1] + a - 1;
 
-const pages = table("Page").filter((r) => r.length && r[0] <= 114).map(index);
 const juz = table("Juz").filter((r) => r.length && r[0] <= 114).map(index);
-if (pages.length !== 604 || juz.length !== 30) throw new Error(`unexpected table sizes ${pages.length} ${juz.length}`);
 
 // Each page's lines: the code of the line's first token (ayah index × 256 + the word's position, or + 255 for the
-// ayah's end marker), or 0 for a line without words (a surah's title, the basmala). See src/mushaf/page.ts.
-const LINES = "https://api.quran.com/api/v4/verses/by_page/{page}?words=true&word_fields=line_number&per_page=50&mushaf=2";
-async function printed(page) {
-  const verses = [];
-  for (let n = 1; ; n++) {
-    const r = await fetch(`${LINES.replace("{page}", page)}&page=${n}`);
-    if (!r.ok) throw new Error(`page ${page}: ${r.status}`);
-    const d = await r.json();
-    verses.push(...d.verses);
-    if (!d.pagination.next_page) break;
-  }
-  const lines = Array(page <= 2 ? 8 : 15).fill(0);
-  for (const v of verses) {
-    const i = index(v.verse_key.split(":").map(Number));
-    for (const w of v.words) if (!lines[w.line_number - 1]) lines[w.line_number - 1] = i * 256 + (w.char_type_name === "end" ? 255 : w.position);
-  }
-  return lines;
-}
-const lines = [];
-for (let p = 1; p <= 604; p += 6) lines.push(...(await Promise.all([0, 1, 2, 3, 4, 5].filter((k) => p + k <= 604).map((k) => printed(p + k)))));
+// ayah's end marker), negative when the line is centred, or 0 for a line without words (a surah's title, the basmala).
+// See src/mushaf/page.ts.
+const LINES = "https://qul.tarteel.ai/resources/mushaf-layout/digital-khatt-kfgqpc-v2-1421h-print-layout";
+// The layout's word ids are this script's: https://qul.tarteel.ai/resources/quran-script/digital-khatt-v2-script-word-by-word
+const [layoutFile, scriptFile] = process.argv.slice(2);
+if (!layoutFile || !scriptFile) throw new Error("usage: node scripts/build-mushaf.mjs <layout.db> <script.db>");
+const rows = (file, sql) => new DatabaseSync(file, { readOnly: true }).prepare(sql).all();
+const words = new Map(rows(scriptFile, "SELECT id, surah, ayah, word FROM words").map((w) => [w.id, w]));
+const ends = new Map(); // the last word of each ayah is its end marker
+for (const w of words.values()) ends.set(`${w.surah}:${w.ayah}`, Math.max(ends.get(`${w.surah}:${w.ayah}`) ?? 0, w.word));
+// Where QUL splits or joins words our text doesn't: the words after these are numbered one lower or higher in ours.
+const SHIFT = { "2:181": [3, -1], "8:6": [4, -1], "13:37": [8, -1], "37:130": [3, 1] };
+const code = (id) => {
+  const { surah, ayah, word } = words.get(Number(id)), key = `${surah}:${ayah}`, [after, by] = SHIFT[key] ?? [Infinity, 0];
+  return index([surah, ayah]) * 256 + (word === ends.get(key) ? 255 : word > after ? word + by : word);
+};
+const lines = Array.from({ length: 604 }, (_, p) => Array(p < 2 ? 8 : 15).fill(0));
+for (const l of rows(layoutFile, "SELECT * FROM pages WHERE line_type = 'ayah'"))
+  lines[l.page_number - 1][l.line_number - 1] = code(l.first_word_id) * (l.is_centered ? -1 : 1);
+
+// Each page opens with an ayah. A few pages open elsewhere in other prints, so this is the layout's own, not Tanzil's.
+const pages = lines.map((page) => Math.floor(Math.abs(page.find((c) => c)) / 256));
+const opens = lines.every((page) => Math.abs(page.find((c) => c)) % 256 === 1);
+if (!opens || pages.length !== 604 || juz.length !== 30 || pages.some((p, i) => i && p <= pages[i - 1])) throw new Error("unexpected page or juz starts");
 
 const pageOf = (i) => pages.findLastIndex((p) => p <= i) + 1;
 const keep = new Set();

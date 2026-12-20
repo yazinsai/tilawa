@@ -15,7 +15,7 @@
   --radius: 14px;
   --sans: "IBM Plex Sans", "IBM Plex Sans Arabic", system-ui, sans-serif;
   --sans-ar: "IBM Plex Sans Arabic", "IBM Plex Sans", system-ui, sans-serif;
-  --quran: "Amiri Quran", "Amiri", serif;
+  --quran: "DigitalKhatt V2", "Noto Naskh Arabic", serif;
   font-family: var(--sans);
   font-size: 18px;
   line-height: 1.55;

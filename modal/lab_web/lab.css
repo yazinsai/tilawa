@@ -5,8 +5,8 @@
   font-display: swap;
 }
 @font-face {
-  font-family: 'Amiri Quran';
-  src: url(/static/fonts/amiri-quran-arabic.woff2) format('woff2');
+  font-family: 'DigitalKhatt V2';
+  src: url(/static/fonts/digital-khatt-v2.woff2) format('woff2');
   font-display: swap;
   unicode-range: U+0600-06FF, U+0750-077F, U+0870-08FF, U+FB50-FDFF, U+FE70-FEFC, U+200C-200E;
 }
@@ -50,7 +50,7 @@
 
   --radius: 8px;
   --mono: ui-monospace, 'SF Mono', Menlo, monospace;
-  --ar: 'Amiri Quran', 'Amiri', 'Noto Naskh Arabic', 'Geeza Pro', serif;
+  --ar: 'DigitalKhatt V2', 'Noto Naskh Arabic', 'Geeza Pro', serif;
   --shadow-1: 0 1px 2px light-dark(hsl(165 25% 11% / 0.06), hsl(0 0% 0% / 0.4)), 0 1px 3px light-dark(hsl(165 25% 11% / 0.08), hsl(0 0% 0% / 0.3));
   --shadow-2: 0 4px 12px light-dark(hsl(165 25% 11% / 0.08), hsl(0 0% 0% / 0.5)), 0 1px 3px light-dark(hsl(165 25% 11% / 0.06), hsl(0 0% 0% / 0.4));
 }
