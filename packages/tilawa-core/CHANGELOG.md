@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **`providers` on Node.** `createTilawa({ providers })` from `@tilawa/core/node` passes the ONNX Runtime execution providers through (e.g. `["cuda", "cpu"]` on a Linux server), as React Native already does; the default stays `["cpu"]`. It applies to models loaded from a custom `storage`. `modelDir` and the default cache directory get it at the next engine promotion, which must also forward `providers` in `src/node.ts` (`loadNodeModel`, `loadNodeTier`).
+
 ## 2.5.1
 
 Engine re-vendored at `ca958aec`.
@@ -18,6 +22,7 @@ Engine re-vendored at `44908900`.
 - **Verb-prefix swaps caught (`تَسْتَوِي` ↔ `يَسْتَوِي`).** With `inter1` evidence, attested single-letter imperfect-verb prefix swaps (`ي`/`ت`/`ن`/`ء`) are reported as `wrong_word`.
 - **Active mid-word short-vowel scoring in Pronunciation Mode.** When the final head auto-corrects an interior short vowel back to the written text, Pronunciation Mode checks `inter1` for strong short-vowel slips.
 
+||||||| bce1e13e8
 ## 2.4.0
 
 Engine re-vendored at `56b0bbc0`. Memorization events are unchanged without Pronunciation Mode (the parity golden is identical).
