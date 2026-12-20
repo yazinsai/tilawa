@@ -1,4 +1,4 @@
-import type { PreparedMicrophone } from "@tilawa/core/web";
+import type { Microphone, PreparedMicrophone } from "@tilawa/core/web";
 
 /**
  * `prepareMicrophone()` from @tilawa/core/web, available before the SDK chunk loads. Call it synchronously in the
@@ -24,4 +24,26 @@ export function prepareMic(): PreparedMicrophone | null {
       void context.close().catch(() => {});
     },
   };
+}
+
+/** Some browsers leave capture pending even with permission already granted. */
+export async function waitForMicrophone(
+  listening: Promise<Microphone>,
+  prepared: PreparedMicrophone | null,
+): Promise<Microphone | null> {
+  let timer: number | undefined;
+  const timeout = new Promise<null>((resolve) => {
+    timer = window.setTimeout(() => resolve(null), 15_000);
+  });
+  try {
+    const mic = await Promise.race([listening, timeout]);
+    if (!mic) {
+      // getUserMedia can't be aborted. Release this attempt and stop any mic that arrives after it timed out.
+      prepared?.release();
+      void listening.then((late) => late.stop()).catch(() => {});
+    }
+    return mic;
+  } finally {
+    window.clearTimeout(timer);
+  }
 }

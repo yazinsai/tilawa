@@ -74,3 +74,45 @@ test("mobile: same clip on a phone-sized viewport", async ({ browser, baseURL })
   await recite(page, "mobile");
   await context.close();
 });
+
+test("a stalled microphone can be retried and its late stream is released", async ({ page }) => {
+  await page.clock.install();
+  await page.addInitScript(() => {
+    const devices = navigator.mediaDevices;
+    const getUserMedia = devices.getUserMedia.bind(devices);
+    let first = true;
+    devices.getUserMedia = (constraints) => {
+      if (!first) return getUserMedia(constraints);
+      first = false;
+      // Delay delivery of a real fake-device stream until the demo has timed out.
+      const stream = getUserMedia(constraints);
+      void stream.catch(() => {});
+      return new Promise((resolve, reject) => {
+        window.addEventListener("release-test-microphone", () => {
+          void stream.then((s) => {
+            resolve(s);
+            const track = s.getAudioTracks()[0];
+            queueMicrotask(() => {
+              document.body.dataset.testLateTrack = track.readyState;
+            });
+          }, reject);
+        }, { once: true });
+      });
+    };
+  });
+
+  await page.goto("/?tier=lite");
+  await page.locator("#btn-start").click();
+  await expect(page.locator("#view-mic-pending")).toBeVisible({ timeout: 120_000 });
+  await page.clock.fastForward(15_001);
+  await expect(page.getByRole("heading", { name: "The microphone didn't start." })).toBeVisible({ timeout: 4_000 });
+  await page.locator(".dock").screenshot({ path: `${SCREENS}/mic-timeout.png` });
+
+  await page.evaluate(() => window.dispatchEvent(new Event("release-test-microphone")));
+  await expect(page.locator("body")).toHaveAttribute("data-test-late-track", "ended");
+  await page.locator("#btn-retry-mic").click();
+  await expect(page.locator("#view-listening")).toBeVisible();
+  await page.locator(".dock").screenshot({ path: `${SCREENS}/mic-retry-listening.png` });
+  await page.locator("#btn-stop").click();
+  await expect(page.locator("#view-stopped")).toBeVisible();
+});
