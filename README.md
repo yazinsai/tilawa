@@ -118,7 +118,7 @@ The event schema is versioned (`v: 1`). Every session sends three kinds of event
 
 By default the browser entry loads from `https://tilawa.dev/v3/`: models from `models/<id>/<version>/model.onnx`, the reference from `reference/ref-v3.json`, and the onnxruntime-web WASM files from `runtime/ort/<version>/`. These files are immutable; a new model or reference gets a new path. Downloads are checked against the sha256 in the bundled registry.
 
-- **Earlier model sets**: pass `models: "v2"` to load the 2.0 models from `https://tilawa.dev/v2/`, or `models: "v1"` to load `spliced-clean@1-int8` and `spliced-clean-lite@1-int8` with `ref-v2` from `https://tilawa.dev/v1/`.
+- **Earlier model sets**: pass `models: "v1"` to load `spliced-clean@1-int8` and `spliced-clean-lite@1-int8` with `ref-v2` from `https://tilawa.dev/v1/`.
 - **Self-hosting**: mirror that layout and pass `assetBase`.
 - **Offline**: pass `reference` (import `@tilawa/core/assets/ref-v3.json`; `ref-v2.json` for the 1.0 models) and a `model` you loaded with `loadWebModel` / `loadNodeModel`. If you serve the WASM files yourself, pass `wasmPaths` to `loadWebModel` (with your own `model`, `createTilawa` doesn't use it).
 
