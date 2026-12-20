@@ -226,13 +226,14 @@ def sample() -> None:
 
 PAGE = r"""<!doctype html><meta charset="utf-8"><title>help audit</title>
 <style>
+@font-face{font-family:"DigitalKhatt V2";src:url(/quran-font.woff2) format("woff2")}
 body{font:15px system-ui;margin:2rem auto;max-width:900px;color:#222}
-.text{font:28px/2 "Amiri","Scheherazade New",serif;direction:rtl;background:#fafafa;padding:1rem;border-radius:8px}
+.text{font:28px/2 "DigitalKhatt V2","Scheherazade New",serif;direction:rtl;background:#fafafa;padding:1rem;border-radius:8px}
 .ref{font:12px system-ui;color:#999;margin-inline-start:.5rem}
 .hit{background:#ffe08a;border-radius:4px;padding:0 .2rem}
 .skip{background:#ffc9c9;text-decoration:line-through}
 .task{font-size:18px;margin:1rem 0;padding:.6rem 1rem;border-left:4px solid #e8a400;background:#fff8e6}
-.task b{font:22px "Amiri",serif}
+.task b{font:22px "DigitalKhatt V2",serif}
 .meta{color:#777;font-size:13px}
 .v{display:inline-block;margin:.2rem;padding:.3rem .6rem;border:1px solid #ccc;border-radius:6px;cursor:pointer}
 .v.on{background:#222;color:#fff}
@@ -313,6 +314,9 @@ def load_answers() -> dict[str, dict]:
     return out
 
 
+QURAN_FONT = Path(__file__).resolve().parent.parent / "web/frontend/fonts/digital-khatt-v2.woff2"
+
+
 class Handler(http.server.SimpleHTTPRequestHandler):
     def __init__(self, *a, **k):
         super().__init__(*a, directory=str(DIR), **k)
@@ -338,6 +342,11 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self.send_json(PAGE.replace("__VERDICTS__", json.dumps(VERDICTS)), "text/html")
         if self.path == "/api/answers":
             return self.send_json(json.dumps(load_answers()))
+        if self.path == "/quran-font.woff2":
+            self.send_response(200)
+            self.send_header("Content-Type", "font/woff2")
+            self.end_headers()
+            return self.wfile.write(QURAN_FONT.read_bytes())
         return super().do_GET()
 
     def do_POST(self):

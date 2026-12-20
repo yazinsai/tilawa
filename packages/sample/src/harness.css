@@ -1,9 +1,10 @@
+@import "../../../web/frontend/fonts/quran-font.css";
 :root {
   --surface: hsl(40 25% 98%); --panel: hsl(0 0% 100%); --text: hsl(165 25% 14%);
   --muted: hsl(165 10% 35%); --line: hsl(165 10% 80%); --control: hsl(165 10% 48%);
   --green: hsl(165 65% 23%); --green-light: hsl(165 35% 91%);
   --yellow: hsl(43 85% 86%); --red: hsl(5 75% 89%); --neutral: hsl(165 10% 91%);
-  --font: system-ui, sans-serif; --arabic: "Amiri", "Noto Naskh Arabic", serif;
+  --font: system-ui, sans-serif; --arabic: "DigitalKhatt V2", "Noto Naskh Arabic", serif;
 }
 html, body { overflow-x: clip; }
 body { font: 16px/1.5 var(--font); color: var(--text); background: var(--surface); margin: auto; max-width: 768px; padding: 32px 16px; }

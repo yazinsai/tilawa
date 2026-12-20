@@ -5,7 +5,7 @@
  * (no OffscreenCanvas or no fonts in workers); the main thread draws pages itself then.
  */
 
-import fontUrl from "@fontsource/amiri-quran/files/amiri-quran-arabic-400-normal.woff2?url";
+import fontUrl from "../../fonts/digital-khatt-v2.woff2?url";
 import { blank, FONT, inkPage, layoutPage, type Ayah, type Printed } from "./page";
 
 export type PageRequest = { id: number; page: number; ayahs: Ayah[] | null; head: [string, string]; printed: Printed | null; next: string; scale: number; bare: boolean };

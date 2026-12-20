@@ -5,8 +5,8 @@
  * page of it, pulling back to watch the search and diving in on the page it finds. Readers can turn the pages
  * themselves: drag, tap or the arrow keys.
  *
- * Each page holds the ayahs of the printed Madani page (page starts from Tanzil, public/mushaf.json), set in fifteen
- * lines of our own breaking. The opening spread is drawn from data in the bundle (mushaf/opening.ts) as soon as the
+ * Each page holds the ayahs of the printed Madani page (King Fahd 1421 print, from QUL: public/mushaf.json), set in
+ * its fifteen lines. The opening spread is drawn from data in the bundle (mushaf/opening.ts) as soon as the
  * font is in; the rest of the book opens when mushaf.json arrives. The full text (public/quran-text.txt) loads after
  * the first frame; until then pages outside the example's are drawn as lines of text.
  */

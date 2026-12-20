@@ -5,6 +5,7 @@
 <title>tlog review</title>
 <link rel="icon" href="data:," />
 <style>
+  @font-face { font-family: "DigitalKhatt V2"; src: url(/quran-font.woff2) format("woff2"); }
   :root { --bg: #14161a; --panel: #1c1f25; --line: #2a2e36; --text: #e6e6e6; --dim: #8a8f99; --sel: #2f6f4f; --edge: #48b07a; --warn: #d9a441; }
   * { box-sizing: border-box; }
   body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.4 -apple-system, system-ui, sans-serif; }
@@ -16,7 +17,7 @@
   .ayahs { display: flex; flex-direction: column; gap: 6px; }
   .ayah { display: flex; gap: 12px; align-items: baseline; padding: 8px 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; }
   .ayah .key { flex: 0 0 28px; font: 600 13px ui-monospace, monospace; color: var(--dim); text-align: center; border: 1px solid var(--line); border-radius: 4px; padding: 2px 0; }
-  .ayah .words { direction: rtl; flex: 1; font: 26px/1.9 "KFGQPC HAFS Uthmanic Script", "Amiri Quran", "Geeza Pro", "Noto Naskh Arabic", serif; }
+  .ayah .words { direction: rtl; flex: 1; font: 26px/1.9 "DigitalKhatt V2", "Geeza Pro", "Noto Naskh Arabic", serif; }
   .w { cursor: pointer; padding: 0 3px; border-radius: 4px; }
   .w:hover { outline: 1px solid var(--line); }
   .w.in { background: var(--sel); }

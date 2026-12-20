@@ -39,6 +39,11 @@ The 1.0 listener models (`spliced-clean`, `spliced-clean-lite`) and their refere
 - **Tanzil** (tanzil.net): the Uthmani Quran text the reference is derived from. Tanzil's terms ask that the text be reproduced verbatim, with Tanzil credited as its source and a link to tanzil.net.
 - **ONNX Runtime** (`microsoft/onnxruntime`, MIT): inference. It is a peer dependency, installed by the app.
 
+## Web demo and lab pages (not part of `@tilawa/core`)
+
+- **[Digital Khatt V2 Font](https://qul.tarteel.ai/resources/font/digital-khatt-v2-font)**, from Tarteel's Quranic Universal Library (QUL). Copyright (c) 2020-2024 Amine Anane, (c) 2024 Tarteel Inc. Licensed under the **SIL Open Font License 1.1**. The copies in `web/frontend/fonts/` and `modal/lab_web/fonts/` are modified by `tools/quran_font.py`, with the licence beside them.
+- **[Digital Khatt (KFGQPC V2 1421H print) layout](https://qul.tarteel.ai/resources/mushaf-layout/digital-khatt-kfgqpc-v2-1421h-print-layout)** and **[Digital Khatt V2 script, word by word](https://qul.tarteel.ai/resources/quran-script/digital-khatt-v2-script-word-by-word)**, from QUL: the page starts and line breaks in `web/frontend/public/mushaf.json`.
+
 ## 0.x engine and the old `lab/` harness (not part of `@tilawa/core` 1.x or 2.x)
 
 The 0.x package and the Python harness in `lab/` (removed; see [`2a29b3b`](https://github.com/yazinsai/tilawa/tree/2a29b3b/lab)) used the models and data below. Nothing from them ships in `@tilawa/core` 1.x or 2.x.

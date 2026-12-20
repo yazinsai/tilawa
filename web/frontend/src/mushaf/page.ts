@@ -2,13 +2,14 @@
  * A mushaf page, set and drawn on a canvas: fifteen justified lines in the Madani manner, the ornamented frame,
  * surah cartouches, the header and the page medallion. The renderer (gl.ts) maps the canvas onto a sheet of paper.
  *
- * Coordinates are page units (1000 wide); a canvas is drawn at `scale` pixels per unit. Line breaks are ours, set so
- * the page's ayahs fill its fifteen lines; the printed mushaf breaks its lines elsewhere.
+ * Coordinates are page units (1000 wide); a canvas is drawn at `scale` pixels per unit. Line breaks are the
+ * printed page's; without them, ours, set so the page's ayahs fill its fifteen lines.
  */
 
 export const PW = 1000;
 export const PH = 1470;
-export const FONT = '"Amiri Quran"';
+export const FONT = '"DigitalKhatt V2"';
+const DIGITS = 56;
 
 const INK = "#1f1a12";
 const COBALT = "#1c2ad2";
@@ -17,7 +18,7 @@ const GOLD_LIGHT = "#dcbc75";
 const PAPER = "#f5edd9";
 const HEAT = "#c9560a";
 
-export type Word = { k: string; a: string; text: string; x0: number; x1: number; y: number; end: boolean };
+export type Word = { k: string; a: string; text: string; x0: number; x1: number; y: number; end: boolean; /** Set this much wider (or narrower) than the font. */ sx: number };
 type Line = { kind: "text" | "sura" | "basmala" | "ghost"; y: number; words: Word[]; surah?: string; span?: [number, number] };
 export interface Layout { page: number; f: number; lines: Line[]; opening: boolean; head: [string, string]; number: string; words: Map<string, Word> }
 /** What the page holds: its ayahs in order (index: in the whole Quran), or null when the text isn't loaded yet. */
@@ -26,7 +27,7 @@ export type Ayah = { surah: number; ayah: number; index: number; words: string[]
 /**
  * The printed page's lines (Madani mushaf, 15 lines): for each line, the code of its first token (ayah index × 256
  * + the word's 1-based position, or + 255 for the ayah's end marker), or 0 for a line with no words (a surah's title
- * or the basmala).
+ * or the basmala). A negative code: the line is centred rather than set edge to edge.
  */
 export type Printed = number[];
 
@@ -61,58 +62,23 @@ function width(text: string): number {
 /** Measures words ahead of time (widths are cached). */
 export function measureWords(words: string[]) { for (const w of words) width(w); }
 
-// ----------------------------------------------------------------------------------------------- Kashida
-// A justified line is filled as a scribe fills it: by drawing out letters with tatweel, then (what's left) between
-// words. A letter can be drawn out toward the next only if it joins it.
-const TATWEEL = "\u0640";
-const NO_JOIN_AFTER = new Set([..."اأإآٱٲٳٵدذرزژوؤةۀء"]); // letters that don't join the letter after them
-const LETTER = /[\u0620-\u064A\u066E\u066F\u0671-\u06D3\u06FA-\u06FC]/;
-
-/** Where a word can be drawn out (string indexes, before a letter joined to the one before it), last first. */
-export function kashidaSlots(text: string): number[] {
-  const out: number[] = [];
-  let prev = "";
-  for (let i = 0; i < text.length; i++) {
-    const c = text[i];
-    if (c === " ") break; // a pause mark follows the word: it isn't drawn out
-    if (c === TATWEEL) { prev = c; continue; }
-    if (!LETTER.test(c)) continue; // a mark sits on the letter before it
-    // Not after a letter that doesn't join, not before hamza, and never between lam and alif (their ligature).
-    if (prev && !NO_JOIN_AFTER.has(prev) && c !== "ء" && !(prev === "ل" && "اأإآٱ".includes(c))) out.push(i);
-    prev = c;
-  }
-  return out.reverse();
-}
+// ----------------------------------------------------------------------------------------------- Fitting a line
+/**
+ * A full line's length in font sizes. QUL sets DigitalKhatt's 1421H pages 16 wide (30 px type on a 480 px line), which
+ * is also how wide the printed lines are, so a line of the printed page nearly fits as it is.
+ */
+const LINE = 16;
+/** The sides of the text on a page, and on the two opening pages. */
+const SIDES: [number, number] = [128, 872], OPENING_SIDES: [number, number] = [250, 750];
 
 /**
- * Widths (in f units) of a line's words drawn out to fill W: up to about 80% of the slack goes to tatweel, on the
- * longer half of the words that can take it (a few at most each), the rest to the spaces. Returns the new texts.
+ * Fills a line of width W edge to edge without drawing any letter out: the spaces take up the slack. Words are set up
+ * to 5% wider when the spaces would get loose, and narrower when the words wouldn't fit.
  */
-function drawOut(toks: Token[], f: number, W: number, minGap: number): string[] {
-  const texts = toks.map((t) => t.text), ws = texts.map((t) => width(t) * f);
-  const total = () => ws.reduce((n, w) => n + w, 0) + minGap * (texts.length - 1);
-  const unit = width(TATWEEL) * f;
-  let budget = Math.floor(((W - total()) * 0.8) / unit);
-  if (budget <= 0) return texts;
-  const cands = toks.map((t, i) => ({ i, slot: t.end ? undefined : kashidaSlots(t.text)[0] })).filter((c) => c.slot !== undefined);
-  cands.sort((a, b) => toks[b.i].text.length - toks[a.i].text.length);
-  const chosen = cands.slice(0, Math.max(1, Math.ceil(cands.length / 2))).sort((a, b) => a.i - b.i);
-  const count = new Map<number, number>();
-  for (let round = 0; round < 5 && budget > 0; round++) for (const c of chosen) if (budget > 0) { count.set(c.i, (count.get(c.i) ?? 0) + 1); budget--; }
-  const apply = (c: (typeof chosen)[number]) => {
-    const n = count.get(c.i) ?? 0, t = toks[c.i].text;
-    texts[c.i] = t.slice(0, c.slot) + TATWEEL.repeat(n) + t.slice(c.slot);
-    ws[c.i] = width(texts[c.i]) * f;
-  };
-  chosen.forEach(apply);
-  // Joined letters measure a little differently: draw back in if the line overshoots.
-  while (total() > W) {
-    const c = [...chosen].reverse().find((x) => (count.get(x.i) ?? 0) > 0);
-    if (!c) break;
-    count.set(c.i, count.get(c.i)! - 1);
-    apply(c);
-  }
-  return texts;
+export function fitLine(words: number, gaps: number, f: number, W: number): { sx: number; gap: number } {
+  const loose = (W - 0.22 * f * gaps) / words, tight = (W - 0.12 * f * gaps) / words;
+  const sx = loose >= 1 ? Math.min(loose, 1.05) : Math.min(tight, 1);
+  return { sx, gap: (W - words * sx) / gaps };
 }
 
 type Token = { text: string; k: string; a: string; end: boolean; w: number; code: number };
@@ -144,7 +110,7 @@ type Planned = { kind: "text" | "sura" | "basmala"; surah?: string; tokens?: Tok
  */
 function printedPlan(tokens: Token[], printed: Printed, next: string, surahOf: (t: Token) => [number, string]): Planned[] | null {
   const at = new Map(tokens.map((t, i) => [t.code, i]));
-  const starts = printed.map((c) => (c ? at.get(c) : -1));
+  const starts = printed.map((c) => (c ? at.get(Math.abs(c)) : -1));
   if (starts.some((s) => s === undefined)) return null;
   const text = starts.filter((s): s is number => s! >= 0);
   if (text[0] !== 0 || text.some((s, i) => i && s <= text[i - 1])) return null;
@@ -152,7 +118,7 @@ function printedPlan(tokens: Token[], printed: Printed, next: string, surahOf: (
   for (let l = 0; l < printed.length; l++) {
     if (printed[l]) {
       const from = starts[l]!, to = text[text.indexOf(from) + 1] ?? tokens.length;
-      plan.push({ kind: "text", tokens: tokens.slice(from, to) });
+      plan.push({ kind: "text", tokens: tokens.slice(from, to), last: printed[l] < 0 });
       continue;
     }
     let j = l;
@@ -167,14 +133,12 @@ function printedPlan(tokens: Token[], printed: Printed, next: string, surahOf: (
     } else for (let k = 0; k < n; k++) plan.push(k ? { kind: "basmala" } : { kind: "sura", surah: next });
     l = j - 1;
   }
-  // A surah's last line, before a title, is set short and centred when it is short.
-  plan.forEach((line, i) => { if (line.kind === "text") line.last = plan[i + 1]?.kind === "sura" || plan[i + 1]?.kind === "basmala"; });
   return plan;
 }
 
 export function layoutPage(page: number, ayahs: Ayah[] | null, head: [string, string], printed?: Printed | null, next = ""): Layout {
   const opening = page <= 2;
-  const [L, R, top, bottom, slots] = opening ? [250, 750, 470, 1110, 8] : [112, 888, 154, 1312, 15];
+  const [L, R] = opening ? OPENING_SIDES : SIDES, [top, bottom, slots] = opening ? [470, 1110, 8] : [142, 1328, 15];
   const W = R - L, slot = (bottom - top) / slots;
   const lines: Line[] = [], words = new Map<string, Word>();
   const number = arabicDigits(page);
@@ -205,7 +169,7 @@ export function layoutPage(page: number, ayahs: Ayah[] | null, head: [string, st
   return place(null, null);
 
   /**
-   * Sets the planned lines on the page: the printed page's lines (the largest size at which its longest line fits),
+   * Sets the planned lines on the page: the printed page's lines (the same size on every page),
    * or, without them, lines of our own breaking (the largest size at which the text fits the page's lines).
    */
   function place(printPlan: Planned[] | null, natural: ((line: Planned) => number) | null): Layout {
@@ -214,7 +178,8 @@ export function layoutPage(page: number, ayahs: Ayah[] | null, head: [string, st
   // The largest size at which the text fits its lines.
   const fits = (f: number) => runs.reduce((n, r) => n + breakRun(r.tokens, f, W).length, 0) <= textSlots;
   let lo = slot * 0.18, hi = slot * (opening ? 0.5 : printPlan ? 0.5 : 0.47);
-  if (printPlan) lo = Math.min(hi, ...printPlan.filter((l) => l.kind === "text").map((l) => W / natural!(l)));
+  if (printPlan && !opening) lo = W / LINE;
+  else if (printPlan) lo = Math.min(hi, ...printPlan.filter((l) => l.kind === "text").map((l) => W / natural!(l)));
   else if (fits(hi)) lo = hi;
   else for (let n = 0; n < 16; n++) { const mid = (lo + hi) / 2; fits(mid) ? (lo = mid) : (hi = mid); }
   const f = lo;
@@ -240,17 +205,16 @@ export function layoutPage(page: number, ayahs: Ayah[] | null, head: [string, st
       const toks = line.idx!.map((j) => line.tokens![j]);
       const sum = toks.reduce((n, t) => n + t.w * f, 0);
       const minGap = 0.24 * f;
-      // Every line runs edge to edge, except a surah's short last line, which is centred.
-      const justify = toks.length > 1 && !opening && (!line.last || sum + minGap * (toks.length - 1) > W * 0.82);
-      const texts = justify ? drawOut(toks, f, W, minGap) : toks.map((t) => t.text);
-      const ws = texts.map((t) => width(t) * f), drawn = ws.reduce((n, w) => n + w, 0);
-      const gap = justify ? (W - drawn) / (toks.length - 1) : minGap;
+      // Every line runs edge to edge, except the lines the printed page centres (or, without them, a short last line).
+      const justify = toks.length > 1 && !opening && !(line.last && (printPlan || sum + minGap * (toks.length - 1) <= W * 0.82));
+      const { sx, gap } = justify ? fitLine(sum, toks.length - 1, f, W) : { sx: 1, gap: minGap };
       let x = justify ? R : R - (W - sum - gap * (toks.length - 1)) / 2;
-      for (const [j, t] of toks.entries()) {
-        const word: Word = { k: t.k, a: t.a, text: texts[j], x0: x - ws[j], x1: x, y: line.y, end: t.end };
+      for (const t of toks) {
+        const w = t.w * f * sx;
+        const word: Word = { k: t.k, a: t.a, text: t.text, x0: x - w, x1: x, y: line.y, end: t.end, sx };
         line.words.push(word);
         words.set(t.k, word);
-        x -= ws[j] + gap;
+        x -= w + gap;
       }
     }
     lines.push(line);
@@ -406,16 +370,22 @@ function paintBase(lay: Layout, scale: number): Canvas {
   g.font = `31px ${FONT}`;
   g.fillText(lay.head[0], 940, 70);
   g.textAlign = "left";
-  g.fillText(lay.head[1], 60, 70);
+  // The font's digits are small, made for ayah medallions: the juz and page numbers are set larger than the words.
+  const juz = /^(.*?)([٠-٩]*)$/.exec(lay.head[1])!;
+  g.font = `${DIGITS}px ${FONT}`;
+  g.fillText(juz[2], 60, 70);
+  const after = 60 + (juz[2] ? g.measureText(juz[2]).width + 8 : 0);
+  g.font = `31px ${FONT}`;
+  g.fillText(juz[1].trim(), after, 70);
   g.textAlign = "right";
   // The page number in a small medallion.
   star(g, PW / 2, 1418, 34, 12, 0.84); g.fillStyle = PAPER; g.fill(); g.strokeStyle = GOLD; g.lineWidth = 1.5; g.stroke();
   g.beginPath(); g.arc(PW / 2, 1418, 24, 0, Math.PI * 2); g.strokeStyle = COBALT; g.lineWidth = 1.4; g.stroke();
-  g.textAlign = "center"; g.font = `30px ${FONT}`; g.fillStyle = COBALT;
-  g.fillText(lay.number, PW / 2, 1428);
+  g.textAlign = "center"; g.font = `${lay.number.length > 2 ? 46 : DIGITS}px ${FONT}`; g.fillStyle = COBALT;
+  g.fillText(lay.number, PW / 2, 1427);
   g.textAlign = "right";
 
-  const [L, R] = lay.opening ? [250, 750] : [112, 888];
+  const [L, R] = lay.opening ? OPENING_SIDES : SIDES;
   for (const line of lay.lines) {
     if (line.kind === "sura") cartouche(g, line, L, R, lay.f);
     else if (line.kind === "basmala") {
@@ -430,6 +400,12 @@ function paintBase(lay: Layout, scale: number): Canvas {
   return c;
 }
 
+/** Draws a word in the current font and ink. */
+function setWord(g: Ctx, w: Word) {
+  if (w.sx === 1) return g.fillText(w.text, w.x1, w.y);
+  g.save(); g.translate(w.x1, w.y); g.scale(w.sx, 1); g.fillText(w.text, 0, 0); g.restore();
+}
+
 const plainInk = (w: Word) => (w.end ? COBALT : INK);
 
 /** A page as it's printed: the bare page (for redrawing what a take lights) and the page with its words. */
@@ -441,7 +417,7 @@ export function inkPage(lay: Layout, scale: number): { base: Canvas; inked: Canv
   g.scale(scale, scale);
   g.direction = "rtl"; g.textAlign = "right"; g.textBaseline = "alphabetic";
   g.font = `${lay.f}px ${FONT}`;
-  for (const w of lay.words.values()) { g.fillStyle = plainInk(w); g.fillText(w.text, w.x1, w.y); }
+  for (const w of lay.words.values()) { g.fillStyle = plainInk(w); setWord(g, w); }
   return { base, inked };
 }
 
@@ -592,7 +568,7 @@ export class PageArt {
     g.font = `${f}px ${FONT}`;
     for (const [w, look] of touching) {
       g.fillStyle = look.ink;
-      g.fillText(w.text, w.x1, w.y);
+      setWord(g, w);
       if (l.marks.has(w.k) && w.k !== l.current) {
         // A wavy rule under the word.
         g.strokeStyle = "rgba(201, 86, 10, 0.75)"; g.lineWidth = f * 0.045;
@@ -607,7 +583,7 @@ export class PageArt {
       g.globalAlpha = pill.alpha;
       g.beginPath(); g.roundRect(...pill.r, f * 0.32); g.clip();
       g.fillStyle = PAPER;
-      for (const [w] of touching) if (w.x1 > pill.r[0] && w.x0 < pill.r[0] + pill.r[2] && Math.abs(w.y - cur!.y) < f) g.fillText(w.text, w.x1, w.y);
+      for (const [w] of touching) if (w.x1 > pill.r[0] && w.x0 < pill.r[0] + pill.r[2] && Math.abs(w.y - cur!.y) < f) setWord(g, w);
       g.restore();
     }
     g.restore();

@@ -98,6 +98,8 @@ switch (positionals[0]) {
       const url = new URL(req.url ?? "/", "http://x");
       if (req.method === "GET" && url.pathname === "/") {
         res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(page);
+      } else if (req.method === "GET" && url.pathname === "/quran-font.woff2") {
+        res.writeHead(200, { "content-type": "font/woff2" }).end(readFileSync(new URL("../../../../web/frontend/fonts/digital-khatt-v2.woff2", import.meta.url)));
       } else if (req.method === "GET" && url.pathname === "/api/state") {
         const clips = sample.clips.map((c) => ({ shard: c.shard, row: c.row, surah: surahOf(c.path) }));
         const answers = Object.fromEntries(latestAnswers(readJsonl<ReviewAnswer>(answersPath)));

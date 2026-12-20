@@ -51,9 +51,9 @@ export const WIDGET_CSS = `
 .tw-check-item{display:flex;gap:12px;align-items:flex-start;padding:12px 14px;border:1px solid var(--rule);border-radius:12px;cursor:pointer}
 .tw-check-item input{flex:none;width:20px;height:20px;margin-top:2px;accent-color:var(--tw-accent);cursor:pointer}
 .tw-check-item:has(input:checked),.tw-check-item.is-checked{border-color:var(--tw-accent);background:var(--tw-tint)}
-.tw-arabic{font-family:"IBM Plex Sans Arabic","Amiri Quran",serif;direction:rtl;unicode-bidi:isolate;font-size:26px;line-height:1.9;letter-spacing:0}
+.tw-arabic{font-family:"IBM Plex Sans Arabic",serif;direction:rtl;unicode-bidi:isolate;font-size:26px;line-height:1.9;letter-spacing:0}
 .tw-words{display:flex;flex-wrap:wrap;gap:8px;direction:rtl}
-.tw-word-btn{min-height:44px;padding:2px 12px;border:1.5px solid var(--rule);border-radius:10px;background:var(--paper);color:var(--ink);font-family:"IBM Plex Sans Arabic","Amiri Quran",serif;font-size:22px;line-height:1.6;unicode-bidi:isolate}
+.tw-word-btn{min-height:44px;padding:2px 12px;border:1.5px solid var(--rule);border-radius:10px;background:var(--paper);color:var(--ink);font-family:"IBM Plex Sans Arabic",serif;font-size:22px;line-height:1.6;unicode-bidi:isolate}
 .tw-word-btn:hover{border-color:var(--tw-accent)}
 .tw-word-btn.is-done{background:var(--tw-tint);border-color:transparent;color:var(--tw-ink)}
 .tw-word-btn.is-active{background:var(--blue);border-color:var(--blue);color:var(--white)}

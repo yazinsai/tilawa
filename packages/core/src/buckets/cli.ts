@@ -145,6 +145,7 @@ switch (positionals[0]) {
     const server = createServer((req, res) => {
       const url = new URL(req.url ?? "/", "http://x");
       if (req.method === "GET" && url.pathname === "/") res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(page);
+      else if (req.method === "GET" && url.pathname === "/quran-font.woff2") res.writeHead(200, { "content-type": "font/woff2" }).end(readFileSync(new URL("../../../../web/frontend/fonts/digital-khatt-v2.woff2", import.meta.url)));
       else if (req.method === "GET" && url.pathname === "/api/state") {
         const clips = sample.clips.map((c) => ({ shard: c.shard, row: c.row, label: textOf(c) }));
         const answers = Object.fromEntries(readJsonl<CutoffAnswer>(answersPath).map((a) => [`${a.shard}:${a.row}`, a]));
