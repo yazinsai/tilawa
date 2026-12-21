@@ -198,7 +198,7 @@ test("/v1 assets: immutable, CORS *, CORP cross-origin, MIME, Range", async () =
   const dotdot = await app.request("/v1/%2e%2e/help/submissions.jsonl");
   expect(dotdot.status === 404 || dotdot.headers.get("content-type")?.startsWith("text/html")).toBe(true);
   expect(await dotdot.text()).not.toContain("spk_legacy");
-  for (const miss of ["/v1/nope.onnx", "/v1/models/", "/v1/..%2Fhelp%2Fsubmissions.jsonl", "/v1/models%2F..%2F..%2Fhelp%2Fsubmissions.jsonl"]) {
+  for (const miss of ["/v1/nope.onnx", "/v1/..%2Fhelp%2Fsubmissions.jsonl", "/v1/models%2F..%2F..%2Fhelp%2Fsubmissions.jsonl"]) {
     const m = await app.request(miss);
     expect(m.status, miss).toBe(404);
     expect(m.headers.get("cache-control")).toBe("no-store");
@@ -220,4 +220,13 @@ test("SDK telemetry: POST /api/v1/telemetry lands in /admin/stats, stored beside
   expect(page.headers.get("cache-control")).toBe("no-store");
   expect(await page.text()).toContain("hifz.example");
   expect(await (await app.request("/admin", { headers: admin })).text()).toContain('href="/admin/stats"');
+});
+
+test("asset folder URLs redirect to the docs; missing files still 404", async () => {
+  for (const path of ["/v1/", "/v1/models/", "/v2/", "/v3/"]) {
+    const res = await app.request(path);
+    expect(res.status, path).toBe(301);
+    expect(res.headers.get("location")).toContain("/docs/self-hosting.md");
+  }
+  expect((await app.request("/v1/models/nope.onnx")).status).toBe(404);
 });
