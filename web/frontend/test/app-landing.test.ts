@@ -102,6 +102,7 @@ describe("finding the app from the rest of the site", () => {
     const sitemap = await html("/sitemap.xml");
     expect(sitemap).toContain("<loc>https://tilawa.dev/app</loc>");
     expect(sitemap).toContain("<loc>https://tilawa.dev/ar/app</loc>");
+    expect(sitemap).toContain("<loc>https://tilawa.dev/help/</loc>");
   });
 
   it("links to it from the header of the home pages and the server-rendered pages", async () => {

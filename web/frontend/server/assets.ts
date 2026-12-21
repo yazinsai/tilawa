@@ -39,12 +39,16 @@ function parseRange(header: string, size: number): { start: number; end: number 
   return start > end || start >= size ? "bad" : { start, end };
 }
 
+// Folder URLs (/v3/, /v1/models/) have no listing; people and crawlers reach them from the docs, so send them back there.
+const DOCS = "https://github.com/yazinsai/tilawa/blob/main/docs/self-hosting.md";
+
 /** Serves `dir` under whichever `/vN/` prefix the app mounts it at. */
 export function createAssets(dir: string) {
   const root = resolve(dir);
   const app = new Hono();
 
   const serve = (c: Context) => {
+    if (c.req.path.endsWith("/")) return c.redirect(DOCS, 301);
     let rel: string;
     try {
       rel = decodeURIComponent(c.req.path.replace(/^\/v\d+\//, ""));

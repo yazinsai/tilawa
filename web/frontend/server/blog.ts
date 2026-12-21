@@ -353,7 +353,7 @@ export function createBlog(cfg: BlogConfig) {
   });
 
   app.get("/sitemap.xml", async (c) => {
-    const urls = [`${SITE}/`, `${SITE}/ar/`, `${SITE}/app`, `${SITE}/ar/app`, `${SITE}/blog`, ...(await list()).map((a) => `${SITE}/blog/${encodeURIComponent(a.slug)}`)];
+    const urls = [`${SITE}/`, `${SITE}/ar/`, `${SITE}/app`, `${SITE}/ar/app`, `${SITE}/help/`, `${SITE}/blog`, ...(await list()).map((a) => `${SITE}/blog/${encodeURIComponent(a.slug)}`)];
     c.header("Content-Type", "application/xml; charset=utf-8");
     return c.body(`<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${urls.map((u) => `<url><loc>${esc(u)}</loc></url>`).join("")}</urlset>`);
   });
