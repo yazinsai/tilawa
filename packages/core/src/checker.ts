@@ -2051,6 +2051,16 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
         const pauseSeam = onStart(today) ? undefined : slide(alike).find((i) => onStart(i) && anchored(i));
         gap = pauseSeam ?? today;
       }
+      // A restart opens a new window, so words read before it have no visit here. They were said: drop the ends of
+      // the gap that an earlier pass read, and the gap with them when nothing is left.
+      const start = obs[0]?.start ?? 0;
+      const readBefore = (w: number) => {
+        const span = readAyah.get(ayahOf[w]);
+        return !!span && span.frameTo <= start && span.wordFrom <= w && w <= span.wordTo;
+      };
+      while (gap.word <= gap.last && readBefore(gap.word)) gap.word = nextWord(gap.word);
+      while (gap.last > gap.word && readBefore(gap.last)) gap.last = prevWord(gap.last);
+      if (gap.word > gap.last) return void (gap = null);
       const n = words.slice(gap.word, gap.last + 1).filter((x) => x.end > x.start).length;
       issues.set(gap.word, { ...gap, cls: n >= 3 ? "skipped_passage" : "omitted_word" });
       gap = null;

@@ -206,7 +206,7 @@ describe("a ledger skip and a seam skip on one unread run", () => {
   });
 });
 
-describe("a ledger skip after a partial read of the skipped ayah", () => {
+describe("a skip after a restart", () => {
   /** Recite the listed words of surah 1 in this order, locking each one, with posteriors on the phones said. */
   const recite = (plan: { ayah: number; words?: number[] }[]) => {
     const phonemes = [];
@@ -266,5 +266,17 @@ describe("a ledger skip after a partial read of the skipped ayah", () => {
 
   it("still starts at the ayah's first word when none of it was read", () => {
     expect(skips([{ ayah: 1 }, { ayah: 2 }, { ayah: 3 }, { ayah: 5 }, { ayah: 6 }, { ayah: 7 }])).toEqual(["confirmed skipped_passage 1:4:1"]);
+  });
+
+  it("reports no skip for an ayah read in full before a restart", () => {
+    // 1:4 read in full, back to 1:3, then on to 1:5: every word was said.
+    expect(skips([{ ayah: 1 }, { ayah: 2 }, { ayah: 3 }, { ayah: 4 }, { ayah: 3 }, { ayah: 5 }, { ayah: 6 }, { ayah: 7 }])).toEqual([]);
+    // Back two ayahs, to 1:2, then on to 1:5.
+    expect(skips([{ ayah: 1 }, { ayah: 2 }, { ayah: 3 }, { ayah: 4 }, { ayah: 2 }, { ayah: 5 }, { ayah: 6 }, { ayah: 7 }])).toEqual([]);
+  });
+
+  it("still reports an unread ayah after one read in full before a restart", () => {
+    // 1:4 read in full, back to 1:3, then on to 1:6: 1:5 was never said.
+    expect(skips([{ ayah: 1 }, { ayah: 2 }, { ayah: 3 }, { ayah: 4 }, { ayah: 3 }, { ayah: 6 }, { ayah: 7 }])).toEqual(["confirmed skipped_passage 1:5:1"]);
   });
 });
