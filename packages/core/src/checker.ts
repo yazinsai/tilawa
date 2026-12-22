@@ -1199,6 +1199,7 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
     let at = 0;
     const boundary = rightLock?.frameFrom ?? rightRead?.frameFrom ?? rightTo;
     for (let i = 0; i < obs.length; i++) if (obs[i].start < boundary) at = i;
+    const seen = (span: AyahSpan | undefined, w: number) => !!span && span.wordFrom <= w && w <= span.wordTo;
     for (let a = left + 1; a < right; a++) {
       if (ayahFinished(a) || ledgerDone.has(a)) continue;
       if (ayahText(a) === ayahText(left) || ayahText(a) === ayahText(right)) continue;
@@ -1207,7 +1208,11 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
       const margin = absenceMargin(frames, idOf, [leftWords, wordPhones(ayahFirst[a], ayahLast[a]), rightWords], 1, leftSpan.frameFrom, rightTo);
       ledgerDone.add(a);
       if (margin === null || margin < PHRASE_SWITCH) continue;
-      const wi = ayahFirst[a];
+      // The skip starts at the ayah's first word the run has neither locked nor read. Words read before a
+      // restart were said, so they keep their own status.
+      let wi = ayahFirst[a];
+      while (wi <= ayahLast[a] && (seen(lockedAyah.get(a), wi) || seen(readAyah.get(a), wi))) wi++;
+      if (wi > ayahLast[a]) continue;
       if (decided.has(wi) || heldSlot(wi) || overlapsConfirmedSkip(wi, ayahLast[a])) continue;
       const openIssue = open.get(wi);
       if (openIssue && openIssue.issue.cls !== "wrong_word" && openIssue.issue.cls !== "omitted_word") {

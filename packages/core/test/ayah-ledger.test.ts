@@ -205,3 +205,66 @@ describe("a ledger skip and a seam skip on one unread run", () => {
     expect(skips([{ ayah: 129 }, { ayah: 130 }, { ayah: 131 }, { ayah: 132 }, { ayah: 133 }])).toEqual([]);
   });
 });
+
+describe("a ledger skip after a partial read of the skipped ayah", () => {
+  /** Recite the listed words of surah 1 in this order, locking each one, with posteriors on the phones said. */
+  const recite = (plan: { ayah: number; words?: number[] }[]) => {
+    const phonemes = [];
+    const locks: WordRef[] = [];
+    let frame = 0;
+    for (const part of plan) {
+      for (const word of words(1, part.ayah)) {
+        if (part.words && !part.words.includes(word.word)) continue;
+        const text = index.phonemes.slice(word.start, word.end);
+        if (!text) continue;
+        for (const p of text) {
+          phonemes.push({ p, start: frame, end: frame + 2, conf: 0.99 });
+          frame += 3;
+        }
+        locks.push({ surah: 1, ayah: part.ayah, word: word.word });
+      }
+    }
+    const evidence = withPosteriors(index, { inventory: index.inventoryId, frameMs: 20, phonemes });
+    const checker = createChecker(index, { passage: { from: w(1, 1, 1), to: w(1, 7, 1) } });
+    const events = [];
+    let at = 0;
+    for (const lock of locks) {
+      const word = words(1, lock.ayah).find((x) => x.word === lock.word)!;
+      const n = word.end - word.start;
+      const slice = evidence.phonemes.slice(at, at + n);
+      at += n;
+      const rows = evidence.posteriors!;
+      const f0 = slice[0].start;
+      const f1 = slice.at(-1)!.end + 1;
+      const pos: PositionEvent = {
+        type: "position", v: 1, timeMs: f1 * 20, referenceVersion: index.version, expected: lock, state: "locked",
+        observed: [{ word: lock, span: { start: w(1, lock.ayah, 1), end: lock }, confidence: 1, cost: 0, per: 0 }],
+      };
+      events.push(...checker.push({
+        inventory: evidence.inventory, frameMs: 20, phonemes: slice,
+        posteriors: { k: rows.k, startFrame: f0, nFrames: f1 - f0, ids: Array.from(rows.ids).slice(f0 * rows.k, f1 * rows.k), probs: Array.from(rows.probs).slice(f0 * rows.k, f1 * rows.k) },
+      }, [pos]));
+    }
+    events.push(...checker.end());
+    return events.filter((e) => e.state === "confirmed").map((e) => `${e.state} ${e.errorClass} ${key(e.location)}`);
+  };
+
+  const skips = (plan: { ayah: number; words?: number[] }[]) =>
+    recite(plan).filter((e) => e.startsWith("confirmed skipped_passage"));
+
+  it("starts the skip at the first unread word, not at words read before a restart", () => {
+    // 1:4:1–2 read, back to 1:3, then on to 1:5: only 1:4:3 was never said.
+    const got = skips([{ ayah: 1 }, { ayah: 2 }, { ayah: 3 }, { ayah: 4, words: [1, 2] }, { ayah: 3 }, { ayah: 5 }, { ayah: 6 }, { ayah: 7 }]);
+    expect(got).not.toContain("confirmed skipped_passage 1:4:1");
+    expect(got).toEqual(["confirmed skipped_passage 1:4:3"]);
+  });
+
+  it("starts after a single word read before the restart", () => {
+    // Only 1:4:1 read, back to 1:3, then on to 1:5.
+    expect(skips([{ ayah: 1 }, { ayah: 2 }, { ayah: 3 }, { ayah: 4, words: [1] }, { ayah: 3 }, { ayah: 5 }, { ayah: 6 }, { ayah: 7 }])).toEqual(["confirmed skipped_passage 1:4:2"]);
+  });
+
+  it("still starts at the ayah's first word when none of it was read", () => {
+    expect(skips([{ ayah: 1 }, { ayah: 2 }, { ayah: 3 }, { ayah: 5 }, { ayah: 6 }, { ayah: 7 }])).toEqual(["confirmed skipped_passage 1:4:1"]);
+  });
+});
