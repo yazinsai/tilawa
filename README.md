@@ -107,7 +107,7 @@ The event schema is versioned (`v: 1`). Every session sends three kinds of event
 
 - A session is one take. `end()` drains the audio and decides every open mistake. It is idempotent, and after it starts `pushAudio` rejects with `SessionEndedError`. To start again, start a new session.
 - `dispose()` drops a session's subscribers and buffers. `tilawa.dispose()` disposes every session and releases both ONNX sessions.
-- Policy: `confirm` (`{ after: "delay", ms }` or `{ after: "next-word" }`), `minConfidence` (default 0.6), `countSelfCorrections` (default false), and `pronunciation` (off by default).
+- Policy: `confirm` (`{ after: "delay", ms }` or `{ after: "next-word" }`), `minConfidence` (default 0.6), `countSelfCorrections` (default false), `pronunciation` (off by default), and `continuousReading` (off by default: free recitation flags a lock away from the settled place as `jumped_passage` with `jump: { from, to }`).
 - **Pronunciation Mode**: `pronunciation: true`, or `{ classes: [...] }` for chosen rules, also checks aligned words for makharij, harakat, shadda, madd, and tajweed (`tafkheem`, `ghunna`, `qalqalah`) using the v6 acoustic verifier and prosodic hold heads.
 
 ## Models and hosting

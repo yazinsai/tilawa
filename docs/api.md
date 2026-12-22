@@ -83,7 +83,7 @@ interface Tilawa {
 }
 ```
 
-- **`startFreeRecitation(policy?)`**: a session for recitation from anywhere in the Quran. The tracker finds the place.
+- **`startFreeRecitation(policy?)`**: a session for recitation from anywhere in the Quran. The tracker finds the place. With `policy.continuousReading`, a lock that leaves the settled place raises `jumped_passage` instead of being followed silently.
 - **`startMemorization({ surah, fromAyah, toAyah }, policy?)`**: a session for a declared passage. The tracker stays in it while the reader is inside it, `position.expected` is the word the reader should be on, and mistakes are judged against the passage. A reader who reads on past `toAyah` is still followed, and the next ayah or two are checked as part of the recitation: call `end()` at the passage's end, or ignore events whose `location` is past it. Throws a `RangeError` for an empty or reversed passage.
 - **`listen(session, options?)`**: web only. Opens the microphone and streams it into the session. On Node and React Native it rejects with `MicrophoneError("unavailable")`: push audio yourself.
 - **`capabilities`**: the `capabilities` event every session sends first.
@@ -99,6 +99,7 @@ interface Tilawa {
 | `countSelfCorrections` | `false` | Whether `resolved` mistakes (self-corrections, recovered skips) count in `session.mistakes()`. |
 | `evidenceMs` | one model frame (40 ms) | The tracker and checker read evidence in cells of this much audio on a fixed grid, so events don't depend on how you chunk audio. Leave it alone unless you know why. |
 | `pronunciation` | `false` | Pronunciation Mode (Tilawa v6). `true` adds pronunciation and tajweed checks for aligned words using the local acoustic verifier. A `PronunciationConfig` accepts a `classes` filter for pronunciation classes (`{ classes: [...] }`). See [Error classes](#checker). |
+| `continuousReading` | `false` | Free recitation only: once the reciter has settled into a place, a lock that does not continue it raises a `jumped_passage` mistake carrying `jump: { from, to }` (where they were and went), instead of being followed silently. The same or next ayah (including into the next surah) and up to two ayahs back for a correction continue; a skip the checker already reported stays `skipped_passage`. |
 
 `session.policy` is the resolved policy, with every default filled in (`ResolvedSessionPolicy`).
 
@@ -260,11 +261,12 @@ A possible mistake.
 Error classes (`ErrorClass` = `MemorizationErrorClass | PronunciationErrorClass`):
 
 - **Supported in 1.0 and 2.0** (`MEMORIZATION_CLASSES`): `wrong_word`, `omitted_word`, `added_word`, `skipped_passage`.
+- **Free recitation with `policy.continuousReading`** (`MemorizationErrorClass`): `jumped_passage`, a lock that lands somewhere that does not continue the reciter's settled place. Natural continuations (same or next ayah, into the next surah, or up to two ayahs back to correct) pass. Carries `jump: { from, to }`; sent `confirmed` on the lock.
 - **Pronunciation Mode only** (`PronunciationErrorClass`): `short_vowel`, `long_vowel`, `vowel_length`, the `consonant_*` pairs (a harakah or a letter heard as a neighbour), `consonant_other` (a consonant swap outside those pairs), `missing_shadda`, `madd_natural`, and the tajweed classes `tafkheem`, `ghunna` and `qalqalah`. Sent only when the session's `policy.pronunciation` is enabled.
 
 `ALL_CLASSES` lists every class.
 
-The **Tilawa v6 local acoustic verifier** evaluates pronunciation on completed, aligned words and vets memorization candidates. The memorization checker handles changes in the word sequence and can emit `wrong_word`, `omitted_word`, `added_word`, or `skipped_passage`. Consume those classes from the session's `checker` events in both free recitation and declared memorization, including with `pronunciation: true`. The pronunciation `classes` filter applies only to pronunciation events.
+The **Tilawa v6 local acoustic verifier** evaluates pronunciation on completed, aligned words and vets memorization candidates. The memorization checker handles changes in the word sequence and can emit `wrong_word`, `omitted_word`, `added_word`, or `skipped_passage` (and `jumped_passage` in free recitation with `continuousReading`). Consume those classes from the session's `checker` events in both free recitation and declared memorization, including with `pronunciation: true`. The pronunciation `classes` filter applies only to pronunciation events.
 
 ---
 

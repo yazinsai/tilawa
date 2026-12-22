@@ -47,6 +47,14 @@ export interface CheckerPolicy {
    */
   finaliseFree?: boolean;
   /**
+   * Free recitation as continuous reading: once the reciter has settled into a place, a lock that does not continue it
+   * is a `jumped_passage` mistake carrying where they were and where they went ({@link CheckerEvent.jump}), instead of
+   * being followed silently. A lock continues the place in the same ayah, the next one (including the first ayah of the
+   * next surah), or up to two ayahs back, a correction. A skip the checker already reported between the two places
+   * stays a `skipped_passage`. Default false: free recitation follows the tracker wherever it locks.
+   */
+  continuousReading?: boolean;
+  /**
    * The checker's refinements of rc.1's rules ({@link CheckerRefinements}): `omissionDue` is on unless set `false`.
    */
   refinements?: CheckerRefinements;
@@ -159,6 +167,8 @@ const AHEAD_AYAHS = 2;
 const PHRASE_MAX_COST = 0.3;
 /** Consecutive words a lock off the declared passage spans before it counts as a deliberate jump. */
 const JUMP_WORDS = 4;
+/** Continuous reading: how many ayahs back a lock may land and still count as a correction. */
+const CONTINUOUS_BACK_AYAHS = 2;
 /**
  * Below this cost per phoneme the lock's words also fit the declared passage: a wrong word that forms another ayah
  * shares most of its words with the passage, a deliberate jump doesn't.
@@ -425,6 +435,7 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
    * so a wrong word that forms another ayah is still wrong; only a deliberate jump moves it.
    */
   const latched = !options.passage;
+  const continuousReading = latched && (policy.continuousReading ?? false);
   let passage = options.passage && { from: wordIndex(options.passage.from), to: wordIndex(options.passage.to) };
   /** Off the passage by more than an ayah either side. */
   const offPassage = (wi: number) => !!passage && (ayahOf[wi] < ayahOf[passage.from] - 1 || ayahOf[wi] > ayahOf[passage.to] + 1);
@@ -537,6 +548,8 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
   let lo = 0;
   let hi = 0;
   let furthest = -1;
+  /** Continuous reading: the last word read right, kept across a lock loss so the re-lock can be judged against it. */
+  let leftAt = -1;
   const open = new Map<number, Open>();
   /** Words whose error was confirmed or ended uncertain; never reopened. */
   const decided = new Set<number>();
@@ -2700,6 +2713,42 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
     fromLock = false;
   };
 
+  /** Continuous reading: the place the reciter settled into, the last word read right (or the latched end). */
+  const settledWord = () => (furthest >= 0 ? furthest : passage!.to);
+
+  /** Continuous reading: the same ayah, the next one (any surah), or up to two ayahs back for a correction. */
+  const continuesPlace = (fromWi: number, toWi: number) => {
+    const d = ayahOf[toWi] - ayahOf[fromWi];
+    return d <= 1 && d >= -CONTINUOUS_BACK_AYAHS;
+  };
+
+  /** Continuous reading: a skip already reported between the two places is this move, not a second mistake. */
+  const skipReported = (fromWi: number, toWi: number) =>
+    [...open.values()].some((o) => o.issue.cls === "skipped_passage" && o.issue.word <= toWi && o.issue.last >= fromWi) ||
+    confirmedSkips.some((s) => s.word <= toWi && s.last >= fromWi);
+
+  /**
+   * Continuous reading: the lock left the place the reciter had settled into. Confirmed on the lock itself: where the
+   * tracker locked is a fact, not a reading of the audio to wait on.
+   */
+  const jump = (fromWi: number, toWi: number, confidence: number, out: CheckerEvent[]) => {
+    const from = toRef(fromWi);
+    const to = toRef(toWi);
+    const e: CheckerEvent = {
+      type: "checker",
+      v: EVENT_SCHEMA_VERSION,
+      id: `${to.surah}:${to.ayah}:${to.word}#${++seq}`,
+      timeMs: nowMs,
+      state: "confirmed",
+      errorClass: "jumped_passage",
+      location: to,
+      confidence: Math.max(0, Math.min(1, confidence)),
+      jump: { from, to },
+    };
+    emitted.push(e);
+    out.push(e);
+  };
+
   const track = (events: EngineEvent[], out: CheckerEvent[]): number | null => {
     let next: number | null = null;
     for (const e of events) {
@@ -2735,6 +2784,7 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
         trackerLocked = false;
         // Lost, it latches again on the next lock.
         if (latched && passage) {
+          if (continuousReading) leftAt = settledWord();
           passage = undefined;
           declared = false;
         }
@@ -2747,6 +2797,9 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
       const start = wordIndex(p.observed[0].span.start);
       const end = wordIndex(p.observed[0].word);
       if (latched && !passage) {
+        if (continuousReading && leftAt >= 0 && !continuesPlace(leftAt, start) && !skipReported(leftAt, start))
+          jump(leftAt, start, p.observed[0].confidence, out);
+        leftAt = -1;
         passage = { from: start, to: end };
         declared = true;
         next = start;
@@ -2754,6 +2807,7 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
       }
       if (declared) {
         if (end - start + 1 < JUMP_WORDS || !offPassage(start) || !offPassage(end) || fitsPassage(start, end)) continue;
+        if (continuousReading && !skipReported(settledWord(), start)) jump(settledWord(), start, p.observed[0].confidence, out);
         if (latched) passage = { from: start, to: end };
         else declared = false;
         if (anchor !== null) dropAnchor(out);

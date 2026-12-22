@@ -88,7 +88,7 @@ export interface PositionEvent {
   hypotheses?: PositionCandidate[];
 }
 
-export type MemorizationErrorClass = "wrong_word" | "omitted_word" | "added_word" | "skipped_passage";
+export type MemorizationErrorClass = "wrong_word" | "omitted_word" | "added_word" | "skipped_passage" | "jumped_passage";
 
 export type PronunciationErrorClass =
   | "short_vowel"
@@ -163,6 +163,12 @@ export interface CheckerEvent {
    * `resolved` or `uncertain`. Absent on every other event.
    */
   due?: true;
+  /**
+   * Set on a `jumped_passage` (free recitation with `policy.continuousReading`): the last word read at the place the
+   * reciter had settled into (`from`), and the first word of the place the lock moved to (`to`, the same as
+   * `location`). Absent on every other event.
+   */
+  jump?: { from: WordRef; to: WordRef };
   /** Measured and expected counts for `madd_natural` events. Absent on every other event. */
   madd?: MaddDetail;
 }
