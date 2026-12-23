@@ -27,6 +27,8 @@ export interface SessionPolicy {
   countSelfCorrections?: boolean;
   /** When a suspected wrong or added word is confirmed. Default 2.5 s after it. */
   confirm?: CheckerPolicy["confirm"];
+  /** Opt in to earlier confirmation of omissions in a declared passage once this many later words are heard correctly. */
+  confirmOmission?: CheckerPolicy["confirmOmission"];
   /** Below this mean decoder confidence an error ends `uncertain`. Default 0.6. */
   minConfidence?: number;
   /**
@@ -146,6 +148,7 @@ export function createEngine(options: EngineOptions): Engine {
       phrases,
       policy: {
         countResolved: policy.countSelfCorrections ?? false, confirm: policy.confirm, minConfidence: policy.minConfidence, refinements: policy.refinements,
+        confirmOmission: policy.confirmOmission,
       },
       ...(passage && { passage }),
       ...(policy.pronunciation

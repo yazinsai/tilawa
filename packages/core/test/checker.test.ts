@@ -238,6 +238,68 @@ describe("confirm delay", () => {
   });
 });
 
+describe("configurable omission confirmation", () => {
+  const passage = { from, to: w(2, 257, 5) };
+  const omit = (start: WordRef, end = start) => syntheticFixture(index, {
+    id: "confirm-omission",
+    ...passage,
+    edits: [{ kind: "del", at: at(start), count: at(end) + text(end).length - at(start) }],
+    chunkSize: 2,
+  });
+  const word = omit(target);
+  const span = omit(w(2, 255, 30), w(2, 255, 39));
+  const check = (fixture: Fixture, policy?: CheckerOptions["policy"]) =>
+    replayChecked(index, fixture, { mode: "memorization", passage }, { passage, policy });
+
+  it.each([
+    { fixture: word, errorClass: "omitted_word", location: target },
+    { fixture: span, errorClass: "skipped_passage", location: w(2, 255, 30) },
+  ])("confirms a sure $errorClass earlier with the option", ({ fixture, errorClass, location }) => {
+    const normal = confirmed(check(fixture))[0];
+    const early = confirmed(check(fixture, {
+      confirmOmission: { afterWords: 2 },
+      refinements: { omissionDue: false },
+    }))[0];
+    expect(normal).toMatchObject({ errorClass, location });
+    expect(early).toMatchObject({ errorClass, location });
+    expect(early.timeMs).toBeLessThan(normal.timeMs);
+  });
+
+  it("keeps the usual due signal and fallback deadline for a large word count", () => {
+    const normal = check(word);
+    expect(normal).toContainEqual(expect.objectContaining({ state: "suspected", due: true }));
+    expect(check(word, { confirmOmission: { afterWords: Number.MAX_SAFE_INTEGER } })).toEqual(normal);
+  });
+
+  it("keeps a confirmed skip when the reciter repairs it after the earlier deadline", () => {
+    const start = w(2, 255, 22);
+    const resumed = syntheticFixture(index, {
+      id: "repair-omission", ...passage, chunkSize: 2,
+      edits: [
+        { kind: "repeat", from: at(start), to: at(w(2, 255, 27)) },
+        { kind: "del", at: at(start), count: at(w(2, 255, 25)) - at(start) },
+      ],
+    });
+    expect(check(resumed)).toContainEqual(expect.objectContaining({
+      state: "resolved", errorClass: "skipped_passage", location: start,
+    }));
+    expect(confirmed(check(resumed, { confirmOmission: { afterWords: 2 } }))).toContainEqual(expect.objectContaining({
+      state: "confirmed", errorClass: "skipped_passage", location: start,
+    }));
+  });
+
+  it("leaves free recitation on the default confirmation rule", () => {
+    expect(replayChecked(index, span, {}, { policy: { confirmOmission: { afterWords: 2 } } }))
+      .toEqual(replayChecked(index, span));
+  });
+
+  it("rejects invalid word counts", () => {
+    for (const afterWords of [0, -1, 1.5, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1]) {
+      expect(() => createChecker(index, { policy: { confirmOmission: { afterWords } } })).toThrow(RangeError);
+    }
+  });
+});
+
 describe("unclear evidence", () => {
   it("ends uncertain on low decoder confidence", () => {
     const f = syntheticFixture(index, { id: "c", from, to: w(2, 256, 10), edits: replaceWord(target, ALIEN), chunkSize: 8 });
