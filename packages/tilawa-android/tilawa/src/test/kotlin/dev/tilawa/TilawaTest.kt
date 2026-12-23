@@ -4,12 +4,17 @@ import java.io.File
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.security.MessageDigest
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
@@ -38,14 +43,22 @@ class TilawaTest {
         options: TilawaOptions = TilawaOptions(telemetry = false),
         manifestText: (String) -> String = { it },
         prelude: String = "",
-    ) = runBlocking {
+    ) = runBlocking { load(model, cache, options, manifestText, prelude) }
+
+    private suspend fun load(
+        model: String,
+        cache: File = tmp.newFolder(),
+        options: TilawaOptions = TilawaOptions(telemetry = false),
+        manifestText: (String) -> String = { it },
+        prelude: String = "",
+    ): Tilawa {
         val manifest = JSONObject(manifestText(File(core, "test/fixtures/$model/manifest.json").readText()))
         val registry = File(tmp.root, "registry-$model")
         if (!registry.exists()) {
             File(core, "test/fixtures/$model/model.onnx").copyTo(File(registry, "${manifest.getString("id")}/model.onnx"))
             File(core, "assets").copyRecursively(File(registry, "reference"))
         }
-        Tilawa.create(prelude.toByteArray() + bundle.readBytes(), cache, "dev.tilawa.test", null, options.copy(assetBase = registry.toURI().toString(), extra = options.extra + ("manifest" to manifest)))
+        return Tilawa.create(prelude.toByteArray() + bundle.readBytes(), cache, "dev.tilawa.test", null, options.copy(assetBase = registry.toURI().toString(), extra = options.extra + ("manifest" to manifest)))
     }
 
     private fun expectedEvents(name: String) = expected(javaClass.getResource("/expected/$name.jsonl")!!.readText())
@@ -123,6 +136,45 @@ class TilawaTest {
         // A collector after the end gets capabilities, then completes.
         assertEquals(listOf("capabilities"), session.events.toList().map { it.type })
         tilawa.dispose()
+    }
+
+    // While a coroutine runs on it, the thread is named "tilawa-engine @coroutine#n" (kotlinx.coroutines' debug names).
+    private fun engineThreads() = Thread.getAllStackTraces().keys.filter { it.name.startsWith("tilawa-engine") }.toSet()
+
+    /** Fails unless every engine thread started since [before] ends: a live one still holds its QuickJS runtime and model. */
+    private fun assertReleased(before: Set<Thread>) {
+        val left = engineThreads() - before
+        left.forEach { it.join(60_000) }
+        val running = left.filter { it.isAlive }.map { "$it\n  " + it.stackTrace.joinToString("\n  ") }
+        assertEquals("engine still running", emptyList<String>(), running)
+    }
+
+    // An activity or a view model that goes away cancels its scope, so a create that is still loading.
+    @Test fun `cancelling create releases the engine`() = runBlocking {
+        val before = engineThreads()
+        val loading = CompletableDeferred<Unit>()
+        val resume = CountDownLatch(1)
+        val creating = launch(Dispatchers.Default) {
+            load("tiny", options = TilawaOptions(telemetry = false, onProgress = { loading.complete(Unit); resume.await(10, TimeUnit.SECONDS) }))
+        }
+        withTimeout(10_000) { loading.await() }
+        creating.cancel()
+        resume.countDown()
+        creating.join()
+        assertTrue(creating.isCancelled)
+        assertReleased(before)
+    }
+
+    @Test fun `dispose from a cancelled scope releases the engine`() = runBlocking {
+        val before = engineThreads()
+        val tilawa = create("tiny")
+        val session = tilawa.startFreeRecitation()
+        launch(start = CoroutineStart.UNDISPATCHED) {
+            coroutineContext.cancel()
+            tilawa.dispose()
+        }.join()
+        assertTrue(session.isEnded)
+        assertReleased(before)
     }
 
     @Test fun `disposing the Tilawa ends its sessions' events`() = runBlocking {

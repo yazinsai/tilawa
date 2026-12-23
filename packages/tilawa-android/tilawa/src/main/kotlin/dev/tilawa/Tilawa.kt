@@ -3,6 +3,7 @@ package dev.tilawa
 import android.content.Context
 import java.io.File
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
@@ -117,12 +118,14 @@ class Tilawa private constructor(
             .also { engine.sessions[it.id] = it }
     }
 
-    /** Ends every session and releases the model. Idempotent. */
+    /** Ends every session and releases the model, to the end even when the caller is cancelled. Idempotent. */
     suspend fun dispose() {
         if (disposed) return
         disposed = true
-        engine.call("dispose")
-        engine.close()
+        withContext(NonCancellable) {
+            engine.call("dispose")
+            engine.close()
+        }
     }
 
     companion object {
