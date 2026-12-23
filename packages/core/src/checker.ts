@@ -3195,12 +3195,15 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
     }
     // A word is read once every phone of it was heard, with no insertion or deletion inside it.
     const heardAt = new Map<number, number[]>();
+    /** Phones heard as written, by word. */
+    const matched = new Map<number, number>();
     const broken = new Set<number>();
     let reached = -1;
     for (const s of steps) {
       if (s.op === "diag") {
         const wi = index.wordAt(s.ref);
         (heardAt.get(wi) ?? heardAt.set(wi, []).get(wi)!).push(s.obs);
+        if (ref[s.ref] === alignedObs[s.obs]?.p) matched.set(wi, (matched.get(wi) ?? 0) + 1);
         reached = Math.max(reached, s.ref);
       } else if (s.op === "del") broken.add(index.wordAt(s.ref));
       else if (s.op === "ins" && s.at < ref.length && words[index.wordAt(s.at)].start < s.at) broken.add(index.wordAt(s.at));
@@ -3214,6 +3217,8 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
         if (!final && !nextWordReady && reached < words[wi].end + 2) continue;
         const qk = `${occurrence}:wv:${wi}`;
         if (queuedPronWords.has(qk)) continue;
+        // Until the passage starts, its first words can be aligned with a lead-in (the basmala): wait for their own audio.
+        if (2 * (matched.get(wi) ?? 0) < words[wi].end - words[wi].start) continue;
         const span = wordSpans.get(wi);
         if (!span) continue;
         const ai = ayahOf[wi];

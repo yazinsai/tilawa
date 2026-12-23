@@ -28,6 +28,39 @@ function run(from: WordRef, to: WordRef, said: Edit[], mode: "memorization" | "p
   return events.filter((e) => e.state === "confirmed").map((e) => `${e.errorClass} ${e.location.ayah}:${e.location.word} ${e.observed ?? ""}`.trim());
 }
 
+describe("words queued for the V5 word verifier", () => {
+  it("wait for their own audio when the basmala comes before the passage", () => {
+    // بِسْمِ ٱللَّهِ ٱلرَّحْمَـٰنِ ٱلرَّحِيمِ, then the declared 112:1 قُلْ هُوَ ٱللَّهُ أَحَدٌ, one phone at a time.
+    const from = ref(112, 1, 1), to = ref(112, 1, 4);
+    const checker = createChecker(idx, { passage: { from, to }, mode: "pronunciation", externalPronunciationVerifier: true });
+    const heard: { p: string; at: number }[] = [];
+    const crops: [string, string][] = [];
+    const drain = () => {
+      for (const s of checker.drainPronunciationWords()) {
+        const inCrop = heard.filter((h) => h.at >= s.cropStartFrame40 && h.at < s.cropEndFrame40).map((h) => h.p).join("");
+        crops.push([idx.phonemes.slice(idx.words[s.wi].start, idx.words[s.wi].end), inCrop]);
+      }
+    };
+    let offset = 0, end = 0;
+    for (const [a, b] of [[ref(1, 1, 1), ref(1, 1, 4)], [from, to]]) {
+      const cells = syntheticFixture(idx, { id: "lead-in", from: a, to: b, chunkSize: 1 }).evidence;
+      for (const c of cells) {
+        const phonemes = c.phonemes.map((p) => ({ ...p, start: p.start + offset, end: p.end + offset }));
+        heard.push(...phonemes.map((p) => ({ p: p.p, at: p.start })));
+        const chunk = withPosteriors(idx, { ...c, phonemes });
+        end = chunk.posteriors!.startFrame + chunk.posteriors!.nFrames;
+        checker.push(chunk, []);
+        drain();
+      }
+      offset = end;
+    }
+    checker.end();
+    drain();
+    expect(crops.map(([word]) => word)).toEqual(["قuل", "هuوa", "لAهu", "ءaحaد"]);
+    for (const [word, crop] of crops) expect(crop).toContain(word);
+  });
+});
+
 describe("early acoustic evidence for the V5 word verifier", () => {
   // Keep the final decode unchanged. Only the early head sees the acoustic edit.
   function evidence(heard: string, word = ref(104, 2, 2), position = 3) {
