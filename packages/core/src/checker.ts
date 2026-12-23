@@ -619,6 +619,8 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
   const open = new Map<number, Open>();
   /** Words whose error was confirmed or ended uncertain; never reopened. */
   const decided = new Set<number>();
+  /** Ayah-final words last heard in a joined form too far from the one the reference phonemes have ({@link saidJoined}). */
+  const readOn = new Set<number>();
   /** Word spans of already-confirmed skipped_passage warnings, so a broader later realignment does not duplicate them. */
   const confirmedSkips: { word: number; last: number }[] = [];
   const overlapsConfirmedSkip = (word: number, last: number) => confirmedSkips.some((s) => word <= s.last && s.word <= last);
@@ -1560,8 +1562,8 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
     return path;
   };
 
-  /** Whether a visit's cost makes the words `[v.word, last]` it covers a wrong word rather than a mispronounced one. */
-  const wrong = (v: Visit, last = v.word) => {
+  /** Whether a visit's cost puts what was heard far from the words `[v.word, last]` as the reference aligns them. */
+  const farOff = (v: Visit, last = v.word) => {
     let weight = 0;
     let consonants = 0;
     for (let k = words[v.word].start; k < words[last].end; k++) {
@@ -1572,6 +1574,20 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
     const length = words[last].end - words[v.word].start;
     return v.cost / ((weight * v.covered) / length) > WRONG && v.hard >= Math.max(1, Math.min(MIN_HARD, consonants));
   };
+  /**
+   * An ayah-final word heard exactly as it is read into the next ayah. The alignment only has its form at a stop, and
+   * a ة with tanween is two consonants away from that. `waslForms` keeps the tanween as ن; before a ب it is read م
+   * (iqlab): مُّطَهَّرَةٍۭ (80:14) is مuطaهaرaه at a stop and مuطaهaرaتiم before بِأَيْدِى.
+   */
+  const saidJoined = (v: Visit) => {
+    const joined = index.waslForms?.[v.word];
+    // Before a hamzat al-wasl the tanween takes a kasra (لُّمَزَةٍ ٱلَّذِى, 104:1-2), which `waslForms` doesn't have.
+    if (!joined || v.obsTo <= v.obsFrom || index.wordText?.[v.word + 1]?.startsWith("ٱ")) return false;
+    const heard = obs.slice(v.obsFrom, v.obsTo).map((p) => p.p).join("");
+    return heard === joined || (joined.endsWith("ن") && ref[words[v.word].end] === "ب" && heard === `${joined.slice(0, -1)}م`);
+  };
+  /** Whether a visit's cost makes the words `[v.word, last]` it covers a wrong word rather than a mispronounced one. */
+  const wrong = (v: Visit, last = v.word) => farOff(v, last) && !(last === v.word && saidJoined(v));
 
   const skeleton = (wi: number) => [...ref.slice(words[wi].start, words[wi].end)].filter((p) => CONSONANTS.has(p)).join("");
   const hasConsonant = (wi: number) => [...ref.slice(words[wi].start, words[wi].end)].some((p) => CONSONANTS.has(p));
@@ -1853,6 +1869,8 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
       if (!counts(v) || v.word < anchor!) continue;
       last.set(v.word, v);
       if (!wrong(v)) right.add(v.word);
+      if (farOff(v) && saidJoined(v)) readOn.add(v.word);
+      else readOn.delete(v.word);
     }
     for (const v of visits) {
       if (!counts(v) || wrong(v) || v.word < anchor! || v.obsFrom < 0 || v.obsTo <= v.obsFrom) continue;
@@ -3153,6 +3171,8 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
     }
     return drops.length ? drops : undefined;
   };
+  /** Words with a memorization issue, or read on in a form the reference phonemes don't have: nothing to judge against. */
+  const unjudged = (wi: number) => open.has(wi) || decided.has(wi) || readOn.has(wi);
   /** Sites already judged, per occurrence: a word, a duration site, or a tajweed site. */
   const judgedSites = new Set<string>();
   /** Tilawa-v5: completed aligned words queued for the external LocalWordMicroscope verifier. */
@@ -3162,7 +3182,7 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
     out: CheckerEvent[], wi: number, occ: number, key: string, j: PronunciationJudgment | null,
   ) => {
     const fullKey = `${occ}:${key}`;
-    if (judgedSites.has(fullKey) || open.has(wi) || decided.has(wi)) return;
+    if (judgedSites.has(fullKey) || unjudged(wi)) return;
     judgedSites.add(fullKey);
     if (!j || (allowedPronunciation && !allowedPronunciation.has(j.errorClass))) return;
     const e: CheckerEvent = {
@@ -3186,7 +3206,7 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
     const cfg = pronunciationCfg!;
     const report = (wi: number, key: string, judge: () => PronunciationJudgment | null) => {
       const fullKey = `${occurrence}:${key}`;
-      if (judgedSites.has(fullKey) || open.has(wi) || decided.has(wi)) return;
+      if (judgedSites.has(fullKey) || unjudged(wi)) return;
       emitPronJudgment(out, wi, occurrence, key, judge());
     };
     for (const r of measured) {
@@ -3208,7 +3228,7 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
     if (externalPronVerifier) {
       const { wordSpans } = stepWordSpans(alignedObs);
       for (const [wi, at] of heardAt) {
-        if (!at.length || open.has(wi) || decided.has(wi)) continue;
+        if (!at.length || unjudged(wi)) continue;
         // Wait until the next word has landed (or end of session) so right context is present inside the 3-word crop.
         const nextWordReady = wi + 1 < words.length && words[wi + 1].surah === words[wi].surah && heardAt.has(wi + 1) && reached >= words[wi + 1].end - 1;
         if (!final && !nextWordReady && reached < words[wi].end + 2) continue;

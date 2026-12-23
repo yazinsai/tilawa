@@ -145,6 +145,57 @@ describe("ref-v3 sessions with `|` word boundaries", () => {
   });
 });
 
+describe("an ayah-final ة with tanween read on into the next ayah", () => {
+  const session = (edits: Edit[], f: WordRef, t: WordRef) => withRows(i3, syntheticFixture(i3, { id: "joined", from: f, to: t, edits: [...boundaries(i3, f, t), ...edits], chunkSize: 8 }));
+  /** Every event, from the start of the ayah before to the end of the ayah after, with the last word of `s`:`a` said as `said`. */
+  const read = (s: number, a: number, said: string, stop = false) => {
+    const f = w(s, a - 1, 1), last = lastWord(i3, s, a), at = find(i3, last).end - find(i3, f).start;
+    const edits: Edit[] = [...replace(i3, f, last, said), ...(stop ? [{ kind: "gap" as const, at, frames: 12 }] : [])];
+    return summary(run(i3, session(edits, f, lastWord(i3, s, a + 1))).events);
+  };
+
+  it("is not suspected when the tanween is read م before a ب (iqlab)", () => {
+    for (const [s, a, said] of [[80, 14, "مuطaهaرaتiم"], [74, 51, "قaسوaرaتiم"]] as const) {
+      expect(i3.waslForms![idxOf(i3, lastWord(i3, s, a))]).toBe(`${said.slice(0, -1)}ن`);
+      expect(read(s, a, said), `${s}:${a}`).toEqual([]);
+    }
+  });
+
+  it("is not suspected when the tanween stays ن (izhar)", () => {
+    for (const [s, a] of [[56, 2], [75, 22], [79, 8], [80, 41], [88, 2]]) {
+      expect(read(s, a, i3.waslForms![idxOf(i3, lastWord(i3, s, a))]!), `${s}:${a}`).toEqual([]);
+    }
+  });
+
+  it("is still a mistake when another word, vowel or letter is read, and still right at a stop", () => {
+    const wrong = ["suspected wrong_word 80:14:2", "confirmed wrong_word 80:14:2"].map((e) => `${e}#1`);
+    for (const said of [text(i3, w(108, 1, 3)), "مuطaهaرaتuم", "مuطaهaكaتiم"]) expect(read(80, 14, said), said).toEqual(wrong);
+    expect(read(80, 14, "مuطaهaرaه", true)).toEqual([]);
+    // م only where a ب follows: 80:41 is read on into أُو۟لَـٰٓئِكَ.
+    expect(read(80, 41, "قaتaرaتuم").length).toBeGreaterThan(0);
+  });
+
+  it("is left alone before a hamzat al-wasl, where the tanween takes a kasra (104:1-2)", () => {
+    const f = w(104, 1, 1), last = w(104, 1, 4);
+    const { events } = run(i3, session(replace(i3, f, last, "لuمaزaتiنi"), f, w(104, 2, 4)));
+    // تiنi is also a word of the Quran: with the ة accepted, the mistake would end as a word added to 104:2.
+    expect(summary(events).at(-1)).toMatch(/ wrong_word 104:1:4#1$/);
+  });
+
+  it("is not sent to the word verifier, which would read it against its form at a stop", () => {
+    const queued = (said: string, stop = false) => {
+      const f = w(80, 13, 1), t = w(80, 15, 2), last = w(80, 14, 2), at = find(i3, last).end - find(i3, f).start;
+      const evidence = session([...replace(i3, f, last, said), ...(stop ? [{ kind: "gap" as const, at, frames: 12 }] : [])], f, t);
+      const tracker = createTracker(i3), checker = createChecker(i3, { mode: "pronunciation", externalPronunciationVerifier: true });
+      for (const e of evidence) checker.push(e, tracker.push(e));
+      checker.end(tracker.end());
+      return checker.drainPronunciationWords().map((x) => i3.words[x.wi]).map((x) => `${x.ayah}:${x.word}`);
+    };
+    expect(queued("مuطaهaرaه", true)).toEqual(["13:1", "13:2", "13:3", "14:1", "14:2", "15:1", "15:2"]);
+    expect(queued("مuطaهaرaتiم")).toEqual(["13:1", "13:2", "13:3", "14:1", "15:1", "15:2"]);
+  });
+});
+
 describe("skipped_passage posterior verification", () => {
   const from = w(2, 255, 1);
   const at = (r: WordRef) => find(i2, r).start - find(i2, from).start;
