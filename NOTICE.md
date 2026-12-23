@@ -6,6 +6,10 @@ This repository's code is MIT-licensed (`LICENSE`). The notices below cover the 
 
 The engine (`packages/tilawa-core/src/engine/`, `packages/tilawa-core/src/runtime/`) is copied from the research engine in this repository (`packages/core/`, `packages/sdk/`) at a pinned commit, unmodified apart from import paths, and released here under this repository's MIT licence. `packages/tilawa-core/src/engine/SOURCE.json` records the source commit and file hashes.
 
+### Score helper
+
+`scoreRecitation` (`packages/tilawa-core/src/score.ts`) is adapted from [Mr70da/tilawati](https://github.com/Mr70da/tilawati) (`src/engine/score.ts`, MIT, Copyright (c) 2026 Mr70da), with two scoring rules from [Tilawi/quran-asr](https://github.com/Tilawi/quran-asr) (`src/judge.ts`, MIT, Copyright (c) 2025-2026 Muhammed Durakovic).
+
 ### Design credit: Quran Lab
 
 The 38-symbol phoneme alphabet (`tilawa-atomic-v3`), the output-head layout of the v2 and v3 models, and the two-score confirmation rule in `packages/core/src/gating.ts` were informed by the public description in Quran Lab's TajweedFormer V4 model card. No Quran Lab code, weights, audio, labels or model outputs were used to train the v2, v3 or v5 models; their training data is listed below and in the [model card](docs/model-card.md).

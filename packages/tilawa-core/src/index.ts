@@ -43,6 +43,8 @@ export type {
 } from "./engine/index.js";
 export { ALL_CLASSES, MEMORIZATION_CLASSES } from "./runtime/capabilities.js";
 export { ayahsRecited } from "./recited.js";
+export { scoreRecitation } from "./score.js";
+export type { RecitationScore, ScoredWord, ScoreOptions, WordResult } from "./score.js";
 
 // Evidence (pushEvidence / evidence())
 export type { DecodedPhoneme, PhonemeEvidence, TopKPosteriors } from "./engine/index.js";

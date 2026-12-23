@@ -45,9 +45,9 @@ describe("package", () => {
       "MODEL_REGISTRY_V1", "MODEL_REGISTRY_V2", "MicrophoneError", "ModelBudgetError", "ModelIntegrityError", "REFERENCE", "REFERENCES",
       "SDK_VERSION", "SessionEndedError",
       "TilawaLoadError", "ayahsRecited", "createEngine", "createWordVerifier", "fetchModel", "fetchWordVerifier",
-      "loadReferenceIndex", "memoryStorage", "ortBackend", "verifierKey", "withBase",
+      "loadReferenceIndex", "memoryStorage", "ortBackend", "scoreRecitation", "verifierKey", "withBase",
     ]);
-    for (const f of ["index.ts", "session.ts", "tilawa.ts", "recited.ts", "defaults.ts", "errors.ts", "registry.ts", "telemetry.ts"])
+    for (const f of ["index.ts", "session.ts", "tilawa.ts", "recited.ts", "score.ts", "defaults.ts", "errors.ts", "registry.ts", "telemetry.ts"])
       expect(readFileSync(pkgFile(`src/${f}`), "utf8"), f).not.toMatch(/from "(node:|onnxruntime)/);
   });
 });

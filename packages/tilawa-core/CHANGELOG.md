@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **`scoreRecitation(events, { reference, passage })`.** An optional pure helper next to `ayahsRecited`: a result for every word (`correct`, `mistake`, `uncertain`, `missed`, `unreached`), how much of the passage was reached, and a 0-100 score over what was recited. Events and sessions are unchanged. See docs/api.md#scorerecitation.
 - **`providers` on Node.** `createTilawa({ providers })` from `@tilawa/core/node` passes the ONNX Runtime execution providers through (e.g. `["cuda", "cpu"]` on a Linux server), as React Native already does; the default stays `["cpu"]`. It applies to models loaded from a custom `storage`. `modelDir` and the default cache directory get it at the next engine promotion, which must also forward `providers` in `src/node.ts` (`loadNodeModel`, `loadNodeTier`).
 
 ## 2.5.1

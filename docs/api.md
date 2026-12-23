@@ -241,6 +241,36 @@ Use `word` to place the cursor and `span` to show the matched range. A position 
 
 `ayahsRecited(events)` turns a list of events into the ayahs recited, in order: the best word of every `locked` position, with consecutive repeats of one ayah collapsed.
 
+### `scoreRecitation`
+
+`scoreRecitation(events, { reference, passage })` scores a take. Call it once the session has ended, with every event it sent. It is a pure function: sessions never call it, and it returns word references, never Quran text.
+
+```ts
+import { loadReferenceIndex, scoreRecitation } from "@tilawa/core";
+
+const reference = loadReferenceIndex(refV3); // @tilawa/core/assets/ref-v3.json, the session's reference
+const { score, coverage, counts, added, words } = scoreRecitation(events, { reference, passage: session.passage });
+```
+
+`passage` is `{ surah, fromAyah, toAyah }`, or `{ from: { surah, ayah }, to: { surah, ayah } }` to cross surahs. Leave it out (or null) for a free recitation.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `score` | `number \| null` | 0-100: `correct / (correct + mistake + missed + added)`, rounded down, so a confirmed mistake in the passage never shows 100. Null when no word was judged. |
+| `coverage` | `number \| null` | 0-100, rounded down: how far into the passage the reader got. Null in free recitation. |
+| `counts` | `Record<WordResult, number>` | How many words have each result. |
+| `added` | `number` | Confirmed added words. |
+| `words` | `ScoredWord[]` | `{ surah, ayah, word, result }` in mushaf order: every word of the passage, or in free recitation the words recited or missed. |
+
+`result` is `correct`, `mistake`, `uncertain`, `missed` (left out before the furthest word reached, including the passage's opening) or `unreached` (after it). Stopping early leaves words `unreached`: that lowers `coverage`, not `score`.
+
+- **`resolved`** costs nothing, whatever `countSelfCorrections` says: the reader corrected themselves, or the suspicion was withdrawn, and the events don't tell the two apart.
+- **`uncertain`** words are left out of the score. Show `counts.uncertain` when it is high: the score then rests on fewer words.
+- **`added_word`** lowers the score but marks no word: its `location` is the word it was heard before, which may be right.
+- **`skipped_passage`** and `omitted_word` mark every word they cover `missed`, not only the one at `location`.
+- **Pronunciation classes** count as mistakes when confirmed. Filter them out of `events` to score memorization alone.
+- Words outside `passage` are ignored, so reading on past its end changes nothing.
+
 ### `checker`
 
 A possible mistake.
@@ -293,7 +323,7 @@ Runtime-neutral: no Node built-ins, no ONNX Runtime import. Use it for types, or
 - `createEngine(options: EngineOptions): Engine`: sessions from a loaded reference and model, without `createTilawa`'s loading. `EngineOptions` is `{ reference: ReferenceIndex, model: LoadedModel, phrases?, listener?: ListenerOptions, recordEvidence?, info?: { tier?, backend?, modelSha256? } }`. `Engine` has `capabilities`, `startFreeRecitation` and `startMemorization`.
 - Types: `Engine`, `EngineOptions`, `Session`, `TilawaSession`, `SessionState`, `SessionPolicy`, `ResolvedSessionPolicy`, `MemorizationPassage`, `DeclaredPassage`, `AudioTap`, `CapabilityEvent`, `EngineEvent`, `ListenerOptions`, `VadOptions`, and the `createTilawa` types `Tilawa`, `TilawaOptions`, `TilawaModelInfo`, `LoadProgress`, `Microphone`, `MicrophoneOptions`.
 
-**Events**: `EVENT_SCHEMA_VERSION`, `ALL_CLASSES`, `MEMORIZATION_CLASSES`, `ayahsRecited`; types `CheckerEvent`, `CheckerState`, `ErrorClass`, `MemorizationErrorClass`, `PronunciationErrorClass`, `PositionEvent`, `PositionCandidate`, `TrackerState`, `WordRef`, `WordSpan`.
+**Events**: `EVENT_SCHEMA_VERSION`, `ALL_CLASSES`, `MEMORIZATION_CLASSES`, `ayahsRecited`, `scoreRecitation`; types `CheckerEvent`, `CheckerState`, `ErrorClass`, `MemorizationErrorClass`, `PronunciationErrorClass`, `PositionEvent`, `PositionCandidate`, `TrackerState`, `WordRef`, `WordSpan`, `RecitationScore`, `ScoreOptions`, `ScoredWord`, `WordResult`.
 
 **Evidence** (types): `PhonemeEvidence` `{ inventory, frameMs, phonemes: DecodedPhoneme[], posteriors?: TopKPosteriors, decodedTo? }`, `DecodedPhoneme`, `TopKPosteriors`.
 
