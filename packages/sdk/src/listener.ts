@@ -3,6 +3,7 @@ import type { DecodedPhoneme, MultiHeadPosteriors, PhonemeEvidence } from "@tila
 import { Resampler } from "./audio.js";
 import { Fbank } from "./fbank.js";
 import type { LoadedModel, Tensor } from "./model.js";
+import { LevelMeter } from "./level.js";
 import { SnrEstimator } from "./snr.js";
 
 export interface ListenerOptions {
@@ -11,8 +12,8 @@ export interface ListenerOptions {
   topK?: number;
   /**
    * Attach a Tilawa-v2 multi-head model's extra outputs (`inter1_log_probs`, `timing_log_probs`, `gem`, `boundary`,
-   * `conf`, `speech_state`, articulatory heads) plus a per-frame local SNR as `evidence.heads`. Default: with `posteriors`. A
-   * single-head model has none, and its evidence is unchanged.
+   * `conf`, `speech_state`, articulatory heads) plus a per-frame local SNR and level as `evidence.heads`. Default: with
+   * `posteriors`. A single-head model has none, and its evidence is unchanged.
    */
   heads?: boolean;
   /**
@@ -101,6 +102,10 @@ export function createListener(model: LoadedModel, options: ListenerOptions = {}
   /** SNR of every fbank frame not yet folded into a 40 ms frame. */
   let snrFrames: number[] = [];
   let snrFrom = 0;
+  const meter = new LevelMeter(Math.round((m.sampleRate * m.frameMs) / 1000));
+  /** Level of every 40 ms frame of audio not yet decoded. */
+  let levels: number[] = [];
+  let levelFrom = 0;
 
   /** The v2 rows of the `n` 40 ms frames this window keeps, at 40 ms frame `at`. */
   function collectHeads(out: Record<string, Tensor>, n: number, at: number) {
@@ -120,6 +125,10 @@ export function createListener(model: LoadedModel, options: ListenerOptions = {}
     });
     const drop = 4 * (at + n) - snrFrom;
     if (drop > 0) (snrFrames = snrFrames.slice(drop), (snrFrom += drop));
+    // A frame past the audio reads as digital silence.
+    h.level = Array.from({ length: n }, (_, t) => levels[at + t - levelFrom] ?? -100);
+    const heard = Math.min(levels.length, at + n - levelFrom);
+    if (heard > 0) (levels = levels.slice(heard), (levelFrom += heard));
     const nAux = 2 * n;
     const softmax3 = (d: Float32Array) => {
       const o: number[] = [];
@@ -155,7 +164,7 @@ export function createListener(model: LoadedModel, options: ListenerOptions = {}
     const n = Math.min(keep, lp.length / vocab);
     multi ||= isMultiHead(out);
     if (multi && wantHeads) collectHeads(out, n, outFrames);
-    else snrFrames = [];
+    else (snrFrames = []), (levels = []);
     for (let t = 0; t < n; t++) {
       const row = lp.subarray(t * vocab, (t + 1) * vocab);
       const top = topK(row, k);
@@ -241,6 +250,7 @@ export function createListener(model: LoadedModel, options: ListenerOptions = {}
         if (!resampler || resampler.from !== sampleRate) resampler = new Resampler(sampleRate, m.sampleRate);
         samples = resampler.push(samples);
       }
+      if (wantHeads && (multi || outFrames === 0)) levels.push(...meter.push(samples));
       const f = fbank.push(samples);
       fbankFrames += f.length;
       feats.push(...f);
@@ -251,7 +261,9 @@ export function createListener(model: LoadedModel, options: ListenerOptions = {}
     },
     async end() {
       if (resampler) {
-        const f = fbank.push(resampler.flush());
+        const tail = resampler.flush();
+        if (wantHeads && (multi || outFrames === 0)) levels.push(...meter.push(tail));
+        const f = fbank.push(tail);
         fbankFrames += f.length;
         feats.push(...f);
         pushFbankHistory(f);

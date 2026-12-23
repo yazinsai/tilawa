@@ -10,4 +10,5 @@ export * from "./models.js";
 export * from "./registry.js";
 export * from "./latency.js";
 export * from "./snr.js";
+export * from "./level.js";
 export * from "./word-verifier.js";

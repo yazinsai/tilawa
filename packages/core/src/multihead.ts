@@ -65,6 +65,7 @@ export class HeadFrames {
   private inter1 = new Map<number, Float64Array>();
   private readonly inter1Chains = new Map<string, { from: number; nll: number }>();
   private snr = new Map<number, number>();
+  private level = new Map<number, number>();
   private conf = new Map<number, number>();
   private gem = new Map<number, number>();
   private boundary = new Map<number, number>();
@@ -72,7 +73,7 @@ export class HeadFrames {
   private three: Record<ThreeClassHead, Map<number, Float32Array>> = { speechState: new Map(), tafkheem: new Map(), ghunna: new Map(), qalqalah: new Map() };
   private vocab = 0;
   /** Which heads the session has carried; sticky, so dropping old rows never turns a feature off. */
-  private seen = { inter1: false, conf: false, snr: false, timing: false, gem: false, speechState: false, articulatory: false };
+  private seen = { inter1: false, conf: false, snr: false, level: false, timing: false, gem: false, speechState: false, articulatory: false };
   /** Latest aux (20 ms) frame + 1 seen; the right edge delayed duration checks wait on. */
   auxEnd = 0;
   end = 0;
@@ -108,6 +109,7 @@ export class HeadFrames {
     const V = h.vocab;
     if (h.inter1?.length) this.seen.inter1 = true;
     if (h.snr?.length) this.seen.snr = true;
+    if (h.level?.length) this.seen.level = true;
     if (h.aux?.conf?.length) this.seen.conf = true;
     if (h.aux?.timing?.length) this.seen.timing = true;
     if (h.aux?.gem?.length) this.seen.gem = true;
@@ -123,6 +125,7 @@ export class HeadFrames {
         this.inter1.set(f, this.boundaryId === undefined ? row : mergeBoundaryIntoBlank(row, this.boundaryId));
       }
       if (h.snr && t < h.snr.length) this.snr.set(f, h.snr[t]);
+      if (h.level && t < h.level.length) this.level.set(f, h.level[t]);
     }
     this.end = Math.max(this.end, h.startFrame + h.nFrames);
     const a = h.aux;
@@ -147,7 +150,7 @@ export class HeadFrames {
 
   /** Forget 40 ms rows before `frame` (and their 20 ms rows). */
   dropBefore(frame: number) {
-    for (const m of [this.inter1, this.snr]) for (const f of m.keys()) if (f < frame) m.delete(f);
+    for (const m of [this.inter1, this.snr, this.level]) for (const f of m.keys()) if (f < frame) m.delete(f);
     for (const [k, c] of this.inter1Chains) if (c.from < frame) this.inter1Chains.delete(k);
     for (const m of [this.conf, this.gem, this.boundary, this.timing, ...Object.values(this.three)]) for (const f of m.keys()) if (f < 2 * frame) m.delete(f);
   }
@@ -211,6 +214,24 @@ export class HeadFrames {
     return best * 20;
   }
 
+  /**
+   * Longest run of 40 ms frames in `[from, to)` whose level is at least `dropDb` under the loudest of the `around` frames
+   * on either side, in ms. A frame without a level breaks the run. Null when the evidence carries no level.
+   */
+  maxQuietSpanMs(from: number, to: number, dropDb = 12, around = 4): number | null {
+    if (!this.seen.level) return null;
+    let loudest = -Infinity;
+    for (let f = from - around; f < to + around; f++) if (f < from || f >= to) loudest = Math.max(loudest, this.level.get(f) ?? -Infinity);
+    if (loudest === -Infinity) return null;
+    let best = 0, run = 0;
+    for (let f = from; f < to; f++) {
+      const db = this.level.get(f);
+      run = db !== undefined && db <= loudest - dropDb ? run + 1 : 0;
+      best = Math.max(best, run);
+    }
+    return best * 40;
+  }
+
   /** `conf`, SNR and `speech_state` over the 40 ms frames `[from, to)`; fields stay undefined where the head is absent. */
   stats(from: number, to: number): FrameStats {
     const out: FrameStats = {};
@@ -260,6 +281,7 @@ export class HeadsBuffer {
   vocab = 0;
   private inter1: number[] | null = null;
   private snr: number[] | null = null;
+  private level: number[] | null = null;
   private aux: Partial<Record<AuxKey, number[]>> = {};
   private frames = 0;
 
@@ -272,6 +294,7 @@ export class HeadsBuffer {
     this.vocab = h.vocab;
     if (h.inter1) (this.inter1 ??= []).push(...Array.from(h.inter1));
     if (h.snr) (this.snr ??= []).push(...Array.from(h.snr));
+    if (h.level) (this.level ??= []).push(...Array.from(h.level));
     if (h.aux) for (const k of Object.keys(AUX_WIDTH) as AuxKey[]) {
       const v = h.aux[k];
       if (v) (this.aux[k] ??= []).push(...Array.from(v));
@@ -287,6 +310,7 @@ export class HeadsBuffer {
     const out: MultiHeadPosteriors = { startFrame: this.startFrame, nFrames: n, vocab: V };
     if (this.inter1) out.inter1 = this.inter1.splice(0, n * V);
     if (this.snr) out.snr = this.snr.splice(0, n);
+    if (this.level) out.level = this.level.splice(0, n);
     const keys = (Object.keys(this.aux) as AuxKey[]).filter((k) => this.aux[k]);
     if (keys.length) {
       out.aux = { startFrame: 2 * this.startFrame, nFrames: 2 * n };

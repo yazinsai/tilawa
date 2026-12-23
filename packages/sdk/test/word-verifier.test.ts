@@ -217,6 +217,17 @@ describe("v5 LocalWordMicroscope verifier", () => {
     return res;
   };
 
+  it("doesn't judge the length of a final short vowel that runs into its own glide", async () => {
+    // 22:53 مَّرَضٌۭ وَٱلْقَاسِيَةِ, joined: the u runs into the و.
+    const marad = { word: "مaرaضu", spoken: "مaرaضU", gemAux: "0".repeat(20), t20: 20, spikes: [1, 3, 5, 7, 9, 11], gemByFrame: {} };
+    expect(await runWordCase({ ...marad, otherWords: ["وaلقAسiيaتi"] })).toEqual([]);
+    expect((await runWordCase({ ...marad, otherWords: ["لaهuم"] })).map(r => r.judgment)).toMatchObject([
+      { errorClass: "vowel_length", expected: "مaرaضu", observed: "مaرaضU" },
+    ]);
+    // Another vowel there is still wrong.
+    expect((await runWordCase({ ...marad, spoken: "مaرaضi", otherWords: ["وaلقAسiيaتi"] })).map(r => r.judgment.errorClass)).toEqual(["short_vowel"]);
+  });
+
   describe("an omitted internal short vowel", () => {
     const site = { internalVowelDrops: [{ position: 3, llr: 5 }] };
     const drop = { word: "كaتaبa", spoken: "كaت-بa", gemAux: "000000", spikes: [1, 4, 7, 10, 13, 16], t20: 20, gemByFrame: {}, site };

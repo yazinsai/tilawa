@@ -258,6 +258,8 @@ const SUFFIX_HOLD_MS = (1 + 2) * 2 * 40;
 const CASE_NEED = 5;
 /** The early head overrules the final head only when the final head's own preference is at most this many nats. */
 const CASE_FINAL_FLOOR = 5;
+/** Longest crop (40 ms frames) to send the word verifier: its 3.8 s limit, less its padding and 160 ms of tail. */
+const CROP_MAX = 88;
 /** Measured 40 ms frame lag of `inter1` behind the final head, used to bound its acoustic window. */
 const CASE_INTER1_LAG = 4;
 
@@ -2973,11 +2975,15 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
     for (const a of [...ledgerDone]) if (a >= ayahOf[from]) ledgerDone.delete(a);
   };
 
-  const isPausedBetween = (
+  /**
+   * How two words meet. A vowel or nasal held into the next word leaves the same gap between CTC spikes as a stop, and
+   * `speech_state` reads it as silence: only a stop makes the sound itself fall.
+   */
+  const seamBetween = (
     alignedObs: readonly Heard[], fromObs: number, toObs: number, minSilMs: number, minGapMs: number,
-  ): boolean => {
+  ): "joined" | "held" | "stop" => {
     const a = alignedObs[fromObs], b = alignedObs[toObs];
-    if (!a || !b || toObs <= fromObs) return false;
+    if (!a || !b || toObs <= fromObs) return "joined";
     let prevEnd = a.end + 1;
     let maxGap = 0;
     for (let k = fromObs + 1; k <= toObs; k++) {
@@ -2987,9 +2993,13 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
       if (gap > maxGap) maxGap = gap;
       prevEnd = p.end + 1;
     }
+    if (maxGap < minGapMs) return "joined";
     const silMs = heads.maxSilenceSpanMs(a.end + 1, b.start);
-    return silMs !== null ? silMs >= minSilMs && maxGap >= minGapMs : maxGap >= minGapMs;
+    if (silMs !== null && silMs < minSilMs) return "joined";
+    const quietMs = heads.maxQuietSpanMs(a.end + 1, b.start);
+    return quietMs === null || quietMs >= minSilMs ? "stop" : "held";
   };
+  const isPausedBetween = (...seam: Parameters<typeof seamBetween>) => seamBetween(...seam) === "stop";
 
   const waslVowelAfter = (alignedObs: readonly Heard[], lastObs: number): string | undefined => {
     const a = alignedObs[lastObs];
@@ -3224,8 +3234,18 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
           pausedAfter: span.nextFirstObs < 0 ? final : isPausedBetween(alignedObs, span.lastObs, span.nextFirstObs, isAyahLast ? 80 : 160, isAyahLast ? 160 : 200),
           waslVowel: waslVowelAfter(alignedObs, span.lastObs),
         };
-        const prevAt = !boundary.pausedBefore && wi > 0 && words[wi - 1].surah === words[wi].surah ? heardAt.get(wi - 1) : undefined;
-        const nextAt = !boundary.pausedAfter && wi + 1 < words.length && words[wi + 1].surah === words[wi].surah ? heardAt.get(wi + 1) : undefined;
+        let prevAt = !boundary.pausedBefore && wi > 0 && words[wi - 1].surah === words[wi].surah ? heardAt.get(wi - 1) : undefined;
+        let nextAt = !boundary.pausedAfter && wi + 1 < words.length && words[wi + 1].surah === words[wi].surah ? heardAt.get(wi + 1) : undefined;
+        // A crop longer than the verifier reads judges nothing: then leave out a neighbour that a held sound sets apart.
+        const fits = (first: readonly number[], last: readonly number[]) =>
+          (alignedObs[last.at(-1)! + 1]?.start ?? alignedObs[last.at(-1)!].end + 1) - alignedObs[first[0]].start <= CROP_MAX;
+        if (!fits(prevAt ?? at, nextAt ?? at)) {
+          const heldBefore = !!prevAt && seamBetween(alignedObs, span.prevLastObs, span.firstObs, isAyahFirst ? 80 : 160, isAyahFirst ? 160 : 200) === "held";
+          const heldAfter = !!nextAt && seamBetween(alignedObs, span.lastObs, span.nextFirstObs, isAyahLast ? 80 : 160, isAyahLast ? 160 : 200) === "held";
+          if (heldAfter && (!heldBefore || fits(prevAt!, at))) nextAt = undefined;
+          else if (heldBefore && (!heldAfter || fits(at, nextAt!))) prevAt = undefined;
+          else if (heldBefore) prevAt = nextAt = undefined;
+        }
         const prevWi = prevAt?.length ? wi - 1 : null;
         const nextWi = nextAt?.length ? wi + 1 : null;
         const firstObsIdx = prevAt?.length ? prevAt[0] : at[0];

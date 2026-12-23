@@ -61,6 +61,8 @@ const ATTESTED_SWAP_NEED = 9;
 
 const CONSONANTS = [..."ءبتثجحخدذرزسشصضطظعغفقكلمنهوي"];
 const SHORT_VOWELS = new Set(["a", "i", "u"]);
+/** The consonant a final short vowel glides into without a seam. */
+const GLIDE_OF: Record<string, string> = { u: "و", i: "ي" };
 const ALL_VOWELS = new Set(["a", "i", "u", "A", "I", "U"]);
 const NASALS = new Set(["ن", "م", "ں"]);
 const QALQALAH_LETTERS = new Set(["ق", "ط", "ب", "ج", "د"]);
@@ -322,6 +324,8 @@ export function createWordVerifier(spec: WordVerifierSpec, backend: InferenceBac
         if (!obsCh) continue;
         const errClass = confusionClass(ch, obsCh);
         if (!errClass) continue;
+        // A final u running into a و (مَرَضٌ وَّ), or i into a ي, sounds as long as the long vowel.
+        if (errClass === "vowel_length" && ci === curText.length - 1 && index.phonemes[wordInfo.end] === GLIDE_OF[ch]) continue;
         const need = cfg.slipNeed ?? (errClass === "short_vowel" ? 6.0 : 6.8);
         if (llr < need) continue;
         const candidateWord = curText.slice(0, ci) + obsCh + curText.slice(ci + 1);

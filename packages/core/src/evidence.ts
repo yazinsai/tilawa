@@ -46,6 +46,8 @@ export interface MultiHeadPosteriors {
   inter1?: ArrayLike<number>;
   /** Local audio SNR estimate, in dB, per 40 ms frame. */
   snr?: ArrayLike<number>;
+  /** Level of the waveform itself, in dB relative to full scale (RMS), per 40 ms frame. */
+  level?: ArrayLike<number>;
   /** The 20 ms heads. Aux frame `2f` and `2f + 1` fall inside 40 ms frame `f`. */
   aux?: {
     startFrame: number;

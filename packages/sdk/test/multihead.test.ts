@@ -4,6 +4,7 @@ import type { PhonemeEvidence } from "@tilawa/core";
 import { createListener, isMultiHead } from "../src/listener.js";
 import { loadNodeModel } from "../src/node.js";
 import { Fbank } from "../src/fbank.js";
+import { LevelMeter } from "../src/level.js";
 import { SnrEstimator } from "../src/snr.js";
 import { decodeWav } from "../src/wav.js";
 
@@ -33,6 +34,7 @@ describe("multi-head listener (Tilawa-v2 graph)", () => {
       expect(h.vocab).toBe(38);
       expect(h.inter1!.length).toBe(h.nFrames * 38);
       expect(h.snr!.length).toBe(h.nFrames);
+      expect(h.level!.length).toBe(h.nFrames);
       expect(h.aux!.startFrame).toBe(2 * h.startFrame);
       expect(h.aux!.nFrames).toBe(2 * h.nFrames);
       expect(h.aux!.timing!.length).toBe(2 * h.nFrames * 38);
@@ -58,9 +60,16 @@ describe("multi-head listener (Tilawa-v2 graph)", () => {
       const inter1 = cs.flatMap((c) => Array.from(c.heads!.inter1!));
       const conf = cs.flatMap((c) => Array.from(c.heads!.aux!.conf!));
       const snr = cs.flatMap((c) => Array.from(c.heads!.snr!));
-      return { inter1, conf, snr, phonemes: cs.flatMap((c) => c.phonemes) };
+      const level = cs.flatMap((c) => Array.from(c.heads!.level!));
+      return { inter1, conf, snr, level, phonemes: cs.flatMap((c) => c.phonemes) };
     };
-    expect(flat(await run("tiny-v2", 4000))).toEqual(flat(await run("tiny-v2", 16000 * 3)));
+    const small = flat(await run("tiny-v2", 4000));
+    expect(small).toEqual(flat(await run("tiny-v2", 16000 * 3)));
+    // Level frame t is the RMS of samples 640t..640t+639, in dBFS.
+    for (const t of [0, 7, 40]) {
+      const x = Array.from(wav.samples.subarray(640 * t, 640 * (t + 1)));
+      expect(small.level[t]).toBeCloseTo(10 * Math.log10(x.reduce((s, v) => s + v * v, 0) / 640 + 1e-10), 6);
+    }
   });
 
   it("reads a speech_state head as 20 ms [silence, speech, non_speech] probabilities", async () => {
@@ -100,6 +109,18 @@ describe("multi-head listener (Tilawa-v2 graph)", () => {
 
   it("leaves single-head v1 evidence exactly as before: no heads", async () => {
     for (const c of await run("tiny", 4000)) expect(c.heads).toBeUndefined();
+  });
+
+  it("measures the level of each whole frame, whatever its pitch and however the audio is pushed", () => {
+    const tone = (hz: number, amp: number) => Float32Array.from({ length: 6400 }, (_, i) => amp * Math.sin((2 * Math.PI * hz * i) / 16000));
+    const low = new LevelMeter(640).push(tone(200, 0.1));
+    expect(low.length).toBe(10);
+    // A 0.1 sine is -23 dBFS RMS.
+    for (const db of low) expect(db).toBeCloseTo(-23.01, 1);
+    for (const db of new LevelMeter(640).push(tone(3000, 0.1))) expect(db).toBeCloseTo(-23.01, 1);
+    const meter = new LevelMeter(640), x = tone(200, 0.1);
+    expect([...meter.push(x.subarray(0, 700)), ...meter.push(x.subarray(700, 701)), ...meter.push(x.subarray(701))]).toEqual(low);
+    expect(new LevelMeter(640).push(new Float32Array(640))).toEqual([-100]);
   });
 
   it("estimates SNR as energy above a floor that tracks the quietest recent frame", () => {
