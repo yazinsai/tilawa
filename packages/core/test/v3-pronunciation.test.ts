@@ -604,6 +604,36 @@ describe("the checker's Pronunciation Mode", () => {
     expect(joined51).toEqual([]);
   });
 
+  it("reads an ayah-final ra after a kasra or a yaa as light at a stop, and keeps every other class", () => {
+    const stopped = { pausedBefore: false, pausedAfter: true };
+    const joined = { pausedBefore: false, pausedAfter: false };
+    const finalRa = (surah: number, ayah: number, boundary: { pausedBefore: boolean; pausedAfter: boolean; waslVowel?: string }) => {
+      const wi = i3.words.findLastIndex((x) => x.surah === surah && x.ayah === ayah);
+      return effectiveArticulatoryClass(i3, "tafkheem", wi, i3.words[wi].end - 1, boundary);
+    };
+
+    // مُّسْتَمِرّ, مُّسْتَقِرّ and حَرِير: `ref-v3` marks these six heavy.
+    for (const [surah, ayah] of [[54, 2], [54, 3], [54, 19], [54, 38], [22, 23], [35, 33]]) {
+      expect(finalRa(surah, ayah, stopped), `${surah}:${ayah}`).toBeNull();
+    }
+    // Joined, or stopped on with its damma pronounced, the ra of 54:2 مُّسْتَمِرٌّ is heavy.
+    expect(finalRa(54, 2, joined)).toBe(2);
+    expect(finalRa(54, 2, { ...stopped, waslVowel: "u" })).toBe(2);
+    // Heavy at a stop after a fatha, a damma or an alif: 54:1 ٱلْقَمَرُ, 103:2 خُسْرٍ, 102:1 ٱلتَّكَاثُرُ, 3:191 ٱلنَّارِ.
+    for (const [surah, ayah] of [[54, 1], [103, 2], [102, 1], [3, 191]]) {
+      expect(finalRa(surah, ayah, stopped), `${surah}:${ayah}`).toBe(2);
+    }
+
+    // The rule only changes those six: every other ayah-final ra keeps its reference class at a stop.
+    const changed = i3.words.flatMap((x, wi) => {
+      const next = i3.words[wi + 1];
+      if ((next && next.surah === x.surah && next.ayah === x.ayah) || i3.phonemes[x.end - 1] !== "ر") return [];
+      const raw = Number(i3.aux!.tafkheem[x.end - 1]) || null;
+      return finalRa(x.surah, x.ayah, stopped) === raw ? [] : [`${x.surah}:${x.ayah}`];
+    });
+    expect(changed).toEqual(["22:23", "35:33", "54:2", "54:3", "54:19", "54:38"]);
+  });
+
   it("applies mid-ayah waqfMadd (wm) only when stopped, downgrades joined ayah-final aarid to tabii, and never downgrades earlier obligatory madds", () => {
     // 1:1:3 ٱلرَّحْمَـٰنِ (رaحمAنi, wm=5): tabii (1) connected, aarid (5) on mid-ayah pause.
     const rahman = i3.words.findIndex((x) => x.surah === 1 && x.ayah === 1 && x.word === 3);

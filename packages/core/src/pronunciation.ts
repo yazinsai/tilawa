@@ -269,6 +269,8 @@ export function effectiveArticulatoryClass(
     if (wasl && wasl.startsWith(connected) && wasl[connected.length] === "i" && (boundary.waslVowel === "i" || !boundary.pausedAfter)) {
       return null;
     }
+    // Stopped with a sukun, a ra right after a kasra or a yaa is light, whatever its connected vowel (54:2 مُّسْتَمِرّ, 22:23 حَرِير).
+    if (boundary.pausedAfter && boundary.waslVowel === undefined && "iIي".includes(connected.at(-2) ?? "")) return null;
   }
 
   return raw;
