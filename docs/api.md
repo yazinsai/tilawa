@@ -239,7 +239,7 @@ In a declared passage, the default `refinements.declaredStart` rule can lock on 
 
 Use `word` to place the cursor and `span` to show the matched range. A position update can cover several words at once. Use [`checker` events](#checker) for decisions about mistakes.
 
-`ayahsRecited(events)` turns a list of events into the ayahs recited, in order: the best word of every `locked` position, with consecutive repeats of one ayah collapsed.
+`ayahsRecited(events)` turns a list of events into the ayahs recited, in order: the best word of every `locked` position, with consecutive repeats of one ayah collapsed. For the time of each word, see [Word times and subtitles](#word-times-and-subtitles).
 
 ### `checker`
 
@@ -268,6 +268,56 @@ The **V5 word verifier** evaluates pronunciation on completed, aligned words. Th
 
 ---
 
+## Word times and subtitles
+
+`wordTimes(events, reference)` turns all of a session's events into the time each word was heard. `wordTimesToSrt`, `wordTimesToVtt` and `wordTimesToCsv` write the result as text. They are pure functions, exported from `@tilawa/core`. The words shown come from you.
+
+```ts
+import { wordTimes, wordTimesToVtt } from "@tilawa/core";
+import reference from "@tilawa/core/assets/ref-v3.json" with { type: "json" };
+
+const events = [];
+session.subscribe((e) => events.push(e));
+// ... push the audio
+await session.end();
+
+const times = wordTimes(events, reference);
+const vtt = wordTimesToVtt(times, { text: ({ surah, ayah, word }) => myWords[`${surah}:${ayah}`][word - 1], endMs: session.now() });
+```
+
+`reference` only supplies the number of words in each ayah: any `{ ayahs: { s, a, w }[] }` with one entry in `w` per word works.
+
+**The engine doesn't measure where a word ends.** A `position` event is sent as a word begins, so `heardMs` is a start. `untilMs` says how long to keep the word on screen, and includes any pause. Don't use it to cut audio or to measure how long a word was held.
+
+`WordTime`:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `word` | `WordRef` | |
+| `occurrence` | `number` | Which recitation of this word in the take, from 1. `unsure` entries aren't counted. |
+| `heardMs` | `number` | Session clock: when the engine first placed the reader on this word. |
+| `untilMs` | `number \| null` | When the next word was heard, the place was lost, or the session made its last report. Null while nothing has followed. |
+| `grouped?` | `true` | No event named this word on its own. `heardMs` is the time of the later word reported in its place, so it's only an upper bound. |
+| `unsure?` | `true` | The reader turned out to be elsewhere right after this word. It may be a wrong guess, or the last word before a restart. |
+
+Entries are in the order recited:
+
+- **Restarts and moves back**: the words are listed again, with the next `occurrence`.
+- **Pauses**: the word before the pause stays current until the next word. If the place is lost, it ends there.
+- **Skipped words**: a word the checker reports as `omitted_word` isn't listed, nor are the words of a `skipped_passage` that no event named. An `uncertain` omission stays, as `grouped`.
+- **Opening basmala**: in free recitation, a basmala the engine reports as `prefix` isn't listed, even when it is 1:1.
+- **Wrong places**: when the engine follows the wrong passage for several words, they are listed as heard.
+
+The writers:
+
+- `wordTimesToSrt(times, { text, endMs? })`: one subtitle for each unbroken reading of an ayah. A restart, a move or a lost place starts another. Subtitles never overlap: ayahs first heard at the same time share one.
+- `wordTimesToVtt(times, { text, endMs? })`: the same cues, with a timestamp before each later word for word-by-word highlighting.
+- `wordTimesToCsv(times, { text? })`: one row for each entry: `surah,ayah,word,occurrence,heard_ms,until_ms,grouped,unsure`, then `text` if you pass it.
+
+SRT and WebVTT leave out `unsure` words. `endMs` ends the last cue when its `untilMs` is null; without it, they throw a `RangeError`. Times are on the [session clock](#the-session-clock): with the VAD on, they don't match the original recording.
+
+---
+
 ## Errors
 
 All exported from `@tilawa/core`.
@@ -293,7 +343,7 @@ Runtime-neutral: no Node built-ins, no ONNX Runtime import. Use it for types, or
 - `createEngine(options: EngineOptions): Engine`: sessions from a loaded reference and model, without `createTilawa`'s loading. `EngineOptions` is `{ reference: ReferenceIndex, model: LoadedModel, phrases?, listener?: ListenerOptions, recordEvidence?, info?: { tier?, backend?, modelSha256? } }`. `Engine` has `capabilities`, `startFreeRecitation` and `startMemorization`.
 - Types: `Engine`, `EngineOptions`, `Session`, `TilawaSession`, `SessionState`, `SessionPolicy`, `ResolvedSessionPolicy`, `MemorizationPassage`, `DeclaredPassage`, `AudioTap`, `CapabilityEvent`, `EngineEvent`, `ListenerOptions`, `VadOptions`, and the `createTilawa` types `Tilawa`, `TilawaOptions`, `TilawaModelInfo`, `LoadProgress`, `Microphone`, `MicrophoneOptions`.
 
-**Events**: `EVENT_SCHEMA_VERSION`, `ALL_CLASSES`, `MEMORIZATION_CLASSES`, `ayahsRecited`; types `CheckerEvent`, `CheckerState`, `ErrorClass`, `MemorizationErrorClass`, `PronunciationErrorClass`, `PositionEvent`, `PositionCandidate`, `TrackerState`, `WordRef`, `WordSpan`.
+**Events**: `EVENT_SCHEMA_VERSION`, `ALL_CLASSES`, `MEMORIZATION_CLASSES`, `ayahsRecited`, `wordTimes`, `wordTimesToSrt`, `wordTimesToVtt`, `wordTimesToCsv`; types `WordTime`, `WordTimesReference`, `SubtitleOptions`, `CheckerEvent`, `CheckerState`, `ErrorClass`, `MemorizationErrorClass`, `PronunciationErrorClass`, `PositionEvent`, `PositionCandidate`, `TrackerState`, `WordRef`, `WordSpan`.
 
 **Evidence** (types): `PhonemeEvidence` `{ inventory, frameMs, phonemes: DecodedPhoneme[], posteriors?: TopKPosteriors, decodedTo? }`, `DecodedPhoneme`, `TopKPosteriors`.
 

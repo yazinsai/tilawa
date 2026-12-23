@@ -46,8 +46,9 @@ describe("package", () => {
       "SDK_VERSION", "SessionEndedError",
       "TilawaLoadError", "ayahsRecited", "createEngine", "createWordVerifier", "fetchModel", "fetchWordVerifier",
       "loadReferenceIndex", "memoryStorage", "ortBackend", "verifierKey", "withBase",
+      "wordTimes", "wordTimesToCsv", "wordTimesToSrt", "wordTimesToVtt",
     ]);
-    for (const f of ["index.ts", "session.ts", "tilawa.ts", "recited.ts", "defaults.ts", "errors.ts", "registry.ts", "telemetry.ts"])
+    for (const f of ["index.ts", "session.ts", "tilawa.ts", "recited.ts", "word-times.ts", "defaults.ts", "errors.ts", "registry.ts", "telemetry.ts"])
       expect(readFileSync(pkgFile(`src/${f}`), "utf8"), f).not.toMatch(/from "(node:|onnxruntime)/);
   });
 });

@@ -43,6 +43,8 @@ export type {
 } from "./engine/index.js";
 export { ALL_CLASSES, MEMORIZATION_CLASSES } from "./runtime/capabilities.js";
 export { ayahsRecited } from "./recited.js";
+export { wordTimes, wordTimesToCsv, wordTimesToSrt, wordTimesToVtt } from "./word-times.js";
+export type { SubtitleOptions, WordTime, WordTimesReference } from "./word-times.js";
 
 // Evidence (pushEvidence / evidence())
 export type { DecodedPhoneme, PhonemeEvidence, TopKPosteriors } from "./engine/index.js";

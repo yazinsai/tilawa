@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Word times and subtitles.** `wordTimes(events, reference)` gives the time each word was heard, and `wordTimesToSrt`, `wordTimesToVtt` and `wordTimesToCsv` write it out with your own text. These are word starts: the engine doesn't measure word ends. See `docs/api.md`.
 - **`providers` on Node.** `createTilawa({ providers })` from `@tilawa/core/node` passes the ONNX Runtime execution providers through (e.g. `["cuda", "cpu"]` on a Linux server), as React Native already does; the default stays `["cpu"]`. It applies to models loaded from a custom `storage`. `modelDir` and the default cache directory get it at the next engine promotion, which must also forward `providers` in `src/node.ts` (`loadNodeModel`, `loadNodeTier`).
 
 ## 2.5.1
