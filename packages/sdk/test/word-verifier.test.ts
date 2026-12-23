@@ -135,6 +135,8 @@ describe("v5 LocalWordMicroscope verifier", () => {
 
   const runWordCase = async (opts: {
     word: string;
+    /** Phones of the next word inside the crop, at the last `spikes`. */
+    heardNext?: string;
     gemAux: string;
     t20: number;
     spikes: number[];
@@ -149,8 +151,9 @@ describe("v5 LocalWordMicroscope verifier", () => {
     const vocab = 38;
     const lp = new Float32Array(opts.t20 * vocab).fill(-12);
     for (let t = 0; t < opts.t20; t++) lp[t * vocab] = -0.1;
-    for (let i = 0; i < opts.word.length; i++) {
-      const ch = opts.spoken?.[i] ?? opts.word[i];
+    const inCrop = opts.word + (opts.heardNext ?? "");
+    for (let i = 0; i < inCrop.length; i++) {
+      const ch = opts.spoken?.[i] ?? inCrop[i];
       if (ch === "-") continue;
       const id = TOKENS.indexOf(ch) + 1;
       const t = opts.spikes[i];
@@ -278,6 +281,17 @@ describe("v5 LocalWordMicroscope verifier", () => {
       expect(await runWordCase({ ...waw, cfg: { classes: ["short_vowel"] } })).toEqual([]);
       expect(await runWordCase({ ...waw, cfg: { slipNeed: 50 } })).toEqual([]);
     });
+  });
+
+  it("reads a word at its own frames when the crop holds only the start of the next word", async () => {
+    // 102:7 ثُمَّ لَتَرَوُنَّهَا, queued once the first three phones of لَتَرَوُنَّهَا were heard. The م is held up to its release at frame 9.
+    const thumma = {
+      word: "ثuمa", gemAux: "0010", t20: 18, spikes: [1, 3, 9, 11, 13, 15, 17], heardNext: "لaت", otherWords: ["لaتaرaوuنaهA"],
+      site: { nextWi: 1, nextPhones: 3 },
+    };
+    const held = { 6: 0.9, 7: 0.95, 8: 0.95, 9: 0.9 };
+    expect(await runWordCase({ ...thumma, gemByFrame: held })).toEqual([]);
+    expect((await runWordCase({ ...thumma, gemByFrame: {} })).map(r => r.judgment.errorClass)).toEqual(["missing_shadda"]);
   });
 
   it("requires stronger evidence of omission on long holds and at word boundaries", async () => {

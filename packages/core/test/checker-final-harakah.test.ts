@@ -63,6 +63,38 @@ describe("early acoustic evidence for the V5 word verifier", () => {
   });
 });
 
+describe("audio crops for the V5 word verifier", () => {
+  it("say how much of the next word they hold", () => {
+    // 103:2 إِنَّ ٱلْإِنسَـٰنَ لَفِى خُسْرٍ, one phone at a time.
+    const from = ref(103, 2, 1), to = ref(103, 2, 4);
+    const checker = createChecker(idx, { passage: { from, to }, mode: "pronunciation", externalPronunciationVerifier: true });
+    const heard: { word: number; nextPhones?: number; crop: string }[] = [];
+    let phones = "";
+    const at: number[] = [];
+    const drain = () => {
+      for (const s of checker.drainPronunciationWords()) {
+        const inCrop = [...phones].filter((_, i) => at[i] >= s.cropStartFrame40 && at[i] < s.cropEndFrame40).join("");
+        heard.push({ word: idx.words[s.wi].word, ...(s.nextPhones !== undefined && { nextPhones: s.nextPhones }), crop: inCrop });
+      }
+    };
+    for (const c of syntheticFixture(idx, { id: "next-word", from, to, chunkSize: 1 }).evidence) {
+      for (const p of c.phonemes) { phones += p.p; at.push(p.start); }
+      checker.push(withPosteriors(idx, c), []);
+      drain();
+    }
+    checker.end();
+    drain();
+    const text = (word: number) => idx.phonemes.slice(wordOf(ref(103, 2, word)).start, wordOf(ref(103, 2, word)).end);
+    expect(heard.map((h) => h.word)).toEqual([1, 2, 3, 4]);
+    // إِنَّ is queued with the first three phones of ٱلْإِنسَـٰنَ after it.
+    expect(heard[0]).toEqual({ word: 1, nextPhones: 3, crop: text(1) + text(2).slice(0, 3) });
+    for (const h of heard) {
+      const prev = h.word > 1 ? text(h.word - 1) : "";
+      expect(h.crop).toBe(prev + text(h.word) + (h.nextPhones ? text(h.word + 1).slice(0, h.nextPhones) : ""));
+    }
+  });
+});
+
 describe("word-final short vowels (case endings) under oracle evidence", () => {
   // 2:2 ذَٰلِكَ ٱلْكِتَـٰبُ لَا رَيْبَ ... : ٱلْكِتَـٰبُ recited as ٱلْكِتَـٰبَ, mid-ayah (wasl).
   const from = ref(2, 2, 1), to = ref(2, 2, 7);

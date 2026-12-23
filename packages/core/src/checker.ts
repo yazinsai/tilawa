@@ -146,6 +146,8 @@ export interface CompletedPronunciationWord {
   nextWi: number | null;
   cropStartFrame40: number;
   cropEndFrame40: number;
+  /** Phones of the next word heard so far. The word is queued before the next one ends, so the crop can hold only its start. */
+  nextPhones?: number;
   confidence: number;
   boundary: WordBoundaryState;
   occurrence: number;
@@ -3237,6 +3239,7 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
         queuedPronWords.add(qk);
         pendingPronWords.push({
           wi, prevWi, nextWi, cropStartFrame40, cropEndFrame40, confidence, boundary, occurrence,
+          ...(nextWi !== null && { nextPhones: wordSpans.get(nextWi)!.lastRef - words[nextWi].start + 1 }),
           internalVowelDrops: internalVowelDrops(wi, f0, f1),
           isExactForm: (heard: string) => lexical.isExactForm(wi, heard),
         });

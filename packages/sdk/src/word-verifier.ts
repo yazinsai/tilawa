@@ -272,7 +272,8 @@ export function createWordVerifier(spec: WordVerifierSpec, backend: InferenceBac
       const curText = wordText(index, site.wi);
       if (!curText.length) return [];
       const prevText = site.prevWi !== null ? wordText(index, site.prevWi) : "";
-      const nextText = site.nextWi !== null ? wordText(index, site.nextWi) : "";
+      // Only the phones the crop holds: aligning the rest of the next word would push this word off its audio.
+      const nextText = site.nextWi !== null ? wordText(index, site.nextWi).slice(0, site.nextPhones) : "";
       const ids = encodeWord(prevText + curText + nextText);
       if (!ids || !ids.length) return [];
 
