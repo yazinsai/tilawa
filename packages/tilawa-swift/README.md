@@ -126,6 +126,8 @@ let tilawa = try await Tilawa.create(TilawaOptions(telemetry: false))
 
 A session's start is sent as it starts, so a session cut off mid-way still counts.
 
+The package carries a privacy manifest (`PrivacyInfo.xcprivacy`) that declares its use of `UserDefaults` (reason `CA92.1`), so Xcode's privacy report and App Store Connect pick it up.
+
 ## Options
 
 | `TilawaOptions` | Default | Meaning |
