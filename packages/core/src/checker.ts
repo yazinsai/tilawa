@@ -459,6 +459,8 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
   interface AyahSpan { wordFrom: number; wordTo: number; frameFrom: number; frameTo: number }
   const readAyah = new Map<number, AyahSpan>();
   const lockedAyah = new Map<number, AyahSpan>();
+  /** Each word's earliest right visit, by the frame where it ended: a restart can drop it from the window. */
+  const readWordEnd = new Map<number, number>();
   /** Last ayah the lock finished, or the alignment read through. A flash of the next ayah does not move it. */
   let settled = -1;
   let lockSurah = -1;
@@ -1126,6 +1128,7 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
   const clearLedger = () => {
     readAyah.clear();
     lockedAyah.clear();
+    readWordEnd.clear();
     settled = -1;
     lockSurah = -1;
     pendingGap = null;
@@ -1853,6 +1856,8 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
     for (const v of visits) {
       if (!counts(v) || wrong(v) || v.word < anchor! || v.obsFrom < 0 || v.obsTo <= v.obsFrom) continue;
       growSpan(readAyah, ayahOf[v.word], v.word, obs[v.obsFrom].start, obs[v.obsTo - 1].end + 1);
+      const end = obs[v.obsTo - 1].end + 1;
+      if (end < (readWordEnd.get(v.word) ?? Infinity)) readWordEnd.set(v.word, end);
     }
     if (recoverAdditions) {
       // Use whole-word pronunciations here: a cheap one-consonant substitution is tolerated by the
@@ -2054,10 +2059,8 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
       // A restart opens a new window, so words read before it have no visit here. They were said: drop the ends of
       // the gap that an earlier pass read, and the gap with them when nothing is left.
       const start = obs[0]?.start ?? 0;
-      const readBefore = (w: number) => {
-        const span = readAyah.get(ayahOf[w]);
-        return !!span && span.frameTo <= start && span.wordFrom <= w && w <= span.wordTo;
-      };
+      // Per word, not per ayah: the ayah's span also grows from reads after the restart and would hide this one.
+      const readBefore = (w: number) => (readWordEnd.get(w) ?? Infinity) <= start;
       while (gap.word <= gap.last && readBefore(gap.word)) gap.word = nextWord(gap.word);
       while (gap.last > gap.word && readBefore(gap.last)) gap.last = prevWord(gap.last);
       if (gap.word > gap.last) return void (gap = null);

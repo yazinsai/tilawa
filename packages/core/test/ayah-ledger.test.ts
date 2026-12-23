@@ -207,13 +207,13 @@ describe("a ledger skip and a seam skip on one unread run", () => {
 });
 
 describe("a skip after a restart", () => {
-  /** Recite the listed words of surah 1 in this order, locking each one, with posteriors on the phones said. */
-  const recite = (plan: { ayah: number; words?: number[] }[]) => {
+  /** Recite the listed words of one surah in this order, locking each one, with posteriors on the phones said. */
+  const recite = (plan: { ayah: number; words?: number[] }[], surah = 1, from = 1, to = 7) => {
     const phonemes = [];
     const locks: WordRef[] = [];
     let frame = 0;
     for (const part of plan) {
-      for (const word of words(1, part.ayah)) {
+      for (const word of words(surah, part.ayah)) {
         if (part.words && !part.words.includes(word.word)) continue;
         const text = index.phonemes.slice(word.start, word.end);
         if (!text) continue;
@@ -221,15 +221,15 @@ describe("a skip after a restart", () => {
           phonemes.push({ p, start: frame, end: frame + 2, conf: 0.99 });
           frame += 3;
         }
-        locks.push({ surah: 1, ayah: part.ayah, word: word.word });
+        locks.push({ surah, ayah: part.ayah, word: word.word });
       }
     }
     const evidence = withPosteriors(index, { inventory: index.inventoryId, frameMs: 20, phonemes });
-    const checker = createChecker(index, { passage: { from: w(1, 1, 1), to: w(1, 7, 1) } });
+    const checker = createChecker(index, { passage: { from: w(surah, from, 1), to: w(surah, to, 1) } });
     const events = [];
     let at = 0;
     for (const lock of locks) {
-      const word = words(1, lock.ayah).find((x) => x.word === lock.word)!;
+      const word = words(surah, lock.ayah).find((x) => x.word === lock.word)!;
       const n = word.end - word.start;
       const slice = evidence.phonemes.slice(at, at + n);
       at += n;
@@ -238,7 +238,7 @@ describe("a skip after a restart", () => {
       const f1 = slice.at(-1)!.end + 1;
       const pos: PositionEvent = {
         type: "position", v: 1, timeMs: f1 * 20, referenceVersion: index.version, expected: lock, state: "locked",
-        observed: [{ word: lock, span: { start: w(1, lock.ayah, 1), end: lock }, confidence: 1, cost: 0, per: 0 }],
+        observed: [{ word: lock, span: { start: w(surah, lock.ayah, 1), end: lock }, confidence: 1, cost: 0, per: 0 }],
       };
       events.push(...checker.push({
         inventory: evidence.inventory, frameMs: 20, phonemes: slice,
@@ -249,8 +249,8 @@ describe("a skip after a restart", () => {
     return events.filter((e) => e.state === "confirmed").map((e) => `${e.state} ${e.errorClass} ${key(e.location)}`);
   };
 
-  const skips = (plan: { ayah: number; words?: number[] }[]) =>
-    recite(plan).filter((e) => e.startsWith("confirmed skipped_passage"));
+  const skips = (plan: { ayah: number; words?: number[] }[], surah = 1, from = 1, to = 7) =>
+    recite(plan, surah, from, to).filter((e) => e.startsWith("confirmed skipped_passage"));
 
   it("starts the skip at the first unread word, not at words read before a restart", () => {
     // 1:4:1–2 read, back to 1:3, then on to 1:5: only 1:4:3 was never said.
@@ -278,5 +278,13 @@ describe("a skip after a restart", () => {
   it("still reports an unread ayah after one read in full before a restart", () => {
     // 1:4 read in full, back to 1:3, then on to 1:6: 1:5 was never said.
     expect(skips([{ ayah: 1 }, { ayah: 2 }, { ayah: 3 }, { ayah: 4 }, { ayah: 3 }, { ayah: 6 }, { ayah: 7 }])).toEqual(["confirmed skipped_passage 1:5:1"]);
+  });
+
+  it("goes by each word read before a restart, not by the ayah's span", () => {
+    // 7:60 read in full, back to 7:59, then on to 7:61: a later pass also grows 7:60's span past the restart.
+    expect(recite([{ ayah: 59 }, { ayah: 60 }, { ayah: 59 }, { ayah: 61 }, { ayah: 62 }], 7, 59, 62)).toEqual([]);
+    // 7:60:1-4 read, back to 7:59, then on to 7:61: only 7:60:5 onward was never said.
+    expect(skips([{ ayah: 59 }, { ayah: 60, words: [1, 2, 3, 4] }, { ayah: 59 }, { ayah: 61 }, { ayah: 62 }], 7, 59, 62))
+      .toEqual(["confirmed skipped_passage 7:60:5"]);
   });
 });
