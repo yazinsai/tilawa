@@ -29,6 +29,8 @@ export interface SessionPolicy {
   confirm?: CheckerPolicy["confirm"];
   /** Opt in to earlier confirmation of omissions in a declared passage once this many later words are heard correctly. */
   confirmOmission?: CheckerPolicy["confirmOmission"];
+  /** Opt in to a verdict at `end()` on the last word of a declared take, from what was heard for it. */
+  judgeLastWord?: CheckerPolicy["judgeLastWord"];
   /** Below this mean decoder confidence an error ends `uncertain`. Default 0.6. */
   minConfidence?: number;
   /**
@@ -148,7 +150,7 @@ export function createEngine(options: EngineOptions): Engine {
       phrases,
       policy: {
         countResolved: policy.countSelfCorrections ?? false, confirm: policy.confirm, minConfidence: policy.minConfidence, refinements: policy.refinements,
-        confirmOmission: policy.confirmOmission,
+        confirmOmission: policy.confirmOmission, judgeLastWord: policy.judgeLastWord,
       },
       ...(passage && { passage }),
       ...(policy.pronunciation
