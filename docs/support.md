@@ -86,6 +86,8 @@ If you install a different onnxruntime-web version, either serve its files yours
 
 Runs on the iOS simulator and the Android emulator with Expo SDK 58, React Native 0.88.1 (new architecture, Hermes) and `onnxruntime-react-native` 1.24.3, once the build fixes below are in.
 
+Community module: [react-native-tilawa](https://github.com/ikismail/react-native-tilawa) (Expo) adds a microphone stream, persistent model storage, React hooks and a config plugin with the build fixes below. It is maintained separately and not tested by Tilawa.
+
 ### Building onnxruntime-react-native 1.24.3
 
 `onnxruntime-react-native` 1.24.3 needs four fixes to build and load on current React Native. They are upstream problems, not `@tilawa/core`'s. Drop each one once upstream fixes it. The Tilawa reference app applies all four from one Expo config plugin (`plugins/with-ort.js`), without patching `node_modules`. The snippets below are taken from it.
