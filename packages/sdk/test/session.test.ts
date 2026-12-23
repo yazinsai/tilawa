@@ -112,6 +112,27 @@ describe("sessions", () => {
     expect(summary(run(true).mistakes)).toEqual(["resolved wrong_word 2:255:23"]);
   });
 
+  it("say ayahs came in the wrong order only when the policy asks", async () => {
+    const e = await engine();
+    const start = find(w(1, 1, 1)).start;
+    const [fifth, sixth, seventh] = [5, 6, 7].map((ayah) => find(w(1, ayah, 1)).start);
+    // Al-Fatiha recited 1, 2, 3, 4, 6, 5, 7.
+    const swapped: Edit[] = [
+      { kind: "del", at: fifth - start, count: sixth - fifth },
+      { kind: "ins", at: seventh - start, text: index.phonemes.slice(fifth, sixth) },
+    ];
+    const recite = (outOfOrder?: boolean) => {
+      const s = e.startMemorization({ surah: 1, fromAyah: 1, toAyah: 7 }, { outOfOrder });
+      const out: EngineEvent[] = [];
+      for (const c of syntheticFixture(index, { id: "order", from: w(1, 1, 1), to: w(1, 7, 9), edits: swapped, chunkSize: 2 }).evidence) out.push(...s.pushEvidence(c));
+      out.push(...s.endEvidence());
+      return out.filter((x): x is CheckerEvent => x.type === "checker");
+    };
+    expect(recite().at(-1)).toMatchObject({ state: "resolved", errorClass: "skipped_passage", location: w(1, 5, 1) });
+    expect(recite().some((x) => x.outOfOrder)).toBe(false);
+    expect(recite(true).at(-1)).toMatchObject({ state: "resolved", errorClass: "skipped_passage", location: w(1, 5, 1), outOfOrder: true });
+  });
+
   it("give the same events however the evidence is chunked", async () => {
     const e = await engine();
     const wrong: Edit[] = [

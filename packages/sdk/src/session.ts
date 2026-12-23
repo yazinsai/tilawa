@@ -29,6 +29,8 @@ export interface SessionPolicy {
   confirm?: CheckerPolicy["confirm"];
   /** Opt in to earlier confirmation of omissions in a declared passage once this many later words are heard correctly. */
   confirmOmission?: CheckerPolicy["confirmOmission"];
+  /** Opt in to a second `resolved` event, with `outOfOrder: true`, when skipped ayahs were recited in the wrong order. */
+  outOfOrder?: boolean;
   /** Below this mean decoder confidence an error ends `uncertain`. Default 0.6. */
   minConfidence?: number;
   /**
@@ -149,6 +151,7 @@ export function createEngine(options: EngineOptions): Engine {
       policy: {
         countResolved: policy.countSelfCorrections ?? false, confirm: policy.confirm, minConfidence: policy.minConfidence, refinements: policy.refinements,
         confirmOmission: policy.confirmOmission,
+        outOfOrder: policy.outOfOrder,
       },
       ...(passage && { passage }),
       ...(policy.pronunciation
