@@ -31,7 +31,7 @@ export interface PronunciationConfig {
   /** A shadda is dropped below this peak P(geminated) and this duration ratio together. Default 0.25 / 0.85. */
   gemProbBelow?: number;
   gemRatioBelow?: number;
-  /** A tajweed site is missed below this active-window probability of its expected class. Default 0.2. */
+  /** A tajweed site is missed below this active-window probability of its expected class. Default 0.2; the word verifier uses 0.5 for ghunna. */
   articulatoryBelow?: number;
 }
 

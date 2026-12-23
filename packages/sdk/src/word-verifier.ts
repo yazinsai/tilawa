@@ -50,7 +50,7 @@ const MIN_CROP_10MS = 16;
 const MAX_CROP_10MS = 380;
 const CROP_PAD_10MS = 6;
 const DEFAULT_SHIFT_10MS = 8;
-const GEM_SPAN_PAD_20MS = 4;
+const HOLD_SPAN_PAD_20MS = 4;
 const MAX_DROP_GAP_20MS = 20; // 400 ms or less between consonants to avoid scoring interruptions
 const DROP_VOWEL_LOGP = -2.5; // a peak above ~8% is enough to veto a deletion
 const MIN_LOCAL_DROP_LLR = 2; // require local support even when the early head is very confident
@@ -396,6 +396,8 @@ export function createWordVerifier(spec: WordVerifierSpec, backend: InferenceBac
       const aux = index.aux;
       if (!aux) return results;
       const artBelow = cfg.articulatoryBelow ?? 0.20;
+      // A held nasal peaks near 1 somewhere in its span, so a peak under one half means it was more likely not held.
+      const heldBelow = cfg.articulatoryBelow ?? 0.5;
 
       for (let ci = 0; ci < curText.length; ci++) {
         const ch = curText[ci];
@@ -404,21 +406,23 @@ export function createWordVerifier(spec: WordVerifierSpec, backend: InferenceBac
         const a20 = Math.max(0, Math.min(t20 - 1, a20Raw));
         const b20 = Math.max(a20 + 1, Math.min(t20, b20Raw));
         const nF = b20 - a20;
+        // The evidence can peak beside the CTC spike: a held consonant sounds before its release, a qalqalah bounces
+        // after its letter. Split blank gaps at the midpoint so the neighboring sound cannot supply the evidence.
+        const k = curStart + ci;
+        const left = k > 0 ? Math.floor((a20 + spans[k - 1][1]) / 2) : 0;
+        const right = k + 1 < spans.length ? Math.ceil((b20 + spans[k + 1][0]) / 2) : t20;
+        const start = Math.max(left, a20 - HOLD_SPAN_PAD_20MS);
+        const end = Math.min(right, b20 + HOLD_SPAN_PAD_20MS);
+        const peak = (probAt: (t: number) => number) => {
+          let p = 0;
+          for (let t = start; t < end; t++) p = Math.max(p, probAt(t));
+          return p;
+        };
 
         if (gemLogits && !ALL_VOWELS.has(ch) && aux.gem[refPos] === "1") {
           // Cross-word assimilation only applies when the words are joined.
           const pausedIdgham = ci === 0 && site.boundary.pausedBefore && index.isolatedWordForms?.[site.wi]?.startsWith(ch);
-          const k = curStart + ci;
-          // A held consonant can peak beside its CTC spike. Split blank gaps at the
-          // midpoint so the neighboring sound cannot supply the evidence.
-          const left = k > 0 ? Math.floor((a20 + spans[k - 1][1]) / 2) : 0;
-          const right = k + 1 < spans.length ? Math.ceil((b20 + spans[k + 1][0]) / 2) : t20;
-          const start = Math.max(left, a20 - GEM_SPAN_PAD_20MS);
-          const end = Math.min(right, b20 + GEM_SPAN_PAD_20MS);
-          let pGem = 0;
-          for (let t = start; t < end; t++) {
-            pGem = Math.max(pGem, sigmoid(gemLogits[t * 2 + 1] - gemLogits[t * 2]));
-          }
+          const pGem = peak(t => sigmoid(gemLogits[t * 2 + 1] - gemLogits[t * 2]));
           // Long holds and word boundaries need stronger evidence of an omission.
           const gemBelow = cfg.gemProbBelow ?? (ci > 0 && end - start <= 5 ? 0.12 : 0.005);
           if (!pausedIdgham && pGem < gemBelow) {
@@ -440,10 +444,12 @@ export function createWordVerifier(spec: WordVerifierSpec, backend: InferenceBac
         if (tafLogits && (ch === "ر" || ch === "ل")) {
           const expectedTaf = effectiveArticulatoryClass(index, "tafkheem", site.wi, refPos, site.boundary);
           const rawTaf = Number(aux.tafkheem[refPos]);
+          const heavyAt = (t: number) => softmax3At(tafLogits, t)[2];
+          const peakHeavy = peak(heavyAt);
           let sumHeavy = 0;
-          for (let t = a20; t < b20; t++) sumHeavy += softmax3At(tafLogits, t)[2];
+          for (let t = a20; t < b20; t++) sumHeavy += heavyAt(t);
           const pHeavy = sumHeavy / nF;
-          if (expectedTaf === 2 && pHeavy < artBelow) {
+          if (expectedTaf === 2 && peakHeavy < artBelow) {
             results.push({
               wi: site.wi,
               occurrence: site.occurrence,
@@ -452,7 +458,7 @@ export function createWordVerifier(spec: WordVerifierSpec, backend: InferenceBac
                 errorClass: "tafkheem",
                 state: judgeState,
                 confidence: site.confidence,
-                score: 1 - pHeavy,
+                score: 1 - peakHeavy,
                 expected: ARTICULATORY_CLASSES.tafkheem[2],
                 observed: ARTICULATORY_CLASSES.tafkheem[0],
               },
@@ -478,10 +484,8 @@ export function createWordVerifier(spec: WordVerifierSpec, backend: InferenceBac
         if (ghLogits && NASALS.has(ch)) {
           const expectedGh = effectiveArticulatoryClass(index, "ghunna", site.wi, refPos, site.boundary);
           if (expectedGh === 2) {
-            let sumHeld = 0;
-            for (let t = a20; t < b20; t++) sumHeld += softmax3At(ghLogits, t)[2];
-            const pHeld = sumHeld / nF;
-            if (pHeld < artBelow) {
+            const pHeld = peak(t => softmax3At(ghLogits, t)[2]);
+            if (pHeld < heldBelow) {
               results.push({
                 wi: site.wi,
                 occurrence: site.occurrence,
@@ -503,9 +507,7 @@ export function createWordVerifier(spec: WordVerifierSpec, backend: InferenceBac
         if (qalLogits && QALQALAH_LETTERS.has(ch)) {
           const expectedQal = effectiveArticulatoryClass(index, "qalqalah", site.wi, refPos, site.boundary);
           if (expectedQal === 1 || expectedQal === 2) {
-            let sumPresent = 0;
-            for (let t = a20; t < b20; t++) sumPresent += 1 - softmax3At(qalLogits, t)[0];
-            const pQal = sumPresent / nF;
+            const pQal = peak(t => 1 - softmax3At(qalLogits, t)[0]);
             if (pQal < Math.min(artBelow, 0.18)) {
               results.push({
                 wi: site.wi,
