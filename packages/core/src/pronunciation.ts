@@ -207,11 +207,34 @@ export function scoreDurationSlip(r: DurationRatio, conf: number | undefined, cf
 export interface WordBoundaryState {
   pausedBefore: boolean;
   pausedAfter: boolean;
-  /** Short vowel (`a`/`i`/`u`) heard immediately after the word's final phone (wasl or rawm). */
+  /** Short vowel (`a`/`i`/`u`) heard as, or immediately after, the word's final phone (wasl or rawm). */
   waslVowel?: string;
 }
 
 const IDGHAM_GHUNNA = "ينمو";
+const QALQALAH_LETTERS = "قطبجد";
+
+/** Where a mid-ayah word's last consonant sits when its final short vowel is dropped at a stop; -1 when nothing is dropped. */
+function pausalFinal(index: ReferenceIndex, wi: number): number {
+  const w = index.words[wi];
+  const connected = index.phonemes.slice(w.start, w.end);
+  const pausal = index.waqfForms?.[wi]?.[0] ?? connected;
+  // A changed ending (ة read as ه, tanween fath read as alif) keeps none of the connected consonant.
+  return pausal.length && connected.startsWith(pausal) ? w.start + pausal.length - 1 : -1;
+}
+
+/**
+ * Tafkheem class of a ra made sakin by a stop, from the sounds before it: 2 heavy, null light, and 0 (not judged) where
+ * both are read, i.e. a kasra then a sakin heavy letter (مِصْر, ٱلْقِطْر).
+ */
+function stoppedRaClass(form: string): number | null {
+  const before = form.at(-2) ?? "";
+  if ("auAU".includes(before)) return 2;
+  if ("iIي".includes(before)) return null;
+  const vowel = form.at(-3) ?? "";
+  if ("auAU".includes(vowel)) return 2;
+  return "خصضغطقظ".includes(before) ? 0 : null;
+}
 
 /**
  * Expected `ref-v3` articulatory class for a phoneme given what the reciter actually did at its word boundaries
@@ -236,8 +259,14 @@ export function effectiveArticulatoryClass(
   const isAyahFirst = wi === layout.ayahFirst[ai];
   const isAyahLast = wi === layout.ayahLast[ai];
 
+  // Stopping inside the ayah: the last consonant loses its vowel and takes its pausal class.
+  const stopsMidAyah = !isAyahLast && boundary.pausedAfter && boundary.waslVowel === undefined
+    && refPos === pausalFinal(index, wi);
+
   if (head === "ghunna") {
     if (raw === 2) {
+      // Doubled only by joining (مِن مَّا): starting on the word leaves a single letter.
+      if (isWordFirst && boundary.pausedBefore && index.isolatedWordForms?.[wi]?.startsWith(index.phonemes[refPos])) return null;
       if (!isAyahLast && isWordLast && aux.gem[refPos] !== "1" && boundary.pausedAfter) return null;
       return 2;
     }
@@ -251,6 +280,12 @@ export function effectiveArticulatoryClass(
       }
     }
     return null;
+  }
+
+  if (stopsMidAyah) {
+    const ch = index.phonemes[refPos];
+    if (head === "qalqalah" && QALQALAH_LETTERS.includes(ch)) return 2;
+    if (head === "tafkheem" && ch === "ر") return stoppedRaClass(index.phonemes.slice(w.start, refPos + 1));
   }
 
   if (!raw) return null;

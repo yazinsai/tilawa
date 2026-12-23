@@ -3003,6 +3003,10 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
     return silMs !== null && silMs >= 80 ? undefined : b.p;
   };
 
+  /** The short vowel the reciter ended the word on: its written one when that was heard, else one right after it. */
+  const endingVowel = (alignedObs: readonly Heard[], wi: number, span: { lastObs: number; lastRef: number }): string | undefined =>
+    span.lastRef === words[wi].end - 1 && "aiu".includes(ref[span.lastRef]) ? ref[span.lastRef] : waslVowelAfter(alignedObs, span.lastObs);
+
   const stepWordSpans = (alignedObs: readonly Heard[]) => {
     const diagSteps: { ref: number; obs: number; wi: number }[] = [];
     const wordSpans = new Map<number, { firstObs: number; lastObs: number; lastRef: number; prevLastObs: number; nextFirstObs: number }>();
@@ -3222,7 +3226,7 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
         const boundary: WordBoundaryState = {
           pausedBefore: span.prevLastObs < 0 || isPausedBetween(alignedObs, span.prevLastObs, span.firstObs, isAyahFirst ? 80 : 160, isAyahFirst ? 160 : 200),
           pausedAfter: span.nextFirstObs < 0 ? final : isPausedBetween(alignedObs, span.lastObs, span.nextFirstObs, isAyahLast ? 80 : 160, isAyahLast ? 160 : 200),
-          waslVowel: waslVowelAfter(alignedObs, span.lastObs),
+          waslVowel: endingVowel(alignedObs, wi, span),
         };
         const prevAt = !boundary.pausedBefore && wi > 0 && words[wi - 1].surah === words[wi].surah ? heardAt.get(wi - 1) : undefined;
         const nextAt = !boundary.pausedAfter && wi + 1 < words.length && words[wi + 1].surah === words[wi].surah ? heardAt.get(wi + 1) : undefined;
@@ -3320,7 +3324,7 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
       const boundary: WordBoundaryState = {
         pausedBefore: span.prevLastObs < 0 || isPausedBetween(alignedObs, span.prevLastObs, span.firstObs, isAyahFirst ? 80 : 160, isAyahFirst ? 160 : 200),
         pausedAfter: span.nextFirstObs < 0 ? final : isPausedBetween(alignedObs, span.lastObs, span.nextFirstObs, isAyahLast ? 80 : 160, isAyahLast ? 160 : 200),
-        waslVowel: waslVowelAfter(alignedObs, span.lastObs),
+        waslVowel: endingVowel(alignedObs, s.wi, span),
       };
       for (const head of ["tafkheem", "ghunna", "qalqalah"] as ArticulatoryHead[]) {
         const label = effectiveArticulatoryClass(index, head, s.wi, s.ref, boundary);
