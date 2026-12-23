@@ -31,6 +31,11 @@ import type { ArticulatoryHead, PronunciationConfig, PronunciationJudgment, Word
 export interface CheckerPolicy {
   /** When a suspected wrong or added word is confirmed: after `ms` (2–3 s), or once the next word has begun. Default 2500 ms. */
   confirm?: { after: "delay"; ms: number } | { after: "next-word" };
+  /**
+   * In a declared passage, confirm a sure omission early once at least this many later words are heard correctly.
+   * `afterWords` must be a positive integer. The usual two-ayah and end-of-session deadlines still apply.
+   */
+  confirmOmission?: { afterWords: number };
   /** Whether resolved errors (self-corrections, recovered skips) count as mistakes. Default false. */
   countResolved?: boolean;
   /** Mean decoder confidence over an error's phonemes below which it ends `uncertain`, never `confirmed`. Default 0.6. */
@@ -60,10 +65,9 @@ export interface CheckerRefinements {
   /**
    * **On by default** (set `false` to turn off).
    * Say an omission is due once the reciter has read on past it, ahead of its confirmation: its `suspected` event is
-   * sent again with `due: true` ({@link CheckerEvent.due}). In a declared passage, when it is sure, the confirmation
-   * delay has passed since it was suspected, the alignment ends after it, and two words after it were heard right,
-   * both begun after the suspicion. Free recitation sends none: it follows the tracker, whose place can still move to
-   * the other copy of a repeated passage. Confirmation keeps rc.1's rule (two ayahs on, or the end), so `confirmed`
+   * sent again with `due: true` ({@link CheckerEvent.due}). In a declared passage, this waits for a sure omission
+   * and two correctly aligned later words. Free recitation sends none: it follows the tracker, whose place can still move to
+   * the other copy of a repeated passage. Confirmation defaults to two ayahs on or the end, so `confirmed`
    * stays final: a reader who goes back and says the word before then corrected themselves, and it ends `resolved`.
    * `false` sends no `due` event.
    */
@@ -402,6 +406,11 @@ function copyTextOf(index: ReferenceIndex): ReadonlySet<number> {
 export function createChecker(index: ReferenceIndex, options: CheckerOptions = {}): Checker {
   const policy = options.policy ?? {};
   const confirm = policy.confirm ?? { after: "delay", ms: 2500 };
+  const afterOmissionWords = policy.confirmOmission?.afterWords;
+  if (policy.confirmOmission !== undefined &&
+    (afterOmissionWords === undefined || !Number.isSafeInteger(afterOmissionWords) || afterOmissionWords < 1)) {
+    throw new RangeError("confirmOmission.afterWords must be a positive integer");
+  }
   const refine = policy.refinements ?? {};
   const omissionDue = refine.omissionDue !== false;
   const minConfidence = policy.minConfidence ?? 0.6;
@@ -2554,7 +2563,7 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
    * itself is already locked past the gap; 500 ms otherwise). For a single omitted word, wait up to 300 ms once 2
    * words after it are heard right (with at least 1 begun after suspicion, or the tracker past it) and `sureOf(o)`.
    */
-  const readOnPast = (o: Open, visits: Visit[]): boolean => {
+  const readOnPast = (o: Open, visits: Visit[], minimumWords = 2): boolean => {
     const skip = o.issue.cls === "skipped_passage";
     const tail = visits.at(-1);
     if (!tail || tail.word <= o.issue.last) return false;
@@ -2569,11 +2578,11 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
     if (skip) {
       const delay = confirm.after === "delay" && !trackerPast ? Math.min(confirm.ms, 500) : 0;
       if (nowMs - o.sinceMs < delay) return false;
-      return after.size >= 2 && sureOf(o);
+      return after.size >= minimumWords && sureOf(o);
     }
     const delay = confirm.after === "delay" ? Math.min(confirm.ms, 300) : 0;
     if (nowMs - o.sinceMs < delay) return false;
-    return after.size >= 2 && (afterSince.size >= 1 || trackerPast) && sureOf(o);
+    return after.size >= minimumWords && (afterSince.size >= 1 || trackerPast) && sureOf(o);
   };
 
   /**
@@ -2822,10 +2831,14 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
       // The session ended first. A declared passage (or a latched free one, with `finaliseFree`) confirms once a later
       // word was recited right; otherwise it ends uncertain.
       else if (final) decide(o, out, "uncertain");
-      // refinements.omissionDue: the reciter has read on past it; say so now, ahead of the two-ayah confirmation.
-      else if (omission && omissionDue && !o.due && declared && !latched && judged && readOnPast(o, judged.visits)) {
-        o.due = true;
-        out.push(event(o, "suspected"));
+      else if (omission && declared && !latched && judged) {
+        if (afterOmissionWords !== undefined && readOnPast(o, judged.visits, afterOmissionWords)) {
+          decide(o, out);
+        } else if (omissionDue && !o.due && readOnPast(o, judged.visits)) {
+          // The reader has read on past the omission. Send the early signal while the decision stays open.
+          o.due = true;
+          out.push(event(o, "suspected"));
+        }
       }
     }
     if (latched && passage) {

@@ -21,6 +21,7 @@ export const EXPLAIN: Record<ErrorClass, { label: string; text: string }> = {
   consonant_zha_dhal: { label: t("Letter (ظ / ذ / ض)", "مخرج (ظ / ذ / ض)"), text: t("Check the pronunciation of ظ / ذ / ض.", "راجع النطق بين ظ و ذ و ض.") },
   consonant_kha_ha: { label: t("Letter (خ / ح / غ)", "مخرج (خ / ح / غ)"), text: t("Check the pronunciation of خ / ح / غ.", "راجع النطق بين خ و ح و غ.") },
   consonant_shin_sin: { label: t("Letter (ش / س)", "مخرج (ش / س)"), text: t("Check the pronunciation between ش and س.", "راجع النطق بين ش و س.") },
+  consonant_other: { label: t("Different consonant", "حرف مختلف"), text: t("A consonant sounded different in this word.", "بدا أحد حروف هذه الكلمة مختلفًا.") },
   missing_shadda: { label: t("Shadda", "شدّة"), text: t("A doubled letter (shadda) sounded shortened here.", "بدت الشدّة مخففة في هذه الكلمة.") },
   madd_natural: { label: t("Madd", "مد"), text: t("This stretch (madd) sounded shorter than required.", "بدا المد أقصر من المقدار المطلوب.") },
   tafkheem: { label: t("Tafkheem", "تفخيم / ترقيق"), text: t("Check the heaviness or lightness of ر / ل here.", "راجع تفخيم أو ترقيق الراء أو اللام هنا.") },

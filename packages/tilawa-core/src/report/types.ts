@@ -30,6 +30,8 @@ export interface ReportPassage {
   surah: number;
   fromAyah: number;
   toAyah: number;
+  /** The end surah, present for a cross-surah passage. */
+  toSurah?: number;
 }
 
 export type IncidentKind =

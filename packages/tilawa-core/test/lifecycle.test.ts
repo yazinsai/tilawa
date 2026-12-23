@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { loadReferenceIndex, SDK_VERSION, SessionEndedError } from "../src/index.js";
-import type { EngineEvent, PositionEvent, ReferenceAssetV3, SessionPolicy } from "../src/index.js";
+import type { EngineEvent, MemorizationRange, PositionEvent, ReferenceAssetV3, SessionPolicy, WordRef } from "../src/index.js";
 import { loadNodeModel } from "../src/node.js";
 import { syntheticFixture } from "./fixtures/synthetic.js";
 import { asset, tinyDir, tinyTilawa, tinyV2Dir, wav } from "./helpers.js";
@@ -75,6 +75,51 @@ describe("session lifecycle (contract §3)", () => {
     expect(s.mode).toBe("memorization");
     expect(s.passage).toMatchObject({ surah: 18, fromAyah: 60, toAyah: 70, from: { surah: 18, ayah: 60, word: 1 } });
     expect(tilawa.startFreeRecitation().passage).toBeNull();
+  });
+
+  it("declares inclusive ayah endpoints across surahs while preserving the single-surah shape", () => {
+    const range: MemorizationRange = { from: { surah: 112, ayah: 4 }, to: { surah: 113, ayah: 1 } };
+    const s = tilawa.startMemorization(range);
+    expect(s.passage).toMatchObject({
+      surah: 112, fromAyah: 4, toSurah: 113, toAyah: 1,
+      from: { surah: 112, ayah: 4, word: 1 }, to: { surah: 113, ayah: 1 },
+    });
+    const single = tilawa.startMemorization({ surah: 112, fromAyah: 4, toAyah: 4 });
+    expect(single.passage).toMatchObject({ surah: 112, fromAyah: 4, toAyah: 4 });
+    expect(single.passage).not.toHaveProperty("toSurah");
+    expect(() => tilawa.startMemorization({ from: range.to, to: range.from })).toThrow(RangeError);
+    s.dispose();
+    single.dispose();
+  });
+
+  it("forwards optional omission confirmation to the checker through a public session", async () => {
+    const t = await tinyTilawa({ modelDir: tinyV2Dir });
+    const index = loadReferenceIndex(asset<ReferenceAssetV3>("ref-v3.json"));
+    const from = { surah: 2, ayah: 255, word: 1 };
+    const target = { surah: 2, ayah: 255, word: 23 };
+    const to = { surah: 2, ayah: 257, word: 5 };
+    const locate = (r: WordRef) => index.words.find(w => w.surah === r.surah && w.ayah === r.ayah && w.word === r.word)!;
+    const word = locate(target);
+    const { evidence } = syntheticFixture(index, {
+      id: "public-confirm-omission", from, to, chunkSize: 2,
+      edits: [{ kind: "del", at: word.start - locate(from).start, count: word.end - word.start }],
+    });
+    const passage = { surah: 2, fromAyah: 255, toAyah: 257 };
+    const confirmation = (policy?: SessionPolicy) => {
+      const s = t.startMemorization(passage, policy);
+      for (const chunk of evidence) s.pushEvidence(chunk);
+      s.endEvidence();
+      const mistake = s.mistakes().find(e => e.errorClass === "omitted_word");
+      s.dispose();
+      expect(mistake?.location).toEqual(target);
+      return mistake!.timeMs;
+    };
+    try {
+      expect(confirmation({ confirmOmission: { afterWords: 2 } })).toBeLessThan(confirmation());
+      expect(() => t.startMemorization(passage, { confirmOmission: { afterWords: 0 } })).toThrow(RangeError);
+    } finally {
+      await t.dispose();
+    }
   });
 
   it("locks on a declared opening word by default and distinguishes the wider search's cursor from its span start", async () => {

@@ -62,8 +62,9 @@ export function reportProblems(r: unknown): string[] {
     if (session.mode !== "free" && session.mode !== "memorization") e.push("session.mode must be free or memorization");
     const p = session.passage;
     if (p !== null) {
-      if (!isObj(p) || !isInt(p.surah, 1) || p.surah > 114 || !isInt(p.fromAyah, 1) || !isInt(p.toAyah, 1) || p.toAyah < p.fromAyah)
-        e.push("session.passage must be null or {surah, fromAyah, toAyah}");
+      if (!isObj(p) || !isInt(p.surah, 1) || p.surah > 114 || !isInt(p.fromAyah, 1) || !isInt(p.toAyah, 1) ||
+          (p.toSurah === undefined ? p.toAyah < p.fromAyah : !isInt(p.toSurah, p.surah + 1) || p.toSurah > 114))
+        e.push("session.passage must be null or contain a forward ayah range");
     }
     if (!isObj(session.policy)) e.push("session.policy must be an object");
     if (typeof session.startedAt !== "string" || !ISO_RE.test(session.startedAt)) e.push("session.startedAt is not an ISO timestamp");

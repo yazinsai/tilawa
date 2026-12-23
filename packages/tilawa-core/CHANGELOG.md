@@ -2,7 +2,12 @@
 
 ## Unreleased
 
-- **`providers` on Node.** `createTilawa({ providers })` from `@tilawa/core/node` passes the ONNX Runtime execution providers through (e.g. `["cuda", "cpu"]` on a Linux server), as React Native already does; the default stays `["cpu"]`. It applies to models loaded from a custom `storage`. `modelDir` and the default cache directory get it at the next engine promotion, which must also forward `providers` in `src/node.ts` (`loadNodeModel`, `loadNodeTier`).
+Engine re-vendored at `0d9c629c`.
+
+- **Cross-surah memorization.** `startMemorization({ from, to })` accepts inclusive ayah endpoints in mushaf order. Cross-surah sessions and reports include `toSurah`.
+- **Earlier omission confirmation.** In declared recitation, opt in with `confirmOmission: { afterWords: 2 }` to confirm a sure omission after two later words.
+- **Consonant substitutions.** Pronunciation Mode can report `consonant_other` for some evidence-backed letter substitutions outside the existing pronunciation pairs.
+- **`providers` on Node.** `createTilawa({ providers })` from `@tilawa/core/node` passes the primary model's ONNX Runtime execution providers through for `modelDir`, a custom `storage`, and cached models. The default is `["cpu"]`.
 
 ## 2.5.1
 

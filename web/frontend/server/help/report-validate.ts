@@ -117,9 +117,12 @@ function checkShape(r: Obj, need: (ok: boolean, code: string) => void) {
 
   const s = r.session;
   const p = isObj(s) ? s.passage : undefined;
+  const validPassage = p === null || (isObj(p) && isNum(p.surah) && Number.isInteger(p.surah) && p.surah >= 1 && p.surah <= 114 &&
+    isNum(p.fromAyah) && Number.isInteger(p.fromAyah) && p.fromAyah >= 1 && isNum(p.toAyah) && Number.isInteger(p.toAyah) && p.toAyah >= 1 &&
+    (p.toSurah === undefined ? p.toAyah >= p.fromAyah : isNum(p.toSurah) && Number.isInteger(p.toSurah) && p.toSurah > p.surah && p.toSurah <= 114));
   need(
     isObj(s) && typeof s.mode === "string" && MODES.has(s.mode) && isObj(s.policy) && isIso(s.startedAt) && isBool(s.vad) &&
-      (p === null || (isObj(p) && Number.isInteger(p.surah) && Number.isInteger(p.fromAyah) && Number.isInteger(p.toAyah))),
+      validPassage,
     "fields.session",
   );
 

@@ -39,7 +39,7 @@ Exported by `/web`, `/node` and `/react-native`. It loads the model and the Qura
 | `phrases` | `PhraseAsset` | the bundled `phrases-v1` | Non-Quran phrases said around a recitation (isti'adha, takbir, amin…). |
 | `model` | `LoadedModel` | loaded from the registry | A model you loaded yourself (`loadWebModel`, `loadNodeModel`, `loadNativeModel`). You keep ownership: `tilawa.dispose()` won't release it. |
 | `storage` | `ModelStorage` | Cache API (web), `fsStorage(cacheDir)` (Node), in memory (RN) | Where downloaded model bytes (and, on web and RN, the reference) are kept. |
-| `providers` | `string[]` | web `["wasm"]`; RN `["cpu"]` | ONNX execution providers, tried in order on web. Ignored on Node (CPU). |
+| `providers` | `string[]` | web `["wasm"]`; Node and RN `["cpu"]` | ONNX execution providers for the primary model, tried in order on web. |
 | `threads` | `number` | `1` | ONNX intra-op threads. On web, more than 1 only takes effect when the page is cross-origin isolated. |
 | `wasmPaths` | `string` | `<assetBase>runtime/ort/<onnxruntime-web version>/` | Web only. Where onnxruntime-web's `.wasm`/`.mjs` files are served. Ignored when you pass `model`; give it to `loadWebModel` instead. |
 | `onProgress` | `(p: LoadProgress) => void` | none | Load progress, see below. |
@@ -75,7 +75,7 @@ With `models: "v1"`, the tiers are the 1.0 models `spliced-clean@1-int8` (67,759
 ```ts
 interface Tilawa {
   startFreeRecitation(policy?: SessionPolicy): TilawaSession;
-  startMemorization(passage: MemorizationPassage, policy?: SessionPolicy): TilawaSession;
+  startMemorization(passage: MemorizationPassage | MemorizationRange, policy?: SessionPolicy): TilawaSession;
   listen(session: TilawaSession, options?: MicrophoneOptions): Promise<Microphone>;
   readonly capabilities: CapabilityEvent;
   readonly model: TilawaModelInfo;
@@ -85,6 +85,7 @@ interface Tilawa {
 
 - **`startFreeRecitation(policy?)`**: a session for recitation from anywhere in the Quran. The tracker finds the place.
 - **`startMemorization({ surah, fromAyah, toAyah }, policy?)`**: a session for a declared passage. The tracker stays in it while the reader is inside it, `position.expected` is the word the reader should be on, and mistakes are judged against the passage. A reader who reads on past `toAyah` is still followed, and the next ayah or two are checked as part of the recitation: call `end()` at the passage's end, or ignore events whose `location` is past it. Throws a `RangeError` for an empty or reversed passage.
+- **`startMemorization({ from, to }, policy?)`**: the same session with inclusive `{ surah, ayah }` endpoints, which can span surahs in mushaf order. In `session.passage`, `from` and `to` are the endpoint words. The ayah fields describe the same range, with `surah` as the start surah and `toSurah` present for a different end surah.
 - **`listen(session, options?)`**: web only. Opens the microphone and streams it into the session. On Node and React Native it rejects with `MicrophoneError("unavailable")`: push audio yourself.
 - **`capabilities`**: the `capabilities` event every session sends first.
 - **`model`**: `TilawaModelInfo` `{ id, version, sha256, tier, backend, fallbacks }`. `version`, `sha256` and `tier` are null for a passed-in model that isn't in the registry. `backend` is, for example, `onnxruntime-web/webgpu`. `fallbacks` says why each earlier web provider was skipped.
@@ -95,6 +96,7 @@ interface Tilawa {
 | Field | Default | Meaning |
 |---|---|---|
 | `confirm` | `{ after: "delay", ms: 2500 }` | When a suspected `wrong_word` or `added_word` is confirmed: a fixed delay after it, or `{ after: "next-word" }`, once the next word has begun. Missed words and skipped passages follow their own rule: see below. |
+| `confirmOmission` | omitted | In a declared passage, `{ afterWords: N }` can confirm a sure omission after `N` correctly heard later words. Use a positive safe integer. |
 | `minConfidence` | `0.6` | Below this mean decoder confidence over a mistake's phonemes, it ends `uncertain` instead of `confirmed`. |
 | `countSelfCorrections` | `false` | Whether `resolved` mistakes (self-corrections, recovered skips) count in `session.mistakes()`. |
 | `evidenceMs` | one model frame (40 ms) | The tracker and checker read evidence in cells of this much audio on a fixed grid, so events don't depend on how you chunk audio. Leave it alone unless you know why. |
@@ -102,7 +104,7 @@ interface Tilawa {
 
 `session.policy` is the resolved policy, with every default filled in (`ResolvedSessionPolicy`).
 
-**Missed words and skipped passages are confirmed later than other mistakes.** An `omitted_word` or `skipped_passage` is `suspected` about as fast as any mistake, but it is `confirmed` only once the reader is two ayahs past it, or when the session ends. Until then a reader who goes back and says what they left out ends it `resolved`. In a long ayah that wait can be tens of seconds. In a declared passage, the `suspected` event is sent again with `due: true` once the reader has read on past the gap: show it as a word still owed, and take it down if the same `id` later ends `resolved` or `uncertain`.
+By default, a sure `omitted_word` or `skipped_passage` confirms two ayahs later or at session end. Until confirmation, a reader can go back and say what they left out, resolving the mistake. In a declared passage, the `suspected` event can be sent again with `due: true` to signal that the reciter has read on past the gap. `confirmOmission` allows a final decision sooner, which shortens the time available to repair the omission. Uncertain omissions still require acoustic evidence to confirm.
 
 ### `MicrophoneOptions` and `Microphone` (web)
 
@@ -130,7 +132,7 @@ The microphone is opened mono, with echo cancellation, noise suppression and aut
 interface TilawaSession {
   readonly id: string;                      // uuid v4
   readonly mode: "memorization" | "free";
-  readonly passage: DeclaredPassage | null; // {surah, fromAyah, toAyah, from: WordRef, to: WordRef}
+  readonly passage: DeclaredPassage | null; // {surah, fromAyah, toAyah, toSurah?, from: WordRef, to: WordRef}
   readonly policy: Readonly<ResolvedSessionPolicy>;
   readonly capabilities: CapabilityEvent;
   readonly state: SessionState;             // "active" | "ending" | "ended" | "disposed"
@@ -291,7 +293,7 @@ Runtime-neutral: no Node built-ins, no ONNX Runtime import. Use it for types, or
 **Engine**
 
 - `createEngine(options: EngineOptions): Engine`: sessions from a loaded reference and model, without `createTilawa`'s loading. `EngineOptions` is `{ reference: ReferenceIndex, model: LoadedModel, phrases?, listener?: ListenerOptions, recordEvidence?, info?: { tier?, backend?, modelSha256? } }`. `Engine` has `capabilities`, `startFreeRecitation` and `startMemorization`.
-- Types: `Engine`, `EngineOptions`, `Session`, `TilawaSession`, `SessionState`, `SessionPolicy`, `ResolvedSessionPolicy`, `MemorizationPassage`, `DeclaredPassage`, `AudioTap`, `CapabilityEvent`, `EngineEvent`, `ListenerOptions`, `VadOptions`, and the `createTilawa` types `Tilawa`, `TilawaOptions`, `TilawaModelInfo`, `LoadProgress`, `Microphone`, `MicrophoneOptions`.
+- Types: `Engine`, `EngineOptions`, `Session`, `TilawaSession`, `SessionState`, `SessionPolicy`, `ResolvedSessionPolicy`, `MemorizationPassage`, `MemorizationRange`, `DeclaredPassage`, `AudioTap`, `CapabilityEvent`, `EngineEvent`, `ListenerOptions`, `VadOptions`, and the `createTilawa` types `Tilawa`, `TilawaOptions`, `TilawaModelInfo`, `LoadProgress`, `Microphone`, `MicrophoneOptions`.
 
 **Events**: `EVENT_SCHEMA_VERSION`, `ALL_CLASSES`, `MEMORIZATION_CLASSES`, `ayahsRecited`; types `CheckerEvent`, `CheckerState`, `ErrorClass`, `MemorizationErrorClass`, `PronunciationErrorClass`, `PositionEvent`, `PositionCandidate`, `TrackerState`, `WordRef`, `WordSpan`.
 

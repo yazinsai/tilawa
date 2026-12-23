@@ -66,7 +66,7 @@ const node: Platform<NodeTilawaOptions> = {
       }
     };
     if (o.modelDir) {
-      const model = await loadNodeModel(o.modelDir, { threads: o.threads });
+      const model = await loadNodeModel(o.modelDir, { threads: o.threads, providers: o.providers });
       await attachVerifier(model, o.modelDir);
       ctx.progress("model", 1, 1, true);
       return { model, info: infoFor(model, ctx.registry) };
@@ -87,7 +87,7 @@ const node: Platform<NodeTilawaOptions> = {
     const cacheDir = cacheDirOf(o);
     const { bytes, fromCache } = await fetchModel({ tier: ctx.tier, registry: ctx.registry, storage: fsStorage(cacheDir), fetch: ctx.fetch, onProgress });
     ctx.progress("model", bytes.length, bytes.length, fromCache);
-    const model = await loadNodeTier({ tier: ctx.tier, registry: ctx.registry, cacheDir, threads: o.threads });
+    const model = await loadNodeTier({ tier: ctx.tier, registry: ctx.registry, cacheDir, threads: o.threads, providers: o.providers });
     await attachVerifier(model);
     return { model, info: infoFor(model, ctx.registry) };
   },

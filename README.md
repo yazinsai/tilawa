@@ -64,11 +64,13 @@ When the app knows what the reciter is about to read, for example a page on scre
 ```ts
 const session = tilawa.startMemorization(
   { surah: 18, fromAyah: 60, toAyah: 70 },
-  { confirm: { after: "next-word" } }, // confirm a mistake once the next word starts (default: 2.5 s after it)
+  { confirm: { after: "next-word" } }, // confirm a wrong or added word after the next word starts
 );
 ```
 
 The tracker then stays inside the passage while the reciter reads it, and `position` events carry the word the reciter should be on (`expected`). Reading on past `toAyah` is still followed: call `end()` at the passage's end if that's where the session should stop.
+
+For a range across surahs, pass inclusive ayah endpoints such as `{ from: { surah: 112, ayah: 1 }, to: { surah: 114, ayah: 6 } }`. Set `confirmOmission: { afterWords: 2 }` in the session policy if you want a sure omission confirmed after two correctly heard later words.
 
 ## Node
 

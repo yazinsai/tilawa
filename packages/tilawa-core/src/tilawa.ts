@@ -15,7 +15,7 @@ import type { ReferenceFile } from "./defaults.js";
 import { ModelBudgetError, ModelIntegrityError, SessionEndedError, TilawaLoadError, abortError, isAbortError } from "./errors.js";
 import type { LoadStage } from "./errors.js";
 import { createEngine, internals } from "./session.js";
-import type { CapabilityEvent, EngineEvent, MemorizationPassage, SessionPolicy, TilawaSession } from "./session.js";
+import type { CapabilityEvent, EngineEvent, MemorizationPassage, MemorizationRange, SessionPolicy, TilawaSession } from "./session.js";
 import { sha256Hex } from "./util.js";
 import { createTelemetry } from "./telemetry.js";
 import type { Telemetry, TelemetryDefaults, TelemetryOptions } from "./telemetry.js";
@@ -118,7 +118,7 @@ export interface Microphone {
 
 export interface Tilawa {
   startFreeRecitation(policy?: SessionPolicy): TilawaSession;
-  startMemorization(passage: MemorizationPassage, policy?: SessionPolicy): TilawaSession;
+  startMemorization(passage: MemorizationPassage | MemorizationRange, policy?: SessionPolicy): TilawaSession;
   /** Microphone → session (web). Rejects with `MicrophoneError`. */
   listen(session: TilawaSession, options?: MicrophoneOptions): Promise<Microphone>;
   readonly capabilities: CapabilityEvent;

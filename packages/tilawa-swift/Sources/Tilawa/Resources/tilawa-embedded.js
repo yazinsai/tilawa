@@ -5121,6 +5121,10 @@ var Tilawa = (() => {
   function createChecker(index, options = {}) {
     const policy = options.policy ?? {};
     const confirm = policy.confirm ?? { after: "delay", ms: 2500 };
+    const afterOmissionWords = policy.confirmOmission?.afterWords;
+    if (policy.confirmOmission !== void 0 && (afterOmissionWords === void 0 || !Number.isSafeInteger(afterOmissionWords) || afterOmissionWords < 1)) {
+      throw new RangeError("confirmOmission.afterWords must be a positive integer");
+    }
     const refine = policy.refinements ?? {};
     const omissionDue = refine.omissionDue !== false;
     const minConfidence = policy.minConfidence ?? 0.6;
@@ -7036,7 +7040,7 @@ var Tilawa = (() => {
       for (const s of steps2) if (s.op === "diag" && s.obs >= issue.obsTo && index.wordAt(s.ref) === next && ref[s.ref] === obs[s.obs].p) n++;
       return n >= Math.min(ONSET, words[next].end - words[next].start);
     };
-    const readOnPast = (o, visits) => {
+    const readOnPast = (o, visits, minimumWords = 2) => {
       const skip = o.issue.cls === "skipped_passage";
       const tail = visits.at(-1);
       if (!tail || tail.word <= o.issue.last) return false;
@@ -7051,11 +7055,11 @@ var Tilawa = (() => {
       if (skip) {
         const delay2 = confirm.after === "delay" && !trackerPast ? Math.min(confirm.ms, 500) : 0;
         if (nowMs - o.sinceMs < delay2) return false;
-        return after.size >= 2 && sureOf(o);
+        return after.size >= minimumWords && sureOf(o);
       }
       const delay = confirm.after === "delay" ? Math.min(confirm.ms, 300) : 0;
       if (nowMs - o.sinceMs < delay) return false;
-      return after.size >= 2 && (afterSince.size >= 1 || trackerPast) && sureOf(o);
+      return after.size >= minimumWords && (afterSince.size >= 1 || trackerPast) && sureOf(o);
     };
     const parallelCandidates = (aligned) => {
       if (!frames || frames.startFrame < 0 || !parallels.size) return [];
@@ -7282,9 +7286,13 @@ var Tilawa = (() => {
         if (heldSlot(issue.word)) continue;
         if (due) decide(o, out);
         else if (final) decide(o, out, "uncertain");
-        else if (omission && omissionDue && !o.due && declared && !latched && judged && readOnPast(o, judged.visits)) {
-          o.due = true;
-          out.push(event(o, "suspected"));
+        else if (omission && declared && !latched && judged) {
+          if (afterOmissionWords !== void 0 && readOnPast(o, judged.visits, afterOmissionWords)) {
+            decide(o, out);
+          } else if (omissionDue && !o.due && readOnPast(o, judged.visits)) {
+            o.due = true;
+            out.push(event(o, "suspected"));
+          }
         }
       }
       if (latched && passage) {
@@ -7926,6 +7934,9 @@ var Tilawa = (() => {
   var MAX_DROP_GAP_20MS = 20;
   var DROP_VOWEL_LOGP = -2.5;
   var MIN_LOCAL_DROP_LLR = 2;
+  var WAW_FA_NEED = 5;
+  var ATTESTED_SWAP_NEED = 9;
+  var CONSONANTS5 = [..."\u0621\u0628\u062A\u062B\u062C\u062D\u062E\u062F\u0630\u0631\u0632\u0633\u0634\u0635\u0636\u0637\u0638\u0639\u063A\u0641\u0642\u0643\u0644\u0645\u0646\u0647\u0648\u064A"];
   var SHORT_VOWELS2 = /* @__PURE__ */ new Set(["a", "i", "u"]);
   var ALL_VOWELS = /* @__PURE__ */ new Set(["a", "i", "u", "A", "I", "U"]);
   var NASALS = /* @__PURE__ */ new Set(["\u0646", "\u0645", "\u06BA"]);
@@ -8038,6 +8049,32 @@ var Tilawa = (() => {
     }
     return { llr: bestPeak - expPeak, bestId };
   }
+  var swapCache = /* @__PURE__ */ new WeakMap();
+  function consonantSwaps(index, word) {
+    let cache6 = swapCache.get(index);
+    if (!cache6) {
+      cache6 = { words: new Set(index.words.map((w) => index.phonemes.slice(w.start, w.end))), swaps: /* @__PURE__ */ new Map() };
+      swapCache.set(index, cache6);
+    }
+    let swaps = cache6.swaps.get(word);
+    if (!swaps) {
+      swaps = [];
+      for (let at = 0; at < word.length; at++) {
+        const ch = word[at];
+        if (!CONSONANTS5.includes(ch) || word[at - 1] === ch || word[at + 1] === ch) continue;
+        for (const letter of CONSONANTS5) {
+          if (letter === ch || confusionClass(ch, letter)) continue;
+          const heard = word.slice(0, at) + letter + word.slice(at + 1);
+          const wawFa = at === 0 && (ch + letter === "\u0648\u0641" || ch + letter === "\u0641\u0648");
+          if (wawFa || cache6.words.has(heard)) {
+            swaps.push({ word: heard, at, letter, need: wawFa ? WAW_FA_NEED : ATTESTED_SWAP_NEED });
+          }
+        }
+      }
+      cache6.swaps.set(word, swaps);
+    }
+    return swaps;
+  }
   function createWordVerifier(spec, backend) {
     const charToId = /* @__PURE__ */ new Map();
     const idToChar = [""];
@@ -8133,6 +8170,25 @@ var Tilawa = (() => {
             const observed = curText.slice(0, position) + curText.slice(position + 1);
             if (site.isExactForm(observed)) continue;
             if (!bestSlip || llr > bestSlip.llr) bestSlip = { llr, errorClass: "short_vowel", observed };
+          }
+        }
+        const swaps = bestSlip || cfg.classes && !cfg.classes.includes("consonant_other") ? [] : consonantSwaps(index, curText);
+        if (swaps.length) {
+          const row = (t) => logProbs.subarray(t * VOCAB_SIZE, (t + 1) * VOCAB_SIZE);
+          const written = ctcNll(row, ids, 0, t20);
+          const alone = index.isolatedWordForms?.[site.wi] ?? curText;
+          let bestOver = 0;
+          for (const swap of swaps) {
+            const need = cfg.slipNeed ?? swap.need;
+            if (written < need) continue;
+            if (alone[swap.at] === swap.letter || alone[swap.at - curText.length + alone.length] === swap.letter) continue;
+            if (site.isExactForm(swap.word)) continue;
+            const heard = ids.slice();
+            heard[curStart + swap.at] = charToId.get(swap.letter);
+            const llr = written - ctcNll(row, heard, 0, t20);
+            if (llr < need || bestSlip && llr - need <= bestOver) continue;
+            bestOver = llr - need;
+            bestSlip = { llr, errorClass: "consonant_other", observed: swap.word };
           }
         }
         if (bestSlip) {
@@ -14967,10 +15023,19 @@ var Tilawa = (() => {
       ...capabilities(model.supported)
     };
     function declare(p) {
-      const words = (ayah) => index.words.filter((w) => w.surah === p.surah && w.ayah === ayah && w.end > w.start);
-      const first = words(p.fromAyah)[0];
-      const last = words(p.toAyah).at(-1);
-      if (!first || !last || p.toAyah < p.fromAyah) throw new RangeError(`No passage ${p.surah}:${p.fromAyah}-${p.toAyah}`);
+      const legacy = "surah" in p;
+      const { from, to } = legacy ? {
+        from: { surah: p.surah, ayah: p.fromAyah },
+        to: { surah: p.surah, ayah: p.toAyah }
+      } : p;
+      if (!from || !to) throw new RangeError("A memorization range needs both ayah endpoints");
+      const words = (ayah) => index.words.filter((w) => w.surah === ayah.surah && w.ayah === ayah.ayah && w.end > w.start);
+      const first = words(from)[0];
+      const last = words(to).at(-1);
+      if (!first || !last || to.surah < from.surah || to.surah === from.surah && to.ayah < from.ayah) {
+        const label = legacy ? `${p.surah}:${p.fromAyah}-${p.toAyah}` : `${from.surah}:${from.ayah}-${to.surah}:${to.ayah}`;
+        throw new RangeError(`No passage ${label}`);
+      }
       const ref = (w) => ({ surah: w.surah, ayah: w.ayah, word: w.word });
       return { from: ref(first), to: ref(last) };
     }
@@ -14986,7 +15051,8 @@ var Tilawa = (() => {
           countResolved: policy.countSelfCorrections ?? false,
           confirm: policy.confirm,
           minConfidence: policy.minConfidence,
-          refinements: policy.refinements
+          refinements: policy.refinements,
+          confirmOmission: policy.confirmOmission
         },
         ...passage && { passage },
         ...policy.pronunciation ? {
@@ -15214,6 +15280,7 @@ var Tilawa = (() => {
     return {
       countSelfCorrections: p.countSelfCorrections ?? DEFAULTS.policy.countSelfCorrections,
       confirm: p.confirm ? { ...p.confirm } : { ...DEFAULTS.policy.confirm },
+      ...p.confirmOmission && { confirmOmission: { ...p.confirmOmission } },
       minConfidence: p.minConfidence ?? DEFAULTS.policy.minConfidence,
       evidenceMs: p.evidenceMs ?? frameMs
     };
@@ -15241,7 +15308,15 @@ var Tilawa = (() => {
       },
       startMemorization(passage, policy) {
         const s = inner.startMemorization(passage, policy);
-        const declared = { surah: passage.surah, fromAyah: passage.fromAyah, toAyah: passage.toAyah, ...s.passage };
+        const { from, to } = s.passage;
+        const declared = {
+          surah: from.surah,
+          fromAyah: from.ayah,
+          toAyah: to.ayah,
+          from,
+          to,
+          ...from.surah !== to.surah && { toSurah: to.surah }
+        };
         return wrap(s, declared, resolvePolicy(policy, frameMs), capsOf(s), rate);
       },
       startFreeRecitation(policy) {
@@ -15900,8 +15975,8 @@ var Tilawa = (() => {
       if (session.mode !== "free" && session.mode !== "memorization") e.push("session.mode must be free or memorization");
       const p = session.passage;
       if (p !== null) {
-        if (!isObj(p) || !isInt(p.surah, 1) || p.surah > 114 || !isInt(p.fromAyah, 1) || !isInt(p.toAyah, 1) || p.toAyah < p.fromAyah)
-          e.push("session.passage must be null or {surah, fromAyah, toAyah}");
+        if (!isObj(p) || !isInt(p.surah, 1) || p.surah > 114 || !isInt(p.fromAyah, 1) || !isInt(p.toAyah, 1) || (p.toSurah === void 0 ? p.toAyah < p.fromAyah : !isInt(p.toSurah, p.surah + 1) || p.toSurah > 114))
+          e.push("session.passage must be null or contain a forward ayah range");
       }
       if (!isObj(session.policy)) e.push("session.policy must be an object");
       if (typeof session.startedAt !== "string" || !ISO_RE.test(session.startedAt)) e.push("session.startedAt is not an ISO timestamp");
@@ -16479,8 +16554,13 @@ var Tilawa = (() => {
   }
   function passageOf(p) {
     if (!p) return null;
-    if ("surah" in p) return { surah: p.surah, fromAyah: p.fromAyah, toAyah: p.toAyah };
-    return { surah: p.from.surah, fromAyah: p.from.ayah, toAyah: p.to.ayah };
+    const { surah, fromAyah, toAyah, toSurah } = "surah" in p ? p : {
+      surah: p.from.surah,
+      fromAyah: p.from.ayah,
+      toAyah: p.to.ayah,
+      toSurah: p.to.surah
+    };
+    return { surah, fromAyah, toAyah, ...toSurah !== void 0 && toSurah !== surah && { toSurah } };
   }
   function engineOf(caps, override = {}) {
     const at = caps.modelVersion.lastIndexOf("@");

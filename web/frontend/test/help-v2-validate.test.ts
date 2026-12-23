@@ -28,6 +28,11 @@ describe("validateReport (contract §6)", () => {
   test("extra fields are allowed", () => {
     expect(check((r) => ((r.future = { x: 1 }), (r.audio.extra = true)))).toEqual([]);
   });
+  test("accepts cross-surah passages in forward order", () => {
+    expect(check((r) => { r.session.passage = { surah: 112, fromAyah: 4, toSurah: 113, toAyah: 1 }; })).toEqual([]);
+    expect(check((r) => { r.session.passage = { surah: 112, fromAyah: 4, toSurah: 111, toAyah: 1 }; })).toContain("fields.session");
+    expect(check((r) => { r.session.passage = { surah: 112, fromAyah: 4, toAyah: 1 }; })).toContain("fields.session");
+  });
   test("canonical WAV header only", () => {
     expect(check(() => {}, makeWav(2000, { rate: 44100 }))).toContain("wav.header");
     expect(check(() => {}, makeWav(2000, { channels: 2 }))).toContain("wav.header");

@@ -47,7 +47,7 @@ export interface RecordableSession {
   /** Session-clock ms of audio received so far. */
   now(): number;
   readonly mode: "free" | "memorization";
-  /** Research sessions expose `{from, to}` word refs; the report wants `{surah, fromAyah, toAyah}`. Both are accepted. */
+  /** Accepts report passage coordinates or the research session's endpoint word refs. */
   readonly passage: ReportPassage | { from: WordRef; to: WordRef } | null;
   readonly policy?: SessionPolicy;
   readonly capabilities: CapabilityEvent;
@@ -574,8 +574,10 @@ function unref(t: unknown) {
 
 export function passageOf(p: RecordableSession["passage"]): ReportPassage | null {
   if (!p) return null;
-  if ("surah" in p) return { surah: p.surah, fromAyah: p.fromAyah, toAyah: p.toAyah };
-  return { surah: p.from.surah, fromAyah: p.from.ayah, toAyah: p.to.ayah };
+  const { surah, fromAyah, toAyah, toSurah } = "surah" in p ? p : {
+    surah: p.from.surah, fromAyah: p.from.ayah, toAyah: p.to.ayah, toSurah: p.to.surah,
+  };
+  return { surah, fromAyah, toAyah, ...(toSurah !== undefined && toSurah !== surah && { toSurah }) };
 }
 
 /**

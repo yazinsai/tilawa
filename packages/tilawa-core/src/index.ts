@@ -13,6 +13,7 @@ export type {
   EngineEvent,
   EngineOptions,
   MemorizationPassage,
+  MemorizationRange,
   ResolvedSessionPolicy,
   Session,
   Refinements,

@@ -93,8 +93,10 @@ def report_problems(r):
         p = session.get("passage", 0)
         if p is not None:
             if not (_obj(p) and _int(p.get("surah"), 1) and p["surah"] <= 114 and _int(p.get("fromAyah"), 1)
-                    and _int(p.get("toAyah"), 1) and p["toAyah"] >= p["fromAyah"]):
-                e.append("session.passage must be null or {surah, fromAyah, toAyah}")
+                    and _int(p.get("toAyah"), 1)
+                    and ((_int(p.get("toSurah"), p["surah"] + 1) and p["toSurah"] <= 114) if "toSurah" in p
+                         else p["toAyah"] >= p["fromAyah"])):
+                e.append("session.passage must be null or contain a forward ayah range")
         if not _obj(session.get("policy")):
             e.append("session.policy must be an object")
         if not isinstance(session.get("startedAt"), str) or not ISO.match(session["startedAt"]):

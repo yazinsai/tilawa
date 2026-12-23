@@ -134,7 +134,7 @@ interface TilawaReport {
   source: string;              // your app tag, 1-128 chars
   contributor?: string;        // optional pseudonymous id, 1-64 chars of [A-Za-z0-9_-]
   engine: { sdkVersion; modelId; modelVersion; modelSha256: string | null; referenceVersion; eventSchema: 1; tier?; backend? };
-  session: { mode: "free" | "memorization"; passage: { surah; fromAyah; toAyah } | null; policy; startedAt; vad: boolean };
+  session: { mode: "free" | "memorization"; passage: { surah; fromAyah; toAyah; toSurah? } | null; policy; startedAt; vad: boolean };
   audio: {
     format: "pcm_s16le"; sampleRate: 16000; channels: 1;
     startMs: number;           // session-clock time of the first sample in audio.wav

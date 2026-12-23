@@ -14,6 +14,7 @@ import { createEngine as createResearchEngine } from "./runtime/session.js";
 import type {
   EngineOptions as ResearchEngineOptions,
   MemorizationPassage,
+  MemorizationRange,
   Session as ResearchSession,
   Refinements,
   SessionPolicy,
@@ -23,7 +24,7 @@ import { SessionEndedError } from "./errors.js";
 import { uuid } from "./util.js";
 import { SDK_VERSION } from "./version.js";
 
-export type { MemorizationPassage, Refinements, SessionPolicy };
+export type { MemorizationPassage, MemorizationRange, Refinements, SessionPolicy };
 
 /** Schema v1 `capabilities`, plus the optional fields V1 adds. */
 export interface CapabilityEvent extends ResearchCapabilityEvent {
@@ -41,12 +42,15 @@ export type EngineEvent = PositionEvent | CheckerEvent | CapabilityEvent;
 export interface ResolvedSessionPolicy {
   countSelfCorrections: boolean;
   confirm: { after: "delay"; ms: number } | { after: "next-word" };
+  confirmOmission?: SessionPolicy["confirmOmission"];
   minConfidence: number;
   evidenceMs: number;
 }
 
 /** The declared passage: its first and last words, and the ayah range it was declared with. */
 export interface DeclaredPassage extends MemorizationPassage {
+  /** The end surah, present when it differs from `surah`. */
+  toSurah?: number;
   from: WordRef;
   to: WordRef;
 }
@@ -113,7 +117,7 @@ export interface EngineOptions extends ResearchEngineOptions {
 
 export interface Engine {
   readonly capabilities: CapabilityEvent;
-  startMemorization(passage: MemorizationPassage, policy?: SessionPolicy): TilawaSession;
+  startMemorization(passage: MemorizationPassage | MemorizationRange, policy?: SessionPolicy): TilawaSession;
   startFreeRecitation(policy?: SessionPolicy): TilawaSession;
 }
 
@@ -127,6 +131,7 @@ export function resolvePolicy(p: SessionPolicy = {}, frameMs: number): ResolvedS
   return {
     countSelfCorrections: p.countSelfCorrections ?? DEFAULTS.policy.countSelfCorrections,
     confirm: p.confirm ? { ...p.confirm } : { ...DEFAULTS.policy.confirm },
+    ...(p.confirmOmission && { confirmOmission: { ...p.confirmOmission } }),
     minConfidence: p.minConfidence ?? DEFAULTS.policy.minConfidence,
     evidenceMs: p.evidenceMs ?? frameMs,
   };
@@ -156,7 +161,11 @@ export function createEngine(options: EngineOptions): Engine {
     },
     startMemorization(passage, policy) {
       const s = inner.startMemorization(passage, policy);
-      const declared: DeclaredPassage = { surah: passage.surah, fromAyah: passage.fromAyah, toAyah: passage.toAyah, ...s.passage! };
+      const { from, to } = s.passage!;
+      const declared: DeclaredPassage = {
+        surah: from.surah, fromAyah: from.ayah, toAyah: to.ayah, from, to,
+        ...(from.surah !== to.surah && { toSurah: to.surah }),
+      };
       return wrap(s, declared, resolvePolicy(policy, frameMs), capsOf(s), rate);
     },
     startFreeRecitation(policy) {

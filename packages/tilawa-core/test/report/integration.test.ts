@@ -45,6 +45,24 @@ describe("recorder on a real session", () => {
     expect(report!.engine.sdkVersion).not.toBe("unknown");
     expect(report!.observations.events[0]?.type).toBe("capabilities");
   });
+
+  it("round-trips a cross-surah passage ending on a lower ayah number", async () => {
+    const session = tilawa.startMemorization({ from: { surah: 112, ayah: 4 }, to: { surah: 113, ayah: 1 } });
+    const recorder = createRecorder(session, { retain: { take: true, maxMs: 300_000 }, source: "test" });
+    try {
+      await session.pushAudio(clip.samples, clip.sampleRate);
+      await session.end();
+      const report = await recorder.contribution({ consent, incidents: [] });
+      expect(report.session.passage).toEqual({ surah: 112, fromAyah: 4, toSurah: 113, toAyah: 1 });
+      const encoded = encodeReport(report);
+      expect((await validateReport(encoded.json, encoded.wav)).errors).toEqual([]);
+      const reversed = { ...report, session: { ...report.session, passage: { ...report.session.passage!, toSurah: 111 } } };
+      expect((await validateReport(JSON.stringify(reversed), encoded.wav)).errors).toContain("session.passage must be null or contain a forward ayah range");
+    } finally {
+      recorder.dispose();
+      session.dispose();
+    }
+  });
 });
 
 describe("report engine identity", () => {
