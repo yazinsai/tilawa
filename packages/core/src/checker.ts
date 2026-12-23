@@ -260,6 +260,13 @@ const CASE_NEED = 5;
 const CASE_FINAL_FLOOR = 5;
 /** Measured 40 ms frame lag of `inter1` behind the final head, used to bound its acoustic window. */
 const CASE_INTER1_LAG = 4;
+/**
+ * Frames (40 ms) of the word verifier's crop kept past the last phone when nothing follows it. A CTC spike marks where a
+ * letter is recognized, and a final letter sounds on after it, as the trill of a ra does. Not for the qalqalah letters:
+ * with the longer crop, the verifier hears a bounce in learners' final letters that were judged to have none.
+ */
+const CROP_TAIL = 4;
+const CROP_NO_TAIL = new Set("قطبجد");
 
 const INF = Infinity;
 const OP_START = 0;
@@ -3231,7 +3238,7 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
         const firstObsIdx = prevAt?.length ? prevAt[0] : at[0];
         const lastObsIdx = nextAt?.length ? nextAt[nextAt.length - 1] : at[at.length - 1];
         const cropStartFrame40 = alignedObs[firstObsIdx].start;
-        const cropEndFrame40 = alignedObs[lastObsIdx + 1]?.start ?? alignedObs[lastObsIdx].end + 1;
+        const cropEndFrame40 = alignedObs[lastObsIdx + 1]?.start ?? alignedObs[lastObsIdx].end + 1 + (CROP_NO_TAIL.has(alignedObs[lastObsIdx].p) ? 0 : CROP_TAIL);
         const f0 = alignedObs[at[0]].start, f1 = alignedObs[at.at(-1)! + 1]?.start ?? alignedObs[at.at(-1)!].end + 1;
         const confidence = heads.stats(f0, f1).confMean ?? at.reduce((a, k) => a + alignedObs[k].conf, 0) / at.length;
         queuedPronWords.add(qk);

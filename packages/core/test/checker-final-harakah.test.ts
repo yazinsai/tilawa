@@ -127,3 +127,36 @@ describe("v4 expanded pronunciation slips (long vowels, vowel length, extended m
     expect(twoV?.state).toBe("confirmed");
   });
 });
+
+describe("the V5 word verifier's crop of a last word", () => {
+  it("keeps the sound of the last letter when nothing follows it, and stops at the next phone otherwise", () => {
+    // 103:2 إِنَّ ٱلْإِنسَـٰنَ لَفِى خُسْرٍ, recited to its end.
+    const from = ref(103, 2, 1), to = ref(103, 2, 4);
+    const checker = createChecker(idx, { passage: { from, to }, mode: "pronunciation", externalPronunciationVerifier: true });
+    const chunk = withPosteriors(idx, syntheticFixture(idx, { id: "final-ra", from, to, chunkSize: 256 }).evidence[0]);
+    checker.push(chunk, []);
+    checker.end();
+    const crops = new Map(checker.drainPronunciationWords().map((s) => [idx.words[s.wi].word, s]));
+    const phones = chunk.phonemes;
+    const khusr = crops.get(4)!;
+    expect(khusr.nextWi).toBeNull();
+    // The ra's spike is the last phone; 160 ms of its trill stay in the crop.
+    expect(khusr.cropEndFrame40).toBe(phones.at(-1)!.end + 1 + 4);
+    // ٱلْإِنسَـٰنَ is cropped with لَفِى after it: up to the first phone of خُسْرٍ.
+    const insan = crops.get(2)!;
+    expect(insan.nextWi).toBe(khusr.wi - 1);
+    expect(insan.cropEndFrame40).toBe(phones[wordOf(ref(103, 2, 4)).start - wordOf(from).start].start);
+  });
+
+  it("adds nothing after a final qalqalah letter", () => {
+    // 113:1 قُلْ أَعُوذُ بِرَبِّ ٱلْفَلَقِ, recited to its end.
+    const from = ref(113, 1, 1), to = ref(113, 1, 4);
+    const checker = createChecker(idx, { passage: { from, to }, mode: "pronunciation", externalPronunciationVerifier: true });
+    const chunk = withPosteriors(idx, syntheticFixture(idx, { id: "final-qaf", from, to, chunkSize: 256 }).evidence[0]);
+    checker.push(chunk, []);
+    checker.end();
+    const falaq = checker.drainPronunciationWords().find((s) => idx.words[s.wi].word === 4)!;
+    expect(chunk.phonemes.at(-1)!.p).toBe("ق");
+    expect(falaq.cropEndFrame40).toBe(chunk.phonemes.at(-1)!.end + 1);
+  });
+});
