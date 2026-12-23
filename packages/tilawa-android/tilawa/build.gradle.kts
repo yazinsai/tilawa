@@ -13,7 +13,9 @@ plugins {
 val core: File = rootDir.resolve("../tilawa-core")
 val coreBundle: File = core.resolve("dist/embedded/tilawa-embedded.js")
 group = "dev.tilawa"
-version = Regex("\"version\":\\s*\"([^\"]+)\"").find(core.resolve("package.json").readText())!!.groupValues[1]
+val coreVersion = Regex("\"version\":\\s*\"([^\"]+)\"").find(core.resolve("package.json").readText())!!.groupValues[1]
+// Distinct fork version (e.g. 2.5.1-hifz.<sha>) so Maven Central cannot satisfy the app.
+version = coreVersion + providers.gradleProperty("tilawaVersionSuffix").getOrElse("")
 
 android {
     namespace = "dev.tilawa"
