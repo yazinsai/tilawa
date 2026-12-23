@@ -37,7 +37,8 @@ export interface SessionPolicy {
    */
   evidenceMs?: number;
   /**
-   * Refinements of the 1.0.0-rc.1 engine's rules ({@link Refinements}): all on by default unless set `false`.
+   * Refinements of the 1.0.0-rc.1 engine's rules ({@link Refinements}): on by default unless set `false`, except
+   * `heardOpening`, which `true` turns on.
    */
   refinements?: Refinements;
   /**
@@ -51,11 +52,11 @@ export interface SessionPolicy {
 export type { PronunciationConfig };
 
 /**
- * Refinements of the 1.0.0-rc.1 engine's rules: how it follows a reciter and what it marks. All on by default (set
- * `false` to turn off):
+ * Refinements of the 1.0.0-rc.1 engine's rules: how it follows a reciter and what it marks. On by default (set
+ * `false` to turn off), except `heardOpening`:
  * - Tracker declared-start (memorization): `declaredStart`, `declaredLeadIn`, `declaredMove`, `noLostBeforeLock`,
  *   `passageWindow`.
- * - Tracker lock: `consonantConfirm`, `rivalHold`, `restartNoEntry`.
+ * - Tracker lock: `consonantConfirm`, `rivalHold`, `restartNoEntry`, and `heardOpening` (off by default).
  * - Checker: `omissionDue`.
  *
  * The checker's fields are {@link CheckerRefinements}'s, the tracker's {@link TrackerRefinements}'s.
