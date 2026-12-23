@@ -22,6 +22,7 @@ session.mistakes();
 ```
 
 - `startMemorization({ surah, fromAyah, toAyah })` declares the passage: the checker aligns against it and uses the tracker's lock only to follow a deliberate jump. `startFreeRecitation()` follows the tracker's lock.
+- To practise across consecutive surahs in one session, pass `{ from: { surah: 112, ayah: 1 }, to: { surah: 114, ayah: 6 } }` to `startMemorization`. Both ayahs are included. The endpoints can also come from `pageRange`.
 - Policy: `countSelfCorrections` (default false: a self-correction goes `suspected` then `resolved` and isn't a mistake), `confirm` (`{ after: "delay", ms }` or `{ after: "next-word" }`), `minConfidence`, `evidenceMs`.
 - Events don't depend on how you chunk audio or evidence: the session cuts the listener's output into `evidenceMs` cells on a fixed grid (default one 40 ms CTC frame), and the tracker searches for its first lock once per second of evidence on its own grid. Push whatever your audio callback delivers.
 - The first event of every session is `capabilities`. Every class the model's metadata doesn't list is in `unsupported`; the v1 model supports the four memorization classes only.

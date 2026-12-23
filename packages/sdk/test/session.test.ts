@@ -1,10 +1,11 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { loadReferenceIndex } from "@tilawa/core";
-import type { CheckerEvent, EngineEvent, PhraseAsset, ReferenceAsset, WordRef } from "@tilawa/core";
+import { loadReferenceIndex, pageRange } from "@tilawa/core";
+import type { CheckerEvent, EngineEvent, PageAsset, PhraseAsset, ReferenceAsset, ReferenceAssetV3, WordRef } from "@tilawa/core";
 import { syntheticFixture } from "../../core/src/fixtures/index.js";
 import type { Edit } from "../../core/src/fixtures/index.js";
 import { createEngine } from "../src/session.js";
+import type { MemorizationRange } from "../src/session.js";
 import { loadNodeModel, readWav } from "../src/node.js";
 
 const core = (p: string) => new URL(`../../core/assets/${p}`, import.meta.url);
@@ -46,6 +47,53 @@ describe("sessions", () => {
     expect(e.startFreeRecitation().passage).toBeNull();
     expect(() => e.startMemorization({ surah: 1, fromAyah: 5, toAyah: 3 })).toThrow();
     expect(() => e.startMemorization({ surah: 1, fromAyah: 1, toAyah: 8 })).toThrow();
+  });
+
+  it("accepts a mushaf page across consecutive surahs and rejects invalid ranges", async () => {
+    const e = await engine();
+    const pages = JSON.parse(readFileSync(core("madani-pages-v1.json"), "utf8")) as PageAsset;
+    const page = pageRange(pages, 604);
+    expect(e.startMemorization(page).passage).toEqual({ from: w(112, 1, 1), to: w(114, 6, 3) });
+    expect(e.startMemorization({ from: { surah: 112, ayah: 4 }, to: { surah: 113, ayah: 1 } }).passage)
+      .toEqual({ from: w(112, 4, 1), to: w(113, 1, 4) });
+    const sameSurah = { from: page.from, to: { surah: 112, ayah: 4 } };
+    expect(e.startMemorization(sameSurah).passage)
+      .toEqual(e.startMemorization({ surah: 112, fromAyah: 1, toAyah: 4 }).passage);
+    const legacyWithEndpoints = { ...page, surah: 112, fromAyah: 1, toAyah: 4 };
+    expect(e.startMemorization(legacyWithEndpoints).passage).toEqual(e.startMemorization(sameSurah).passage);
+    expect(() => e.startMemorization({ from: page.to, to: page.from })).toThrow(RangeError);
+    expect(() => e.startMemorization({ from: { surah: 114, ayah: 5 }, to: { surah: 114, ayah: 2 } })).toThrow(RangeError);
+    expect(() => e.startMemorization({ from: page.from, to: { surah: 114, ayah: 7 } })).toThrow(RangeError);
+    expect(() => e.startMemorization({ from: page.from } as MemorizationRange)).toThrow(RangeError);
+  });
+
+  it("tracks the full page and checks a skipped ayah after crossing into another surah", async () => {
+    const ref = loadReferenceIndex(JSON.parse(readFileSync(core("ref-v3.json"), "utf8")) as ReferenceAssetV3);
+    const model = await loadNodeModel(new URL("./fixtures/tiny-v2", import.meta.url).pathname);
+    try {
+      const e = createEngine({ reference: ref, phrases, model });
+      const range = { from: { surah: 112, ayah: 1 }, to: { surah: 114, ayah: 6 } };
+      const startOf = (surah: number, ayah: number) => ref.words.find((word) => word.surah === surah && word.ayah === ayah)!.start;
+      const omitted = startOf(113, 3);
+      const after = startOf(113, 4);
+      const run = (edits: Edit[]) => {
+        const s = e.startMemorization(range, { evidenceMs: 60 });
+        const { evidence } = syntheticFixture(ref, { id: "page-604", ...s.passage!, edits, chunkSize: 2 });
+        const events = [...evidence.flatMap((chunk) => s.pushEvidence(chunk)), ...s.endEvidence()];
+        return { events, mistakes: s.mistakes() };
+      };
+      const clean = run([]);
+      const locked = clean.events.flatMap((event) => event.type === "position" && event.state === "locked" ? [event.observed[0].word] : []);
+      expect([...new Set(locked.map((word) => word.surah))]).toEqual([112, 113, 114]);
+      expect(locked.at(-1)).toEqual(w(114, 6, 3));
+      expect(clean.mistakes).toEqual([]);
+      const skip = run([{ kind: "del", at: omitted - startOf(112, 1), count: after - omitted }]);
+      expect(skip.mistakes).toContainEqual(expect.objectContaining({
+        state: "confirmed", errorClass: "skipped_passage", location: w(113, 3, 1),
+      }));
+    } finally {
+      await model.backend.release();
+    }
   });
 
   it("report a self-correction as suspected then resolved, and count it only when the policy says so", async () => {

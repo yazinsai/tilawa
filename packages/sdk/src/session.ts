@@ -1,5 +1,6 @@
 import { EVENT_SCHEMA_VERSION, HeadsBuffer, TRACKER_ACQUIRE_MS, createChecker, createTracker, trackerInput } from "@tilawa/core";
 import type {
+  AyahRef,
   CapabilityEvent,
   CheckerRefinements,
   CheckerEvent,
@@ -65,6 +66,12 @@ export interface MemorizationPassage {
   toAyah: number;
 }
 
+/** An inclusive ayah range in mushaf order, which can span consecutive surahs. */
+export interface MemorizationRange {
+  from: AyahRef;
+  to: AyahRef;
+}
+
 export interface EngineOptions {
   reference: ReferenceIndex;
   phrases?: PhraseAsset;
@@ -95,7 +102,7 @@ export interface Session {
 }
 
 export interface Engine {
-  startMemorization(passage: MemorizationPassage, policy?: SessionPolicy): Session;
+  startMemorization(passage: MemorizationPassage | MemorizationRange, policy?: SessionPolicy): Session;
   startFreeRecitation(policy?: SessionPolicy): Session;
 }
 
@@ -111,11 +118,20 @@ export function createEngine(options: EngineOptions): Engine {
     ...capabilities(model.supported),
   };
 
-  function declare(p: MemorizationPassage) {
-    const words = (ayah: number) => index.words.filter((w) => w.surah === p.surah && w.ayah === ayah && w.end > w.start);
-    const first = words(p.fromAyah)[0];
-    const last = words(p.toAyah).at(-1);
-    if (!first || !last || p.toAyah < p.fromAyah) throw new RangeError(`No passage ${p.surah}:${p.fromAyah}-${p.toAyah}`);
+  function declare(p: MemorizationPassage | MemorizationRange) {
+    const legacy = "surah" in p;
+    const { from, to } = legacy ? {
+      from: { surah: p.surah, ayah: p.fromAyah },
+      to: { surah: p.surah, ayah: p.toAyah },
+    } : p;
+    if (!from || !to) throw new RangeError("A memorization range needs both ayah endpoints");
+    const words = (ayah: AyahRef) => index.words.filter((w) => w.surah === ayah.surah && w.ayah === ayah.ayah && w.end > w.start);
+    const first = words(from)[0];
+    const last = words(to).at(-1);
+    if (!first || !last || to.surah < from.surah || (to.surah === from.surah && to.ayah < from.ayah)) {
+      const label = legacy ? `${p.surah}:${p.fromAyah}-${p.toAyah}` : `${from.surah}:${from.ayah}-${to.surah}:${to.ayah}`;
+      throw new RangeError(`No passage ${label}`);
+    }
     const ref = (w: WordRef): WordRef => ({ surah: w.surah, ayah: w.ayah, word: w.word });
     return { from: ref(first), to: ref(last) };
   }
