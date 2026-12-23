@@ -85,7 +85,7 @@ interface Tilawa {
 
 - **`startFreeRecitation(policy?)`**: a session for recitation from anywhere in the Quran. The tracker finds the place.
 - **`startMemorization({ surah, fromAyah, toAyah }, policy?)`**: a session for a declared passage. The tracker stays in it while the reader is inside it, `position.expected` is the word the reader should be on, and mistakes are judged against the passage. A reader who reads on past `toAyah` is still followed, and the next ayah or two are checked as part of the recitation: call `end()` at the passage's end, or ignore events whose `location` is past it. Throws a `RangeError` for an empty or reversed passage.
-- **`listen(session, options?)`**: web only. Opens the microphone and streams it into the session. On Node and React Native it rejects with `MicrophoneError("unavailable")`: push audio yourself.
+- **`listen(session, options?)`**: web only. Opens the microphone and streams it into the session. On Node and React Native it rejects with `MicrophoneError("unavailable")`: push audio yourself, or on Node use [`startMicrophone`](#microphone-on-node).
 - **`capabilities`**: the `capabilities` event every session sends first.
 - **`model`**: `TilawaModelInfo` `{ id, version, sha256, tier, backend, fallbacks }`. `version`, `sha256` and `tier` are null for a passed-in model that isn't in the registry. `backend` is, for example, `onnxruntime-web/webgpu`. `fallbacks` says why each earlier web provider was skipped.
 - **`dispose()`**: disposes every open session and releases the ONNX model (unless you passed `model`). Idempotent. Starting a session afterwards throws.
@@ -277,8 +277,8 @@ All exported from `@tilawa/core`.
 | `TilawaLoadError` | `stage: "model" \| "reference" \| "warmup"`, `cause` | `createTilawa` |
 | `ModelIntegrityError` | | `createTilawa`, `fetchModel`, loaders: truncated, oversized or sha256 mismatch |
 | `ModelBudgetError` | | `createTilawa`, `fetchModel`: over the 200 MiB budget (`MODEL_BUDGET_BYTES`) |
-| `MicrophoneError` | `reason: "denied" \| "unavailable" \| "insecure-context"` | `listen`, `prepareMicrophone`, `startMicrophone` |
-| `SessionEndedError` | | `pushAudio`, `end`, `pushEvidence`, `endEvidence`, `listen` on an ended or disposed session |
+| `MicrophoneError` | `reason: "denied" \| "unavailable" \| "insecure-context"` | `listen`, `prepareMicrophone`, `startMicrophone` (web and Node) |
+| `SessionEndedError` | | `pushAudio`, `end`, `pushEvidence`, `endEvidence`, `listen`, `startMicrophone` on an ended or disposed session |
 
 `createTilawa` also rejects with an `AbortError` (a `DOMException`, or `signal.reason` if that is an Error) when you abort `signal`. `LoadStage` and `MicrophoneErrorReason` are exported as types.
 
@@ -331,7 +331,46 @@ Runtime-neutral: no Node built-ins, no ONNX Runtime import. Use it for types, or
 - `loadNodeModel(dir, { threads? }): Promise<LoadedModel>`: loads `manifest.json` and its ONNX file from a directory.
 - `loadNodeTier({ tier, cacheDir, registry?, threads?, ... })`: downloads a registry tier into `cacheDir` on first use, then loads it. `registry` defaults to `MODEL_REGISTRY` (v2).
 - `fsStorage(dir): ModelStorage`: files under `dir`, one per versioned key (`<id>@<version>/model.onnx`).
-- Types: `NodeTilawaOptions`, and the shared `Tilawa`, `TilawaOptions`, `TilawaModelInfo`, `LoadProgress`, `Microphone`, `MicrophoneOptions`.
+- `startMicrophone(session, options?: NodeMicrophoneOptions): Promise<Microphone>`: see [below](#microphone-on-node).
+- Types: `NodeTilawaOptions`, `NodeMicrophoneOptions`, and the shared `Tilawa`, `TilawaOptions`, `TilawaModelInfo`, `LoadProgress`, `Microphone`, `MicrophoneOptions`.
+
+### Microphone on Node
+
+`startMicrophone` runs a recorder you have installed, [FFmpeg](https://ffmpeg.org/) by default, and streams its audio into the session. The SDK doesn't ship or download one. The process is started directly, without a shell.
+
+```ts
+const mic = await startMicrophone(session, { onError: (e) => console.error(e) });
+// … later
+await mic.stop(); // stops the recorder and ends the session
+```
+
+It takes `vad`, `onLevel`, `onEvents` and `onError` from [`MicrophoneOptions`](#microphoneoptions-and-microphone-web), and:
+
+| Option | Meaning |
+|---|---|
+| `command?: string` | The recorder: a name on the PATH, or a path. Default `"ffmpeg"`. |
+| `device?: string` | The input device, by the name FFmpeg gives it. Default: the system's default input. **Required on Windows**, where FFmpeg has no default. |
+| `args?: string[]` | Replaces all of FFmpeg's arguments (`device` is then unused), for another input or another recorder. It must write raw 32-bit little-endian float PCM, mono, 16 kHz, to standard output. |
+| `signal?: AbortSignal` | Cancels the start. For a time limit, pass `AbortSignal.timeout(ms)`. |
+
+| Platform | FFmpeg input | List the devices |
+|---|---|---|
+| macOS | `avfoundation` | `ffmpeg -f avfoundation -list_devices true -i ""` |
+| Linux | `pulse` (PulseAudio, or PipeWire's PulseAudio server) | `pactl list short sources` |
+| Windows | `dshow` | `ffmpeg -list_devices true -f dshow -i dummy` |
+
+For example, to record from ALSA instead of PulseAudio: `{ command: "arecord", args: ["-q", "-D", "plughw:0", "-t", "raw", "-f", "FLOAT_LE", "-r", "16000", "-c", "1"] }` (`plughw` converts to 16 kHz mono).
+
+It resolves with a `Microphone` once the first audio arrives, and `sampleRate` is 16000. It rejects with:
+
+- `MicrophoneError("unavailable")`: the recorder isn't installed, there is no such device, or the recorder stopped. The message has what the recorder printed.
+- `MicrophoneError("denied")`: the recorder said the system refused access. This is read from its messages, so some refusals come as `unavailable`.
+- `SessionEndedError`: the session isn't `active`, or ended during the start.
+- An `AbortError`, or `signal.reason`: you aborted `signal`.
+
+If the recorder stops later, or sends nothing for 5 seconds (a microphone was unplugged), `onError` gets a `MicrophoneError`. The session stays open: call `stop()` to end it and get its last events. If the session ends first, the recorder is stopped too.
+
+The operating system gives microphone permission to the app that runs Node (your terminal, or your Electron app). If `onLevel` stays at −120 dBFS, the input is pure digital silence: check that permission and the device.
 
 ## `@tilawa/core/react-native`
 

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Microphone on Node (opt-in).** `startMicrophone(session, options?)` from `@tilawa/core/node` streams the microphone into a session through an FFmpeg (or another recorder) you already have installed; nothing is bundled or downloaded. See `docs/api.md`. `listen()` is unchanged and stays web only.
 - **`providers` on Node.** `createTilawa({ providers })` from `@tilawa/core/node` passes the ONNX Runtime execution providers through (e.g. `["cuda", "cpu"]` on a Linux server), as React Native already does; the default stays `["cpu"]`. It applies to models loaded from a custom `storage`. `modelDir` and the default cache directory get it at the next engine promotion, which must also forward `providers` in `src/node.ts` (`loadNodeModel`, `loadNodeTier`).
 
 ## 2.5.1

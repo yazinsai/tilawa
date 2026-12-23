@@ -117,7 +117,7 @@ The tracker then stays inside the passage. Mistakes are judged against the passa
 
 ## Node
 
-On Node you push audio yourself, for example from a file:
+On Node you push audio yourself, for example from a file (for a live microphone, see [`startMicrophone`](api.md#microphone-on-node)):
 
 ```ts
 import { createTilawa, readWav } from "@tilawa/core/node";

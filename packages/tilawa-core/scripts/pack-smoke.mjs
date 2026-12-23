@@ -79,7 +79,7 @@ import manifest from "@tilawa/core/package.json" with { type: "json" };
 for (const k of ["createEngine", "loadReferenceIndex", "ayahsRecited", "DEFAULTS", "MODEL_REGISTRY", "MODEL_REGISTRY_V2", "MODEL_REGISTRY_V1", "REFERENCES", "fetchModel", "withBase", "SessionEndedError", "TilawaLoadError"])
   assert.ok(k in root, "root." + k);
 for (const k of ["createTilawa", "loadWebModel", "startMicrophone", "cacheStorage", "decodeWav"]) assert.equal(typeof web[k], "function", "web." + k);
-for (const k of ["createTilawa", "loadNodeModel", "loadNodeTier", "fsStorage", "readWav"]) assert.equal(typeof node[k], "function", "node." + k);
+for (const k of ["createTilawa", "loadNodeModel", "loadNodeTier", "fsStorage", "readWav", "startMicrophone"]) assert.equal(typeof node[k], "function", "node." + k);
 for (const k of ["createTilawa", "loadNativeModel"]) assert.equal(typeof rn[k], "function", "react-native." + k);
 for (const name of ["createRecorder", "encodeReport", "decodeReport", "validateReport", "sendReport", "REPORT_SCHEMA"]) assert.ok(name in report, "report export missing: " + name);
 assert.equal(ref.version, "ref-v2");

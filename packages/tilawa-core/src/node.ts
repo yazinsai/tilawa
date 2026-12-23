@@ -22,6 +22,8 @@ export { fsStorage, loadNodeModel, readWav };
 export const loadNodeTier = (o: Parameters<typeof loadRuntimeNodeTier>[0]) =>
   loadRuntimeNodeTier({ ...o, registry: o.registry ?? MODEL_REGISTRY });
 export { decodeWav } from "./runtime/wav.js";
+export { startMicrophone } from "./node-microphone.js";
+export type { NodeMicrophoneOptions } from "./node-microphone.js";
 export type { Microphone, MicrophoneOptions, Tilawa, TilawaOptions, LoadProgress, TilawaModelInfo } from "./tilawa.js";
 
 export interface NodeTilawaOptions extends TilawaOptions {
@@ -97,7 +99,7 @@ const node: Platform<NodeTilawaOptions> = {
     return JSON.parse(bytes.toString("utf8")) as ReferenceAsset | ReferenceAssetV3;
   },
   async listen() {
-    throw new MicrophoneError("unavailable", "No microphone helper on Node: push PCM with session.pushAudio(samples, sampleRate)");
+    throw new MicrophoneError("unavailable", "listen() is web only: on Node, use startMicrophone(session), or push PCM with session.pushAudio(samples, sampleRate)");
   },
   telemetry: (o) => ({ platform: "node", app: packageName(process.cwd()), store: fileStore(cacheDirOf(o)) }),
 };

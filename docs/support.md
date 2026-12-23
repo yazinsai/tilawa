@@ -71,7 +71,8 @@ If you install a different onnxruntime-web version, either serve its files yours
 - Node 20.12 or newer (`engines` in `package.json`).
 - `onnxruntime-node` 1.20 or newer, on any platform it ships binaries for. Inference runs on the CPU (`threads` sets intra-op threads, default 1).
 - The reference ships in the package; only the model is downloaded, into `~/.cache/tilawa` (or `cacheDir`, or `$TILAWA_CACHE_DIR`).
-- No microphone helper: push PCM with `session.pushAudio(samples, sampleRate)`. `readWav` reads PCM WAV files.
+- Push PCM with `session.pushAudio(samples, sampleRate)`. `readWav` reads PCM WAV files.
+- Microphone: `listen()` is web only. [`startMicrophone(session)`](api.md#microphone-on-node) records through an FFmpeg you install yourself, on macOS (AVFoundation), Linux (PulseAudio) and Windows (DirectShow, with a device name), or through another recorder. Without one it rejects with `MicrophoneError("unavailable")`.
 - `tier: "auto"` always picks `full` on Node.
 
 ## React Native
