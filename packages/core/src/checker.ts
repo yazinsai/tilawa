@@ -36,6 +36,13 @@ export interface CheckerPolicy {
    * `afterWords` must be a positive integer. The usual two-ayah and end-of-session deadlines still apply.
    */
   confirmOmission?: { afterWords: number };
+  /**
+   * In a declared passage, a single word left out and then said after a later word, before its omission is confirmed,
+   * ends `resolved`, and is not an added word where it was said. A long word does so already: the alignment follows the
+   * reciter back to it. A short one costs less to read as extra speech, so without this it is reported twice, omitted
+   * and added. Default false.
+   */
+  returnedWord?: boolean;
   /** Whether resolved errors (self-corrections, recovered skips) count as mistakes. Default false. */
   countResolved?: boolean;
   /** Mean decoder confidence over an error's phonemes below which it ends `uncertain`, never `confirmed`. Default 0.6. */
@@ -221,6 +228,8 @@ const JUMP_WORDS = 4;
  * shares most of its words with the passage, a deliberate jump doesn't.
  */
 const FITS_PASSAGE = 0.35;
+/** policy.returnedWord: the share of the missing word's cost as extra speech that reading it there has to save. */
+const RETURNED = 0.6;
 /** Nats by which the decoded words must beat the written ones over the local window for the error to stand. */
 const SUPPORT = 10;
 /**
@@ -2694,6 +2703,37 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
     return out;
   };
 
+  /**
+   * policy.returnedWord: where the omitted word `issue` names was said after all: between two consecutive words read
+   * after the gap, or after the last word read, as the obs range of that stretch; or null. The stretch has to read as
+   * those words with the missing one between them, better by an edit than with the first said twice (a repeat) or with
+   * the second begun twice (a false start).
+   */
+  const returnedAt = (issue: Issue, visits: Visit[]): [number, number] | null => {
+    const text = (wi: number) => ref.slice(words[wi].start, words[wi].end);
+    const missing = text(issue.word);
+    const cost = (reference: string, from: number, to: number) => fitSpan(reference, from, to)?.cost ?? Infinity;
+    let whole = 0;
+    for (const p of missing) whole += insertionCost("", 0, p);
+    const read = visits.filter((v) => !wrong(v) && v.obsFrom >= issue.obsFrom);
+    for (let i = 0; i < read.length; i++) {
+      const left = read[i];
+      if (left.word <= issue.last) continue;
+      // The word said there may have been read as its twin elsewhere in the window: one visit can stand between.
+      const right = [read[i + 1], read[i + 2]].find((v) => v?.word === nextWord(left.word));
+      if (!right && read.length > i + 2) continue;
+      const from = left.obsFrom, to = right ? right.obsTo : obs.length;
+      const l = text(left.word), r = right ? text(right.word) : "";
+      if (to - from - l.length - r.length < Math.max(2, missing.length - 1) || obs.slice(from, to).some((p) => p.junk)) continue;
+      const said = cost(l + missing + r, from, to);
+      if (said / UNIT / (l.length + missing.length + r.length) > FITS_PASSAGE) continue;
+      // Of what the missing word costs as extra speech, the reading with it has to save most.
+      if (cost(l + r, from, to) - said < RETURNED * whole) continue;
+      if ([l + l + r, l + r + r].every((other) => said + UNIT <= cost(other, from, to))) return [from, to];
+    }
+    return null;
+  };
+
   const evaluate = (out: CheckerEvent[], final: boolean) => {
     // The session ended, or the cursor left the span, before a unique continuation arrived.
     // Frozen slot accusations were judged on the committed window; this copy is the one they name.
@@ -2781,6 +2821,24 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
     // An addition after the Quran's last word (past the end of An-Nas) has no following word to sit before, so it
     // cannot be located or reported; without this its index is out of range and the session dies.
     for (const wi of [...issues.keys()]) if (wi >= words.length) issues.delete(wi);
+    if (policy.returnedWord && declared && !latched && judged) {
+      const { visits } = judged;
+      const excuse = (from: number, to: number) => {
+        for (const [k, i] of [...issues]) if (i.cls === "added_word" && i.obsFrom >= from && i.obsTo <= to) issues.delete(k);
+      };
+      for (const [wi, issue] of [...issues]) {
+        if (issue.cls !== "omitted_word" || issue.word !== issue.last || decided.has(wi)) continue;
+        const at = returnedAt(issue, visits);
+        if (!at) continue;
+        issues.delete(wi);
+        excuse(at[0], at[1]);
+      }
+      // The alignment went back to the word and read it there, so it is no omission: nor is it extra speech.
+      visits.forEach((v, i) => {
+        const before = visits[i - 1];
+        if (before && v.word < before.word && !wrong(v) && v.obsFrom >= 0 && !decided.has(v.word) && !visits.slice(0, i).some((x) => x.word === v.word)) excuse(v.obsFrom, v.obsTo);
+      });
+    }
     furthest = Math.max(furthest, reached);
     for (const [wi, o] of [...open]) {
       const now = issues.get(wi);
@@ -2820,8 +2878,11 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
       // the passage end so earlier audio can still resolve the suspicion.
       const followed = issue.pairOnset || onset(steps, issue);
       const past = head !== issue.word || (issue.pairOnset === true && final);
+      // policy.returnedWord: what sounds like the first word two ayahs on can be the missing word, being said. Wait for
+      // the word after it.
+      const settling = policy.returnedWord && ayahOf[reached] === ayahOf[issue.last] + 2 && ayahFirst[ayahOf[reached]] === reached;
       const due = omission
-        ? final || ayahOf[reached] >= ayahOf[issue.last] + 2
+        ? final || (ayahOf[reached] >= ayahOf[issue.last] + 2 && !settling)
         : past &&
           followed &&
           (confirm.after === "next-word" || nowMs - o.sinceMs >= confirm.ms || (final && declared && (!latched || (policy.finaliseFree ?? true)) && [...right].some((wi) => wi > issue.last)));
