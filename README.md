@@ -68,7 +68,7 @@ const session = tilawa.startMemorization(
 );
 ```
 
-The tracker then stays inside the passage, and `position` events carry the word the reciter should be on (`expected`).
+The tracker then stays inside the passage while the reciter reads it, and `position` events carry the word the reciter should be on (`expected`). Reading on past `toAyah` is still followed: call `end()` at the passage's end if that's where the session should stop.
 
 ## Node
 
