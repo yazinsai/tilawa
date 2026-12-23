@@ -75,9 +75,22 @@ test("mobile: same clip on a phone-sized viewport", async ({ browser, baseURL })
   await context.close();
 });
 
-test("a stalled microphone can be retried and its late stream is released", async ({ page }) => {
+async function retryStalledMicrophone(page: Page, startsPrompt: boolean) {
   await page.clock.install();
-  await page.addInitScript(() => {
+  await page.addInitScript((startsPrompt) => {
+    if (startsPrompt) {
+      const query = navigator.permissions.query.bind(navigator.permissions);
+      const status = Object.assign(new EventTarget(), { state: "prompt" as PermissionState });
+      navigator.permissions.query = async (descriptor) => {
+        if (descriptor.name !== "microphone") return query(descriptor);
+        document.body.dataset.testMicPermission = "prompt";
+        return status as PermissionStatus;
+      };
+      window.addEventListener("grant-test-microphone", () => {
+        status.state = "granted";
+        status.dispatchEvent(new Event("change"));
+      }, { once: true });
+    }
     const devices = navigator.mediaDevices;
     const getUserMedia = devices.getUserMedia.bind(devices);
     let first = true;
@@ -99,20 +112,40 @@ test("a stalled microphone can be retried and its late stream is released", asyn
         }, { once: true });
       });
     };
-  });
+  }, startsPrompt);
 
   await page.goto("/?tier=lite");
   await page.locator("#btn-start").click();
   await expect(page.locator("#view-mic-pending")).toBeVisible({ timeout: 120_000 });
-  await page.clock.fastForward(15_001);
+  if (startsPrompt) {
+    await expect(page.locator("body")).toHaveAttribute("data-test-mic-permission", "prompt");
+    await page.clock.fastForward(20_000);
+    await expect(page.locator("#view-mic-pending")).toBeVisible();
+    await page.locator(".dock").screenshot({ path: `${SCREENS}/mic-permission-pending.png` });
+    await page.evaluate(() => window.dispatchEvent(new Event("grant-test-microphone")));
+    await page.clock.fastForward(14_000);
+    await expect(page.locator("#view-mic-pending")).toBeVisible();
+    await page.clock.fastForward(1_001);
+  } else {
+    await page.clock.fastForward(15_001);
+  }
+  const label = startsPrompt ? "mic-after-permission" : "mic";
   await expect(page.getByRole("heading", { name: "The microphone didn't start." })).toBeVisible({ timeout: 4_000 });
-  await page.locator(".dock").screenshot({ path: `${SCREENS}/mic-timeout.png` });
+  await page.locator(".dock").screenshot({ path: `${SCREENS}/${label}-timeout.png` });
 
   await page.evaluate(() => window.dispatchEvent(new Event("release-test-microphone")));
   await expect(page.locator("body")).toHaveAttribute("data-test-late-track", "ended");
   await page.locator("#btn-retry-mic").click();
   await expect(page.locator("#view-listening")).toBeVisible();
-  await page.locator(".dock").screenshot({ path: `${SCREENS}/mic-retry-listening.png` });
+  await page.locator(".dock").screenshot({ path: `${SCREENS}/${label}-retry-listening.png` });
   await page.locator("#btn-stop").click();
   await expect(page.locator("#view-stopped")).toBeVisible();
+}
+
+test("a stalled microphone can be retried and its late stream is released", async ({ page }) => {
+  await retryStalledMicrophone(page, false);
+});
+
+test("a stalled microphone times out only after a pending permission is granted", async ({ page }) => {
+  await retryStalledMicrophone(page, true);
 });

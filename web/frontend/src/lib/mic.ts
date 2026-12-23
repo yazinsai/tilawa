@@ -31,15 +31,27 @@ export async function waitForMicrophone(
   listening: Promise<Microphone>,
   prepared: PreparedMicrophone | null,
 ): Promise<Microphone | null> {
-  listening.catch(() => {}); // the caller handles failures; this avoids an unhandled rejection during the query
-  // While the permission prompt is open the wait is the reader's, not a stall: only time out once access is granted.
-  const granted = await navigator.permissions
-    ?.query({ name: "microphone" as PermissionName })
-    .then((s) => s.state === "granted", () => true);
-  if (granted === false) return listening;
+  const watching = new AbortController();
+  const { signal } = watching;
   let timer: number | undefined;
   const timeout = new Promise<null>((resolve) => {
-    timer = window.setTimeout(() => resolve(null), 15_000);
+    const start = () => {
+      if (signal.aborted || timer !== undefined) return;
+      timer = window.setTimeout(() => resolve(null), 15_000);
+    };
+
+    // The stream itself proves access was granted, even if the permissions query is still pending.
+    void prepared?.stream.then(start, () => {});
+    const query = async () => navigator.permissions?.query({ name: "microphone" as PermissionName });
+    void query().then((permission) => {
+      if (signal.aborted) return;
+      if (!permission) return start(); // The browser cannot tell us whether there is a prompt.
+      const check = () => {
+        if (permission.state === "granted") start();
+      };
+      permission.addEventListener("change", check, { signal });
+      check();
+    }, start); // Browsers that cannot query microphone permission still offer a retry.
   });
   try {
     const mic = await Promise.race([listening, timeout]);
@@ -50,6 +62,7 @@ export async function waitForMicrophone(
     }
     return mic;
   } finally {
+    watching.abort();
     window.clearTimeout(timer);
   }
 }
