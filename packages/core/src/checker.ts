@@ -3170,7 +3170,8 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
       timeMs: nowMs, state: j.state, errorClass: j.errorClass, location: toRef(wi),
       expected: j.expected ?? ref.slice(words[wi].start, words[wi].end),
       ...(j.observed !== undefined ? { observed: j.observed } : {}),
-      confidence: j.confidence, ...(occurrencesOn ? { occurrence: occ } : {}),
+      confidence: j.confidence, ...(!j.madd && Number.isFinite(j.score) ? { score: j.score } : {}),
+      ...(occurrencesOn ? { occurrence: occ } : {}),
       ...(j.madd ? { madd: j.madd } : {}),
     };
     emitted.push(e);

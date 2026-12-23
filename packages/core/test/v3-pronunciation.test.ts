@@ -221,6 +221,43 @@ describe("the checker's Pronunciation Mode", () => {
     expect(recite(1, "memorization")).toEqual([]);
   });
 
+  it("gives a note the strength of its evidence, except a madd, and never a memorization mistake", () => {
+    const [slip] = run(qafKaf, { mode: "pronunciation" });
+    expect(slip.score).toBeGreaterThanOrEqual(5); // a log-likelihood ratio past `slipNeed`
+    const heavy = (p: number) => (n: number) => ({ startFrame: 0, nFrames: n, conf: Array(n).fill(0.95), tafkheem: rows3(n, [1 - p, 0, p]) });
+    const notes = (p: number) => run([], { mode: "pronunciation" }, heavy(p));
+    expect(notes(0.05).length).toBeGreaterThan(0);
+    for (const e of notes(0.05)) expect(e.score).toBeCloseTo(0.95, 6);
+    for (const e of notes(0.15)) expect(e.score).toBeCloseTo(0.85, 6);
+
+    const [madd] = recite(2, "pronunciation");
+    expect(madd.madd).toBeDefined();
+    expect(madd).not.toHaveProperty("score");
+
+    const wrong: Edit[] = [{ kind: "del", at: find(w(2, 255, 9)).start - base, count: text(w(2, 255, 9)).length }, { kind: "ins", at: find(w(2, 255, 9)).start - base, text: text(w(108, 1, 3)) }];
+    const mistakes = run(wrong, { mode: "pronunciation" });
+    expect(mistakes.map((e) => e.errorClass)).toContain("wrong_word");
+    for (const e of mistakes) expect(e).not.toHaveProperty("score");
+  });
+
+  it("passes the word verifier's score on, and changes nothing else in the event", () => {
+    const judge = (score: number) => {
+      const checker = createChecker(i3, { mode: "pronunciation", externalPronunciationVerifier: true });
+      return checker.applyPronunciationJudgments([{
+        wi: i3.words.indexOf(find(qayyum)), occurrence: 1, siteKey: "w",
+        judgment: { errorClass: "short_vowel", state: "confirmed", confidence: 0.9, score, expected: "a", observed: "u" },
+      }])[0];
+    };
+    const { score, ...rest } = judge(7.25);
+    expect(score).toBe(7.25);
+    expect(rest).toEqual({
+      type: "checker", v: 1, id: "2:255:7#1", timeMs: 0, state: "confirmed", errorClass: "short_vowel", location: qayyum,
+      expected: "a", observed: "u", confidence: 0.9, occurrence: 1,
+    });
+    // Infinity has no JSON form.
+    expect(judge(Infinity)).toEqual(rest);
+  });
+
   it("filters pronunciation findings when classes is specified", () => {
     expect(recite(2, "pronunciation", { classes: ["short_vowel"] })).toEqual([]);
     expect(recite(2, "pronunciation", { classes: ["madd_natural"] }).map((e) => e.errorClass)).toEqual(["madd_natural"]);

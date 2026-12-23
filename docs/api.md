@@ -255,6 +255,7 @@ A possible mistake.
 | `expected?` | `string` | The phonemes expected there. |
 | `observed?` | `string` | The phonemes heard. |
 | `confidence` | `number` | Mean decoder confidence over the mistake's phonemes. |
+| `score?` | `number` | Pronunciation Mode only: how strong the evidence for this note is, higher is stronger. Only ranks notes of the same `errorClass`, see [below](#ranking-pronunciation-notes). Not in 2.5.1 and earlier. |
 | `occurrence?` | `number` | For a word recited more than once, which recitation this decision belongs to, from 1. Added in 2.0. |
 
 Error classes (`ErrorClass` = `MemorizationErrorClass | PronunciationErrorClass`):
@@ -265,6 +266,18 @@ Error classes (`ErrorClass` = `MemorizationErrorClass | PronunciationErrorClass`
 `ALL_CLASSES` lists every class.
 
 The **V5 word verifier** evaluates pronunciation on completed, aligned words. The memorization checker handles changes in the word sequence and can emit `wrong_word`, `omitted_word`, `added_word`, or `skipped_passage`. Consume those classes from the session's `checker` events in both free recitation and declared memorization, including with `pronunciation: true`. The pronunciation `classes` filter applies only to pronunciation events.
+
+#### Ranking pronunciation notes
+
+`confidence` says how clear the audio was, not how sure the note is. To show the surest notes first, or to hide the weakest ones, sort the notes of one `errorClass` by `score`:
+
+```ts
+const vowels = notes.filter((e) => e.errorClass === "short_vowel").sort((a, b) => (b.score ?? 0) - (a.score ?? 0));
+```
+
+- **Compare within one class only.** The unit changes from class to class: a log-likelihood ratio, with no upper limit, for vowels and consonants; one minus the probability of the written sound for `missing_shadda`, `tafkheem`, `ghunna` and `qalqalah`. A `short_vowel` at 7 is not surer than a `ghunna` at 0.95.
+- **It is not a probability.** A `ghunna` at 0.95 is not right 95% of the time. If you hide notes below a value, choose it on your own recordings, for each class, and check it again when the models or the SDK version change.
+- **It can be absent**: on memorization mistakes, and on `madd_natural`, where `madd.held` is the measurement.
 
 ---
 

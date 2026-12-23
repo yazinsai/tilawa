@@ -3,6 +3,7 @@
 ## Unreleased
 
 - **`providers` on Node.** `createTilawa({ providers })` from `@tilawa/core/node` passes the ONNX Runtime execution providers through (e.g. `["cuda", "cpu"]` on a Linux server), as React Native already does; the default stays `["cpu"]`. It applies to models loaded from a custom `storage`. `modelDir` and the default cache directory get it at the next engine promotion, which must also forward `providers` in `src/node.ts` (`loadNodeModel`, `loadNodeTier`).
+- **`score` on pronunciation notes** (at the next engine promotion). `CheckerEvent.score` is the strength of the evidence for a Pronunciation Mode note, which `confidence` (how clear the audio was) doesn't say. The unit depends on the class, so it only ranks notes of the same `errorClass`, and it is not a probability. Optional, and absent on memorization mistakes and `madd_natural`. See `docs/api.md`.
 
 ## 2.5.1
 

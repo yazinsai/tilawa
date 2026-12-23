@@ -150,6 +150,13 @@ export interface CheckerEvent {
   observed?: string;
   confidence: number;
   /**
+   * Pronunciation Mode: how strong the evidence for this note is; higher is stronger. The unit depends on the class
+   * (a log-likelihood ratio for vowels and consonants, 1 - P(written class) for shadda and tajweed), so it only ranks
+   * notes of the same `errorClass`, from the same models. Not a probability that the note is right. Absent on
+   * memorization mistakes and on `madd_natural`, where `madd.held` is the measurement.
+   */
+  score?: number;
+  /**
    * Occurrence-aware checker (Tilawa-v2): which recitation of this word the decision belongs to, from 1. Absent
    * unless the checker tracks occurrences.
    */
