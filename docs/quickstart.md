@@ -2,7 +2,7 @@
 
 `@tilawa/core` follows someone reciting the Quran, word by word, and flags memorization mistakes as they happen. It runs on the device. Audio is not uploaded.
 
-This is `@tilawa/core` 2.0 (npm tag `next`), with the Tilawa v2 models; see the [model card](model-card.md#v2-models) for how they measure. Coming from 1.0: [Upgrading from 1.0 to 2.0](migration-1.0-to-2.0.md).
+This is `@tilawa/core` 2.5, which loads the Tilawa v3 models by default; see the [model card](model-card.md#v3-models) for how they measure. Coming from 1.0: [Upgrading from 1.0 to 2.0](migration-1.0-to-2.0.md).
 
 Every snippet on this page is also in [`docs/examples/`](examples/) and typechecked against the built package.
 
@@ -15,7 +15,7 @@ npm i @tilawa/core onnxruntime-node  # Node 20.12 or newer
 
 ONNX Runtime runs the model. You install the one for your platform; `@tilawa/core` has no other dependencies.
 
-> **Browser apps:** by default the SDK loads onnxruntime-web's `.wasm` files from `https://tilawa.dev/v2/runtime/ort/<version>/`, where `<version>` is the onnxruntime-web version in your bundle. The runtime folders tilawa.dev hosts are listed in [`/v2/manifest.json`](https://tilawa.dev/v2/manifest.json) (`runtime/ort/<version>/…`; 1.30.0 at the time of writing). Install that version (`onnxruntime-web@1.30.0`), or serve the files yourself and pass `wasmPaths` ([self-hosting](self-hosting.md)).
+> **Browser apps:** by default the SDK loads onnxruntime-web's `.wasm` files from `https://tilawa.dev/v3/runtime/ort/<version>/`, where `<version>` is the onnxruntime-web version in your bundle. The runtime folders tilawa.dev hosts are listed in [`/v3/manifest.json`](https://tilawa.dev/v3/manifest.json) (`runtime/ort/<version>/…`; 1.30.0 at the time of writing). Install that version (`onnxruntime-web@1.30.0`), or serve the files yourself and pass `wasmPaths` ([self-hosting](self-hosting.md)).
 
 ## Web in ten lines
 
@@ -48,7 +48,7 @@ The page needs a secure context (https, or localhost) for the microphone.
 
 ### Show download progress
 
-The first visit downloads the model: 67.8 MB for the `full` tier, 24.7 MB for `lite`. Later visits load it from the browser's Cache API.
+The first visit downloads the model: 68.1 MB for the `full` tier, 24.9 MB for `lite`. Later visits load it from the browser's Cache API.
 
 ```ts
 import { createTilawa } from "@tilawa/core/web";
