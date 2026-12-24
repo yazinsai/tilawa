@@ -1,17 +1,17 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { TRACKER_ACQUIRE_MS, createChecker, createTracker, loadReferenceIndex } from "../src/index.js";
-import type { CheckerPolicy, PhraseAsset, ReferenceAssetV3, WordRef } from "../src/index.js";
+import type { CheckerPolicy, PhraseAsset, ReferenceAssetV6, WordRef } from "../src/index.js";
 import { fatihaMeta } from "../src/reference.js";
 
-const index = loadReferenceIndex(JSON.parse(readFileSync(new URL("../assets/ref-v3.json", import.meta.url), "utf8")) as ReferenceAssetV3);
+const index = loadReferenceIndex(JSON.parse(readFileSync(new URL("../assets/ref-v6-45.json", import.meta.url), "utf8")) as ReferenceAssetV6);
 const phrases: PhraseAsset = JSON.parse(readFileSync(new URL("../assets/phrases-v1.json", import.meta.url), "utf8"));
 const spoken = (surah: number, ayah: number) => index.words.filter((x) => x.surah === surah && x.ayah === ayah && x.end > x.start);
 const text = (surah: number, ayah: number) => index.phonemes.slice(spoken(surah, ayah)[0].start, spoken(surah, ayah).at(-1)!.end);
 
-/** Isti'adha as Tilawa-v3 full decoded it before 72:1, after a few stray sounds (`مaرaم`). */
-const STRAY = "مaرaم";
-const ISTIADHA = "ءaعUذuبiلAهiمiنaشaيطAنiرaجIمi";
+/** Isti'adha as Tilawa-v3 full decoded it before 72:1, after a few stray sounds, rewritten in the v6 alphabet. */
+const STRAY = "مaʀaم";
+const ISTIADHA = "ءaعūذuبiلāهiمiنaشaيطāنiʀaجīمi";
 const { basmala } = fatihaMeta(index);
 
 /** Says each part, a pause after it, in a session that declared the passage. One phoneme per push. */
