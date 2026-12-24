@@ -4,9 +4,15 @@ import { displayIndex, indexQuran, splitWords } from "../../help/src/quran";
 
 type RawRow = { surah: number; ayah: number; text_uthmani: string; surah_name: string; surah_name_en: string };
 type RefAyah = { s: number; a: number; w: string[] };
+type PackedRef = { ayahs?: RefAyah[]; packedAyahs?: [number, number, number[], ...unknown[]][]; dict?: [string, ...unknown[]][] };
 
 const rows = JSON.parse(readFileSync(new URL("../../public/quran.json", import.meta.url), "utf8")) as RawRow[];
-const ref = JSON.parse(readFileSync(new URL("../../../../packages/tilawa-core/assets/ref-v2.json", import.meta.url), "utf8")) as { ayahs: RefAyah[] };
+const rawRef = JSON.parse(readFileSync(new URL("../../../../packages/tilawa-core/assets/ref-v6-45.json", import.meta.url), "utf8")) as PackedRef;
+const refAyahs: RefAyah[] = rawRef.ayahs ?? (rawRef.packedAyahs ?? []).map((row) => ({
+  s: row[0],
+  a: row[1],
+  w: row[2].map((idx) => rawRef.dict![idx][0]),
+}));
 const quran = indexQuran(rows);
 
 describe("/help quran indexing", () => {
@@ -34,7 +40,7 @@ describe("/help quran indexing", () => {
     expect(displayIndex(2, 181, 5)).toBe(3);
     expect(quran.ayah(2, 181)!.words[displayIndex(2, 181, 14)]).toBe("عَلِيمٌۭ");
 
-    for (const entry of ref.ayahs) {
+    for (const entry of refAyahs) {
       const ayah = quran.ayah(entry.s, entry.a);
       expect(ayah, `${entry.s}:${entry.a}`).not.toBeNull();
       expect(displayIndex(entry.s, entry.a, entry.w.length), `${entry.s}:${entry.a}`).toBe(ayah!.words.length - 1);

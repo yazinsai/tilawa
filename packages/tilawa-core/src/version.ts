@@ -1,2 +1,2 @@
-/** This package's version; `capabilities.sdkVersion` carries it. A test keeps it equal to package.json. */
-export const SDK_VERSION = "2.5.1";
+/** Package version; kept in sync with package.json (checked by tests). */
+export const SDK_VERSION = "3.0.0";

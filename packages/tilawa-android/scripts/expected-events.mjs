@@ -1,7 +1,7 @@
 // The events @tilawa/core/node produces for the fixture clips, one JSON line per event: what the Android SDK must reproduce.
 //   node scripts/expected-events.mjs            # after `npm run build` in packages/tilawa-core
-// tiny: the tiny fixture models. lite: the registry's v3 lite model (the default), from ~/.cache/tilawa.
-import { mkdirSync, writeFileSync } from "node:fs";
+// tiny-v6: the tiny v6 fixture (stream + verifier). lite: the registry's v6 lite model + verifier, from ~/.cache/tilawa.
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -12,6 +12,10 @@ const path = (url, base = core) => fileURLToPath(new URL(url, base));
 const silence = await readWav(path("test/fixtures/tlog-clean-00010-630.wav")); // 5.9 s, 16 kHz, near-silent
 const yasin = await readWav(path("../../web/frontend/e2e/fixtures/multi_036_001_005.wav")); // Yā-Sīn 36:1–5, 28.6 s, 44.1 kHz
 const CHUNK_MS = 100; // as a microphone delivers it; the Kotlin tests push the same
+
+for (const stale of ["tiny-yasin-free.jsonl", "tiny-v2-yasin-free.jsonl"]) {
+  rmSync(path(`../tilawa/src/sharedTest/fixtures/expected/${stale}`, import.meta.url), { force: true });
+}
 
 async function events(options, clip, passage) {
   const t = await createTilawa({ telemetry: false, ...options });
@@ -32,8 +36,7 @@ const write = (to, text) => {
   console.log(`${to}: ${text.split("\n").length - 1} events`);
 };
 
-write("../tilawa/src/sharedTest/fixtures/expected/tiny-yasin-free.jsonl", await events({ modelDir: path("test/fixtures/tiny") }, yasin));
-write("../tilawa/src/sharedTest/fixtures/expected/tiny-v2-yasin-free.jsonl", await events({ modelDir: path("test/fixtures/tiny-v2") }, yasin));
+write("../tilawa/src/sharedTest/fixtures/expected/tiny-v6-yasin-free.jsonl", await events({ modelDir: path("test/fixtures/tiny-v6") }, yasin));
 const lite = { tier: "lite" };
 write("../tilawa/src/sharedTest/fixtures/expected/lite-silence-free.jsonl", await events(lite, silence));
 write("../tilawa/src/sharedTest/fixtures/expected/lite-yasin-free.jsonl", await events(lite, yasin));

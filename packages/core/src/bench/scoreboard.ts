@@ -1,6 +1,6 @@
 /** The tracked engine scoreboard: one row of metrics per (commit, listener), each against its PLAN.md / spec bar. */
 import type { WordRef } from "../events.js";
-import type { ReferenceAsset, ReferenceAssetV3, ReferenceIndex } from "../reference.js";
+import type { ReferenceAsset, ReferenceAssetV6, ReferenceIndex } from "../reference.js";
 import { syntheticFixture, withPosteriors } from "../fixtures/index.js";
 import type { Edit } from "../fixtures/index.js";
 import type { AcceptanceClip, ClipScore, LabelEvent } from "./acceptance.js";
@@ -255,7 +255,7 @@ export function substitutionFalseReds(
  * Evidence synthesised from the label alone (Decision 7): the prompted passage with each planted memorization error and
  * repeat applied, decoded perfectly. Null when a planted word can't be phonemized (its written form is in no ayah).
  */
-export function oracleClip(index: ReferenceIndex, asset: ReferenceAsset | ReferenceAssetV3, label: OracleLabel): AcceptanceClip | null {
+export function oracleClip(index: ReferenceIndex, asset: ReferenceAsset | ReferenceAssetV6, label: OracleLabel): AcceptanceClip | null {
   const ayahOf = (a: string) => index.words.filter((w) => `${w.surah}:${w.ayah}` === a);
   const span = label.ayahs.flatMap(ayahOf);
   const lo = span[0].start;
@@ -290,18 +290,28 @@ export function oracleClip(index: ReferenceIndex, asset: ReferenceAsset | Refere
   };
 }
 
-const donorsByAsset = new WeakMap<ReferenceAsset | ReferenceAssetV3, Map<string, string>>();
+const donorsByAsset = new WeakMap<ReferenceAsset | ReferenceAssetV6, Map<string, string>>();
 /** The isolated phonemization of the first ayah word written as `text`. */
-function donor(asset: ReferenceAsset | ReferenceAssetV3, text: string): string | null {
+function donor(asset: ReferenceAsset | ReferenceAssetV6, text: string): string | null {
   let donors = donorsByAsset.get(asset);
   if (!donors) {
     donors = new Map();
-    for (const a of asset.ayahs) a.w.forEach((w, i) => {
-      const k = normalize(w);
-      const raw = a.iso[i];
-      const iso = Array.isArray(raw) ? raw[0] : raw;
-      if (iso && !donors!.has(k)) donors!.set(k, iso);
-    });
+    if ("dict" in asset && asset.dict && asset.packedAyahs) {
+      for (const rec of asset.dict) {
+        const k = normalize(rec[0]);
+        const wq = !rec[7] ? [rec[1]] : rec[7];
+        const is = !rec[8] ? wq : rec[8] === 1 ? [rec[1]] : rec[8];
+        const iso = is[0];
+        if (iso && !donors.has(k)) donors.set(k, iso);
+      }
+    } else {
+      for (const a of asset.ayahs ?? []) a.w.forEach((w, i) => {
+        const k = normalize(w);
+        const raw = a.iso[i];
+        const iso = Array.isArray(raw) ? raw[0] : raw;
+        if (iso && !donors!.has(k)) donors!.set(k, iso);
+      });
+    }
     donorsByAsset.set(asset, donors);
   }
   return donors.get(normalize(text)) ?? null;

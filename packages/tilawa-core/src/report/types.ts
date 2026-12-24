@@ -29,6 +29,8 @@ export const REPORT_SCHEMA = "tilawa.report/1";
 export interface ReportPassage {
   surah: number;
   fromAyah: number;
+  /** Ending surah when the passage crosses a surah boundary; omitted for single-surah passages. */
+  toSurah?: number;
   toAyah: number;
 }
 

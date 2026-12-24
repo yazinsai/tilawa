@@ -1,9 +1,9 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { EvidenceError, createTracker, loadReferenceIndex } from "../../src/engine/index.js";
-import type { PhonemeEvidence, PositionEvent, ReferenceAsset, WordRef } from "../../src/engine/index.js";
+import type { PhonemeEvidence, PositionEvent, ReferenceAssetV6, WordRef } from "../../src/engine/index.js";
 
-const asset: ReferenceAsset = JSON.parse(readFileSync(new URL("../../assets/ref-v2.json", import.meta.url), "utf8"));
+const asset: ReferenceAssetV6 = JSON.parse(readFileSync(new URL("../../assets/ref-v6-45.json", import.meta.url), "utf8"));
 const index = loadReferenceIndex(asset);
 
 const wordIndex = (r: WordRef) => index.words.findIndex((w) => w.surah === r.surah && w.ayah === r.ayah && w.word === r.word);
@@ -26,15 +26,31 @@ function locate(evidence: PhonemeEvidence): PositionEvent {
 }
 
 const w = (surah: number, ayah: number, word: number): WordRef => ({ surah, ayah, word });
-const lastWord = (surah: number, ayah: number) => asset.ayahs.find((a) => a.s === surah && a.a === ayah)!.w.length;
+const ayahWords = (surah: number, ayah: number) => index.words.filter((x) => x.surah === surah && x.ayah === ayah);
+const lastWord = (surah: number, ayah: number) => ayahWords(surah, ayah).length;
+const ayahPhonemes = (surah: number, ayah: number) => {
+  const ws = ayahWords(surah, ayah);
+  return index.phonemes.slice(ws[0].start, ws.at(-1)!.end);
+};
 
 describe("reference index", () => {
   it("records the versions it was built from", () => {
-    expect(index.version).toBe("ref-v2");
-    expect(asset.text).toMatch(/^quran-transcript \d/);
-    expect(asset.profile).toMatchObject({ rewaya: "hafs" });
-    expect(index.tokens.size).toBe(42);
-    expect(asset.ayahs).toHaveLength(6236);
+    expect(index.version).toBe("ref-v6-45");
+    expect((asset as unknown as { source?: string }).source).toContain("tanzil");
+    expect(index.tokens.size).toBe(44);
+    expect(asset.packedAyahs ?? asset.ayahs).toHaveLength(6236);
+  });
+
+  it("rejects incomplete ref-v6 assets missing both packed and unpacked ayah tables", () => {
+    const broken = { ...asset, dict: undefined, packedAyahs: undefined, ayahs: undefined };
+    expect(() => loadReferenceIndex(broken as ReferenceAssetV6)).toThrow(/Invalid ref-v6 asset/);
+  });
+
+  it("rejects empty dictionaries and zero-word ref-v6 assets", () => {
+    const emptyDict = { ...asset, dict: [], packedAyahs: [[1, 1, []]], ayahs: undefined };
+    expect(() => loadReferenceIndex(emptyDict as unknown as ReferenceAssetV6)).toThrow(/Invalid ref-v6 asset/);
+    const zeroWords = { ...asset, dict: [["بِسْمِ", "bism", "", "", "", ""]], packedAyahs: [[1, 1, []]], ayahs: undefined };
+    expect(() => loadReferenceIndex(zeroWords as unknown as ReferenceAssetV6)).toThrow(/zero words/);
   });
 
   // In "إِنَّ ٱلْإِنسَـٰنَ" the doubled noon and its vowel are إِنَّ's; hamzat al-wasl gives the next word nothing to start with.
@@ -49,13 +65,13 @@ describe("reference index", () => {
 });
 
 describe("exact locate", () => {
-  it("locks a single ayah to its full word span", () => {
-    const e = locate(evidenceFor(w(1, 2, 1), w(1, 2, 4)));
+  it("locks a unique ayah span cleanly", () => {
+    const e = locate(evidenceFor(w(1, 2, 1), w(1, 3, 2)));
     expect(e.state).toBe("locked");
     expect(e.observed).toHaveLength(1);
-    expect(e.observed[0].span).toEqual({ start: w(1, 2, 1), end: w(1, 2, 4) });
-    expect(e.observed[0].word).toEqual(w(1, 2, 4));
-    expect(e.referenceVersion).toBe("ref-v2");
+    expect(e.observed[0].span).toEqual({ start: w(1, 2, 1), end: w(1, 3, 2) });
+    expect(e.observed[0].word).toEqual(w(1, 3, 2));
+    expect(e.referenceVersion).toBe("ref-v6-45");
   });
 
   it("finds the starting word of a mid-ayah start", () => {
@@ -71,12 +87,19 @@ describe("exact locate", () => {
   });
 
   it("keeps every occurrence of a repeated verse and never locks", () => {
-    const target = asset.ayahs.find((a) => a.s === 55 && a.a === 13)!;
-    const occurrences = asset.ayahs.filter((a) => a.p === target.p).map((a) => a.a);
+    const targetP = ayahPhonemes(55, 13);
+    const seen = new Set<string>();
+    const occurrences: number[] = [];
+    for (const wd of index.words) {
+      const k = `${wd.surah}:${wd.ayah}`;
+      if (seen.has(k)) continue;
+      seen.add(k);
+      if (ayahPhonemes(wd.surah, wd.ayah) === targetP) occurrences.push(wd.ayah);
+    }
     expect(occurrences.length).toBeGreaterThan(1);
 
     const tracker = createTracker(index);
-    const events = [...tracker.push(evidenceFor(w(55, 13, 1), w(55, 13, target.w.length))), ...tracker.end()];
+    const events = [...tracker.push(evidenceFor(w(55, 13, 1), w(55, 13, lastWord(55, 13)))), ...tracker.end()];
     for (const e of events as PositionEvent[]) expect(e.state).not.toBe("locked");
 
     const final = events.at(-1) as PositionEvent;

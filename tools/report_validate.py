@@ -92,9 +92,18 @@ def report_problems(r):
             e.append("session.mode must be free or memorization")
         p = session.get("passage", 0)
         if p is not None:
+            has_to_surah = _obj(p) and "toSurah" in p
+            to_surah_ok = (not has_to_surah) or (
+                _int(p.get("toSurah"), 1) and p["toSurah"] <= 114 and _int(p.get("surah"), 1) and p["toSurah"] >= p["surah"]
+            )
+            order_ok = (
+                True
+                if (has_to_surah and _int(p.get("toSurah"), 1) and _int(p.get("surah"), 1) and p["toSurah"] > p["surah"])
+                else (_obj(p) and _int(p.get("fromAyah"), 1) and _int(p.get("toAyah"), 1) and p["toAyah"] >= p["fromAyah"])
+            )
             if not (_obj(p) and _int(p.get("surah"), 1) and p["surah"] <= 114 and _int(p.get("fromAyah"), 1)
-                    and _int(p.get("toAyah"), 1) and p["toAyah"] >= p["fromAyah"]):
-                e.append("session.passage must be null or {surah, fromAyah, toAyah}")
+                    and _int(p.get("toAyah"), 1) and to_surah_ok and order_ok):
+                e.append("session.passage must be null or {surah, fromAyah, toSurah?, toAyah}")
         if not _obj(session.get("policy")):
             e.append("session.policy must be an object")
         if not isinstance(session.get("startedAt"), str) or not ISO.match(session["startedAt"]):

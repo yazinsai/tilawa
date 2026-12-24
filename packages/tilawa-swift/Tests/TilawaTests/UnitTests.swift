@@ -4,7 +4,7 @@ import XCTest
 final class EventTests: XCTestCase {
     func testDecodesTheContractsEvents() {
         // From docs/adr/0002-native-sdks-embed-the-js-engine.md, with fields a later engine might add.
-        let position = #"{"type":"position","v":1,"timeMs":1320,"referenceVersion":"ref-v3","expected":{"surah":36,"ayah":1,"word":1},"observed":[{"word":{"surah":36,"ayah":1,"word":1},"span":{"start":{"surah":36,"ayah":1,"word":1},"end":{"surah":36,"ayah":1,"word":1}},"confidence":1,"cost":0,"per":0}],"state":"locked","pronunciation":{"score":0.9}}"#
+        let position = #"{"type":"position","v":1,"timeMs":1320,"referenceVersion":"ref-v6-45","expected":{"surah":36,"ayah":1,"word":1},"observed":[{"word":{"surah":36,"ayah":1,"word":1},"span":{"start":{"surah":36,"ayah":1,"word":1},"end":{"surah":36,"ayah":1,"word":1}},"confidence":1,"cost":0,"per":0}],"state":"locked","pronunciation":{"score":0.9}}"#
         guard case .position(let p) = TilawaEvent(json: position) else { return XCTFail("not a position") }
         XCTAssertEqual(p.state, .locked)
         XCTAssertEqual(p.observed.first?.word, WordRef(surah: 36, ayah: 1, word: 1))
@@ -45,8 +45,8 @@ final class EventTests: XCTestCase {
 }
 
 final class FileCacheTests: XCTestCase {
-    let model = tinyV2.appendingPathComponent("model.onnx")
-    let sha = "b74a70cf3b8bf836b5d486458282e36ed3779f8b487d29c1cde7b15b979dcd6e"
+    let model = tinyV6.appendingPathComponent("model.onnx")
+    let sha = "6b7ce8d47fcd7bc23b8d38197ce859a823a5bf01e7ef93b4bda112280076a36b"
 
     func testDownloadsVerifiesCachesAndPrunes() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("tilawa-cache-\(UUID().uuidString)")
@@ -54,7 +54,7 @@ final class FileCacheTests: XCTestCase {
         try FileManager.default.createDirectory(at: old.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data("old".utf8).write(to: old)
         let cache = FileCache(root: root)
-        let file = HostFile(url: model, key: "tiny@2/model.onnx", bytes: 39642, sha256: sha)
+        let file = HostFile(url: model, key: "tiny@2/model.onnx", bytes: 18436, sha256: sha)
 
         let fresh = Flag()
         let path = try await cache.ensure(file) { _, _, cached in if !cached { fresh.set() } }
@@ -69,7 +69,7 @@ final class FileCacheTests: XCTestCase {
 
     func testRejectsAFileThatDoesNotMatch() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("tilawa-cache-\(UUID().uuidString)")
-        let file = HostFile(url: model, key: "tiny@1/model.onnx", bytes: 39642, sha256: String(repeating: "0", count: 64))
+        let file = HostFile(url: model, key: "tiny@1/model.onnx", bytes: 18436, sha256: String(repeating: "0", count: 64))
         do {
             _ = try await FileCache(root: root).ensure(file, progress: nil)
             XCTFail("a mismatched file was accepted")
@@ -99,7 +99,7 @@ final class HostTests: XCTestCase {
     }
 
     func testLoadTextResolvesWithTheFileAndRejectsABadOne() async throws {
-        let file = tinyV2.appendingPathComponent("manifest.json")
+        let file = tinyV6.appendingPathComponent("manifest.json")
         let bytes = try Data(contentsOf: file)
         let json = #"{"url":"\#(file.absoluteString)","key":"t/manifest.json","bytes":\#(bytes.count),"sha256":"\#(try sha256(file))"}"#
         let text = try await call("loadText", json)
