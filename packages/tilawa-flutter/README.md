@@ -47,7 +47,7 @@ Ship per-ABI APKs or an App Bundle: ONNX Runtime adds about 38 MB per ABI, and `
 
 ### Web
 
-Nothing to add. The plugin ships `@tilawa/core/web` as one ES module (`assets/tilawa-web.js`, 1.1 MB, bundled into web builds only) and imports it when you call `Tilawa.create`. The model, the Quran reference and ONNX Runtime's WebAssembly files download from `https://tilawa.dev/v3/` (or your `assetBase`), as on any Tilawa web app.
+Nothing to add. The plugin ships `@tilawa/core/web` as one ES module (`assets/tilawa-web.js`, bundled into web builds only) and imports it when you call `Tilawa.create`. The model, verifier, Quran reference and ONNX Runtime's WebAssembly files download from `https://tilawa.dev/v6/` (or your `assetBase`), as on any Tilawa web app.
 
 - The microphone needs `https` or `localhost`. Call `listen` from a tap.
 - With a Content Security Policy, allow `connect-src https://tilawa.dev` and `script-src 'wasm-unsafe-eval'`.
@@ -113,9 +113,8 @@ Every error is a `TilawaException` with a `name`, a `message` and, for some, a `
 
 | `TilawaOptions` | Default | Meaning |
 |---|---|---|
-| `tier` | `TilawaTier.auto` | `lite`, `full`, or `auto`: lite on phones, full on a Mac, the browser's best guess on the web. |
-| `models` | `v3` | `v2` loads the 2.0 models, `v1` the 1.0 models. |
-| `assetBase` | `https://tilawa.dev/v3/` | A mirror for the models, the reference and (on the web) ONNX Runtime. |
+| `tier` | `TilawaTier.auto` | `lite` or `auto` (both resolve to Tilawa v6 `lite` in 3.0+). |
+| `assetBase` | `https://tilawa.dev/v6/` | A mirror for the models, the reference and (on the web) ONNX Runtime. |
 | `threads` | `1` | ONNX Runtime threads. |
 | `telemetry` | `true` | See [Telemetry](#telemetry). |
 | `onProgress` | none | Download progress of the model and the reference. |

@@ -56,15 +56,15 @@ Cross-Origin-Opener-Policy: same-origin
 Cross-Origin-Embedder-Policy: require-corp
 ```
 
-Without isolation, the SDK uses one thread whatever you pass. With isolation, every cross-origin file the page loads must allow it. `https://tilawa.dev/v3/` (and `/v1/`) sends `Cross-Origin-Resource-Policy: cross-origin` and `Access-Control-Allow-Origin: *`, so the default asset host works on an isolated page. A mirror must do the same ([self-hosting](self-hosting.md#headers)).
+Without isolation, the SDK uses one thread whatever you pass. With isolation, every cross-origin file the page loads must allow it. `https://tilawa.dev/v6/` sends `Cross-Origin-Resource-Policy: cross-origin` and `Access-Control-Allow-Origin: *`, so the default asset host works on an isolated page. A mirror must do the same ([self-hosting](self-hosting.md#headers)).
 
 Whether more threads help on a given device has not been measured yet.
 
 ### ONNX Runtime versions
 
-By default, onnxruntime-web loads its `.wasm`/`.mjs` files from `<assetBase>runtime/ort/<version>/`, where `<version>` is the onnxruntime-web version your app bundles. The runtime folders `https://tilawa.dev/v3/` serves are listed in [`/v3/manifest.json`](https://tilawa.dev/v3/manifest.json) as `runtime/ort/<version>/…` (1.30.0 at the time of writing; the SDK's own tests use 1.30.0).
+By default, onnxruntime-web loads its `.wasm`/`.mjs` files from `<assetBase>runtime/ort/<version>/`, where `<version>` is the onnxruntime-web version your app bundles. The runtime folders `https://tilawa.dev/v6/` serves are listed in [`/v6/manifest.json`](https://tilawa.dev/v6/manifest.json) as `runtime/ort/<version>/…` (1.30.0 at the time of writing; the SDK's own tests use 1.30.0).
 
-If you install a different onnxruntime-web version, either serve its files yourself and pass `wasmPaths`, or self-host the whole `/v3/` tree with your version ([self-hosting](self-hosting.md)). Otherwise loading fails with `TilawaLoadError` (`stage: "model"`).
+If you install a different onnxruntime-web version, either serve its files yourself and pass `wasmPaths`, or self-host the whole `/v6/` tree with your version ([self-hosting](self-hosting.md)). Otherwise loading fails with `TilawaLoadError` (`stage: "model"`).
 
 ## Node.js
 
@@ -73,7 +73,7 @@ If you install a different onnxruntime-web version, either serve its files yours
 - The reference ships in the package; only the model is downloaded, into `~/.cache/tilawa` (or `cacheDir`, or `$TILAWA_CACHE_DIR`).
 - Push PCM with `session.pushAudio(samples, sampleRate)`. `readWav` reads PCM WAV files.
 - Microphone: `listen()` is web only. [`startMicrophone(session)`](api.md#microphone-on-node) records through an FFmpeg you install yourself, on macOS (AVFoundation), Linux (PulseAudio) and Windows (DirectShow, with a device name), or through another recorder. Without one it rejects with `MicrophoneError("unavailable")`.
-- `tier: "auto"` always picks `full` on Node.
+- `tier: "auto"` always picks `lite` (the only tier in 3.0).
 
 ## React Native
 
@@ -148,10 +148,9 @@ iOS registers through `RCT_EXPORT_MODULE` and needs nothing here. Bare React Nat
 
 | | Size | Notes |
 |---|---|---|
-| `full` model, `tilawa-v3-full-c16-l256-int8@1` | 68,114,094 bytes (68.1 MB) | Default |
-| `lite` model, `tilawa-v3-lite-c16-l256-int8@1` | 24,869,045 bytes (24.9 MB) | Picked by `tier: "auto"` when `navigator.deviceMemory` is under 4, on iPhone and iPad, on other mobile browsers, and on React Native |
-| Reference, `ref-v3.json` | 8,517,268 bytes (8.5 MB) | Downloaded on web and React Native; bundled on Node |
-| 1.0 models (`models: "v1"`) | `spliced-clean@1-int8` 67,759,744 bytes, `spliced-clean-lite@1-int8` 24,650,054 bytes, `ref-v2.json` 4,749,281 bytes | Same tier rules |
+| `lite` streaming model, `tilawa-v6-lite-int8@2` | 25,730,001 bytes (25.7 MB) | Default across web, Node, iOS, macOS, Android, React Native |
+| Local acoustic verifier, `tilawa-v6-verifier-int8@2` | 13,692,713 bytes (13.7 MB) | Mandatory; downloaded alongside the stream model |
+| Reference, `ref-v6-45.json` | 2,274,422 bytes (2.3 MB) | Downloaded on web, native, and React Native; bundled on Node |
 | Storage budget | 200 MiB | All model tiers cached on one device together (`MODEL_BUDGET_BYTES`). Over it, loading fails with `ModelBudgetError` before downloading. |
 | Report recorder, clip mode | about 1.4 MB | Only with `createRecorder`: (10 s before + 5 s after + 30 s slack) of 16 kHz PCM16 |
 | Report recorder, take mode | up to 9.6 MB | Only with `createRecorder({ retain: { take: true } })`: 5 minutes of 16 kHz PCM16 |

@@ -26,9 +26,9 @@ const head = () => `# Tilawa
 Key facts:
 
 - The SDK is \`@tilawa/core\` on npm, version ${VERSION}. It runs in the browser (\`onnxruntime-web\`), in Node (\`onnxruntime-node\`) and in React Native (experimental). Native SDKs (experimental) run the same engine with the same sessions and events: Swift for iOS 15.4+ and macOS 14+ (Swift Package Manager, product \`Tilawa\`), Android (\`dev.tilawa:tilawa-android\` on Maven Central) and Flutter (\`tilawa_sdk\` on pub.dev).
-- Two model tiers: \`full\` (68 MB) and \`lite\` (25 MB). They download once and are cached, can be self-hosted, and work offline.
-- Accuracy of the Tilawa v3 models on held-out evaluation: on 388 learner clips, 98.3% of warnings were real mistakes, with 0 false warnings on 225 clean clips, and they caught 81.4% (\`full\`) / 82.9% (\`lite\`) of mistakes. Median word-start timing error is 68 ms (\`full\`) / 70 ms (\`lite\`).
-- Pronunciation Mode (opt-in, off by default) checks tajweed and pronunciation: makharij, harakat, shadda, madd, tafkheem, ghunna and qalqalah. On 32 held-out studio reciters it makes about 1-2 notes per 1,000 correctly recited words.
+- Model set (Tilawa v6 Lite, 41.7 MB total): a 25.7 MB streaming acoustic model (\`tilawa-v6-lite-int8\`), a 13.7 MB local acoustic verifier (\`tilawa-v6-verifier-int8\`), and a 2.3 MB losslessly packed Hafs reference (\`ref-v6-45\`, 45-token \`tilawa-hafs-v6-45\` alphabet). They download once and are cached, can be self-hosted, and work offline.
+- Accuracy of Tilawa v6 Lite (suites not used for training or gate fitting): on 388 learner clips (\`help-eval\`, declared mode), 93.3% of warnings were real mistakes (42/70 caught, 3 total false positives — 2 on 318 clean clips + 1 on mistake clips, 387/388 locked; free mode: 20/70 caught at 83.3% precision); on 100 phone-degraded planted-mistake sessions (427 min), 444/532 caught (83.5%) with 7 false warnings (0.082 / 5 min) at 16.2× real-time on 1 CPU thread (studio: 479/532, 90.0% with 6 false warnings); on 84 WebRTC sessions (\`field-eval-v2\`, 174 min), 2 surviving denied warnings and 5/54 mistake hits (4/27 confirmed + 1/27 user-missed); pooled across 1,346 min of continuous clean recitation, 36 false warnings (0.134 / 5 min: \`juz-1-13\` 23 with 0 skipped-passage, continuous #2 7 across 560 min / 31 recordings, \`zaibihassan\` 6).
+- Pronunciation Mode (opt-in, off by default) checks tajweed and pronunciation classes using the v6 acoustic verifier and prosodic hold heads (makharij, harakat, shadda, madd, tafkheem, ghunna and qalqalah). On 75 minutes of phone-degraded audio (\`live_long_phone_pron\`) it emitted 175 notes (~11.7 per 5 minutes), so treat it as practice guidance rather than a strict judge on noisy microphones.
 - Limits: the Quran reference is the Hafs riwayah only (Uthmani text from Tanzil). Fast hadr recitation and children's voices aren't supported yet.
 - The SDK sends anonymous usage counts by default (never audio, words or Quran positions); \`telemetry: false\` turns them off.
 - The Tilawa app for iPhone, iPad and Android is a Mushaf (Madani, 604 pages) that listens: it follows recitation word by word, marks memorization mistakes, has a Hide mode for testing hifz, and checks pronunciation and tajweed with Easy, Normal and Strict levels. It is free, works offline, and has no account and no ads. It is live on the App Store for iPhone and iPad, and in Google Play closed testing on Android; ${SITE}/app has the install links.
@@ -69,7 +69,7 @@ ${posts.map((p) => `- [${p.headline}](${SITE}/blog/${encodeURIComponent(p.slug)}
 - [Source on GitHub](${REPO})
 - [@tilawa/core on npm](https://www.npmjs.com/package/@tilawa/core)
 - [Lab history](${RAW}/docs/benchmarks/lab-history.md): every experiment and how accuracy changed over time
-- [Upgrading from 1.0 to 2.0](${RAW}/docs/migration-1.0-to-2.0.md)
+- [Upgrading from 2.x to 3.0](${RAW}/docs/migration-2.x-to-3.0.md)
 `;
 
 /** One heading level down, outside code fences, so a file can sit under this one's H1. */

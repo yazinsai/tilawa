@@ -123,7 +123,7 @@ val hostJni = tasks.register<Exec>("hostJni") {
     )
 }
 
-// The v3 lite model (the default) for the tests that need it: `-Ptilawa.modelsDir`, default the Node SDK's cache. They skip without it.
+// The v6 lite model + verifier for the tests that need them: `-Ptilawa.modelsDir`, default the Node SDK's cache. They skip without them.
 val modelsDir = File(providers.gradleProperty("tilawa.modelsDir").getOrElse(System.getProperty("user.home") + "/.cache/tilawa"))
 
 tasks.withType<Test>().configureEach {
@@ -136,13 +136,14 @@ tasks.withType<Test>().configureEach {
     systemProperty("tilawa.e2eReports", providers.gradleProperty("tilawa.e2eReports").getOrElse(""))
 }
 
-// Device test fixtures: the clips, and a registry (the lite model and the reference) the test serves as file:// URLs.
+// Device test fixtures: the clips, and a registry (the v6 lite model, verifier, and ref-v6-45) served as file:// URLs.
 val deviceFixtures = tasks.register<Sync>("deviceFixtures") {
     into(layout.buildDirectory.dir("generated/deviceFixtures"))
     from(files(core.resolve("test/fixtures/tlog-clean-00010-630.wav"), rootDir.resolve("../../web/frontend/e2e/fixtures/multi_036_001_005.wav"))) { into("clips") }
-    from(core.resolve("assets/ref-v3.json")) { into("registry/reference") }
-    from(core.resolve("test/fixtures/tiny-v2")) { into("tiny-v2") }
-    from(modelsDir.resolve("tilawa-v3-lite-c16-l256-int8@1/model.onnx")) { into("registry/models/tilawa-v3-lite-c16-l256-int8/1") }
+    from(core.resolve("assets/ref-v6-45.json")) { into("registry/reference") }
+    from(core.resolve("test/fixtures/tiny-v6")) { into("tiny-v6") }
+    from(modelsDir.resolve("tilawa-v6-lite-int8@2/model.onnx")) { into("registry/models/tilawa-v6-lite-int8/2") }
+    from(modelsDir.resolve("tilawa-v6-verifier-int8@2/verifier.onnx")) { into("registry/models/tilawa-v6-verifier-int8/2") }
 }
 tasks.configureEach { if (name.matches(Regex("merge\\w*AndroidTestAssets"))) dependsOn(deviceFixtures) }
 

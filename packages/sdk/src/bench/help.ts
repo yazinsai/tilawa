@@ -113,7 +113,7 @@ export async function runHelpBench(o: {
     const repeats = new Set(l.non_errors.filter((n) => n.kind === "repeat").map((n) => key(n.location)));
     const clip: HelpBenchClip = {
       id: l.id, kind: l.kind, audioS: wav.samples.length / wav.sampleRate, phonemes, nFrames, posteriors,
-      ...(free.evidence().some(e => e.heads) && { cells: free.evidence() }),
+      ...(free.evidence().some((e) => e.posteriors) && { cells: free.evidence() }),
       free: score(freeEvents, expected, repeats), declared: score(declaredEvents, expected, repeats),
     };
     clips.push(clip);

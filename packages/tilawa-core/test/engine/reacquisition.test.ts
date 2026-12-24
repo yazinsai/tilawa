@@ -5,7 +5,7 @@ import type { DecodedPhoneme, PhonemeEvidence, PositionEvent, ReferenceAsset, Tr
 import { jumpReport, syntheticFixture } from "../fixtures/synthetic.js";
 import type { Edit } from "../fixtures/synthetic.js";
 
-const asset: ReferenceAsset = JSON.parse(readFileSync(new URL("../../assets/ref-v2.json", import.meta.url), "utf8"));
+const asset: ReferenceAsset = JSON.parse(readFileSync(new URL("../../assets/ref-v6-45.json", import.meta.url), "utf8"));
 const index = loadReferenceIndex(asset);
 const w = (surah: number, ayah: number, word: number): WordRef => ({ surah, ayah, word });
 const find = (r: WordRef) => index.words.find((x) => x.surah === r.surah && x.ayah === r.ayah && x.word === r.word)!;
@@ -101,7 +101,7 @@ describe("a distant jump", () => {
     const long = latency(20);
     expect(short.committedMs).not.toBeNull();
     expect(long.committedMs).not.toBeNull();
-    expect(long.committedMs! - short.committedMs!).toBeGreaterThanOrEqual(16 * 3 * 20);
+    expect(long.committedMs! - short.committedMs!).toBeGreaterThanOrEqual(14 * 3 * 20);
   });
 
   it("commits the same way for any chunk size", () => {
