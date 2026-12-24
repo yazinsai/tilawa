@@ -6,7 +6,7 @@ import { page, renderMarkdown } from "./blog.js";
 const CONTACT = "[help@tilawa.dev](mailto:help@tilawa.dev)";
 
 // The app's policy, tilawa-app/docs/store/privacy-policy.md. Keep the two in step.
-export const PRIVACY = `Last updated: 4 December 2026.
+export const PRIVACY = `Last updated: 24 December 2026.
 
 Tilawa is a Quran reader that follows your recitation. It works on your phone, with no account and no internet connection.
 
@@ -34,6 +34,8 @@ A report contains:
 
 No name, email, account, location or contacts are sent.
 
+**Feedback.** When you tap Send in Settings → Send feedback, the app sends your message to the Tilawa team with the app version, app language and your phone's system version. No recording, name or email is attached, and no ID links it to your phone or your reports. We use it only to fix and improve the app.
+
 ## How reports are used
 
 Reports are used to find and fix the app's recognition mistakes. If you tick "Also use it to train and test future Tilawa models" on a report, that report may also be used to train and test future models. The box starts unticked on every report. Reports are never sold, never used for advertising and never published.
@@ -42,7 +44,7 @@ While a report waits to be sent (for example when you're offline), it is stored 
 
 ## Deleting a report
 
-Settings → Sent reports lists every report sent from your phone. Delete removes that report from the Tilawa team's server. You can also email ${CONTACT} to have a report deleted.
+Settings → Sent reports lists every report sent from your phone. Delete removes that report from the Tilawa team's server. You can also email ${CONTACT} to have a report deleted. Feedback has no name on it, so to have a message deleted, tell us what it said and when you sent it.
 
 ## Microphone permission
 
@@ -69,7 +71,7 @@ Settings → Sent reports lists every report sent from your phone. Delete remove
 
 ## Privacy
 
-Your voice is processed on your phone. Nothing is sent unless you send a report. Read the [privacy policy](/privacy).
+Your voice is processed on your phone. Nothing is sent unless you send a report or feedback. Read the [privacy policy](/privacy).
 `;
 
 export function createLegal() {
