@@ -3,10 +3,10 @@
 //   TILAWA_MODELS_DIR=<dir with tilawa-v6-lite-int8.onnx and tilawa-v6-verifier-int8.onnx> npx playwright test
 //   TILAWA_MODELS_URL=<mirror or template, see scripts/prepare-assets.mjs>                  npx playwright test
 //
-// It builds the demo and server, prepares dist/v6 from those models, starts the built server and recites a
-// real recording into Chromium's fake microphone. Without a models source every test is skipped.
+// It builds the demo, prepares dist/v6 from those models, serves dist and recites a real recording into
+// Chromium's fake microphone. Without a models source every test is skipped.
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync } from "node:fs";
+import { existsSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { defineConfig, devices } from "@playwright/test";
@@ -24,7 +24,6 @@ const work = mkdtempSync(join(tmpdir(), "tilawa-e2e-"));
 const wav = join(work, "clip-16k.wav");
 if (source && existsSync(CLIP))
   execFileSync("ffmpeg", ["-v", "error", "-y", "-i", CLIP, "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", wav]);
-mkdirSync(join(work, "storage"), { recursive: true });
 process.env.E2E_ENABLED = source ? "1" : "";
 
 export default defineConfig({
@@ -50,19 +49,13 @@ export default defineConfig({
     ? {
         command: [
           "npm run build",
-          "npm run build:server",
           `node scripts/prepare-assets.mjs --set v6 ${source}`,
-          "node dist-server/index.mjs",
+          `npx vite preview --strictPort --port ${PORT}`,
         ].join(" && "),
-        url: `http://localhost:${PORT}/api/health`,
+        url: `http://localhost:${PORT}/`,
         timeout: 600_000,
         reuseExistingServer: false,
         stdout: "pipe",
-        env: {
-          PORT: String(PORT),
-          STORAGE_DIR: join(work, "storage/reports"),
-          HELP_DATA_DIR: join(work, "storage/help"),
-        },
       }
     : undefined,
 });

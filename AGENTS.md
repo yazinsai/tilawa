@@ -2,10 +2,12 @@
 
 Offline, streaming Quran recitation engine and SDK: word-level position tracking and memorization-mistake detection, fully on-device (web / node / React Native). Internal plans (`PLAN*.md`) are kept out of this public repo, in `../tilawa-private/`.
 
-This repo is public. It holds the research engine and its lab, and ships two things built from it:
+This repo is public. It holds the research engine and its lab, and holds two things built from it:
 
 - **`@tilawa/core`** (`packages/tilawa-core/`), the published SDK. Its `src/engine/` and `src/runtime/` are copies of the research engine (`packages/core/`, `packages/sdk/`) at the commit in `packages/tilawa-core/scripts/pin.mjs`. ONNX Runtime is an optional peer dependency, one per platform subpath.
-- **Web demo** (`web/`), tilawa.dev and /help, deployed with `git push dokku main:main`.
+- **Web demo** (`web/`), a small page that uses the SDK. Not deployed.
+
+The tilawa.dev site (home page, /help, blog, /app, admin, feedback) is private, in `../tilawa-site` (`yazinsai/tilawa-site`), and deploys from there. Never add site code here.
 
 Never commit user audio, /help server data, /help clip ids or anything from `.scratch/help-v2/`. `.githooks/pre-commit` blocks new clip ids (`git config core.hooksPath .githooks` in a fresh clone; CI checks too).
 
@@ -36,7 +38,7 @@ packages/tilawa-core/     # @tilawa/core SDK (the shipped product, npm, own lock
   scripts/sync-engine.mjs #   copies src/engine + src/runtime from the pinned commit; --check verifies
   scripts/parity-golden.mjs  # regenerates test/fixtures/parity/golden.json from the pinned commit
   scripts/pack-smoke.mjs  #   npm pack -> install in a temp project -> import every subpath -> Node session
-web/frontend/             # demo + /help (Vite + node server)
+web/frontend/             # small SDK demo (Vite)
 modal/  tools/            # lab, autolab and the Modal jobs
 docs/                     # SDK docs; docs/benchmarks (scoreboard, lab results), docs/agents
 .scratch/                 # research notes, lab cards, issues
@@ -98,19 +100,14 @@ All of these must be green before merge. CI (`.github/workflows/ci.yml`) runs th
 
 ## Run the web demo
 
-The demo is the SDK's regression guard: if it still recognizes recitation against `@tilawa/core`, the SDK is correct. It uses the built package (`file:../../packages/tilawa-core`), so build core first.
+A small page in `web/frontend`, the SDK's regression guard: if it still follows recitation against `@tilawa/core`, the SDK is correct. It uses the built package (`file:../../packages/tilawa-core`), so build core first.
 
 ```bash
 cd web/frontend
 npm ci
-npm run build                                   # tsc && vite build (/ and /help)
-npm run assets:v2 -- --models-dir <exports>     # dist/v2: models, reference, ORT runtime (after the build; assets:v1 for /v1/)
-npm run build:server && npm run start           # bundled node server (dist-server/index.mjs)
-npx vitest run                                  # deterministic tests
-TILAWA_MODELS_DIR=<exports> npx playwright test # opt-in: recites a real clip into the built demo
+npm run build && npx vitest run
+TILAWA_MODELS_DIR=<models> npx playwright test   # opt-in: recites a real clip into the built demo
 ```
-
-`Dockerfile` at the root builds and serves this demo (`--build-arg TILAWA_ASSETS_URL=...`, see its header).
 
 ## Making changes
 
