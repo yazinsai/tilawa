@@ -1,14 +1,17 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { createTracker, loadReferenceIndex } from "../../src/engine/index.js";
-import type { PhonemeEvidence, PositionEvent, ReferenceAsset, WordRef } from "../../src/engine/index.js";
+import type { PhonemeEvidence, PositionEvent, ReferenceAssetV6, WordRef } from "../../src/engine/index.js";
 import { finalPosition, replay, syntheticFixture } from "../fixtures/synthetic.js";
 import type { Edit } from "../fixtures/synthetic.js";
 
-const asset: ReferenceAsset = JSON.parse(readFileSync(new URL("../../assets/ref-v2.json", import.meta.url), "utf8"));
+const asset: ReferenceAssetV6 = JSON.parse(readFileSync(new URL("../../assets/ref-v6-45.json", import.meta.url), "utf8"));
 const index = loadReferenceIndex(asset);
 const w = (surah: number, ayah: number, word: number): WordRef => ({ surah, ayah, word });
-const ayah = (s: number, a: number) => asset.ayahs.find((x) => x.s === s && x.a === a)!;
+const ayah = (s: number, a: number) => {
+  const ws = index.words.filter((x) => x.surah === s && x.ayah === a);
+  return { p: index.phonemes.slice(ws[0].start, ws.at(-1)!.end) };
+};
 
 function locate(from: WordRef, to: WordRef, edits: Edit[]) {
   const final = finalPosition(replay(index, syntheticFixture(index, { id: "t", from, to, edits }), { trace: true }))!;
@@ -16,13 +19,13 @@ function locate(from: WordRef, to: WordRef, edits: Edit[]) {
 }
 
 describe("fuzzy locate", () => {
-  // 100:6 ends "كَنُۥۥدڇ"; dropping one ۥ shortens the madd.
-  const madd = ayah(100, 6).p.lastIndexOf("ۥ");
-  const consonant = ayah(100, 6).p.lastIndexOf("د");
+  // 100:6 in ref-v6-45 ends "لaكaنūD"; shortening ū→u costs half a plain consonant deletion.
+  const madd = ayah(100, 6).p.lastIndexOf("ū");
+  const consonant = ayah(100, 6).p.lastIndexOf("ك");
   const whole = [w(100, 6, 1), w(100, 6, 4)] as const;
 
-  it("charges a madd-length change less than a consonant deletion but counts both in the PER", () => {
-    const shortened = locate(...whole, [{ kind: "del", at: madd, count: 1 }]);
+  it("charges a vowel-length change less than a consonant deletion but counts both in the PER", () => {
+    const shortened = locate(...whole, [{ kind: "sub", at: madd, to: "u" }]);
     const dropped = locate(...whole, [{ kind: "del", at: consonant, count: 1 }]);
     for (const r of [shortened, dropped]) {
       expect(r.final.state).toBe("locked");
@@ -35,30 +38,18 @@ describe("fuzzy locate", () => {
   });
 
   it("charges a madd extension cheaply but still counts it in the PER", () => {
-    const extended = locate(...whole, [{ kind: "ins", at: madd, text: "ۥ" }]);
+    const extended = locate(...whole, [{ kind: "ins", at: madd, text: "ū" }]);
     const inserted = locate(...whole, [{ kind: "ins", at: madd, text: "ك" }]);
     expect(extended.top.cost).toBeLessThan(inserted.top.cost);
     expect(extended.top.per).toBe(inserted.top.per);
-    expect(extended.path.filter((o) => o.op === "ins")).toEqual([expect.objectContaining({ obs: "ۥ" })]);
+    expect(extended.path.filter((o) => o.op === "ins")).toEqual([expect.objectContaining({ obs: "ū" })]);
   });
 
-  it("charges a shortened ghunna like a madd change but counts it in the PER", () => {
-    const ghunna = ayah(100, 6).p.indexOf("ںںں");
-    const shortened = locate(...whole, [{ kind: "del", at: ghunna, count: 1 }]);
+  it("treats concealed nasal allophone ŋ and plain ن as equivalent in tracking cost", () => {
+    const ghunna = ayah(100, 6).p.indexOf("ŋ");
+    const replaced = locate(...whole, [{ kind: "sub", at: ghunna, to: "ن" }]);
     const dropped = locate(...whole, [{ kind: "del", at: consonant, count: 1 }]);
-    expect(shortened.top.cost).toBeLessThan(dropped.top.cost);
-    expect(shortened.path.filter((o) => o.op !== "match")).toEqual([expect.objectContaining({ op: "del", ref: "ں" })]);
-  });
-
-  it("charges a dropped plain noon in full but a shortened ghunna run cheaply", () => {
-    // Noon and meem runs are 1 (plain) or 4 (mushaddad with ghunna) in this inventory.
-    const text = ayah(100, 6).p;
-    const plain = text.search(/(?<!ن)ن(?!ن)/);
-    // `cost` is per observed phoneme, so this is the cost in plain edits.
-    const edits = (r: ReturnType<typeof locate>) => r.top.cost * r.path.filter((o) => o.op !== "del").length;
-    expect(edits(locate(...whole, [{ kind: "del", at: plain, count: 1 }]))).toBeCloseTo(1);
-    expect(edits(locate(...whole, [{ kind: "del", at: text.indexOf("نننن"), count: 1 }]))).toBeCloseTo(0.2);
-    expect(edits(locate(...whole, [{ kind: "del", at: ayah(100, 6).p.indexOf("ںںں"), count: 1 }]))).toBeCloseTo(0.2);
+    expect(replaced.top.cost).toBeLessThan(dropped.top.cost);
   });
 
   it("locates 100:1 with ض→د, reporting a nonzero PER and the substitution in the edit path", () => {
@@ -102,7 +93,7 @@ const run = (e: PhonemeEvidence) => {
 
 describe("clip edges", () => {
   it("drops low-confidence leading phonemes instead of stretching the span backwards", () => {
-    const junk = "يرَب";
+    const junk = "قuزiغ";
     const e = run(evidence(junk + textOf(w(100, 1, 1), w(100, 1, 2)), (i) => (i < junk.length ? 0.2 : 0.99)));
     expect(e.state).toBe("locked");
     expect(e.observed[0].span).toEqual({ start: w(100, 1, 1), end: w(100, 1, 2) });

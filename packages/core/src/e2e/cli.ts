@@ -15,7 +15,7 @@ import type { QudRecording } from "../bench/index.js";
  */
 
 const { values } = parseArgs({ options: { dir: { type: "string", default: "../../.scratch/e2e" }, verbose: { type: "boolean", default: false } } });
-const asset: ReferenceAsset = JSON.parse(readFileSync(new URL("../../assets/ref-v2.json", import.meta.url), "utf8"));
+const asset: ReferenceAsset = JSON.parse(readFileSync(new URL("../../assets/ref-v6-45.json", import.meta.url), "utf8"));
 const phrases: PhraseAsset = JSON.parse(readFileSync(new URL("../../assets/phrases-v1.json", import.meta.url), "utf8"));
 const index = loadReferenceIndex(asset);
 

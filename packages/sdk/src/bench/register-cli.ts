@@ -23,7 +23,7 @@ const tier: ModelTier = {
   manifest,
   ...(values.note ? { note: values.note } : {}),
 };
-const order: TierName[] = ["lite", "full"];
+const order: TierName[] = ["lite"];
 registry.tiers = [...registry.tiers.filter((t) => t.tier !== tier.tier), tier].sort((a, b) => order.indexOf(a.tier) - order.indexOf(b.tier));
 writeFileSync(path, JSON.stringify(registry, null, 1) + "\n");
 console.log(`${tier.tier}: ${tier.id}@${tier.version}, ${(tier.bytes / 1e6).toFixed(1)} MB`);

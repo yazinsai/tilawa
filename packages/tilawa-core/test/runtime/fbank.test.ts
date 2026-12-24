@@ -4,7 +4,7 @@ import { Fbank } from "../../src/runtime/fbank.js";
 import { decodeWav } from "../../src/runtime/wav.js";
 
 const fixture = (p: string) => new URL(`../fixtures/${p}`, import.meta.url);
-const reference = JSON.parse(readFileSync(fixture("tiny/reference.json"), "utf8")) as { fbank: number[]; fbankFrames: number };
+const reference = JSON.parse(readFileSync(fixture("fbank-reference.json"), "utf8")) as { fbank: number[]; fbankFrames: number };
 const wav = decodeWav(readFileSync(fixture("tlog-clean-00010-630.wav")));
 
 describe("fbank", () => {
