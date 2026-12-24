@@ -5,7 +5,7 @@ import type { PosteriorFrames } from "./ctc.js";
  * the previous word's tail. A bare nasal at the span's edge still strips normally.
  * The counterfactual neighbour fit must establish that these phones are surplus. */
 export function surplusNasal(raw: string): string {
-  return raw.replace(/([^ۦۥں۾ڇؙۜ])ں+/gu, "$1ن");
+  return raw.replace(/([^āīūŋɱ§])ŋ+/gu, "$1ن");
 }
 
 /** Closed read versus each neighbour omitted, on the same remaining frames.

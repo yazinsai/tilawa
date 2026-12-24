@@ -3,7 +3,16 @@
 ## Unreleased
 
 - **`scoreRecitation(events, { reference, passage })`.** An optional pure helper next to `ayahsRecited`: a result for every word (`correct`, `mistake`, `uncertain`, `missed`, `unreached`), how much of the passage was reached, and a 0-100 score over what was recited. Events and sessions are unchanged. See docs/api.md#scorerecitation.
-- **`providers` on Node.** `createTilawa({ providers })` from `@tilawa/core/node` passes the ONNX Runtime execution providers through (e.g. `["cuda", "cpu"]` on a Linux server), as React Native already does; the default stays `["cpu"]`. It applies to models loaded from a custom `storage`. `modelDir` and the default cache directory get it at the next engine promotion, which must also forward `providers` in `src/node.ts` (`loadNodeModel`, `loadNodeTier`).
+
+## 3.0.0
+
+Engine re-vendored at `d486d87b`. **Tilawa v6 (Lite)** — a breaking major release that removes all legacy 1.x/2.x models, alphabets, output heads, and confirmation gates in favor of the independently redesigned Tilawa v6 stack.
+
+- **Tilawa v6 Lite model set (`/v6/`, 41.7 MB total):** Ships `tilawa-v6-lite-int8@2` (25.7 MB 4-head streaming encoder trained on 1,891 effective post-filter hours / 536 real-phone hours + ~95h as-spoken transcripts: `stream_phonemes`, `vad_probs`, `prosody_holds`, `signal_quality`), `tilawa-v6-verifier-int8@2` (13.7 MB compressed 3-head local bidirectional acoustic verifier: `verifier_phonemes`, `verifier_holds`, `verifier_quality`), a calibrated L2-regularized logistic confirmation gate with error-fit, flank-fit, and length-normalized LLR features (`v6-gate.ts`), and losslessly packed `ref-v6-45.json` (2.3 MB, 72.6% smaller, 45-token `tilawa-hafs-v6-45` phonological inventory with verbatim Tanzil Project CC-BY-3.0 attribution).
+- **Mandatory verifier & fail-closed loading:** Production `createTilawa()` loads both the streaming encoder and the local acoustic verifier, enforces exact 45-token inventory alignment, rejects incomplete reference files, verifies SHA-256 on downloads (and on cached reference reads on Node/web; versioned `@2` keys prevent cache collisions on Swift/Android/React Native).
+- **Breaking removals:** Removed `models: "v1" | "v2" | "v3"`, `MODEL_REGISTRY_V1`, `MODEL_REGISTRY_V2`, `assets/ref-v2.json`, `assets/ref-v3.json`, `createWordVerifier`, `fetchWordVerifier`, the `full` tier, `gating.ts`, `multihead.ts`, `duration.ts`, and `boundary-windows.ts`. Default `assetBase` is now `https://tilawa.dev/v6/`. See `docs/migration-2.x-to-3.0.md`.
+- **Session, pronunciation & platform features:** Full `providers` forwarding on Node across `modelDir`, default cache, and custom `storage`; cross-surah passage ranges (`pageRange`) preserved through session reports (`toSurah`); `confirmOmission`; free-mode opening-speech replay and false-start stumble filtering; Pronunciation Mode class mapping (`consonant_*`, `madd_natural`, `vowel_length`, `missing_shadda`, etc.) with `policy.pronunciation.classes` filtering; synced Swift, Android, Flutter, and web demo builds.
+- **v6 Lite evaluation (not used for training or gate fitting):** 93.3% precision / 60.0% recall on 388 real-learner clips (`help-eval` declared: 42/70 caught, 3 total false positives — 2 on 318 clean clips + 1 on mistake clips, 387/388 locked; free mode: 20/70 at 83.3% precision, 352/388 locked); 444/532 (83.5%) caught with 7 false warnings on 100 phone-degraded planted sessions (427 min) at 16.2× real-time on 1 CPU thread; 479/532 (90.0%) with 6 false warnings on studio planted sessions; `juz-1-13` 23 warnings (0 skipped-passage), continuous #2 (31 recordings, 560 min) 7 warnings (3 skipped-passage), `zaibihassan` 6 warnings (2 skipped-passage), `qud-alignment` 7 warnings (2 skipped-passage); 47/64 exact (49/64 any) on `qud-mistakes-v1` with 0 clean warnings; `field-eval-v2` 20 warnings / 2 denied / 5 of 54 hits; 159/159 (100%) locked on `qdat-bench` at 6.11% PER. See `docs/model-card.md` for all suites and limits.
 
 ## 2.5.1
 
@@ -23,7 +32,6 @@ Engine re-vendored at `44908900`.
 - **Verb-prefix swaps caught (`تَسْتَوِي` ↔ `يَسْتَوِي`).** With `inter1` evidence, attested single-letter imperfect-verb prefix swaps (`ي`/`ت`/`ن`/`ء`) are reported as `wrong_word`.
 - **Active mid-word short-vowel scoring in Pronunciation Mode.** When the final head auto-corrects an interior short vowel back to the written text, Pronunciation Mode checks `inter1` for strong short-vowel slips.
 
-||||||| bce1e13e8
 ## 2.4.0
 
 Engine re-vendored at `56b0bbc0`. Memorization events are unchanged without Pronunciation Mode (the parity golden is identical).

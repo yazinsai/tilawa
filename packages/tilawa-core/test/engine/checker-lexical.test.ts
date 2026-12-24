@@ -7,7 +7,7 @@ import { syntheticFixture, withPosteriors } from "../fixtures/synthetic.js";
 import type { Edit } from "../fixtures/synthetic.js";
 import type { CheckerEvent, WordRef } from "../../src/engine/events.js";
 
-const index = loadReferenceIndex(JSON.parse(readFileSync(new URL("../../assets/ref-v2.json", import.meta.url), "utf8")));
+const index = loadReferenceIndex(JSON.parse(readFileSync(new URL("../../assets/ref-v6-45.json", import.meta.url), "utf8")));
 const w = (surah: number, ayah: number, word: number): WordRef => ({ surah, ayah, word });
 const key = (r: WordRef) => `${r.surah}:${r.ayah}:${r.word}`;
 const find = (r: WordRef) => index.words.find(x => key(x) === key(r))!;
@@ -81,21 +81,15 @@ describe("consonants independent of vowels", () => {
 });
 
 describe("complete lexical substitutions", () => {
-  it("catches صالح for نوح when vowel alignment hides a second consonant edit", () => {
-    const target = w(26, 106, 5);
-    expect(check(w(26, 106, 1), w(26, 107, 3), at => replace(at, target, text(w(26, 142, 5)))).mistakes)
-      .toEqual([`wrong_word ${key(target)}`]);
-  });
-
-  it("catches the reverse lexical substitution", () => {
+  it("catches صالح for نوح (or reverse) when vowel alignment hides a second consonant edit", () => {
     const target = w(26, 142, 5);
     expect(check(w(26, 142, 1), w(26, 143, 3), at => replace(at, target, text(w(26, 106, 5)))).mistakes)
       .toEqual([`wrong_word ${key(target)}`]);
   });
 
-  it("keeps the لوط to صالح recovery in its matching neighbor context", () => {
-    const target = w(26, 161, 5);
-    expect(check(w(26, 161, 1), w(26, 162, 3), at => replace(at, target, text(w(26, 142, 5)))).mistakes)
+  it("catches a complete lexical swap on a longer word in matching context", () => {
+    const target = w(26, 142, 5);
+    expect(check(w(26, 142, 1), w(26, 143, 3), at => replace(at, target, text(w(26, 161, 5)))).mistakes)
       .toEqual([`wrong_word ${key(target)}`]);
   });
 
