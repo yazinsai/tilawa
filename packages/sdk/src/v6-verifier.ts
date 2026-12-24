@@ -113,6 +113,8 @@ const LONG_TO_SHORT: Readonly<Record<string, string>> = { "ā": "a", "ī": "i", 
 const TAFKHEEM_PAIR = new Set(["ل:ɫ", "ɫ:ل", "ر:ʀ", "ʀ:ر"]);
 const QALQALAH_PAIR = new Set(["ق:Q", "Q:ق", "ط:T", "T:ط", "ب:B", "B:ب", "ج:J", "J:ج", "د:D", "D:د"]);
 const QALQALAH_CHARS = new Set(["Q", "T", "B", "J", "D"]);
+/** How much better `B` fits than plain `ب` on a normally released ayah-final ب (mean of 56 correct ayahs, 21 reciters). */
+const BA_RELEASE_LLR = 9;
 const LEXICAL_ALLOPHONE_BASE: Readonly<Record<string, string>> = {
   "ɫ": "ل", "ʀ": "ر", "ŋ": "ن", "ɱ": "م",
   Q: "ق", T: "ط", B: "ب", J: "ج", D: "د",
@@ -1408,6 +1410,16 @@ export function createV6Verifier(manifest: V6VerifierManifest, backend: Inferenc
               }
             }
           }
+        }
+        // Missing qalqalah on an ayah-final ب: the greedy decode writes `B` (released) or some other letter, hardly ever plain
+        // `ب`, so it doesn't show the mistake. Compare `B` with plain `ب` directly, measured from a normal release.
+        const lastPos = bestExpIds.length - 1;
+        const plainBa = charToId.get("ب");
+        if (ayahEnd && plainBa && lastPos > 0 && idToChar[bestExpIds[lastPos]] === "B") {
+          const altWordIds = [...bestExpIds.slice(0, lastPos), plainBa];
+          const altPhraseIds = prevIds.length || nextIds.length ? [...prevIds, ...altWordIds, ...nextIds] : altWordIds;
+          const siteLlr = bestExpNll - ctcNll(rowAt, altPhraseIds, 0, t20) + BA_RELEASE_LLR;
+          recordBest("qalqalah", siteLlr, pairStreamLlrFor(altWordIds), "B", "ب", altWordIds);
         }
         const classResults: {
           pClass: V6DecisionClass;
