@@ -23,16 +23,13 @@ This repository's code is MIT-licensed (`LICENSE`). The notices below cover the 
 - **Non-Quran phrases (`assets/phrases-v1.json`):** Derived from **quran-transcript** (`obadx/quran-transcript`, 0.6.4, **MIT**) and normalized into `tilawa-hafs-v6-45` at runtime.
 - **ONNX Runtime** (`microsoft/onnxruntime`, **MIT**): inference peer dependency.
 - **QuickJS** (**MIT**, Android SDK) and **JavaScriptCore** (Apple OS framework, Swift SDK): embedded JS runtime for native SDKs.
+- **Score helper:** `scoreRecitation` (`packages/tilawa-core/src/score.ts`) is adapted from [Mr70da/tilawati](https://github.com/Mr70da/tilawati) (`src/engine/score.ts`, MIT, Copyright (c) 2026 Mr70da), with two scoring rules from [Tilawi/quran-asr](https://github.com/Tilawi/quran-asr) (`src/judge.ts`, MIT, Copyright (c) 2025-2026 Muhammed Durakovic).
 
 ## `@tilawa/core` 1.x and 2.x (historical / retired)
 
 The notices below are retained verbatim for historical releases (`1.x` and `2.x`), which are no longer shipped in `@tilawa/core` 3.0+.
 
 The engine (`packages/tilawa-core/src/engine/`, `packages/tilawa-core/src/runtime/`) is copied from the research engine in this repository (`packages/core/`, `packages/sdk/`) at a pinned commit, unmodified apart from import paths, and released here under this repository's MIT licence. `packages/tilawa-core/src/engine/SOURCE.json` records the source commit and file hashes.
-
-### Score helper
-
-`scoreRecitation` (`packages/tilawa-core/src/score.ts`) is adapted from [Mr70da/tilawati](https://github.com/Mr70da/tilawati) (`src/engine/score.ts`, MIT, Copyright (c) 2026 Mr70da), with two scoring rules from [Tilawi/quran-asr](https://github.com/Tilawi/quran-asr) (`src/judge.ts`, MIT, Copyright (c) 2025-2026 Muhammed Durakovic).
 
 ### Design credit: Quran Lab (applicable to 2.x only)
 

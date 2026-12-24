@@ -5,13 +5,13 @@ import { asset, tinyTilawa } from "./helpers.js";
 import { syntheticFixture } from "./fixtures/synthetic.js";
 import type { Edit } from "./fixtures/synthetic.js";
 
-const reference = loadReferenceIndex(asset("ref-v2.json"));
+const reference = loadReferenceIndex(asset("ref-v6-45.json"));
 const w = (surah: number, ayah: number, word: number): WordRef => ({ surah, ayah, word });
 const find = (r: WordRef) => reference.words.find((x) => x.surah === r.surah && x.ayah === r.ayah && x.word === r.word)!;
 const phonemes = (from: WordRef, to = from) => reference.phonemes.slice(find(from).start, find(to).end);
 
 const at = (start: WordRef, end: WordRef, extra: Partial<PositionEvent> = {}): EngineEvent => ({
-  type: "position", v: 1, timeMs: 0, referenceVersion: "ref-v2", expected: null, state: "locked",
+  type: "position", v: 1, timeMs: 0, referenceVersion: "ref-v6-45", expected: null, state: "locked",
   observed: [{ word: end, span: { start, end }, confidence: 1, cost: 0, per: 0 }], ...extra,
 });
 const check = (errorClass: ErrorClass, state: CheckerState, location: WordRef, last = location): CheckerEvent => ({

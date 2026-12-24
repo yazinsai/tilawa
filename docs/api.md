@@ -248,7 +248,7 @@ Use `word` to place the cursor and `span` to show the matched range. A position 
 ```ts
 import { loadReferenceIndex, scoreRecitation } from "@tilawa/core";
 
-const reference = loadReferenceIndex(refV3); // @tilawa/core/assets/ref-v3.json, the session's reference
+const reference = loadReferenceIndex(refV6); // @tilawa/core/assets/ref-v6-45.json, the session's reference
 const { score, coverage, counts, added, words } = scoreRecitation(events, { reference, passage: session.passage });
 ```
 
