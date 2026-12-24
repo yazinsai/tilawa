@@ -11424,7 +11424,26 @@ var Tilawa = (() => {
       evidenceMs: p.evidenceMs ?? frameMs
     };
   }
-  function createEngine2(options) {
+  function createAudioQueue() {
+    const audioJobs = [];
+    let drainingAudio = false;
+    return (work) => new Promise((resolve, reject) => {
+      audioJobs.push(async () => {
+        try {
+          resolve(await work());
+        } catch (e) {
+          reject(e);
+        }
+      });
+      if (drainingAudio) return;
+      drainingAudio = true;
+      void (async () => {
+        while (audioJobs.length) await audioJobs.shift()();
+        drainingAudio = false;
+      })();
+    });
+  }
+  function createQueuedEngine(options, runAudio) {
     const inner = createEngine(options);
     const { model } = options;
     const info = options.info ?? {};
@@ -11456,11 +11475,11 @@ var Tilawa = (() => {
           from: p.from,
           to: p.to
         };
-        return wrap(s, declared, resolvePolicy(policy, frameMs), capsOf(s), rate);
+        return wrap(s, declared, resolvePolicy(policy, frameMs), capsOf(s), rate, runAudio);
       },
       startFreeRecitation(policy) {
         const s = inner.startFreeRecitation(policy);
-        return wrap(s, null, resolvePolicy(policy, frameMs), capsOf(s), rate);
+        return wrap(s, null, resolvePolicy(policy, frameMs), capsOf(s), rate, runAudio);
       }
     };
     return engine;
@@ -11468,7 +11487,7 @@ var Tilawa = (() => {
   var raise = (e) => queueMicrotask(() => {
     throw e;
   });
-  function wrap(research, passage, policy, capabilities2, rate) {
+  function wrap(research, passage, policy, capabilities2, rate, runAudio) {
     let inner = research;
     let state = "active";
     let failed = false;
@@ -11480,6 +11499,7 @@ var Tilawa = (() => {
     const closers = [];
     const jobs = [];
     let running = false;
+    let scheduled = false;
     const idlers = [];
     let ending = null;
     let onFail = () => {
@@ -11521,23 +11541,27 @@ var Tilawa = (() => {
     const close = () => {
       for (const f of closers.splice(0)) f();
     };
-    const pump = async () => {
-      if (running) return;
-      running = true;
-      while (jobs.length) {
+    const pump = () => {
+      if (running || scheduled || !jobs.length) return;
+      scheduled = true;
+      void runAudio(async () => {
+        scheduled = false;
         const job = jobs.shift();
+        if (!job) return;
+        running = true;
         try {
           job.resolve(await job.run());
         } catch (e) {
           job.reject(e);
         }
-      }
-      running = false;
-      for (const f of idlers.splice(0)) f();
+        running = false;
+        if (jobs.length) pump();
+        else for (const f of idlers.splice(0)) f();
+      });
     };
     const enqueue = (run) => new Promise((resolve, reject) => {
       jobs.push({ run, resolve, reject });
-      void pump();
+      pump();
     });
     const ended = (why) => new SessionEndedError(why);
     const session = {
@@ -11573,10 +11597,11 @@ var Tilawa = (() => {
         if (state !== "active") return Promise.reject(ended(`pushAudio after the session ${state === "disposed" ? "was disposed" : "ended"}`));
         if (startedAt === null && samples.length) startedAt = (/* @__PURE__ */ new Date()).toISOString();
         return enqueue(async () => {
-          if (failed || !inner) throw ended("The session ended after an earlier inference failure");
+          const active = inner;
+          if (failed || !active) throw ended("The session ended after an earlier inference failure");
           tapIn(samples, sampleRate);
           try {
-            return await inner.pushAudio(samples, sampleRate);
+            return await active.pushAudio(samples, sampleRate);
           } catch (e) {
             failed = true;
             if (state !== "disposed") state = "ended";
@@ -11592,10 +11617,11 @@ var Tilawa = (() => {
         if (state === "ended") return ending = Promise.resolve([]);
         state = "ending";
         ending = enqueue(async () => {
-          if (failed || !inner) return [];
+          const active = inner;
+          if (failed || !active) return [];
           if (resampler) deliver(resampler.flush());
           try {
-            return await inner.end();
+            return await active.end();
           } catch (e) {
             onFail(e);
             throw e;
@@ -11848,8 +11874,12 @@ var Tilawa = (() => {
       loadReference(expected)
     ]);
     const owned = !o.model && m.status === "fulfilled" ? m.value.model : null;
+    const runAudio = platform2.runAudio ?? createAudioQueue();
+    const release = async () => {
+      await owned?.backend.release();
+    };
     const fail = async (e) => {
-      await owned?.backend.release().catch(() => {
+      if (owned) await runAudio(release).catch(() => {
       });
       throw e;
     };
@@ -11867,7 +11897,7 @@ var Tilawa = (() => {
     const requireVerifier = !o.model;
     let engine;
     try {
-      engine = createEngine2({
+      engine = createQueuedEngine({
         reference: loadReferenceIndex(r.value),
         phrases: o.phrases ?? BUNDLED_PHRASES,
         model,
@@ -11879,13 +11909,13 @@ var Tilawa = (() => {
           ...info.version && { modelRelease: info.version },
           ...info.sha256 && { modelSha256: info.sha256 }
         }
-      });
+      }, runAudio);
     } catch (e) {
       return fail(new TilawaLoadError("reference", e));
     }
     telemetry.model = { id: info.id, version: info.version };
     const sessions = /* @__PURE__ */ new Set();
-    let disposed = false;
+    let disposal;
     const track = (s) => {
       sessions.add(s);
       telemetry.send({ type: "session_start", mode: s.mode });
@@ -11898,7 +11928,7 @@ var Tilawa = (() => {
       return s;
     };
     const live2 = () => {
-      if (disposed) throw new Error("This Tilawa instance was disposed");
+      if (disposal) throw new Error("This Tilawa instance was disposed");
     };
     return {
       startFreeRecitation: (policy) => (live2(), track(engine.startFreeRecitation(policy))),
@@ -11912,11 +11942,11 @@ var Tilawa = (() => {
       },
       model: info,
       async dispose() {
-        if (disposed) return;
-        disposed = true;
+        if (disposal) return disposal;
+        disposal = Promise.resolve().then(() => runAudio(release));
         for (const s of [...sessions]) s.dispose();
         telemetry.close();
-        if (owned) await owned.backend.release();
+        return disposal;
       }
     };
   }

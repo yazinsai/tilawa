@@ -81,7 +81,7 @@ export interface TilawaSession {
    */
   onAudio(fn: AudioTap): () => void;
   /**
-   * Audio at any sample rate. Calls run one at a time in call order; callers need not await. Rejects with
+   * Audio at any sample rate. Calls run in order and share an inference queue with other sessions on the engine. Rejects with
    * `SessionEndedError` once `end()` has started, or with the backend error if inference fails (the session then ends).
    * Resolves with the events this audio produced, which subscribers also get (a convenience for tests).
    */
@@ -136,6 +136,34 @@ export function resolvePolicy(p: SessionPolicy = {}, frameMs: number): ResolvedS
 }
 
 export function createEngine(options: EngineOptions): Engine {
+  return createQueuedEngine(options, createAudioQueue());
+}
+
+type RunAudio = <T>(work: () => Promise<T>) => Promise<T>;
+
+/** Internal: run one audio or model operation at a time in this runtime. */
+export function createAudioQueue(): RunAudio {
+  const audioJobs: (() => Promise<void>)[] = [];
+  let drainingAudio = false;
+  return (work) => new Promise((resolve, reject) => {
+    audioJobs.push(async () => {
+      try {
+        resolve(await work());
+      } catch (e) {
+        reject(e);
+      }
+    });
+    if (drainingAudio) return;
+    drainingAudio = true;
+    void (async () => {
+      while (audioJobs.length) await audioJobs.shift()!();
+      drainingAudio = false;
+    })();
+  });
+}
+
+/** Internal: platforms can share a queue when multiple engines use the same runtime. */
+export function createQueuedEngine(options: EngineOptions, runAudio: RunAudio): Engine {
   const inner = createResearchEngine(options);
   const { model } = options;
   const info = options.info ?? {};
@@ -168,11 +196,11 @@ export function createEngine(options: EngineOptions): Engine {
         from: p.from,
         to: p.to,
       };
-      return wrap(s, declared, resolvePolicy(policy, frameMs), capsOf(s), rate);
+      return wrap(s, declared, resolvePolicy(policy, frameMs), capsOf(s), rate, runAudio);
     },
     startFreeRecitation(policy) {
       const s = inner.startFreeRecitation(policy);
-      return wrap(s, null, resolvePolicy(policy, frameMs), capsOf(s), rate);
+      return wrap(s, null, resolvePolicy(policy, frameMs), capsOf(s), rate, runAudio);
     },
   };
   return engine;
@@ -195,6 +223,7 @@ function wrap(
   policy: ResolvedSessionPolicy,
   capabilities: CapabilityEvent,
   rate: number,
+  runAudio: RunAudio,
 ): TilawaSession {
   let inner: ResearchSession | null = research;
   let state: SessionState = "active";
@@ -208,6 +237,7 @@ function wrap(
   const closers: (() => void)[] = [];
   const jobs: Job[] = [];
   let running = false;
+  let scheduled = false;
   const idlers: (() => void)[] = [];
   let ending: Promise<EngineEvent[]> | null = null;
   let onFail: (e: unknown) => void = () => {};
@@ -254,24 +284,29 @@ function wrap(
   const close = () => {
     for (const f of closers.splice(0)) f();
   };
-  const pump = async () => {
-    if (running) return;
-    running = true;
-    while (jobs.length) {
-      const job = jobs.shift()!;
+  const pump = () => {
+    if (running || scheduled || !jobs.length) return;
+    scheduled = true;
+    void runAudio(async () => {
+      scheduled = false;
+      // Keep waiting jobs in their session so disposal can still reject them.
+      const job = jobs.shift();
+      if (!job) return;
+      running = true;
       try {
         job.resolve(await job.run());
       } catch (e) {
         job.reject(e);
       }
-    }
-    running = false;
-    for (const f of idlers.splice(0)) f();
+      running = false;
+      if (jobs.length) pump();
+      else for (const f of idlers.splice(0)) f();
+    });
   };
   const enqueue = (run: () => Promise<EngineEvent[]>) =>
     new Promise<EngineEvent[]>((resolve, reject) => {
       jobs.push({ run, resolve, reject });
-      void pump();
+      pump();
     });
   const ended = (why: string) => new SessionEndedError(why);
 
@@ -306,10 +341,11 @@ function wrap(
       if (state !== "active") return Promise.reject(ended(`pushAudio after the session ${state === "disposed" ? "was disposed" : "ended"}`));
       if (startedAt === null && samples.length) startedAt = new Date().toISOString();
       return enqueue(async () => {
-        if (failed || !inner) throw ended("The session ended after an earlier inference failure");
+        const active = inner;
+        if (failed || !active) throw ended("The session ended after an earlier inference failure");
         tapIn(samples, sampleRate);
         try {
-          return await inner.pushAudio(samples, sampleRate);
+          return await active.pushAudio(samples, sampleRate);
         } catch (e) {
           failed = true;
           if (state !== "disposed") state = "ended";
@@ -325,11 +361,12 @@ function wrap(
       if (state === "ended") return (ending = Promise.resolve([]));
       state = "ending";
       ending = enqueue(async () => {
-        if (failed || !inner) return [];
+        const active = inner;
+        if (failed || !active) return [];
         // The listener flushes its resampler's tail into the model at end; so does the tap.
         if (resampler) deliver(resampler.flush());
         try {
-          return await inner.end();
+          return await active.end();
         } catch (e) {
           onFail(e);
           throw e;
