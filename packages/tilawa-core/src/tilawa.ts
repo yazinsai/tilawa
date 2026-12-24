@@ -13,7 +13,7 @@ import { DEFAULTS, REFERENCES } from "./defaults.js";
 import type { ReferenceFile } from "./defaults.js";
 import { ModelBudgetError, ModelIntegrityError, SessionEndedError, TilawaLoadError, abortError, isAbortError } from "./errors.js";
 import type { LoadStage } from "./errors.js";
-import { createEngine, internals } from "./session.js";
+import { createAudioQueue, createQueuedEngine, internals } from "./session.js";
 import type { CapabilityEvent, EngineEvent, MemorizationPassage, MemorizationRange, SessionPolicy, TilawaSession } from "./session.js";
 import { sha256Hex } from "./util.js";
 import { createTelemetry } from "./telemetry.js";
@@ -128,6 +128,8 @@ export interface Platform<O extends TilawaOptions> {
   loadModel(o: O, ctx: LoadContext): Promise<{ model: LoadedModel; info: TilawaModelInfo }>;
   loadReference(o: O, ctx: LoadContext, ref: ReferenceFile): Promise<ReferenceAsset | ReferenceAssetV6>;
   listen(session: TilawaSession, options?: MicrophoneOptions): Promise<Microphone>;
+  /** Serialize model operations across instances when they share a runtime. */
+  runAudio?: ReturnType<typeof createAudioQueue>;
   telemetry?(o: O): TelemetryDefaults;
 }
 
@@ -207,8 +209,12 @@ async function load<O extends TilawaOptions>(platform: Platform<O>, o: O, teleme
     loadReference(expected),
   ]);
   const owned = !o.model && m.status === "fulfilled" ? m.value.model : null;
+  const runAudio = platform.runAudio ?? createAudioQueue();
+  const release = async () => {
+    await owned?.backend.release();
+  };
   const fail = async (e: unknown) => {
-    await owned?.backend.release().catch(() => {});
+    if (owned) await runAudio(release).catch(() => {});
     throw e;
   };
   if (m.status === "rejected") return fail(m.reason);
@@ -227,7 +233,7 @@ async function load<O extends TilawaOptions>(platform: Platform<O>, o: O, teleme
   const requireVerifier = !o.model;
   let engine;
   try {
-    engine = createEngine({
+    engine = createQueuedEngine({
       reference: loadReferenceIndex(r.value),
       phrases: o.phrases ?? BUNDLED_PHRASES,
       model,
@@ -239,14 +245,14 @@ async function load<O extends TilawaOptions>(platform: Platform<O>, o: O, teleme
         ...(info.version && { modelRelease: info.version }),
         ...(info.sha256 && { modelSha256: info.sha256 }),
       },
-    });
+    }, runAudio);
   } catch (e) {
     return fail(new TilawaLoadError("reference", e));
   }
 
   telemetry.model = { id: info.id, version: info.version };
   const sessions = new Set<TilawaSession>();
-  let disposed = false;
+  let disposal: Promise<void> | undefined;
   const track = (s: TilawaSession) => {
     sessions.add(s);
     telemetry.send({ type: "session_start", mode: s.mode });
@@ -259,7 +265,7 @@ async function load<O extends TilawaOptions>(platform: Platform<O>, o: O, teleme
     return s;
   };
   const live = () => {
-    if (disposed) throw new Error("This Tilawa instance was disposed");
+    if (disposal) throw new Error("This Tilawa instance was disposed");
   };
   return {
     startFreeRecitation: (policy) => (live(), track(engine.startFreeRecitation(policy))),
@@ -274,11 +280,11 @@ async function load<O extends TilawaOptions>(platform: Platform<O>, o: O, teleme
     },
     model: info,
     async dispose() {
-      if (disposed) return;
-      disposed = true;
+      if (disposal) return disposal;
+      disposal = Promise.resolve().then(() => runAudio(release));
       for (const s of [...sessions]) s.dispose();
       telemetry.close();
-      if (owned) await owned.backend.release();
+      return disposal;
     },
   };
 }

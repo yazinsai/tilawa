@@ -1,7 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
-import { loadReferenceIndex, SDK_VERSION, SessionEndedError } from "../src/index.js";
+import { readFileSync } from "node:fs";
+import { defaultV6GateConfig, loadReferenceIndex, SDK_VERSION, SessionEndedError } from "../src/index.js";
 import type { EngineEvent, PositionEvent, ReferenceAssetV6, SessionPolicy } from "../src/index.js";
+import type { V6VerifierManifest } from "../src/runtime/v6-verifier.js";
 import { loadNodeModel } from "../src/node.js";
+import { createTilawaWith, infoFor } from "../src/tilawa.js";
+import { createTilawa as createWebTilawa } from "../src/web.js";
 import { syntheticFixture } from "./fixtures/synthetic.js";
 import { asset, tinyTilawa, tinyV6Dir, wav } from "./helpers.js";
 
@@ -52,6 +56,113 @@ describe("session lifecycle (contract §3)", () => {
     const returned = (await Promise.all(calls)).flat();
     expect(seen[0]).toEqual(s.capabilities);
     expect(seen.slice(1)).toEqual(returned);
+  });
+
+  it.each(["one Node instance", "two web instances"])("queues concurrent pushes and drains on %s", async (target) => {
+    const web = target === "two web instances";
+    const models = await Promise.all(Array.from({ length: web ? 2 : 1 }, () => loadNodeModel(tinyV6Dir)));
+    let running = false;
+    let calls = 0;
+    for (const model of models) {
+      const originalRun = model.backend.run.bind(model.backend);
+      model.backend.run = async (feeds) => {
+        if (running) throw new Error("Concurrent inference on the shared runtime");
+        running = true;
+        calls++;
+        try {
+          return await originalRun(feeds);
+        } finally {
+          running = false;
+        }
+      };
+    }
+    const reference = asset<ReferenceAssetV6>("ref-v6-45.json");
+    const create = web ? createWebTilawa : tinyTilawa;
+    const instances = await Promise.all(models.map((model) => create({ model, reference, telemetry: false })));
+    try {
+      const a = instances[0].startFreeRecitation();
+      const b = instances.at(-1)!.startMemorization({ surah: 1, fromAyah: 1, toAyah: 2 });
+      const results = await Promise.allSettled([
+        a.pushAudio(second, 16000), b.pushAudio(second, 16000), a.end(), b.end(),
+      ]);
+      expect(results.map((result) => result.status)).toEqual(Array(4).fill("fulfilled"));
+      expect(calls).toBeGreaterThan(2);
+      expect(a.state).toBe("ended");
+      expect(b.state).toBe("ended");
+    } finally {
+      await Promise.all(instances.map((instance) => instance.dispose()));
+      await Promise.all(models.map((model) => model.backend.release()));
+    }
+  });
+
+  it("keeps another session running after one shared inference job fails", async () => {
+    const model = await loadNodeModel(tinyV6Dir);
+    const originalRun = model.backend.run.bind(model.backend);
+    const error = new Error("first inference failed");
+    vi.spyOn(model.backend, "run").mockImplementation(originalRun).mockRejectedValueOnce(error);
+    const t = await tinyTilawa({ model, telemetry: false });
+    try {
+      const a = t.startFreeRecitation();
+      const b = t.startFreeRecitation();
+      const [failed, succeeded] = await Promise.allSettled([a.pushAudio(second, 16000), b.pushAudio(second, 16000)]);
+      expect(failed).toEqual({ status: "rejected", reason: error });
+      expect(succeeded.status).toBe("fulfilled");
+      expect(a.state).toBe("ended");
+      expect(b.state).toBe("active");
+      await expect(b.end()).resolves.toBeInstanceOf(Array);
+    } finally {
+      await t.dispose();
+      await model.backend.release();
+    }
+  });
+
+  it("cancels waiting audio and drains in-flight audio before disposing an owned model", async () => {
+    const model = await loadNodeModel(tinyV6Dir, {
+      verifierPath: `${tinyV6Dir}/verifier.onnx`,
+      verifierManifest: JSON.parse(readFileSync(`${tinyV6Dir}/verifier-manifest.json`, "utf8")) as V6VerifierManifest,
+      gate: defaultV6GateConfig(),
+    });
+    const originalRun = model.backend.run.bind(model.backend);
+    const release = vi.spyOn(model.backend, "release");
+    let markStarted!: () => void;
+    let unblock!: () => void;
+    const started = new Promise<void>((resolve) => { markStarted = resolve; });
+    const blocked = new Promise<void>((resolve) => { unblock = resolve; });
+    vi.spyOn(model.backend, "run").mockImplementation(async (feeds) => {
+      markStarted();
+      await blocked;
+      return originalRun(feeds);
+    });
+    const t = await createTilawaWith({
+      autoTier: () => "lite",
+      loadModel: async (_options, ctx) => ({ model, info: infoFor(model, ctx.registry) }),
+      loadReference: async () => asset<ReferenceAssetV6>("ref-v6-45.json"),
+      listen: async () => { throw new Error("No microphone in this test"); },
+    }, { telemetry: false });
+    const s = t.startFreeRecitation();
+    const result = Promise.allSettled([s.pushAudio(second, 16000)]);
+    try {
+      await started;
+      const waiting = t.startFreeRecitation();
+      const tap = vi.fn();
+      waiting.onAudio(tap);
+      const queued = waiting.pushAudio(second, 16000);
+      const disposing = t.dispose();
+      const alsoDisposing = t.dispose();
+      expect(s.state).toBe("disposed");
+      expect(waiting.state).toBe("disposed");
+      await expect(queued).rejects.toBeInstanceOf(SessionEndedError);
+      await waiting.idle();
+      expect(release).not.toHaveBeenCalled();
+      unblock();
+      expect((await result)[0].status).toBe("fulfilled");
+      await Promise.all([disposing, alsoDisposing]);
+      expect(release).toHaveBeenCalledTimes(1);
+      expect(tap).not.toHaveBeenCalled();
+    } finally {
+      unblock();
+      await t.dispose();
+    }
   });
 
   it("delivers capabilities first, with the V1 fields", () => {
