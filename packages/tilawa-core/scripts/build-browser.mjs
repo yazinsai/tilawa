@@ -2,7 +2,7 @@
 /**
  * Builds `@tilawa/core/web`, with `@tilawa/core/report`'s recorder and upload, as one ES module with onnxruntime-web
  * inside, for a page with no bundler: the Flutter plugin's web host imports it (`packages/tilawa-flutter/assets/tilawa-web.js`).
- * ONNX Runtime's WASM files still load from `assetBase` (`https://tilawa.dev/v2/runtime/ort/<version>/` by default), as for every web app.
+ * ONNX Runtime's WASM files still load from `assetBase` (`https://tilawa.dev/v6/runtime/ort/<version>/` by default), as for every web app.
  */
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";

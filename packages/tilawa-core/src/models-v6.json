@@ -1,0 +1,1013 @@
+{
+  "schema": 2,
+  "tiers": [
+    {
+      "tier": "lite",
+      "id": "tilawa-v6-lite-int8",
+      "version": "2",
+      "base": "models/tilawa-v6-lite-int8/2/",
+      "bytes": 25730001,
+      "sha256": "fa3afec750979740f4477cee9837f9fbe07290eea239e11743baddb06f19d8a0",
+      "supported": [
+        "wrong_word",
+        "omitted_word",
+        "added_word",
+        "skipped_passage",
+        "short_vowel",
+        "long_vowel",
+        "vowel_length",
+        "consonant_h_ha",
+        "consonant_ain_hamza",
+        "consonant_sad_sin",
+        "consonant_dad_dal",
+        "consonant_ta_ta",
+        "consonant_qaf_kaf",
+        "consonant_dhal_zay",
+        "consonant_tha_sin",
+        "consonant_zha_dhal",
+        "consonant_kha_ha",
+        "consonant_shin_sin",
+        "consonant_other",
+        "missing_shadda",
+        "madd_natural",
+        "tafkheem",
+        "ghunna",
+        "qalqalah"
+      ],
+      "manifest": {
+        "schema": 3,
+        "id": "tilawa-v6-lite-int8",
+        "file": "model.onnx",
+        "sha256": "fa3afec750979740f4477cee9837f9fbe07290eea239e11743baddb06f19d8a0",
+        "bytes": 25730001,
+        "checkpointFile": "latest.pt",
+        "checkpointSha256": "54e0ebf87fda55a7ffc25f100046706beebf7aae1ef9b214e5a5ec1be1280edc",
+        "inventory": "tilawa-hafs-v6-45",
+        "vocabSize": 45,
+        "tokens": "ءهعحغخقكجشيضلɫرʀنمتدطسزصثذظفبوŋɱaiuāīū§QTBJD",
+        "sampleRate": 16000,
+        "frameMs": 40,
+        "auxFrameMs": 20,
+        "chunkFrames20ms": 16,
+        "leftContextFrames20ms": 128,
+        "rightContextFrames20ms": 0,
+        "inputWindow10ms": 45,
+        "stride10ms": 32,
+        "shift10ms": -8,
+        "inputNames": [
+          "fbank",
+          "state_in_0",
+          "state_in_1",
+          "state_in_2",
+          "state_in_3",
+          "state_in_4",
+          "state_in_5",
+          "state_in_6",
+          "state_in_7",
+          "state_in_8",
+          "state_in_9",
+          "state_in_10",
+          "state_in_11",
+          "state_in_12",
+          "state_in_13",
+          "state_in_14",
+          "state_in_15",
+          "state_in_16",
+          "state_in_17",
+          "state_in_18",
+          "state_in_19",
+          "state_in_20",
+          "state_in_21",
+          "state_in_22",
+          "state_in_23",
+          "state_in_24",
+          "state_in_25",
+          "state_in_26",
+          "state_in_27",
+          "state_in_28",
+          "state_in_29",
+          "state_in_30",
+          "state_in_31",
+          "state_in_32",
+          "state_in_33",
+          "state_in_34",
+          "state_in_35",
+          "state_in_36",
+          "state_in_37",
+          "state_in_38",
+          "state_in_39",
+          "state_in_40",
+          "state_in_41",
+          "state_in_42",
+          "state_in_43",
+          "state_in_44",
+          "state_in_45",
+          "state_in_46",
+          "state_in_47",
+          "state_in_48",
+          "state_in_49",
+          "state_in_50",
+          "state_in_51",
+          "state_in_52",
+          "state_in_53",
+          "state_in_54",
+          "state_in_55",
+          "state_in_56",
+          "state_in_57",
+          "state_in_58",
+          "state_in_59",
+          "state_in_60",
+          "state_in_61",
+          "state_in_62",
+          "state_in_63",
+          "state_in_64",
+          "state_in_65",
+          "state_in_66",
+          "state_in_67",
+          "state_in_68",
+          "state_in_69",
+          "state_in_70",
+          "state_in_71",
+          "state_in_72",
+          "state_in_73",
+          "state_in_74",
+          "state_in_75",
+          "state_in_76",
+          "state_in_77",
+          "state_in_78",
+          "state_in_79"
+        ],
+        "outputNames": [
+          "stream_phonemes",
+          "vad_probs",
+          "prosody_holds",
+          "signal_quality",
+          "state_out_0",
+          "state_out_1",
+          "state_out_2",
+          "state_out_3",
+          "state_out_4",
+          "state_out_5",
+          "state_out_6",
+          "state_out_7",
+          "state_out_8",
+          "state_out_9",
+          "state_out_10",
+          "state_out_11",
+          "state_out_12",
+          "state_out_13",
+          "state_out_14",
+          "state_out_15",
+          "state_out_16",
+          "state_out_17",
+          "state_out_18",
+          "state_out_19",
+          "state_out_20",
+          "state_out_21",
+          "state_out_22",
+          "state_out_23",
+          "state_out_24",
+          "state_out_25",
+          "state_out_26",
+          "state_out_27",
+          "state_out_28",
+          "state_out_29",
+          "state_out_30",
+          "state_out_31",
+          "state_out_32",
+          "state_out_33",
+          "state_out_34",
+          "state_out_35",
+          "state_out_36",
+          "state_out_37",
+          "state_out_38",
+          "state_out_39",
+          "state_out_40",
+          "state_out_41",
+          "state_out_42",
+          "state_out_43",
+          "state_out_44",
+          "state_out_45",
+          "state_out_46",
+          "state_out_47",
+          "state_out_48",
+          "state_out_49",
+          "state_out_50",
+          "state_out_51",
+          "state_out_52",
+          "state_out_53",
+          "state_out_54",
+          "state_out_55",
+          "state_out_56",
+          "state_out_57",
+          "state_out_58",
+          "state_out_59",
+          "state_out_60",
+          "state_out_61",
+          "state_out_62",
+          "state_out_63",
+          "state_out_64",
+          "state_out_65",
+          "state_out_66",
+          "state_out_67",
+          "state_out_68",
+          "state_out_69",
+          "state_out_70",
+          "state_out_71",
+          "state_out_72",
+          "state_out_73",
+          "state_out_74",
+          "state_out_75",
+          "state_out_76",
+          "state_out_77",
+          "state_out_78",
+          "state_out_79"
+        ],
+        "stateShapes": [
+          [
+            128,
+            1,
+            96
+          ],
+          [
+            1,
+            1,
+            128,
+            120
+          ],
+          [
+            128,
+            1,
+            48
+          ],
+          [
+            128,
+            1,
+            48
+          ],
+          [
+            1,
+            160,
+            15
+          ],
+          [
+            1,
+            160,
+            15
+          ],
+          [
+            128,
+            1,
+            96
+          ],
+          [
+            1,
+            1,
+            128,
+            120
+          ],
+          [
+            128,
+            1,
+            48
+          ],
+          [
+            128,
+            1,
+            48
+          ],
+          [
+            1,
+            160,
+            15
+          ],
+          [
+            1,
+            160,
+            15
+          ],
+          [
+            64,
+            1,
+            96
+          ],
+          [
+            1,
+            1,
+            64,
+            144
+          ],
+          [
+            64,
+            1,
+            48
+          ],
+          [
+            64,
+            1,
+            48
+          ],
+          [
+            1,
+            192,
+            15
+          ],
+          [
+            1,
+            192,
+            15
+          ],
+          [
+            64,
+            1,
+            96
+          ],
+          [
+            1,
+            1,
+            64,
+            144
+          ],
+          [
+            64,
+            1,
+            48
+          ],
+          [
+            64,
+            1,
+            48
+          ],
+          [
+            1,
+            192,
+            15
+          ],
+          [
+            1,
+            192,
+            15
+          ],
+          [
+            32,
+            1,
+            96
+          ],
+          [
+            1,
+            1,
+            32,
+            192
+          ],
+          [
+            32,
+            1,
+            48
+          ],
+          [
+            32,
+            1,
+            48
+          ],
+          [
+            1,
+            256,
+            7
+          ],
+          [
+            1,
+            256,
+            7
+          ],
+          [
+            32,
+            1,
+            96
+          ],
+          [
+            1,
+            1,
+            32,
+            192
+          ],
+          [
+            32,
+            1,
+            48
+          ],
+          [
+            32,
+            1,
+            48
+          ],
+          [
+            1,
+            256,
+            7
+          ],
+          [
+            1,
+            256,
+            7
+          ],
+          [
+            16,
+            1,
+            192
+          ],
+          [
+            1,
+            1,
+            16,
+            240
+          ],
+          [
+            16,
+            1,
+            96
+          ],
+          [
+            16,
+            1,
+            96
+          ],
+          [
+            1,
+            320,
+            7
+          ],
+          [
+            1,
+            320,
+            7
+          ],
+          [
+            16,
+            1,
+            192
+          ],
+          [
+            1,
+            1,
+            16,
+            240
+          ],
+          [
+            16,
+            1,
+            96
+          ],
+          [
+            16,
+            1,
+            96
+          ],
+          [
+            1,
+            320,
+            7
+          ],
+          [
+            1,
+            320,
+            7
+          ],
+          [
+            16,
+            1,
+            192
+          ],
+          [
+            1,
+            1,
+            16,
+            240
+          ],
+          [
+            16,
+            1,
+            96
+          ],
+          [
+            16,
+            1,
+            96
+          ],
+          [
+            1,
+            320,
+            7
+          ],
+          [
+            1,
+            320,
+            7
+          ],
+          [
+            32,
+            1,
+            96
+          ],
+          [
+            1,
+            1,
+            32,
+            192
+          ],
+          [
+            32,
+            1,
+            48
+          ],
+          [
+            32,
+            1,
+            48
+          ],
+          [
+            1,
+            256,
+            7
+          ],
+          [
+            1,
+            256,
+            7
+          ],
+          [
+            32,
+            1,
+            96
+          ],
+          [
+            1,
+            1,
+            32,
+            192
+          ],
+          [
+            32,
+            1,
+            48
+          ],
+          [
+            32,
+            1,
+            48
+          ],
+          [
+            1,
+            256,
+            7
+          ],
+          [
+            1,
+            256,
+            7
+          ],
+          [
+            64,
+            1,
+            96
+          ],
+          [
+            1,
+            1,
+            64,
+            144
+          ],
+          [
+            64,
+            1,
+            48
+          ],
+          [
+            64,
+            1,
+            48
+          ],
+          [
+            1,
+            192,
+            15
+          ],
+          [
+            1,
+            192,
+            15
+          ],
+          [
+            64,
+            1,
+            96
+          ],
+          [
+            1,
+            1,
+            64,
+            144
+          ],
+          [
+            64,
+            1,
+            48
+          ],
+          [
+            64,
+            1,
+            48
+          ],
+          [
+            1,
+            192,
+            15
+          ],
+          [
+            1,
+            192,
+            15
+          ],
+          [
+            1,
+            128,
+            3,
+            19
+          ],
+          [
+            1
+          ]
+        ],
+        "stateDtypes": [
+          "float32",
+          "float32",
+          "float32",
+          "float32",
+          "float32",
+          "float32",
+          "float32",
+          "float32",
+          "float32",
+          "float32",
+          "float32",
+          "float32",
+          "float32",
+          "float32",
+          "float32",
+          "float32",
+          "float32",
+          "float32",
+          "float32",
+          "float32",
+          "float32",
+          "float32",
+          "float32",
+          "float32",
+          "float32",
+          "float32",
+          "float32",
+          "float32",
+          "float32",
+          "float32",
+          "float32",
+          "float32",
+          "float32",
+          "float32",
+          "float32",
+          "float32",
+          "float32",
+          "float32",
+          "float32",
+          "float32",
+          "float32",
+          "float32",
+          "float32",
+          "float32",
+          "float32",
+          "float32",
+          "float32",
+          "float32",
+          "float32",
+          "float32",
+          "float32",
+          "float32",
+          "float32",
+          "float32",
+          "float32",
+          "float32",
+          "float32",
+          "float32",
+          "float32",
+          "float32",
+          "float32",
+          "float32",
+          "float32",
+          "float32",
+          "float32",
+          "float32",
+          "float32",
+          "float32",
+          "float32",
+          "float32",
+          "float32",
+          "float32",
+          "float32",
+          "float32",
+          "float32",
+          "float32",
+          "float32",
+          "float32",
+          "float32",
+          "int64"
+        ],
+        "heads": {
+          "stream_phonemes": [
+            "B",
+            8,
+            45
+          ],
+          "vad_probs": [
+            "B",
+            16,
+            3
+          ],
+          "prosody_holds": [
+            "B",
+            16,
+            3
+          ],
+          "signal_quality": [
+            "B",
+            8,
+            2
+          ]
+        },
+        "trainingManifestSha256": "a592cf0af403ca8d4e6fe3ba2c8a30cc9fe1e69cedd63e931f7850f5a039bb01",
+        "augNoiseSha256": "edf6f6f1e9a81df08d854f3a41dbfb38885ccc7ed868eb3dc5acc8534fcb02f9",
+        "augRirSha256": "5d935410f0bfe95ff782ebbf6ed2e506b35a0cd8450b22bb166098610344a2b7",
+        "trainingSources": [
+          {
+            "id": "MBZUAI/ArVoice",
+            "license": "cc-by-4.0",
+            "manifestSha256": "98ade23b24851329f0a528dac4edc0f453f71121"
+          },
+          {
+            "id": "Salama1429/tarteel-ai-everyayah-Quran",
+            "license": "cc-by-4.0",
+            "manifestSha256": "f52cc1f0daadb3b69ac1aea519717f4a449b13cd"
+          },
+          {
+            "id": "fawazahmed0/quran-audio",
+            "license": "cc0-1.0",
+            "manifestSha256": "9d5921942a8358b46ebfe7a32f95522fa96b50c1"
+          },
+          {
+            "id": "obadx/muaalem-annotated-v3",
+            "license": "mit",
+            "manifestSha256": "8e3fe50ec5efcc4beab054acdbd0178bc690c246"
+          },
+          {
+            "id": "rabah2026/Quran-Ayah-Corpus",
+            "license": "apache-2.0",
+            "manifestSha256": "80cad1ab411c2e54ba3411553c8bb7fab5f47042"
+          },
+          {
+            "id": "tarteel-ai/tlog",
+            "license": "cc-by-4.0",
+            "manifestSha256": "9fe4f7e6d1b372c2c11157d6d2f0f91ca344eb51"
+          },
+          {
+            "id": "zaibihassan/Quranic-Recitation-Data",
+            "license": "apache-2.0",
+            "manifestSha256": "38cd909ac076"
+          },
+          {
+            "id": "field-dev-v2",
+            "license": "consented",
+            "manifestSha256": "field-dev-v2-2026-11-24"
+          },
+          {
+            "id": "help/v1",
+            "license": "consented",
+            "manifestSha256": "help-v1-2026-09-30"
+          }
+        ]
+      }
+    }
+  ],
+  "verifier": {
+    "id": "tilawa-v6-verifier-int8",
+    "version": "2",
+    "base": "models/tilawa-v6-verifier-int8/2/",
+    "file": "verifier.onnx",
+    "bytes": 13692713,
+    "sha256": "292b3eb01361e3d6c43b4ab07f68770026708e74abd0f9b0a91fc95057299a2a",
+    "manifest": {
+      "schema": "tilawa.v6.verifier/1",
+      "id": "tilawa-v6-verifier-int8",
+      "inventory": "tilawa-hafs-v6-45",
+      "vocabSize": 45,
+      "tokens": "ءهعحغخقكجشيضلɫرʀنمتدطسزصثذظفبوŋɱaiuāīū§QTBJD",
+      "frameMs": 20,
+      "inDim": 83,
+      "streamShift10ms": 0
+    }
+  },
+  "gate": {
+    "schema": "tilawa.v6.gate/1",
+    "calibrationSplit": "practice_dual_domain_channel_invariant_5fold_cv_1703.5min",
+    "classes": {
+      "skipped_passage": {
+        "bias": -9.92574,
+        "wVerifierLlr": 0.04371,
+        "wStreamLlr": 0.6,
+        "wHoldDurationDeficit": 2.57153,
+        "wHoldAbsence": 0.0,
+        "wVadRecitation": 0.0,
+        "wVadNonSpeech": 0.0,
+        "wSignalQuality": 0.0,
+        "wVerifierEditRatio": 3.19684,
+        "wDeclaredBonus": 0.0,
+        "wErrorHypEditRatio": 0.0,
+        "wFlankFitRatio": 0.0,
+        "wLlrPerPhoneme": 0.50217,
+        "confirmThreshold": 0.2324,
+        "uncertainThreshold": 0.12782,
+        "minSignalQuality": 0.25,
+        "maxVerifierLlr": 60.0
+      },
+      "wrong_word": {
+        "bias": -6.49171,
+        "wVerifierLlr": 0.03404,
+        "wStreamLlr": 0.77275,
+        "wHoldDurationDeficit": 0.0,
+        "wHoldAbsence": 0.0,
+        "wVadRecitation": 0.0,
+        "wVadNonSpeech": 0.0,
+        "wSignalQuality": 0.0,
+        "wVerifierEditRatio": 0.0,
+        "wDeclaredBonus": 0.0,
+        "wErrorHypEditRatio": -0.86905,
+        "wFlankFitRatio": 0.55161,
+        "wLlrPerPhoneme": 0.16317,
+        "confirmThreshold": 0.51833,
+        "uncertainThreshold": 0.28508,
+        "minSignalQuality": 0.25,
+        "maxVerifierLlr": 60.0
+      },
+      "omitted_word": {
+        "bias": -7.04964,
+        "wVerifierLlr": 0.01143,
+        "wStreamLlr": 0.67683,
+        "wHoldDurationDeficit": 0.0,
+        "wHoldAbsence": 0.0,
+        "wVadRecitation": 0.0,
+        "wVadNonSpeech": 0.0,
+        "wSignalQuality": 0.0,
+        "wVerifierEditRatio": 3.58618,
+        "wDeclaredBonus": 0.0,
+        "wErrorHypEditRatio": -3.40884,
+        "wFlankFitRatio": 3e-05,
+        "wLlrPerPhoneme": 0.39032,
+        "confirmThreshold": 0.2112,
+        "uncertainThreshold": 0.11616,
+        "minSignalQuality": 0.25,
+        "maxVerifierLlr": 60.0
+      },
+      "added_word": {
+        "bias": -2.96169,
+        "wVerifierLlr": 0.08632,
+        "wStreamLlr": 0.30602,
+        "wHoldDurationDeficit": 0.0,
+        "wHoldAbsence": 0.0,
+        "wVadRecitation": 0.0,
+        "wVadNonSpeech": 0.0,
+        "wSignalQuality": 0.0,
+        "wVerifierEditRatio": 0.00023,
+        "wDeclaredBonus": 0.0,
+        "confirmThreshold": 0.39412,
+        "uncertainThreshold": 0.25,
+        "minSignalQuality": 0.25
+      },
+      "short_vowel": {
+        "bias": -1.64498,
+        "wVerifierLlr": 0.02384,
+        "wStreamLlr": 0.13311,
+        "wHoldDurationDeficit": 0.0,
+        "wHoldAbsence": 0.0,
+        "wVadRecitation": 0.05865,
+        "wVadNonSpeech": -0.00044,
+        "wSignalQuality": 0.0,
+        "wVerifierEditRatio": 0.0,
+        "wDeclaredBonus": 5e-05,
+        "confirmThreshold": 0.32835,
+        "uncertainThreshold": 0.25,
+        "minSignalQuality": 0.3
+      },
+      "makharij": {
+        "bias": -4.5,
+        "wVerifierLlr": 0.55,
+        "wStreamLlr": 0.08,
+        "wHoldDurationDeficit": 0.0,
+        "wHoldAbsence": 0.0,
+        "wVadRecitation": 0.4,
+        "wVadNonSpeech": -2.5,
+        "wSignalQuality": 1.5,
+        "wVerifierEditRatio": 1.2,
+        "wDeclaredBonus": 0.25,
+        "confirmThreshold": 0.98411,
+        "uncertainThreshold": 0.54126,
+        "minSignalQuality": 0.3
+      },
+      "madd_natural": {
+        "bias": -2.50182,
+        "wVerifierLlr": 0.42891,
+        "wStreamLlr": 0.04468,
+        "wHoldDurationDeficit": 1.31879,
+        "wHoldAbsence": 1.66513,
+        "wVadRecitation": 0.16895,
+        "wVadNonSpeech": -0.00064,
+        "wSignalQuality": 0.00572,
+        "wVerifierEditRatio": 1.25663,
+        "wDeclaredBonus": 0.10148,
+        "confirmThreshold": 0.76733,
+        "uncertainThreshold": 0.42203,
+        "minSignalQuality": 0.3
+      },
+      "long_vowel": {
+        "bias": -0.90227,
+        "wVerifierLlr": 0.05765,
+        "wStreamLlr": 0.26213,
+        "wHoldDurationDeficit": 0.0,
+        "wHoldAbsence": 0.0,
+        "wVadRecitation": 0.0,
+        "wVadNonSpeech": -3e-05,
+        "wSignalQuality": 0.13764,
+        "wVerifierEditRatio": -0.1436,
+        "wDeclaredBonus": 0.0,
+        "confirmThreshold": 0.84604,
+        "uncertainThreshold": 0.46532,
+        "minSignalQuality": 0.3
+      },
+      "shadda": {
+        "bias": -3.8,
+        "wVerifierLlr": 0.15,
+        "wStreamLlr": 0.05,
+        "wHoldDurationDeficit": 2.6,
+        "wHoldAbsence": 3.2,
+        "wVadRecitation": 0.3,
+        "wVadNonSpeech": -2.5,
+        "wSignalQuality": 1.4,
+        "wVerifierEditRatio": 0.0,
+        "wDeclaredBonus": 0.2,
+        "confirmThreshold": 0.86606,
+        "uncertainThreshold": 0.47633,
+        "minSignalQuality": 0.32
+      },
+      "ghunna": {
+        "bias": -3.8,
+        "wVerifierLlr": 0.15,
+        "wStreamLlr": 0.05,
+        "wHoldDurationDeficit": 2.6,
+        "wHoldAbsence": 3.2,
+        "wVadRecitation": 0.3,
+        "wVadNonSpeech": -2.5,
+        "wSignalQuality": 1.4,
+        "wVerifierEditRatio": 0.0,
+        "wDeclaredBonus": 0.2,
+        "confirmThreshold": 0.95753,
+        "uncertainThreshold": 0.52664,
+        "minSignalQuality": 0.32
+      },
+      "tafkheem": {
+        "bias": -4.1,
+        "wVerifierLlr": 0.55,
+        "wStreamLlr": 0.08,
+        "wHoldDurationDeficit": 0.0,
+        "wHoldAbsence": 0.0,
+        "wVadRecitation": 0.4,
+        "wVadNonSpeech": -2.5,
+        "wSignalQuality": 1.5,
+        "wVerifierEditRatio": 1.2,
+        "wDeclaredBonus": 0.25,
+        "confirmThreshold": 0.78,
+        "uncertainThreshold": 0.429,
+        "minSignalQuality": 0.3
+      },
+      "qalqalah": {
+        "bias": -4.1,
+        "wVerifierLlr": 0.55,
+        "wStreamLlr": 0.08,
+        "wHoldDurationDeficit": 0.0,
+        "wHoldAbsence": 0.0,
+        "wVadRecitation": 0.4,
+        "wVadNonSpeech": -2.5,
+        "wSignalQuality": 1.5,
+        "wVerifierEditRatio": 1.2,
+        "wDeclaredBonus": 0.25,
+        "confirmThreshold": 0.78,
+        "uncertainThreshold": 0.429,
+        "minSignalQuality": 0.3
+      }
+    }
+  }
+}

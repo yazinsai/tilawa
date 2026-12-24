@@ -1,19 +1,20 @@
-/** Browser entry: onnxruntime-web (WebGPU, falling back to WASM SIMD), Cache API model storage, microphone capture. */
+/** Browser entry: onnxruntime-web (WASM SIMD / WebGPU), Cache API model storage, microphone capture. */
 import * as ort from "onnxruntime-web/all";
 import type { EngineEvent } from "@tilawa/core";
 import { Resampler, Vad } from "./audio.js";
 import type { VadOptions } from "./audio.js";
-import type { InferenceBackend, LoadedModel } from "./model.js";
-import { fetchModel } from "./models.js";
+import type { InferenceBackend, LoadedModel, Tensor } from "./model.js";
+import { fetchModel, fetchV6Verifier } from "./models.js";
 import type { ModelRegistry, ModelStorage, TierName } from "./models.js";
 import type { OrtModule } from "./ort.js";
 import { ortBackend } from "./ort.js";
-import { MODEL_REGISTRY } from "./registry.js";
 import type { Session } from "./session.js";
+import type { V6StreamManifest } from "./v6-listener.js";
+import { createV6Verifier } from "./v6-verifier.js";
 
 export * from "./index.js";
 
-export function cacheStorage(name = "tilawa-models"): ModelStorage {
+export function cacheStorage(name = "tilawa-models-v6"): ModelStorage {
   const url = (k: string) => `https://tilawa.models/${k}`;
   return {
     async get(k) {
@@ -36,11 +37,11 @@ export type WebProvider = "webgpu" | "wasm";
 
 export interface WebModelOptions {
   tier?: TierName;
-  registry?: ModelRegistry;
+  registry: ModelRegistry;
   storage?: ModelStorage;
-  /** Tried in order; a provider that fails to load or run a first window falls through to the next. */
+  /** Tried in order; default `["wasm"]`. */
   providers?: WebProvider[];
-  /** WASM threads; above 1 needs cross-origin isolation. Ticket 02: 1 thread is as fast for a model this size. */
+  /** WASM threads; above 1 needs cross-origin isolation. */
   threads?: number;
   /** Where the onnxruntime-web `.wasm`/`.mjs` files are served; self-host them for offline use. */
   wasmPaths?: string;
@@ -48,18 +49,23 @@ export interface WebModelOptions {
   onProgress?: (loaded: number, total: number) => void;
 }
 
-/** `fallbacks`: why each earlier provider was skipped. */
-export async function loadWebModel(o: WebModelOptions = {}): Promise<LoadedModel & { fromCache: boolean; fallbacks: string[] }> {
+/** Loads both the v6 streaming listener and mandatory v6 verifier on onnxruntime-web. */
+export async function loadWebModel(o: WebModelOptions): Promise<LoadedModel & { fromCache: boolean; fallbacks: string[] }> {
+  const storage = o.storage ?? cacheStorage();
   const { tier, bytes, fromCache } = await fetchModel({
-    tier: o.tier ?? "full",
-    registry: o.registry ?? MODEL_REGISTRY,
-    storage: o.storage ?? cacheStorage(),
+    tier: o.tier ?? "lite",
+    registry: o.registry,
+    storage,
     allowOverBudget: o.allowOverBudget,
     onProgress: o.onProgress,
   });
+  const { verifier: vSpec, bytes: vBytes } = await fetchV6Verifier({
+    verifier: o.registry.verifier,
+    storage,
+  });
   if (o.wasmPaths) ort.env.wasm.wasmPaths = o.wasmPaths;
   ort.env.wasm.numThreads = globalThis.crossOriginIsolated ? (o.threads ?? 1) : 1;
-  const providers = o.providers ?? ["webgpu", "wasm"];
+  const providers = o.providers ?? ["wasm"];
   const errors: string[] = [];
   for (const p of providers) {
     if (p === "webgpu" && !("gpu" in navigator)) {
@@ -68,8 +74,23 @@ export async function loadWebModel(o: WebModelOptions = {}): Promise<LoadedModel
     }
     try {
       const backend = await ortBackend(ort as unknown as OrtModule, bytes, `onnxruntime-web/${p}`, { executionProviders: [p] });
-      await warmup(backend, tier.manifest);
-      return { manifest: tier.manifest, backend, supported: tier.supported, fromCache, fallbacks: errors };
+      await warmupV6Stream(backend, tier.manifest);
+      const vBackend = await ortBackend(ort as unknown as OrtModule, vBytes, `onnxruntime-web/${p}`, { executionProviders: [p] });
+      const releaseStream = backend.release.bind(backend);
+      backend.release = async () => {
+        await vBackend.release();
+        await releaseStream();
+      };
+      return {
+        manifest: tier.manifest,
+        backend,
+        supported: tier.supported,
+        verifier: createV6Verifier(vSpec.manifest, vBackend),
+        gate: o.registry.gate,
+        shift10ms: tier.manifest.shift10ms,
+        fromCache,
+        fallbacks: errors,
+      };
     } catch (e) {
       errors.push(`${p}: ${(e as Error).message}`);
     }
@@ -77,14 +98,18 @@ export async function loadWebModel(o: WebModelOptions = {}): Promise<LoadedModel
   throw new Error(`No onnxruntime-web provider could run the model (${errors.join("; ")})`);
 }
 
-/** One silent window: surfaces kernel failures (ticket 02 hit a WebGPU Concat bug) before the session starts. */
-async function warmup(backend: InferenceBackend, m: LoadedModel["manifest"]) {
-  const feeds: Parameters<InferenceBackend["run"]>[0] = {
-    x: { type: "float32", data: new Float32Array(m.window * m.fbank.mels).fill(m.fbank.padValue), dims: [1, m.window, m.fbank.mels] },
+/** One silent v6 window: surfaces kernel failures before the session starts. */
+export async function warmupV6Stream(backend: InferenceBackend, m: V6StreamManifest) {
+  const feeds: Record<string, Tensor> = {
+    [m.inputNames[0]]: { type: "float32", data: new Float32Array(m.inputWindow10ms * 80), dims: [1, m.inputWindow10ms, 80] },
   };
-  for (const s of m.states) {
-    const n = s.shape.reduce((a, b) => a * b, 1);
-    feeds[s.name] = { type: s.dtype, data: s.dtype === "int64" ? new BigInt64Array(n) : new Float32Array(n), dims: s.shape };
+  for (let i = 0; i < m.stateShapes.length; i++) {
+    const shape = m.stateShapes[i];
+    const dtype = m.stateDtypes[i];
+    const n = shape.reduce((a, b) => a * b, 1);
+    feeds[m.inputNames[i + 1]] = dtype === "int64"
+      ? { type: "int64", data: new BigInt64Array(n), dims: shape }
+      : { type: "float32", data: new Float32Array(n), dims: shape };
   }
   await backend.run(feeds);
 }
@@ -141,7 +166,6 @@ export async function startMicrophone(session: Session, o: MicrophoneOptions = {
     pending = session.pushAudio(gated, 16000).then((events) => events.length && o.onEvents?.(events), o.onError);
   };
   source.connect(tap);
-  // Some browsers only pull a worklet that reaches the destination; a muted gain keeps it silent.
   const mute = ctx.createGain();
   mute.gain.value = 0;
   tap.connect(mute).connect(ctx.destination);

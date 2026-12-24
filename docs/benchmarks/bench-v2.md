@@ -2,7 +2,7 @@
 
 Frozen: **2026-11-24**.  
 Machine-readable blocklist & helper: [`tools/bench_v2_blocklist.json`](../../tools/bench_v2_blocklist.json) / [`tools/bench_v2_blocklist.py`](../../tools/bench_v2_blocklist.py).  
-Phoneme reference contract: [`packages/core/assets/ref-v3.json`](../../packages/core/assets/ref-v3.json) (`tilawa-atomic-v3`, 38 atomic tokens, IDs `0..37`, MIT clean-room).
+Phoneme reference contract (historical 2.x): `packages/core/assets/ref-v3.json` (removed in 3.0; `tilawa-atomic-v3`, 38 atomic tokens, IDs `0..37` — see `NOTICE.md` for historical design credit).
 
 ---
 
@@ -34,7 +34,7 @@ Phoneme reference contract: [`packages/core/assets/ref-v3.json`](../../packages/
 | **Held-Out Substitutions / Real-Error Recall** | `help` wrong_word (29), `lab-exam` phone (532), `E1b` spliced probe, `field-eval-v2` | 18/30 (60%); 41.7% E1b canon | **≥ 25/30 (83%+) at ≤ 2 false reds; E1b canon ≤ 22%** |
 | **Tracker Correct Ayah ≤ 5 s / False Jumps** | `help` clean (225 clips) + `lab-exam` + `zaibihassan` + `Juz 1–13` | 84.0% / 0.0% | **≥ 95.0% / ≤ 0.5%** |
 | **Model Size (int8) & Latency** | Streaming ONNX export + B1 device floor | 67.8 MB & 24.7 MB / 480 ms | **≤ 65 MB & ≤ 25 MB / 480 ms (`c16`) or 600 ms (`c24`)** |
-| **License** | Full artifact + training + ref-v3 provenance audit | MIT + CC BY 4.0 | **100% Clean-Room MIT + CC BY 4.0** |
+| **License** | Full artifact + training + ref-v3 provenance audit | MIT + CC BY 4.0 | **Open-licensed MIT + CC BY 4.0 (historical 2.x; see NOTICE.md)** |
 
 ---
 

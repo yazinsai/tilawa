@@ -30,9 +30,10 @@ class TilawaDeviceTest {
 
     @Test
     fun liteModelYieldsNodeEvents() = runBlocking<Unit> {
-        val model = "registry/models/tilawa-v3-lite-c16-l256-int8/1/model.onnx"
-        assumeTrue("build with the lite model in tilawa.modelsDir", assets.list(model.substringBeforeLast('/'))?.isNotEmpty() == true)
-        for (path in listOf(model, "registry/reference/ref-v3.json")) {
+        val model = "registry/models/tilawa-v6-lite-int8/2/model.onnx"
+        val verifier = "registry/models/tilawa-v6-verifier-int8/2/verifier.onnx"
+        assumeTrue("build with the v6 lite model in tilawa.modelsDir", assets.list(model.substringBeforeLast('/'))?.isNotEmpty() == true)
+        for (path in listOf(model, verifier, "registry/reference/ref-v6-45.json")) {
             val to = File(context.cacheDir, path).apply { parentFile!!.mkdirs() }
             assets.open(path).use { input -> to.outputStream().use { input.copyTo(it) } }
         }
@@ -67,12 +68,17 @@ class TilawaDeviceTest {
     fun disposeDuringListenEndsEventsAndStopsTheMicrophone() = runBlocking<Unit> {
         InstrumentationRegistry.getInstrumentation().uiAutomation.grantRuntimePermission(context.packageName, android.Manifest.permission.RECORD_AUDIO)
         val registry = File(context.cacheDir, "tiny-registry")
-        for ((from, to) in listOf("tiny-v2/model.onnx" to "tiny-v2-random/model.onnx", "registry/reference/ref-v3.json" to "reference/ref-v3.json")) {
+        for ((from, to) in listOf(
+            "tiny-v6/model.onnx" to "tiny-v6-random/model.onnx",
+            "tiny-v6/verifier.onnx" to "tiny-v6-verifier-random/verifier.onnx",
+            "registry/reference/ref-v6-45.json" to "reference/ref-v6-45.json",
+        )) {
             val file = File(registry, to).apply { parentFile!!.mkdirs() }
             assets.open(from).use { input -> file.outputStream().use { input.copyTo(it) } }
         }
-        val manifest = JSONObject(assets.open("tiny-v2/manifest.json").use { it.readBytes().decodeToString() })
-        val options = TilawaOptions(assetBase = registry.toURI().toString(), telemetry = false, extra = mapOf("manifest" to manifest))
+        val manifest = JSONObject(assets.open("tiny-v6/manifest.json").use { it.readBytes().decodeToString() })
+        val verifierManifest = JSONObject(assets.open("tiny-v6/verifier-manifest.json").use { it.readBytes().decodeToString() })
+        val options = TilawaOptions(assetBase = registry.toURI().toString(), telemetry = false, extra = mapOf("manifest" to manifest, "verifierManifest" to verifierManifest))
         val tilawa = Tilawa.create(context, options)
         val session = tilawa.startFreeRecitation()
         val events = async(start = CoroutineStart.UNDISPATCHED) { session.events.toList() }
