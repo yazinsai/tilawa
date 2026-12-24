@@ -2412,22 +2412,88 @@
         "examples": "zipformer_p-arabic-v2/v3/v3.1, tajweedformer-v4, tajweedformer-eval, quran-g2p, quran-tajweed-phonetics"
       },
       {
+        "pattern": "quranlab/",
+        "license": "NPL-1.2 / NPL-1.3",
+        "reason": "Strict clean-room firewall: Quran-Lab org alias",
+        "examples": "quranlab/*"
+      },
+      {
         "pattern": "Muno459/",
         "license": "NPL-1.2 / NPL-1.3 derivative",
         "reason": "Strict clean-room firewall: Quran-Lab / NPL-derived assets",
         "examples": "Muno459/*"
       },
       {
+        "pattern": "ADANiD/Quranlab-islamic-dataset",
+        "license": "NPL-1.2 / NPL-1.3 derivative",
+        "reason": "Strict clean-room firewall: Quran-Lab / NPL-derived assets",
+        "examples": "ADANiD/Quranlab-islamic-dataset"
+      },
+      {
+        "pattern": "raufazhda/QuranTTS_Extended",
+        "license": "NPL derivative",
+        "reason": "Strict clean-room firewall: Quran-Lab / NPL-derived assets",
+        "examples": "raufazhda/QuranTTS_Extended"
+      },
+      {
+        "pattern": "tamm5y5m5/quran_nemotron_dual_v5_npl",
+        "license": "NPL",
+        "reason": "Strict clean-room firewall: NPL-licensed dataset",
+        "examples": "tamm5y5m5/quran_nemotron_dual_v5_npl"
+      },
+      {
+        "pattern": "marwanakwa/mushaf-hasad-audio",
+        "license": "NPL derivative",
+        "reason": "Strict clean-room firewall: Quran-Lab / NPL-derived assets",
+        "examples": "marwanakwa/mushaf-hasad-audio"
+      },
+      {
+        "pattern": "TheGreatQuran/Listen2Quran",
+        "license": "NPL derivative",
+        "reason": "Strict clean-room firewall: repackaged SAWT / NPL audio",
+        "examples": "TheGreatQuran/Listen2Quran"
+      },
+      {
         "pattern": "QUD-Technologies/quranic-universal-ayahs",
         "license": "qua-dataset-1.0 (free-app-only)",
-        "reason": "Non-commercial / free-app-only restriction; excluded from Tilawa v2 training",
+        "reason": "Non-commercial / free-app-only restriction; excluded from Tilawa training",
         "examples": "QUD-Technologies/quranic-universal-ayahs"
       },
       {
         "pattern": "IqraEval/QuranMB.v2",
         "license": "CC-BY-NC-4.0",
-        "reason": "Non-commercial license; excluded from Tilawa v2 training",
-        "examples": "IqraEval/QuranMB.v2, IqraEval/IqraEval_Test_GT"
+        "reason": "Non-commercial license; excluded from Tilawa training",
+        "examples": "IqraEval/QuranMB.v2"
+      },
+      {
+        "pattern": "IqraEval/IqraEval_Test_GT",
+        "license": "Unlicensed / gated academic GT",
+        "reason": "Non-commercial / unlicensed test GT; excluded from Tilawa training",
+        "examples": "IqraEval/IqraEval_Test_GT"
+      },
+      {
+        "pattern": "IqraEval/Iqra_Extra_IS26",
+        "license": "CC-BY-NC",
+        "reason": "Non-commercial license; excluded from Tilawa training",
+        "examples": "IqraEval/Iqra_Extra_IS26"
+      },
+      {
+        "pattern": "Elbakrin/quran-recitation-contributions",
+        "license": "Non-commercial / copyleft",
+        "reason": "Non-commercial and share-alike model publication requirement",
+        "examples": "Elbakrin/quran-recitation-contributions"
+      },
+      {
+        "pattern": "FaisaI/tadabur",
+        "license": "CC-BY-NC",
+        "reason": "Non-commercial license; excluded from Tilawa training",
+        "examples": "FaisaI/tadabur"
+      },
+      {
+        "pattern": "RetaSy/quranic_audio_dataset",
+        "license": "Unlicensed",
+        "reason": "No license stated; excluded from Tilawa training",
+        "examples": "RetaSy/quranic_audio_dataset"
       },
       {
         "pattern": "QCRI/QASR",

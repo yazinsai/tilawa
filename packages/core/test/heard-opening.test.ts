@@ -1,9 +1,9 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { createTracker, loadReferenceIndex } from "../src/index.js";
-import type { DecodedPhoneme, PhraseAsset, PositionEvent, ReferenceAssetV3, WordRef } from "../src/index.js";
+import type { DecodedPhoneme, PhraseAsset, PositionEvent, ReferenceAssetV6, WordRef } from "../src/index.js";
 
-const index = loadReferenceIndex(JSON.parse(readFileSync(new URL("../assets/ref-v3.json", import.meta.url), "utf8")) as ReferenceAssetV3);
+const index = loadReferenceIndex(JSON.parse(readFileSync(new URL("../assets/ref-v6-45.json", import.meta.url), "utf8")) as ReferenceAssetV6);
 const phrases = JSON.parse(readFileSync(new URL("../assets/phrases-v1.json", import.meta.url), "utf8")) as PhraseAsset;
 const key = (r: WordRef) => `${r.surah}:${r.ayah}:${r.word}`;
 const word = (k: string) => index.words.find((x) => key(x) === k)!;
@@ -15,7 +15,7 @@ function locks(passage: string[], said: string[], heardOpening: boolean, chunk =
   const tracker = createTracker(index, {
     mode: "memorization", phrases, acquireMs: 1000, passage: { from: word(passage[0]), to: word(passage.at(-1)!) }, refinements: { heardOpening },
   });
-  const phonemes: DecodedPhoneme[] = [...said.join("|")].map((p, i) => ({ p, start: i * 3, end: i * 3 + 1, conf: 0.99 }));
+  const phonemes: DecodedPhoneme[] = [...said.join("")].map((p, i) => ({ p, start: i * 3, end: i * 3 + 1, conf: 0.99 }));
   const events = [];
   for (let i = 0; i < phonemes.length; i += chunk) events.push(...tracker.push({ inventory: index.inventoryId, frameMs: 40, phonemes: phonemes.slice(i, i + chunk) }));
   events.push(...tracker.end());

@@ -1,8 +1,7 @@
 #!/usr/bin/env node
 /**
- * Writes test/fixtures/parity/golden.json: the research session's events, at the pinned commit, for the parity
- * scenarios (test/fixtures/parity/scenarios.ts), once per model set: the tiny v1 model on ref-v2, and the tiny v2
- * (multi-head) model on ref-v3, under "v2:"-prefixed names.
+ * Writes test/fixtures/parity/golden.json: the research v6 session's events, at the pinned commit, for the parity
+ * scenarios (test/fixtures/parity/scenarios.ts), using the tiny v6 fixture (stream + verifier) on ref-v6-45.
  *
  *   node scripts/parity-golden.mjs [--repo <checkout>] [--commit <sha>]
  *
@@ -21,7 +20,6 @@ import { COMMIT } from "./pin.mjs";
 const pkg = join(dirname(fileURLToPath(import.meta.url)), "..");
 const args = process.argv.slice(2);
 const opt = (n) => (args.includes(n) ? args[args.indexOf(n) + 1] : undefined);
-// The engine lives in this repo (packages/core, packages/sdk); --repo points at another checkout of it.
 const repo = opt("--repo") ?? process.env.TILAWA_RESEARCH_REPO ?? join(pkg, "../..");
 const commit = opt("--commit") ?? COMMIT;
 
@@ -40,17 +38,21 @@ import { loadNodeModel, readWav } from "${r("packages/sdk/src/node.ts")}";
 import { runScenarios } from "${join(pkg, "test/fixtures/parity/scenarios.ts").replaceAll("\\", "/")}";
 const asset = (p: string) => JSON.parse(readFileSync("${r("packages/core/assets")}/" + p, "utf8"));
 const wav = await readWav("${r("packages/sdk/test/fixtures/tlog-clean-00010-630.wav")}");
-const results: Record<string, unknown> = {};
-for (const [prefix, ref, dir] of [["", "ref-v2.json", "tiny"], ["v2:", "ref-v3.json", "tiny-v2"]]) {
-  const index = loadReferenceIndex(asset(ref));
-  const engine = createEngine({ reference: index, phrases: asset("phrases-v1.json"), model: await loadNodeModel("${r("packages/sdk/test/fixtures")}/" + dir), recordEvidence: true });
-  const got = await runScenarios({
-    start: (p, policy) => (p ? engine.startMemorization(p, policy) : engine.startFreeRecitation(policy)) as never,
-    wav, index,
-    synthetic: (spec) => syntheticFixture(index, spec as never).evidence,
-  });
-  for (const [name, v] of Object.entries(got)) results[prefix + name] = v;
-}
+const gate = JSON.parse(readFileSync("${join(pkg, "src/models-v6.json").replaceAll("\\", "/")}", "utf8")).gate;
+const index = loadReferenceIndex(asset("ref-v6-45.json"));
+const tinyDir = "${r("packages/sdk/test/fixtures/tiny-v6")}";
+const model = await loadNodeModel(tinyDir, {
+  verifierPath: tinyDir + "/verifier.onnx",
+  verifierManifest: JSON.parse(readFileSync(tinyDir + "/verifier-manifest.json", "utf8")),
+  gate,
+});
+const engine = createEngine({ reference: index, phrases: asset("phrases-v1.json"), model, recordEvidence: true, requireVerifier: true });
+const results = await runScenarios({
+  start: (p, policy) => (p ? engine.startMemorization(p, policy) : engine.startFreeRecitation(policy)) as never,
+  wav, index,
+  synthetic: (spec) => syntheticFixture(index, spec as never).evidence,
+});
+await model.backend.release();
 writeFileSync(process.argv[2], JSON.stringify({ commit: "${commit}", results }) + "\\n");
 `);
   const outDir = join(pkg, "node_modules/.cache/tilawa-parity");

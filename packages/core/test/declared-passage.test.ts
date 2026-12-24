@@ -1,20 +1,17 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { createTracker, loadReferenceIndex } from "../src/index.js";
-import type { PhraseAsset, PositionEvent, ReferenceAssetV3, ReferenceIndex, TrackerOptions, WordRef } from "../src/index.js";
+import type { PhraseAsset, PositionEvent, ReferenceAssetV6, ReferenceIndex, TrackerOptions, WordRef } from "../src/index.js";
 import { syntheticFixture, withPosteriors } from "../src/fixtures/index.js";
 
-const index = loadReferenceIndex(JSON.parse(readFileSync(new URL("../assets/ref-v3.json", import.meta.url), "utf8")) as ReferenceAssetV3);
+const index = loadReferenceIndex(JSON.parse(readFileSync(new URL("../assets/ref-v6-45.json", import.meta.url), "utf8")) as ReferenceAssetV6);
 const phrases = JSON.parse(readFileSync(new URL("../assets/phrases-v1.json", import.meta.url), "utf8")) as PhraseAsset;
 const w = (surah: number, ayah: number, word: number): WordRef => ({ surah, ayah, word });
 const last = (i: ReferenceIndex, s: number, a: number) => w(s, a, Math.max(...i.words.filter((x) => x.surah === s && x.ayah === a).map((x) => x.word)));
-const find = (r: WordRef) => index.words.find((x) => x.surah === r.surah && x.ayah === r.ayah && x.word === r.word)!;
 
-/** A clean recitation of `from`..`to` as a v2 listener decodes it (`|` between words), in 8-phoneme chunks. */
+/** A clean recitation of `from`..`to` on ref-v6-45, in 8-phoneme chunks. */
 function positions(from: WordRef, to: WordRef, t: TrackerOptions): PositionEvent[] {
-  const base = find(from).start, end = find(to).end;
-  const edits = index.words.filter((x) => x.start > base && x.start < end).map((x) => ({ kind: "ins" as const, at: x.start - base, text: "|" }));
-  const f = syntheticFixture(index, { id: "p", from, to, edits, chunkSize: 8 });
+  const f = syntheticFixture(index, { id: "p", from, to, edits: [], chunkSize: 8 });
   const tracker = createTracker(index, { mode: "memorization", phrases, ...t });
   const out = [...f.evidence.flatMap((e) => tracker.push(withPosteriors(index, e))), ...tracker.end()];
   return out.filter((e): e is PositionEvent => e.type === "position");

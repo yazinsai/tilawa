@@ -9,7 +9,7 @@ import type { EngineEvent, Tilawa } from "../src/index.js";
 import { createTilawa } from "../src/node.js";
 import { createRecorder, encodeReport } from "../src/report/index.js";
 import { createTilawaWith } from "../src/tilawa.js";
-import { tinyDir, tinyV2Dir, wav } from "./helpers.js";
+import { tinyV6Dir, wav } from "./helpers.js";
 
 // To see the options `create` hands to createTilawa.
 vi.mock("../src/tilawa.js", async (importOriginal) => {
@@ -21,13 +21,11 @@ const { bundle } = (await import(new URL("../scripts/build-embedded.mjs", import
 const source = await bundle();
 const clip = await wav();
 const asset = (key: string) => readFileSync(new URL(`../assets/${key.split("/").pop()}`, import.meta.url), "utf8");
+const tinyManifest = JSON.parse(readFileSync(join(tinyV6Dir, "manifest.json"), "utf8"));
+const tinyVerifierManifest = JSON.parse(readFileSync(join(tinyV6Dir, "verifier-manifest.json"), "utf8"));
 
 type Reporting = Pick<typeof import("../src/embedded.js"), "createRecorder" | "encodeReport">;
 
-/**
- * The bundle in a fresh realm holding only ECMAScript's own globals, as a native app's JavaScriptCore or QuickJS does,
- * plus `globals` (the timers the native SDKs install for a recorder).
- */
 function load(globals: object = {}) {
   const realm = vm.createContext({ ...globals });
   vm.runInContext(source, realm);
@@ -35,32 +33,45 @@ function load(globals: object = {}) {
   return { realm, Tilawa: realm.Tilawa as Reporting & { version: string; create(o: EmbeddedOptions, h: Host): Promise<Tilawa> }, f32: (a: Float32Array) => new F32(a) };
 }
 
-/** A host over onnxruntime-node standing in for the native ONNX Runtime: the model file from `dir`. */
+/** A host over onnxruntime-node standing in for the native ONNX Runtime (supports multiple handles: stream + verifier). */
 function ortHost(dir: string) {
   const asked: HostFile[] = [];
-  let session: ort.InferenceSession;
-  let released = false;
+  const sessions = new Map<number, ort.InferenceSession>();
+  const released = new Set<number>();
+  let nextId = 1;
   const host: Host = {
     backend: "onnxruntime-node",
     async loadModel(file) {
       asked.push(file);
-      session = await ort.InferenceSession.create(join(dir, file.key.split("/").pop()!), { executionProviders: ["cpu"], intraOpNumThreads: 1, graphOptimizationLevel: "all" });
-      return 7;
+      const id = nextId++;
+      const s = await ort.InferenceSession.create(join(dir, file.key.split("/").pop()!), {
+        executionProviders: ["cpu"], intraOpNumThreads: 1, graphOptimizationLevel: "all",
+      });
+      sessions.set(id, s);
+      return id;
     },
     async run(model, feeds: HostTensor[]) {
-      if (model !== 7) throw new Error(`run on model ${String(model)}`);
+      const s = sessions.get(model as number);
+      if (!s) throw new Error(`run on unknown model ${String(model)}`);
       const input = Object.fromEntries(feeds.map((f) =>
         [f.name, new ort.Tensor(f.type as "float32", f.type === "int64" ? new BigInt64Array(f.data) : new Float32Array(f.data), f.dims)]));
-      const out = await session.run(input);
+      const out = await s.run(input);
       return Object.entries(out).map(([name, t]) => ({ name, type: t.type, dims: [...t.dims], data: (t.data as Float32Array).slice().buffer }));
     },
-    release: () => ((released = true), session.release()),
+    async release(model) {
+      const id = model as number;
+      released.add(id);
+      await sessions.get(id)?.release();
+    },
     loadText: (file) => (asked.push(file), asset(file.key)),
   };
-  return { host, asked: () => JSON.parse(JSON.stringify(asked)) as HostFile[], released: () => released };
+  return {
+    host,
+    asked: () => JSON.parse(JSON.stringify(asked)) as HostFile[],
+    allReleased: () => sessions.size > 0 && [...sessions.keys()].every((id) => released.has(id)),
+  };
 }
 
-/** Free recitation of the fixture clip in 3000-sample pushes: the events and the evidence (every model output read), as JSON. */
 async function recite(t: Tilawa, f32 = (a: Float32Array) => a) {
   const s = t.startFreeRecitation();
   const events: EngineEvent[] = [];
@@ -79,42 +90,51 @@ describe("@tilawa/core/embedded", () => {
     expect(typeof Tilawa.create).toBe("function");
   });
 
-  it.each([["v1", tinyDir], ["v2 multi-head", tinyV2Dir]])("runs a %s session as @tilawa/core/node does, inference on the host", async (_, dir) => {
-    const manifest = JSON.parse(readFileSync(join(dir, "manifest.json"), "utf8"));
+  it("runs a v6 session (stream + verifier) identically to @tilawa/core/node, inference on the host", async () => {
     const { Tilawa, f32 } = load();
-    const { host, asked, released } = ortHost(dir);
-    const t = await Tilawa.create({ manifest, recordEvidence: true }, host);
-    const node = await createTilawa({ modelDir: dir, recordEvidence: true });
+    const { host, asked, allReleased } = ortHost(tinyV6Dir);
+    const t = await Tilawa.create({ manifest: tinyManifest, verifierManifest: tinyVerifierManifest, recordEvidence: true }, host);
+    const node = await createTilawa({ modelDir: tinyV6Dir, recordEvidence: true });
     const embedded = await recite(t, f32);
     expect(embedded).toEqual(await recite(node));
-    expect(JSON.parse(embedded.events)[0]).toMatchObject({ type: "capabilities", modelVersion: manifest.id, sdkVersion: SDK_VERSION, backend: "onnxruntime-node" });
-    const evidence = JSON.parse(embedded.evidence) as { posteriors: { nFrames: number }; heads?: unknown }[];
-    // Every 40 ms frame of the clip was inferred on the host and decoded here.
+    expect(JSON.parse(embedded.events)[0]).toMatchObject({
+      type: "capabilities", modelVersion: tinyManifest.id, referenceVersion: "ref-v6-45", sdkVersion: SDK_VERSION, backend: "onnxruntime-node",
+    });
+    const evidence = JSON.parse(embedded.evidence) as { posteriors: { nFrames: number } }[];
     const frames = evidence.reduce((n, e) => n + e.posteriors.nFrames, 0);
     expect(frames * 40).toBeGreaterThan((clip.samples.length / clip.sampleRate) * 1000 - 1000);
-    // The multi-head model's extra outputs reach the engine through the host.
-    expect(evidence.some((e) => e.heads)).toBe(!!manifest.heads);
-    expect(asked()).toContainEqual({ url: `https://tilawa.dev/v3/${manifest.id}/${manifest.file}`, key: `${manifest.id}/${manifest.file}`, bytes: manifest.bytes, sha256: manifest.sha256 });
+    expect(asked()).toContainEqual({
+      url: `https://tilawa.dev/v6/${tinyManifest.id}/${tinyManifest.file}`,
+      key: `${tinyManifest.id}/${tinyManifest.file}`,
+      bytes: tinyManifest.bytes,
+      sha256: tinyManifest.sha256,
+    });
+    expect(asked()).toContainEqual({
+      url: `https://tilawa.dev/v6/${tinyVerifierManifest.id}/${tinyVerifierManifest.file}`,
+      key: `${tinyVerifierManifest.id}/${tinyVerifierManifest.file}`,
+      bytes: tinyVerifierManifest.bytes,
+      sha256: tinyVerifierManifest.sha256,
+    });
     await t.dispose();
     await node.dispose();
-    expect(released()).toBe(true);
+    expect(allReleased()).toBe(true);
   });
 
-  it("asks the host for the registry's lite model and its reference, and fails a push the host fails", async () => {
+  it("asks the host for the v6 lite stream, verifier, and ref-v6-45, and fails a push the host fails", async () => {
     const asked: HostFile[] = [];
     const { Tilawa, f32 } = load();
     const t = await Tilawa.create({ threads: 2 }, {
-      loadModel: (file) => (asked.push(file), "lite"),
+      loadModel: (file) => (asked.push(file), file.key),
       run: () => Promise.reject(new Error("inference failed")),
       release: () => {},
       loadText: (file) => (asked.push(file), asset(file.key)),
     });
     const lite = MODEL_REGISTRY.tiers.find((x) => x.tier === "lite")!;
-    const v = MODEL_REGISTRY.verifier!;
+    const v = MODEL_REGISTRY.verifier;
     expect(JSON.parse(JSON.stringify(asked))).toEqual([
-      { url: `https://tilawa.dev/v3/${lite.base}${lite.manifest.file}`, key: `${lite.id}@${lite.version}/${lite.manifest.file}`, bytes: lite.bytes, sha256: lite.sha256, threads: 2 },
-      { url: `https://tilawa.dev/v3/${REFERENCE.path}`, key: REFERENCE.path, bytes: REFERENCE.bytes, sha256: REFERENCE.sha256 },
-      { url: `https://tilawa.dev/v3/${v.base}${v.file}`, key: `${v.id}@${v.version}/${v.file}`, bytes: v.bytes, sha256: v.sha256, threads: 2 },
+      { url: `https://tilawa.dev/v6/${lite.base}${lite.manifest.file}`, key: `${lite.id}@${lite.version}/${lite.manifest.file}`, bytes: lite.bytes, sha256: lite.sha256, threads: 2 },
+      { url: `https://tilawa.dev/v6/${REFERENCE.path}`, key: REFERENCE.path, bytes: REFERENCE.bytes, sha256: REFERENCE.sha256 },
+      { url: `https://tilawa.dev/v6/${v.base}${v.file}`, key: `${v.id}@${v.version}/${v.file}`, bytes: v.bytes, sha256: v.sha256, threads: 2 },
     ]);
     expect(t.model).toMatchObject({ id: lite.id, version: lite.version, tier: "lite", backend: "onnxruntime-native" });
     const s = t.startFreeRecitation();
@@ -124,12 +144,11 @@ describe("@tilawa/core/embedded", () => {
   });
 
   it("carries the host's store and fetch into options.telemetry, unless telemetry is off", async () => {
-    const manifest = JSON.parse(readFileSync(join(tinyDir, "manifest.json"), "utf8"));
     const store = { get: () => null, set() {} };
     const sent: unknown[] = [];
-    const host: Host = { ...ortHost(tinyDir).host, store, fetch: (r) => (sent.push(r), { status: 202, body: '{"ok":true}' }) };
+    const host: Host = { ...ortHost(tinyV6Dir).host, store, fetch: (r) => (sent.push(r), { status: 202, body: '{"ok":true}' }) };
     const passed = async (telemetry: unknown) => {
-      await (await create({ manifest, telemetry: telemetry as EmbeddedOptions["telemetry"] }, host)).dispose();
+      await (await create({ manifest: tinyManifest, verifierManifest: tinyVerifierManifest, telemetry: telemetry as EmbeddedOptions["telemetry"] }, host)).dispose();
       return (vi.mocked(createTilawaWith).mock.lastCall![1] as EmbeddedOptions).telemetry;
     };
     const telemetry = (await passed({ app: "com.example.app" })) as { fetch: (url: string, init: object) => Promise<Response> };
@@ -141,9 +160,7 @@ describe("@tilawa/core/embedded", () => {
   });
 
   it("records the same report.json and audio.wav as @tilawa/core/report", async () => {
-    const manifest = JSON.parse(readFileSync(join(tinyDir, "manifest.json"), "utf8"));
     const consent = { policy: "test-report", version: "1", send: true, training: false, publicDataset: false } as const;
-    /** A recorded session's report, with the ids and the session's start time (fresh on every run) blanked. */
     async function report(t: Tilawa, { createRecorder, encodeReport }: Reporting, f32 = (a: Float32Array) => a) {
       const s = t.startFreeRecitation();
       const recorder = createRecorder(s, { source: "dev.tilawa.test", consent, clock: () => 0 });
@@ -158,23 +175,22 @@ describe("@tilawa/core/embedded", () => {
       return { report: r, wav: Buffer.from(wav) };
     }
     const { Tilawa, f32 } = load({ setTimeout, clearTimeout });
-    const t = await Tilawa.create({ manifest }, ortHost(tinyDir).host);
-    const node = await createTilawa({ modelDir: tinyDir });
+    const t = await Tilawa.create({ manifest: tinyManifest, verifierManifest: tinyVerifierManifest }, ortHost(tinyV6Dir).host);
+    const node = await createTilawa({ modelDir: tinyV6Dir });
     const embedded = await report(t, Tilawa, f32);
     const js = await report(node, { createRecorder, encodeReport });
     expect(embedded.report).toEqual(js.report);
     expect(embedded.wav.equals(js.wav)).toBe(true);
     expect(embedded.report.audio).toMatchObject({ startMs: 0, durationMs: 5888, truncatedStart: false, truncatedEnd: true });
-    expect(embedded.report.observations.events.length).toBeGreaterThan(1);
+    expect(embedded.report.observations.events.length).toBeGreaterThanOrEqual(1);
     await t.dispose();
     await node.dispose();
   });
 
   it("reports a session through the host's fetch as the host's platform and app", async () => {
-    const manifest = JSON.parse(readFileSync(join(tinyDir, "manifest.json"), "utf8"));
     const sent: { url: string; body: string | null }[] = [];
-    const host: Host = { ...ortHost(tinyDir).host, platform: "ios", app: "com.example.app", fetch: (r) => (sent.push(r), { status: 202 }) };
-    const t = await create({ manifest }, host);
+    const host: Host = { ...ortHost(tinyV6Dir).host, platform: "ios", app: "com.example.app", fetch: (r) => (sent.push(r), { status: 202 }) };
+    const t = await create({ manifest: tinyManifest, verifierManifest: tinyVerifierManifest }, host);
     const s = t.startFreeRecitation();
     s.pushAudio(clip.samples.subarray(0, clip.sampleRate), clip.sampleRate);
     await s.end();

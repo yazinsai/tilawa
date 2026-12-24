@@ -22,20 +22,16 @@ const _events = EventChannel('dev.tilawa/events');
 class TilawaOptions {
   const TilawaOptions({
     this.tier = TilawaTier.auto,
-    this.models,
     this.assetBase,
     this.threads,
     this.telemetry = true,
     this.onProgress,
   });
 
-  /// [TilawaTier.auto] is `lite` on phones and the web's own choice in a browser, `full` on a Mac.
+  /// Tilawa v6 ships the `lite` tier across iOS, macOS, Android and web.
   final TilawaTier tier;
 
-  /// `v3` (default), `v2` or `v1`.
-  final String? models;
-
-  /// Mirror for the models and the reference. Default `https://tilawa.dev/v3/`.
+  /// Mirror for the models and the reference. Default `https://tilawa.dev/v6/`.
   final String? assetBase;
 
   /// ONNX Runtime intra-op threads. Default 1.
@@ -50,14 +46,13 @@ class TilawaOptions {
 
   Map<String, Object?> _toMap() => {
         'tier': tier.name,
-        'models': ?models,
         'assetBase': ?assetBase,
         'threads': ?threads,
         'telemetry': telemetry,
       };
 }
 
-enum TilawaTier { auto, lite, full }
+enum TilawaTier { auto, lite }
 
 class LoadProgress {
   const LoadProgress(this.stage, this.loaded, this.total);
@@ -107,7 +102,7 @@ class SessionPolicy {
   /// Whether `resolved` mistakes count in `mistakes()`. Default false.
   final bool? countSelfCorrections;
 
-  /// Opt-in Pronunciation Mode (v3 models). Null is off.
+  /// Opt-in Pronunciation Mode (Tilawa v6). Null is off.
   final Pronunciation? pronunciation;
 
   Map<String, Object?> _toMap() => {

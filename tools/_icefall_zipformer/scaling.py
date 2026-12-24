@@ -664,6 +664,27 @@ class ChunkCausalDepthwiseConv1d(torch.nn.Module):
         x_causal = self.causal_conv(x[..., : left_pad + seq_len])
         assert x_causal.shape == (batch_size, num_channels, seq_len)
 
+        r_ctx = int(getattr(self, "_overlapped_right", 0))
+        if chunk_size > 0 and r_ctx > 0 and chunk_size < seq_len:
+            win_len = chunk_size + r_ctx
+            n_chunks = (seq_len + chunk_size - 1) // chunk_size
+            need_len = (n_chunks - 1) * chunk_size + win_len
+            x_orig = x[..., left_pad : left_pad + seq_len]
+            x_pad = torch.nn.functional.pad(x_orig, (0, max(0, need_len - seq_len)))
+            wins = (
+                x_pad.unfold(2, win_len, chunk_size)
+                .permute(0, 2, 1, 3)
+                .reshape(batch_size * n_chunks, num_channels, win_len)
+            )
+            x_chunk = self.chunkwise_conv(wins) * self._get_chunk_scale(win_len)
+            x_chunk = x_chunk[:, :, :chunk_size].reshape(
+                batch_size, n_chunks, num_channels, chunk_size
+            ).permute(0, 2, 1, 3)
+            x_chunk = x_chunk.reshape(batch_size, num_channels, n_chunks * chunk_size)[
+                ..., :seq_len
+            ]
+            return x_chunk + x_causal
+
         x_chunk = x[..., left_pad:]
         num_chunks = x_chunk.shape[2] // chunk_size
         x_chunk = x_chunk.reshape(batch_size, num_channels, num_chunks, chunk_size)

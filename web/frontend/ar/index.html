@@ -31,9 +31,9 @@
   <!-- The Arabic page. Same structure and ids as ../index.html: change both together. -->
   <body data-view="idle">
     <script>if (new URLSearchParams(location.search).get("hero") !== "field") document.body.classList.add("hero-mushaf");</script>
-    <a class="release" href="/blog/tilawa-v5-ar">
-      <span>تلاوة V5 يراجع النطق والتجويد دون إنترنت.</span>
-      <span class="release-more">اقرأ الإعلان</span>
+    <a class="release" href="#developers">
+      <span>تلاوة v6 (@tilawa/core 3.0) يعمل بحزمة صوتية مستقلة جديدة دون إنترنت.</span>
+      <span class="release-more">تعرّف على الحزمة</span>
     </a>
     <div id="app">
       <main>
@@ -211,32 +211,31 @@
           </div>
           <div class="free">
             <strong>مجاني ومفتوح المصدر.</strong>
-            <p>بدون حساب، بدون اشتراك، بدون حدود. الكود برخصة MIT وأوزان النموذج برخصة CC BY 4.0، فتستطيع أن تقرأ كل سطر، وتشغّله عندك، أو تبني عليه تطبيقك. <a href="https://github.com/yazinsai/tilawa" target="_blank" rel="noopener">شاهد الكود على GitHub</a></p>
+            <p>بدون حساب، بدون اشتراك، بدون حدود. كلٌّ من الكود وأوزان نموذج تلاوة v6 برخصة MIT، فتستطيع أن تقرأ كل سطر، وتشغّله عندك، أو تبني عليه تطبيقك. <a href="https://github.com/yazinsai/tilawa" target="_blank" rel="noopener">شاهد الكود على GitHub</a></p>
           </div>
         </section>
 
         <section class="paper compare" aria-labelledby="compare-title">
-          <!-- TODO(v2): add the V2 benchmark figures here once the V2 thread has them. -->
           <div class="compare-head">
             <div>
-              <h2 id="compare-title">الأدق في مجاله، والوحيد الذي يعمل على جهازك.</h2>
-              <p class="lede">تلاوة V2 أدق نموذج نعرفه لمتابعة قراءة القرآن والتقاط أخطاء الحفظ. <a href="/blog/tilawa-v2">اقرأ إعلان V2</a></p>
+              <h2 id="compare-title">سريع وخاص، ويعمل بالكامل على جهازك.</h2>
+              <p class="lede">تلاوة v6 هو نموذجنا المعاد تصميمه بالكامل لمتابعة قراءة القرآن كلمة بكلمة والتقاط أخطاء الحفظ على الجهاز مباشرة.</p>
             </div>
             <figure id="sizes" class="sizes">
               <div class="size-big"><span>نموذج كلام كبير: 3 غيغابايت تقريبًا</span><div class="size-small"></div></div>
-              <figcaption>تلاوة هو المربع الممتلئ: 70 ميغابايت تقريبًا، بالمقياس نفسه.</figcaption>
+              <figcaption>تلاوة v6 Lite هو المربع الممتلئ: نحو 42 ميغابايت إجمالًا، بالمقياس نفسه.</figcaption>
             </figure>
           </div>
           <table>
             <thead>
-              <tr><td></td><th scope="col">تلاوة V2</th><th scope="col">تطبيقات التسميع السحابية</th><th scope="col">نماذج الكلام العامة</th></tr>
+              <tr><td></td><th scope="col">تلاوة v6</th><th scope="col">تطبيقات التسميع السحابية</th><th scope="col">نماذج الكلام العامة</th></tr>
             </thead>
             <tbody>
               <tr><th scope="row">يعمل بدون إنترنت</th><td>نعم، بعد تنزيل واحد</td><td data-label="التطبيقات السحابية">لا</td><td data-label="نماذج الكلام">الصغيرة الأقل دقة فقط على الجوال</td></tr>
               <tr><th scope="row">أين يذهب صوتك</th><td>يبقى على جهازك</td><td data-label="التطبيقات السحابية">إلى خوادمها</td><td data-label="نماذج الكلام">حسب من يشغّلها</td></tr>
               <tr><th scope="row">يتابع كل كلمة لحظة نطقها</th><td>نعم</td><td data-label="التطبيقات السحابية">نعم</td><td data-label="نماذج الكلام">لا، تفرّغ الكلام كل بضع ثوانٍ</td></tr>
               <tr><th scope="row">يلتقط الكلمة الناقصة والزائدة والمختلفة</th><td>نعم</td><td data-label="التطبيقات السحابية">نعم</td><td data-label="نماذج الكلام">لا، تميل إلى كتابة ما قصدتَ قوله</td></tr>
-              <tr><th scope="row">حجم التنزيل</th><td>70 ميغابايت تقريبًا</td><td data-label="التطبيقات السحابية">تطبيق واتصال دائم</td><td data-label="نماذج الكلام">حتى 3 غيغابايت للدقيقة منها</td></tr>
+              <tr><th scope="row">حجم التنزيل</th><td>42 ميغابايت تقريبًا</td><td data-label="التطبيقات السحابية">تطبيق واتصال دائم</td><td data-label="نماذج الكلام">حتى 3 غيغابايت للدقيقة منها</td></tr>
               <tr><th scope="row">السعر</th><td>مجاني</td><td data-label="التطبيقات السحابية">بداية مجانية ثم خطط مدفوعة</td><td data-label="نماذج الكلام">من المجاني إلى الدفع بالدقيقة</td></tr>
               <tr><th scope="row">مفتوح المصدر</th><td>نعم</td><td data-label="التطبيقات السحابية">لا</td><td data-label="نماذج الكلام">بعضها</td></tr>
             </tbody>
@@ -249,7 +248,7 @@
             <h2 id="developers-title">المحرّك نفسه، داخل تطبيقك.</h2>
             <p>خمسة أسطر تكفي لمتابعة القراءة كلمة كلمة. هذه الصفحة تستخدم الحزمة نفسها بدون أي إعدادات. مجاني، والكود برخصة MIT، للمتصفح و Node.</p>
             <div class="install">
-              <code id="install-cmd" dir="ltr">npm i @tilawa/core@next onnxruntime-web</code>
+              <code id="install-cmd" dir="ltr">npm i @tilawa/core onnxruntime-web</code>
               <button id="btn-copy" type="button">نسخ</button>
             </div>
             <div class="developer-links">
