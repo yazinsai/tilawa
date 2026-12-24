@@ -166,7 +166,7 @@ class TilawaTest {
         val loading = CompletableDeferred<Unit>()
         val resume = CountDownLatch(1)
         val creating = launch(Dispatchers.Default) {
-            load("tiny", options = TilawaOptions(telemetry = false, onProgress = { loading.complete(Unit); resume.await(10, TimeUnit.SECONDS) }))
+            load("tiny-v6", options = TilawaOptions(telemetry = false, onProgress = { loading.complete(Unit); resume.await(10, TimeUnit.SECONDS) }))
         }
         withTimeout(10_000) { loading.await() }
         creating.cancel()
@@ -178,7 +178,7 @@ class TilawaTest {
 
     @Test fun `dispose from a cancelled scope releases the engine`() = runBlocking {
         val before = engineThreads()
-        val tilawa = create("tiny")
+        val tilawa = create("tiny-v6")
         val session = tilawa.startFreeRecitation()
         launch(start = CoroutineStart.UNDISPATCHED) {
             coroutineContext.cancel()
