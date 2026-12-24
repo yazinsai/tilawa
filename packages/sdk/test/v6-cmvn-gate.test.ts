@@ -351,7 +351,28 @@ describe("Tilawa v6 running CMVN + calibrated gate + full-coverage verifier", ()
     }, cmvn, idx45);
     expect(fFlankWaqf.filter((f) => f.gate.state === "confirmed")).toHaveLength(0);
 
-    // 8. Memorization-over-pronunciation precedence: `verifyV6PronunciationTimeline` must suppress secondary
+    // 8. Starting on a word doubled only by joining (42:50:5 وَيَجْعَلُ, 67:3:6 مَّا):
+    //    after a pause its first letter is single, so weak holds there are not a missing shadda or ghunna.
+    //    Joined, the same word is still judged, and 114:1:4 ٱلنَّاسِ keeps its own shadda when a phrase starts on it.
+    const holdNotes = async (s: number, a: number, w: number, pausedBefore: boolean) => {
+      const wi = wordIdx(s, a, w);
+      const refW = idx45.words[wi];
+      const spoken = pausedBefore ? idx45.isolatedWordForms![wi] : idx45.phonemes.slice(refW.start, refW.end);
+      const found = await makeVerifierFor(spoken, { holdsVal: 0.01 }).verifyCandidate({
+        kind: "aligned_word", wi, start10ms: 100, end10ms: 170,
+        streamLlr: 0, vadRecitationProb: 0.95, vadNonSpeechProb: 0.02, declaredMode: true, pausedBefore, pausedAfter: false,
+      }, cmvn, idx45, undefined, { includePass: true });
+      return found.map((f) => f.errorClass).filter((c) => c === "shadda" || c === "ghunna");
+    };
+    for (const [s, a, w] of [[42, 50, 5], [67, 3, 6]] as const) {
+      expect(await holdNotes(s, a, w, true), `${s}:${a}:${w} after a pause`).toEqual([]);
+      expect(await holdNotes(s, a, w, false), `${s}:${a}:${w} joined`).toEqual(["shadda", "ghunna"]);
+    }
+    expect(await holdNotes(114, 1, 4, true)).toEqual(["shadda", "ghunna"]);
+    // 35:7:6 وَٱلَّذِينَ: only the و is single after a pause, the ل keeps its shadda.
+    expect(await holdNotes(35, 7, 6, true)).toEqual(["shadda"]);
+
+    // 9. Memorization-over-pronunciation precedence: `verifyV6PronunciationTimeline` must suppress secondary
     //    pronunciation alerts on words already confirmed as memorization mistakes!
     const vad20 = new Float32Array(400 * 3);
     for (let t = 0; t < 400; t++) vad20[t * 3 + 1] = 0.95;
