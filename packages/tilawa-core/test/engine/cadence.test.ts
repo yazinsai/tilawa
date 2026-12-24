@@ -1,17 +1,17 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { createTracker, loadReferenceIndex } from "../../src/engine/index.js";
+import { createTracker, loadReferenceIndex, normalizePhonemesForReference } from "../../src/engine/index.js";
 import type { DecodedPhoneme, EngineEvent, PhonemeEvidence, PhraseAsset, PositionEvent, ReferenceAsset } from "../../src/engine/index.js";
 
-const index = loadReferenceIndex(JSON.parse(readFileSync(new URL("../../assets/ref-v2.json", import.meta.url), "utf8")) as ReferenceAsset);
+const index = loadReferenceIndex(JSON.parse(readFileSync(new URL("../../assets/ref-v6-45.json", import.meta.url), "utf8")) as ReferenceAsset);
 const phrases = JSON.parse(readFileSync(new URL("../../assets/phrases-v1.json", import.meta.url), "utf8")) as PhraseAsset;
 
 /** spliced-clean's decode of a help clip reciting 94:5 with its second word skipped (فإن مع العسر يسرا → فإن العسر يسرا). */
 const SKIP_94_5: DecodedPhoneme[] = ([
-  ["ف", 37, 37], ["َ", 39, 40], ["ء", 44, 45], ["ِ", 46, 47], ["ن", 51, 51], ["ن", 54, 54], ["ن", 72, 72], ["َ", 73, 74],
-  ["ل", 79, 79], ["ع", 84, 84], ["ُ", 85, 86], ["ث", 91, 91], ["ر", 99, 99], ["ِ", 100, 101], ["ي", 105, 105], ["ُ", 106, 107],
-  ["س", 111, 111], ["ر", 119, 120], ["َ", 121, 122], ["ا", 123, 124], ["ا", 127, 127],
-] as const).map(([p, start, end]) => ({ p, start, end, conf: 0.9 }));
+  ["ف", 37, 37], ["a", 39, 40], ["ء", 44, 45], ["i", 46, 47], ["ن", 51, 51], ["§", 54, 54], ["a", 73, 74],
+  ["ل", 79, 79], ["ع", 84, 84], ["u", 85, 86], ["ث", 91, 91], ["ر", 99, 99], ["i", 100, 101], ["ي", 105, 105], ["u", 106, 107],
+  ["س", 111, 111], ["ر", 119, 120], ["ā", 121, 124],
+] as const).map(([p, start, end]) => ({ p: normalizePhonemesForReference(p, index) || p, start, end, conf: 0.9 }));
 
 /** Evidence chunks of `ms` audio at 40 ms frames, cut the way a streaming listener cuts them: whole phonemes only. */
 const pushedEvery = (ms: number, phonemes: DecodedPhoneme[], nFrames = 177): PhonemeEvidence[] => {

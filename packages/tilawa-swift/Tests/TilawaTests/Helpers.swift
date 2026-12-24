@@ -6,23 +6,23 @@ import XCTest
 let repo = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
     .deletingLastPathComponent().deletingLastPathComponent()
 let fixtures = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("Fixtures")
-let tinyV2 = repo.appendingPathComponent("packages/tilawa-core/test/fixtures/tiny-v2")
+let tinyV6 = repo.appendingPathComponent("packages/tilawa-core/test/fixtures/tiny-v6")
 let quietClip = repo.appendingPathComponent("packages/tilawa-core/test/fixtures/tlog-clean-00010-630.wav")
 /// Yā-Sīn 36:1–5, one reciter, 28.6 s at 44.1 kHz.
 let yasinClip = repo.appendingPathComponent("web/frontend/e2e/fixtures/multi_036_001_005.wav")
 
-/// A cache directory holding the default (v3) reference, so nothing is downloaded.
+/// A cache directory holding the default (v6) reference, so nothing is downloaded.
 func seededCache() throws -> URL {
     let dir = FileManager.default.temporaryDirectory.appendingPathComponent("tilawa-test-\(UUID().uuidString)")
     try FileManager.default.createDirectory(at: dir.appendingPathComponent("reference"), withIntermediateDirectories: true)
-    try FileManager.default.copyItem(at: repo.appendingPathComponent("packages/tilawa-core/assets/ref-v3.json"),
-                                     to: dir.appendingPathComponent("reference/ref-v3.json"))
+    try FileManager.default.copyItem(at: repo.appendingPathComponent("packages/tilawa-core/assets/ref-v6-45.json"),
+                                     to: dir.appendingPathComponent("reference/ref-v6-45.json"))
     return dir
 }
 
 func tinyOptions(telemetry: Bool = false) throws -> TilawaOptions {
     var o = TilawaOptions(telemetry: telemetry)
-    o.modelDirectory = tinyV2
+    o.modelDirectory = tinyV6
     o.cacheDirectory = try seededCache()
     o.recordEvidence = true
     return o

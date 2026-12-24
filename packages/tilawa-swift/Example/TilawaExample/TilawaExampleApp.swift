@@ -107,11 +107,18 @@ final class Reciter: ObservableObject {
     }
 
     private nonisolated static func readWords(_ cache: URL) -> [String: [String]] {
-        guard let data = try? Data(contentsOf: cache.appendingPathComponent("reference/ref-v3.json")),
-              let ref = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let ayahs = ref["ayahs"] as? [[String: Any]] else { return [:] }
+        guard let data = try? Data(contentsOf: cache.appendingPathComponent("reference/ref-v6-45.json")),
+              let ref = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return [:] }
         var words: [String: [String]] = [:]
-        for a in ayahs { if let s = a["s"] as? Int, let n = a["a"] as? Int, let w = a["w"] as? [String] { words["\(s):\(n)"] = w } }
+        if let ayahs = ref["ayahs"] as? [[String: Any]] {
+            for a in ayahs { if let s = a["s"] as? Int, let n = a["a"] as? Int, let w = a["w"] as? [String] { words["\(s):\(n)"] = w } }
+        } else if let packed = ref["packedAyahs"] as? [[Any]], let dict = ref["dict"] as? [[Any]] {
+            let dictWords = dict.compactMap { $0.first as? String }
+            for row in packed {
+                guard row.count >= 3, let s = row[0] as? Int, let n = row[1] as? Int, let idxs = row[2] as? [Int] else { continue }
+                words["\(s):\(n)"] = idxs.compactMap { $0 >= 0 && $0 < dictWords.count ? dictWords[$0] : nil }
+            }
+        }
         return words
     }
 }

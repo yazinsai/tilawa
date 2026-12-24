@@ -1,16 +1,17 @@
-/** `@tilawa/core/node`: onnxruntime-node, models cached on disk, WAV input, the bundled reference. */
+/** `@tilawa/core/node`: onnxruntime-node, v6 models cached on disk, WAV input, bundled ref-v6-45 reference. */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import * as ort from "onnxruntime-node";
-import { fetchModel, fetchWordVerifier, verifierKey } from "./runtime/models.js";
+import type { ReferenceAsset, ReferenceAssetV6, V6GateConfig } from "./engine/index.js";
+import { fetchModel, fetchV6Verifier, verifierKey } from "./runtime/models.js";
 import { fsStorage, loadNodeModel, loadNodeTier as loadRuntimeNodeTier, readWav } from "./runtime/node.js";
 import { MODEL_REGISTRY } from "./registry.js";
 import { ortBackend } from "./runtime/ort.js";
 import type { OrtModule } from "./runtime/ort.js";
-import { createWordVerifier } from "./runtime/word-verifier.js";
-import type { ReferenceAsset, ReferenceAssetV3 } from "./engine/index.js";
+import { createV6Verifier } from "./runtime/v6-verifier.js";
+import type { V6VerifierManifest } from "./runtime/v6-verifier.js";
 import { MicrophoneError } from "./errors.js";
 import { createTilawaWith, infoFor } from "./tilawa.js";
 import type { Platform, Tilawa, TilawaOptions } from "./tilawa.js";
@@ -18,8 +19,8 @@ import type { TelemetryStore } from "./telemetry.js";
 
 export { fsStorage, loadNodeModel, readWav };
 
-/** Downloads a registry tier into `cacheDir` on first use, then loads it. `registry` defaults to `MODEL_REGISTRY` (v3). */
-export const loadNodeTier = (o: Parameters<typeof loadRuntimeNodeTier>[0]) =>
+/** Downloads the v6 Lite stream + verifier into `cacheDir` on first use, then loads both. */
+export const loadNodeTier = (o: Omit<Parameters<typeof loadRuntimeNodeTier>[0], "registry"> & { registry?: Parameters<typeof loadRuntimeNodeTier>[0]["registry"] }) =>
   loadRuntimeNodeTier({ ...o, registry: o.registry ?? MODEL_REGISTRY });
 export { decodeWav } from "./runtime/wav.js";
 export type { Microphone, MicrophoneOptions, Tilawa, TilawaOptions, LoadProgress, TilawaModelInfo } from "./tilawa.js";
@@ -27,74 +28,139 @@ export type { Microphone, MicrophoneOptions, Tilawa, TilawaOptions, LoadProgress
 export interface NodeTilawaOptions extends TilawaOptions {
   /** Downloaded models live here. Default `$TILAWA_CACHE_DIR`, else `~/.cache/tilawa`. */
   cacheDir?: string;
-  /** Load `manifest.json` + its ONNX file from this directory instead of the registry. */
+  /** Load v6 `manifest.json`, ONNX stream, verifier (`verifier.onnx`) and optional `gate.json` from this directory. */
   modelDir?: string;
 }
 
-/** Model (downloaded once into `cacheDir`) + the reference shipped in this package, then a ready `Tilawa`. */
+/** Model + verifier (downloaded once into `cacheDir`) + bundled `ref-v6-45`, then a ready `Tilawa`. */
 export function createTilawa(options: NodeTilawaOptions = {}): Promise<Tilawa> {
   return createTilawaWith(node, options);
 }
 
 const node: Platform<NodeTilawaOptions> = {
-  autoTier: () => "full",
+  autoTier: () => "lite",
   async loadModel(o, ctx) {
-    const attachVerifier = async (model: Awaited<ReturnType<typeof loadNodeModel>>, localDir?: string) => {
-      const vSpec = o.wordVerifier === undefined ? ctx.registry.verifier : undefined;
-      if (!vSpec || vSpec.inventory !== model.manifest.inventory) return;
-      try {
-        if (localDir) {
-          const cand = ["word-verifier.onnx", `${vSpec.id}.onnx`].map((f) => join(localDir, f)).find((p) => existsSync(p));
-          if (!cand) return;
-          const vBackend = await ortBackend(ort as unknown as OrtModule, cand, "onnxruntime-node", {
-            executionProviders: ["cpu"],
-            intraOpNumThreads: o.threads ?? 1,
-          });
-          model.wordVerifier = createWordVerifier(vSpec, vBackend);
-          return;
-        }
-        const storage = o.storage ?? fsStorage(cacheDirOf(o));
-        const vf = await fetchWordVerifier({ verifier: vSpec, storage, fetch: ctx.fetch });
-        const source = o.storage ? vf.bytes : join(cacheDirOf(o), verifierKey(vSpec));
-        const vBackend = await ortBackend(ort as unknown as OrtModule, source, "onnxruntime-node", {
-          executionProviders: ["cpu"],
-          intraOpNumThreads: o.threads ?? 1,
-        });
-        model.wordVerifier = createWordVerifier(vSpec, vBackend);
-      } catch {
-        // Optional on older mirrors or test fixtures without the v5 word verifier.
-      }
-    };
+    const providers = o.providers ?? ["cpu"];
+    const threads = o.threads ?? 1;
     if (o.modelDir) {
-      const model = await loadNodeModel(o.modelDir, { threads: o.threads });
-      await attachVerifier(model, o.modelDir);
+      const vPath = ["verifier.onnx", "tilawa-v6-verifier-int8.onnx"]
+        .map((f) => join(o.modelDir!, f))
+        .find((p) => existsSync(p));
+      const vmPath = join(o.modelDir, "verifier-manifest.json");
+      const vManifest = vmPath && existsSync(vmPath)
+        ? (JSON.parse(readFileSync(vmPath, "utf8")) as V6VerifierManifest)
+        : undefined;
+      const gPath = join(o.modelDir, "gate.json");
+      const gate = existsSync(gPath)
+        ? (JSON.parse(readFileSync(gPath, "utf8")) as V6GateConfig)
+        : ctx.registry.gate;
+      const model = await loadNodeModel(o.modelDir, {
+        threads,
+        providers,
+        ...(vPath && { verifierPath: vPath, verifierManifest: vManifest }),
+        gate,
+      });
       ctx.progress("model", 1, 1, true);
       return { model, info: infoFor(model, ctx.registry) };
     }
-    const onProgress = (n: number, total: number) => ctx.progress("model", n, total, false);
+
+    const tier = ctx.registry.tiers.find((t) => t.tier === ctx.tier);
+    const vSpec = ctx.registry.verifier;
+    const totalBytes = (tier?.bytes ?? 0) + vSpec.bytes;
+    let streamLoaded = 0;
+    let verifierLoaded = 0;
+    const emitProgress = (fromCache: boolean) =>
+      ctx.progress("model", streamLoaded + verifierLoaded, totalBytes, fromCache);
+
     if (o.storage) {
-      // A custom store: onnxruntime-node takes the bytes.
-      const { tier, bytes, fromCache } = await fetchModel({ tier: ctx.tier, registry: ctx.registry, storage: o.storage, fetch: ctx.fetch, onProgress });
-      ctx.progress("model", bytes.length, bytes.length, fromCache);
-      const backend = await ortBackend(ort as unknown as OrtModule, bytes, "onnxruntime-node", {
-        executionProviders: o.providers ?? ["cpu"],
-        intraOpNumThreads: o.threads ?? 1,
+      const fStream = await fetchModel({
+        tier: ctx.tier,
+        registry: ctx.registry,
+        storage: o.storage,
+        fetch: ctx.fetch,
+        onProgress: (n) => { streamLoaded = n; emitProgress(false); },
       });
-      const model = { manifest: tier.manifest, backend, supported: tier.supported };
-      await attachVerifier(model);
+      streamLoaded = fStream.bytes.length;
+      const fVerifier = await fetchV6Verifier({
+        verifier: vSpec,
+        storage: o.storage,
+        fetch: ctx.fetch,
+        onProgress: (n) => { verifierLoaded = n; emitProgress(false); },
+      });
+      verifierLoaded = fVerifier.bytes.length;
+      emitProgress(fStream.fromCache && fVerifier.fromCache);
+      const backend = await ortBackend(ort as unknown as OrtModule, fStream.bytes, "onnxruntime-node", {
+        executionProviders: providers,
+        intraOpNumThreads: threads,
+      });
+      const vBackend = await ortBackend(ort as unknown as OrtModule, fVerifier.bytes, "onnxruntime-node", {
+        executionProviders: providers,
+        intraOpNumThreads: threads,
+      });
+      const releaseStream = backend.release.bind(backend);
+      backend.release = async () => {
+        await vBackend.release();
+        await releaseStream();
+      };
+      const model = {
+        manifest: fStream.tier.manifest,
+        backend,
+        supported: fStream.tier.supported,
+        verifier: createV6Verifier(vSpec.manifest, vBackend),
+        gate: ctx.registry.gate,
+        shift10ms: fStream.tier.manifest.shift10ms,
+      };
       return { model, info: infoFor(model, ctx.registry) };
     }
+
     const cacheDir = cacheDirOf(o);
-    const { bytes, fromCache } = await fetchModel({ tier: ctx.tier, registry: ctx.registry, storage: fsStorage(cacheDir), fetch: ctx.fetch, onProgress });
-    ctx.progress("model", bytes.length, bytes.length, fromCache);
-    const model = await loadNodeTier({ tier: ctx.tier, registry: ctx.registry, cacheDir, threads: o.threads });
-    await attachVerifier(model);
+    const storage = fsStorage(cacheDir);
+    const fStream = await fetchModel({
+      tier: ctx.tier,
+      registry: ctx.registry,
+      storage,
+      fetch: ctx.fetch,
+      onProgress: (n) => { streamLoaded = n; emitProgress(false); },
+    });
+    streamLoaded = fStream.bytes.length;
+    const fVerifier = await fetchV6Verifier({
+      verifier: vSpec,
+      storage,
+      fetch: ctx.fetch,
+      onProgress: (n) => { verifierLoaded = n; emitProgress(false); },
+    });
+    verifierLoaded = fVerifier.bytes.length;
+    emitProgress(fStream.fromCache && fVerifier.fromCache);
+
+    const streamPath = join(cacheDir, `${fStream.tier.id}@${fStream.tier.version}`, fStream.tier.manifest.file);
+    const verifierPath = join(cacheDir, verifierKey(vSpec));
+    const backend = await ortBackend(ort as unknown as OrtModule, streamPath, "onnxruntime-node", {
+      executionProviders: providers,
+      intraOpNumThreads: threads,
+    });
+    const vBackend = await ortBackend(ort as unknown as OrtModule, verifierPath, "onnxruntime-node", {
+      executionProviders: providers,
+      intraOpNumThreads: threads,
+    });
+    const releaseStream = backend.release.bind(backend);
+    backend.release = async () => {
+      await vBackend.release();
+      await releaseStream();
+    };
+    const model = {
+      manifest: fStream.tier.manifest,
+      backend,
+      supported: fStream.tier.supported,
+      verifier: createV6Verifier(vSpec.manifest, vBackend),
+      gate: ctx.registry.gate,
+      shift10ms: fStream.tier.manifest.shift10ms,
+    };
     return { model, info: infoFor(model, ctx.registry) };
   },
   async loadReference(_o, ctx, ref) {
     const bytes = await readFile(new URL(`../assets/${ref.path.split("/").pop()}`, import.meta.url));
     ctx.progress("reference", bytes.length, bytes.length, true);
-    return JSON.parse(bytes.toString("utf8")) as ReferenceAsset | ReferenceAssetV3;
+    return JSON.parse(bytes.toString("utf8")) as ReferenceAsset | ReferenceAssetV6;
   },
   async listen() {
     throw new MicrophoneError("unavailable", "No microphone helper on Node: push PCM with session.pushAudio(samples, sampleRate)");
@@ -104,7 +170,6 @@ const node: Platform<NodeTilawaOptions> = {
 
 const cacheDirOf = (o: NodeTilawaOptions) => o.cacheDir ?? process.env.TILAWA_CACHE_DIR ?? join(homedir(), ".cache", "tilawa");
 
-/** The `name` in the nearest package.json at or above `dir`, else "node". */
 function packageName(dir: string): string {
   for (;;) {
     try {
@@ -119,7 +184,6 @@ function packageName(dir: string): string {
   }
 }
 
-/** One small file per key in the model cache directory. */
 const fileStore = (dir: string): TelemetryStore => ({
   get(key) {
     try {
@@ -129,7 +193,7 @@ const fileStore = (dir: string): TelemetryStore => ({
     }
   },
   set(key, value) {
-    mkdirSync(dir, { recursive: true });
+    mkdirSync(dirname(join(dir, key)), { recursive: true });
     writeFileSync(join(dir, key), value);
   },
 });

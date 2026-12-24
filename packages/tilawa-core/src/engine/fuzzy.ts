@@ -6,23 +6,34 @@ const LENGTH_CHANGE = 2;
 const CONFUSABLE = 5;
 const SHORT_VOWEL = 5;
 
-const MADD_LETTERS = new Set(["ا", "ۦ", "ۥ", "A", "I", "U", "aa", "ii", "uu"]);
-const SHORT_VOWELS = new Set(["َ", "ُ", "ِ", "a", "i", "u"]);
-const WORD_BOUNDARY = "|";
+const MADD_LETTERS = new Set(["ā", "ī", "ū"]);
+const SHORT_VOWELS = new Set(["a", "i", "u"]);
 const CONFUSABLE_PAIRS = ["هح", "عء", "صس", "ضد", "طت", "قك", "ذز", "ثس"];
 const confusable = new Set(CONFUSABLE_PAIRS.flatMap(([a, b]) => [a + b, b + a]));
+/** Tracking-equivalent allophones in `tilawa-hafs-v6` (heavy/light r/l, qalqalah release, concealed nasals). */
+const ALLOPHONE_BASE: Readonly<Record<string, string>> = {
+  "ɫ": "ل", "ʀ": "ر", "ŋ": "ن", "ɱ": "م",
+  Q: "ق", T: "ط", B: "ب", J: "ج", D: "د",
+};
 /** The plain consonants: no vowel, madd, ghunna or qalqalah mark. */
-export const CONSONANTS: ReadonlySet<string> = new Set("ءبتثجحخدذرزسشصضطظعغفقكلمنهوي");
+export const CONSONANTS: ReadonlySet<string> = new Set("ءبتثجحخدذرزسشصضطظعغفقكلمنهويɫʀQTBJD");
+
+/** Same vowel quality across short/long length in `tilawa-hafs-v6`. */
+const V6_LONG_TO_SHORT: Readonly<Record<string, string>> = { "ā": "a", "ī": "i", "ū": "u" };
 
 export function subCost(ref: string, obs: string): number {
   if (ref === obs) return 0;
-  if (confusable.has(ref + obs)) return CONFUSABLE;
+  const rb = ALLOPHONE_BASE[ref] ?? ref;
+  const ob = ALLOPHONE_BASE[obs] ?? obs;
+  if (rb === ob) return 0;
+  if (confusable.has(rb + ob)) return CONFUSABLE;
   if (SHORT_VOWELS.has(ref) && SHORT_VOWELS.has(obs)) return SHORT_VOWEL;
+  if ((V6_LONG_TO_SHORT[ref] ?? ref) === (V6_LONG_TO_SHORT[obs] ?? obs)) return SHORT_VOWEL;
   return UNIT;
 }
 
-/** Ghunna is written as a run: `ں` for ikhfaa, `۾` for ikhfaa shafawi, `نننن`/`مممم` for a mushaddad noon or meem. */
-const GHUNNA_RUNS = new Set(["ں", "۾"]);
+/** Concealed nasal (ikhfa / iqlab) runs and mushaddad noon/meem runs in `tilawa-hafs-v6`. */
+const GHUNNA_RUNS = new Set(["ŋ", "ɱ"]);
 const GHUNNA_DOUBLED = new Set(["ن", "م"]);
 
 /**
@@ -58,7 +69,6 @@ export function collapseHeld(tokens: string[]): string[] {
 
 function indelCost(p: string, lengthening: boolean): number {
   if (lengthening) return LENGTH_CHANGE;
-  if (p === WORD_BOUNDARY) return LENGTH_CHANGE;
   if (SHORT_VOWELS.has(p)) return SHORT_VOWEL;
   return UNIT;
 }

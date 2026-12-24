@@ -1,9 +1,9 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { createChecker, createTracker, loadReferenceIndex } from "../src/index.js";
-import type { CheckerEvent, CheckerPolicy, DecodedPhoneme, PhraseAsset, ReferenceAsset } from "../src/index.js";
+import type { CheckerEvent, CheckerPolicy, DecodedPhoneme, PhraseAsset, ReferenceAssetV6 } from "../src/index.js";
 
-const asset: ReferenceAsset = JSON.parse(readFileSync(new URL("../assets/ref-v2.json", import.meta.url), "utf8"));
+const asset: ReferenceAssetV6 = JSON.parse(readFileSync(new URL("../assets/ref-v6-45.json", import.meta.url), "utf8"));
 const phrases: PhraseAsset = JSON.parse(readFileSync(new URL("../assets/phrases-v1.json", import.meta.url), "utf8"));
 const index = loadReferenceIndex(asset);
 const spoken = (surah: number, ayah: number) => index.words.filter((w) => w.surah === surah && w.ayah === ayah && w.end > w.start);

@@ -92,10 +92,10 @@ describe("blog routes", () => {
     expect(ar).toContain('<html lang="ar" dir="rtl">');
     expect(ar).toContain('href="/blog/tilawa-v5" lang="en"');
     expect(ar).toContain('data-widget="v5-results-ar"');
-    expect(ar).not.toContain('class="release"');
+    expect(ar).toContain('href="/ar/#developers"');
     const en = await (await app.request("/blog/tilawa-v5")).text();
     expect(en).toContain('href="/blog/tilawa-v5-ar" lang="ar"');
-    expect(en).not.toContain('class="release"');
+    expect(en).toContain('href="/#developers"');
   });
 
   it("lists posts, renders a post with JSON-LD, 404s unknown slugs", async () => {
@@ -108,7 +108,7 @@ describe("blog routes", () => {
     expect(post).toContain('<img class="cover" src="https://cdn.example/cover.png"');
     expect(post).toContain('href="/ar/"'); // the site header, not a blog-only one
     expect(post).toContain('class="cta"');
-    expect(post).toContain('href="/blog/tilawa-v5"'); // release banner
+    expect(post).toContain('href="/#developers"'); // release banner
     expect((await app.request("/blog/nope")).status).toBe(404);
     expect(await (await app.request("/sitemap.xml")).text()).toContain("<loc>https://tilawa.dev/blog/memorize-faster</loc>");
   });
