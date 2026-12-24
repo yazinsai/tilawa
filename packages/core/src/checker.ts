@@ -232,6 +232,12 @@ interface Issue {
   /** Word index of the error; for omissions the first omitted word, with `last` the last one. */
   word: number;
   last: number;
+  /**
+   * Where the reported warning starts, when words from `word` on were read before a restart: they were said, so
+   * the warning leaves them out. `word` still keys the issue and the gates still test the whole run, whose flanks
+   * are the audio either side of the restart.
+   */
+  shownFrom?: number;
   obsFrom: number;
   obsTo: number;
   observed?: string;
@@ -384,6 +390,8 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
   interface AyahSpan { wordFrom: number; wordTo: number; frameFrom: number; frameTo: number }
   const readAyah = new Map<number, AyahSpan>();
   const lockedAyah = new Map<number, AyahSpan>();
+  /** Where each word's right visits ended, oldest first: a restart can drop them from the window. */
+  const readEnds = new Map<number, number[]>();
   /** Last ayah the lock finished, or the alignment read through. A flash of the next ayah does not move it. */
   let settled = -1;
   let lockSurah = -1;
@@ -556,8 +564,8 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
       timeMs: nowMs,
       state,
       errorClass: issue.cls,
-      location: toRef(issue.word),
-      expected: ref.slice(words[issue.word].start, words[issue.last].end),
+      location: toRef(issue.shownFrom ?? issue.word),
+      expected: ref.slice(words[issue.shownFrom ?? issue.word].start, words[issue.last].end),
       ...(issue.heardUnion ? { observed: issue.heardUnion.observed } : issue.observed !== undefined ? { observed: issue.observed } : {}),
       confidence: conf,
       ...(occurrencesOn ? { occurrence: o.occurrence ?? occurrence } : {}),
@@ -952,6 +960,7 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
   const clearLedger = () => {
     readAyah.clear();
     lockedAyah.clear();
+    readEnds.clear();
     settled = -1;
     lockSurah = -1;
     pendingGap = null;
@@ -967,6 +976,37 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
       h.frameFrom = Math.min(h.frameFrom, frameFrom);
       h.frameTo = Math.max(h.frameTo, frameTo);
     }
+  };
+
+  const noteRead = (word: number, end: number) => {
+    const ends = readEnds.get(word);
+    if (!ends) return void readEnds.set(word, [end]);
+    if (ends.includes(end)) return;
+    ends.push(end);
+    ends.sort((x, y) => x - y);
+    if (ends.length > 8) ends.shift();
+  };
+
+  /**
+   * `word` was said in this pass before frame `by`: a right visit ended there, and the reciter did not go on past
+   * `past` and then come back to `word` or before it. One who did is on a new pass, and the earlier reading does
+   * not cover a skip in this one.
+   */
+  const saidBefore = (word: number, by: number, past: number) => {
+    const ends = readEnds.get(word);
+    let end = -1;
+    if (ends) for (const e of ends) if (e <= by) end = e;
+    if (end < 0) return false;
+    // Going on past it takes two words in a row: one read can be a passing alignment over the restart's audio.
+    let onPast = Infinity;
+    for (const [w, later] of readEnds) {
+      if (w <= past) continue;
+      const next = readEnds.get(nextWord(w));
+      for (const e of later) if (e > end && e < onPast && next?.some((f) => f > e && f <= by)) onPast = e;
+    }
+    if (onPast === Infinity) return true;
+    for (const [w, later] of readEnds) if (w <= word && later.some((e) => e > onPast && e <= by)) return false;
+    return true;
   };
 
   /** Letter identity of an ayah. A refrain copy occurs among its neighbours; a skipped unique ayah does not. */
@@ -1033,6 +1073,12 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
       const margin = absenceMargin(frames, idOf, [leftWords, wordPhones(ayahFirst[a], ayahLast[a]), rightWords], 1, leftSpan.frameFrom, rightTo);
       ledgerDone.add(a);
       if (margin === null || margin < PHRASE_SWITCH) continue;
+      // Words read before a restart were said, so the warning starts at the ayah's first word not read in this
+      // pass. A read from an earlier pass, or a tracker lock, does not move it. The issue stays keyed and judged on
+      // the whole ayah: its flanks are the audio either side of the restart.
+      let shown = ayahFirst[a];
+      while (shown <= ayahLast[a] && saidBefore(shown, boundary, ayahLast[a])) shown++;
+      if (shown > ayahLast[a]) continue;
       const wi = ayahFirst[a];
       if (decided.has(wi) || heldSlot(wi) || overlapsConfirmedSkip(wi, ayahLast[a])) continue;
       const openIssue = open.get(wi);
@@ -1050,7 +1096,7 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
         open.delete(wi);
         out.push(event(openIssue, "resolved"));
       }
-      const issue: Issue = { cls: "skipped_passage", word: wi, last: ayahLast[a], obsFrom: at, obsTo: at };
+      const issue: Issue = { cls: "skipped_passage", word: wi, last: ayahLast[a], obsFrom: at, obsTo: at, ...(shown > wi && { shownFrom: shown }) };
       ledgerIssues.set(wi, issue);
       ledgerSpans.set(wi, issue.last);
       issues.set(wi, issue);
@@ -1068,6 +1114,12 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
       // A wrong or omitted word on this ayah start is the skip misfiled. The fit already chose.
       const now = issues.get(wi);
       if (!now || now.cls === "wrong_word" || now.cls === "omitted_word") issues.set(wi, issue);
+      // So is one where the warning starts after a restart: the restart left that word with no visit of its own.
+      const from = issue.shownFrom;
+      if (from !== undefined && issues.get(wi) === issue) {
+        const misfiled = issues.get(from);
+        if (misfiled && (misfiled.cls === "wrong_word" || misfiled.cls === "omitted_word")) issues.delete(from);
+      }
     }
   };
 
@@ -1680,6 +1732,7 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
     for (const v of visits) {
       if (!counts(v) || wrong(v) || v.word < anchor! || v.obsFrom < 0 || v.obsTo <= v.obsFrom) continue;
       growSpan(readAyah, ayahOf[v.word], v.word, obs[v.obsFrom].start, obs[v.obsTo - 1].end + 1);
+      noteRead(v.word, obs[v.obsTo - 1].end + 1);
     }
     if (recoverAdditions) {
       // Use whole-word pronunciations here: a cheap one-consonant substitution is tolerated by the
@@ -1878,8 +1931,19 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
         const pauseSeam = onStart(today) ? undefined : slide(alike).find((i) => onStart(i) && anchored(i));
         gap = pauseSeam ?? today;
       }
+      // A restart opens a new window, so words read before it have no visit here. They were said: drop the ends of
+      // the gap read before the restart in this pass, and the gap with them when nothing is left.
+      const start = obs[0]?.start ?? 0;
+      // Per word, not per ayah: the ayah's span also grows from reads after the restart and would hide this one.
+      const past = gap.last;
+      const readBefore = (w: number) => saidBefore(w, start, past);
+      let shown = gap.word;
+      while (shown <= gap.last && readBefore(shown)) shown = nextWord(shown);
+      while (gap.last > shown && readBefore(gap.last)) gap.last = prevWord(gap.last);
+      if (shown > gap.last) return void (gap = null);
+      // The issue keeps its key and its flanks; only the warning leaves out the words said before the restart.
       const n = words.slice(gap.word, gap.last + 1).filter((x) => x.end > x.start).length;
-      issues.set(gap.word, { ...gap, cls: n >= 3 ? "skipped_passage" : "omitted_word" });
+      issues.set(gap.word, { ...gap, cls: n >= 3 ? "skipped_passage" : "omitted_word", ...(shown > gap.word && { shownFrom: shown }) });
       gap = null;
     };
     for (let wi = first, top = Math.max(...seen); wi <= top; wi++) {
