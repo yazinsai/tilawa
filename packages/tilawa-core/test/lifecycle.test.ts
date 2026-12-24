@@ -1,9 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import { loadReferenceIndex, SDK_VERSION, SessionEndedError } from "../src/index.js";
-import type { EngineEvent, PositionEvent, ReferenceAssetV3, SessionPolicy } from "../src/index.js";
+import type { EngineEvent, PositionEvent, ReferenceAssetV6, SessionPolicy } from "../src/index.js";
 import { loadNodeModel } from "../src/node.js";
 import { syntheticFixture } from "./fixtures/synthetic.js";
-import { asset, tinyDir, tinyTilawa, tinyV2Dir, wav } from "./helpers.js";
+import { asset, tinyTilawa, tinyV6Dir, wav } from "./helpers.js";
 
 const tilawa = await tinyTilawa();
 const clip = await wav();
@@ -60,7 +60,7 @@ describe("session lifecycle (contract §3)", () => {
     s.subscribe((e) => seen.push(e));
     expect(seen).toHaveLength(1);
     expect(seen[0]).toMatchObject({
-      type: "capabilities", v: 1, modelVersion: "tiny-random", referenceVersion: "ref-v2", sdkVersion: SDK_VERSION, backend: "onnxruntime-node",
+      type: "capabilities", v: 1, modelVersion: "tiny-v6-random", referenceVersion: "ref-v6-45", sdkVersion: SDK_VERSION, backend: "onnxruntime-node",
     });
     expect(tilawa.capabilities).toEqual(seen[0]);
     s.dispose();
@@ -78,10 +78,10 @@ describe("session lifecycle (contract §3)", () => {
   });
 
   it("locks on a declared opening word by default and distinguishes the wider search's cursor from its span start", async () => {
-    const t = await tinyTilawa({ modelDir: tinyV2Dir });
+    const t = await tinyTilawa();
     const passage = { surah: 1, fromAyah: 1, toAyah: 7 };
     const opening = { surah: 1, ayah: 1, word: 1 };
-    const index = loadReferenceIndex(asset<ReferenceAssetV3>("ref-v3.json"));
+    const index = loadReferenceIndex(asset<ReferenceAssetV6>("ref-v6-45.json"));
     const { evidence } = syntheticFixture(index, {
       id: "declared-opening", from: opening, to: { surah: 1, ayah: 2, word: 4 },
     });
@@ -127,7 +127,7 @@ describe("session lifecycle (contract §3)", () => {
 
   it("an inference failure rejects that push with the backend error and ends the session", async () => {
     const err = new Error("backend exploded");
-    const loaded = await loadNodeModel(tinyDir);
+    const loaded = await loadNodeModel(tinyV6Dir);
     await loaded.backend.release();
     loaded.backend = { name: "broken", run: async () => { throw err; }, release: async () => {} };
     const broken = await tinyTilawa({ model: loaded });

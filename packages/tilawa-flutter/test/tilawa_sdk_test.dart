@@ -7,9 +7,9 @@ import 'package:tilawa_sdk/tilawa_sdk.dart';
 
 // Events as the lite model sends them (docs/adr/0002), the checker with a field this version doesn't type.
 const capabilities =
-    '{"type":"capabilities","v":1,"modelVersion":"tilawa-v2-lite-c16-l128-int8","referenceVersion":"ref-v3","supported":["wrong_word","omitted_word","added_word","skipped_passage"],"unsupported":["short_vowel"],"sdkVersion":"2.1.0","modelRelease":"1","tier":"lite","backend":"onnxruntime-android"}';
+    '{"type":"capabilities","v":1,"modelVersion":"tilawa-v6-lite-int8","referenceVersion":"ref-v6-45","supported":["wrong_word","omitted_word","added_word","skipped_passage"],"unsupported":[],"sdkVersion":"3.0.0","modelRelease":"1","tier":"lite","backend":"onnxruntime-android"}';
 const position =
-    '{"type":"position","v":1,"timeMs":1320,"referenceVersion":"ref-v3","expected":{"surah":36,"ayah":1,"word":1},"observed":[{"word":{"surah":36,"ayah":1,"word":1},"span":{"start":{"surah":36,"ayah":1,"word":1},"end":{"surah":36,"ayah":1,"word":2}},"confidence":1,"cost":0,"per":0}],"state":"locked"}';
+    '{"type":"position","v":1,"timeMs":1320,"referenceVersion":"ref-v6-45","expected":{"surah":36,"ayah":1,"word":1},"observed":[{"word":{"surah":36,"ayah":1,"word":1},"span":{"start":{"surah":36,"ayah":1,"word":1},"end":{"surah":36,"ayah":1,"word":2}},"confidence":1,"cost":0,"per":0}],"state":"locked"}';
 const checker =
     '{"type":"checker","v":1,"id":"36:3:1#1","timeMs":17520,"state":"confirmed","errorClass":"skipped_passage","location":{"surah":36,"ayah":3,"word":1},"expected":"ءiنa","confidence":0.81,"occurrence":1,"heads":{"x":1}}';
 
@@ -23,7 +23,7 @@ void main() {
 
   Future<Object?> answer(MethodCall c) async => switch (c.method) {
         'create' => {
-            'model': jsonEncode({'id': 'tilawa-v2-lite-c16-l128-int8', 'version': '1', 'sha256': 'ab12', 'tier': 'lite', 'backend': 'onnxruntime-android'}),
+            'model': jsonEncode({'id': 'tilawa-v6-lite-int8', 'version': '1', 'sha256': 'ab12', 'tier': 'lite', 'backend': 'onnxruntime-android'}),
             'capabilities': capabilities,
           },
         'start' => {'id': 'session-${++sessions}', 'mode': (c.arguments as Map)['passage'] == null ? 'free' : 'memorization'},
@@ -62,7 +62,7 @@ void main() {
     final tilawa = await Tilawa.create(TilawaOptions(tier: TilawaTier.lite, telemetry: false, onProgress: progress.add));
 
     expect((calls.single.arguments as Map)['options'], {'tier': 'lite', 'telemetry': false});
-    expect([tilawa.model.id, tilawa.model.version, tilawa.model.backend], ['tilawa-v2-lite-c16-l128-int8', '1', 'onnxruntime-android']);
+    expect([tilawa.model.id, tilawa.model.version, tilawa.model.backend], ['tilawa-v6-lite-int8', '1', 'onnxruntime-android']);
     expect(tilawa.capabilities.supported, contains('skipped_passage'));
     expect(progress.map((p) => (p.stage, p.fraction)), [('model', 0.25)]);
   });

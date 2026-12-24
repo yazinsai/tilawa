@@ -14,6 +14,7 @@ import { createEngine as createResearchEngine } from "./runtime/session.js";
 import type {
   EngineOptions as ResearchEngineOptions,
   MemorizationPassage,
+  MemorizationRange,
   Session as ResearchSession,
   Refinements,
   SessionPolicy,
@@ -23,12 +24,12 @@ import { SessionEndedError } from "./errors.js";
 import { uuid } from "./util.js";
 import { SDK_VERSION } from "./version.js";
 
-export type { MemorizationPassage, Refinements, SessionPolicy };
+export type { MemorizationPassage, MemorizationRange, Refinements, SessionPolicy };
 
 /** Schema v1 `capabilities`, plus the optional fields V1 adds. */
 export interface CapabilityEvent extends ResearchCapabilityEvent {
   sdkVersion?: string;
-  /** Registry version of the model, e.g. `1-int8` (`modelVersion` above is the model id, e.g. `spliced-clean`). */
+  /** Registry version of the model, e.g. `2` (`modelVersion` above is the model id, e.g. `tilawa-v6-lite-int8`). */
   modelRelease?: string;
   modelSha256?: string;
   tier?: string;
@@ -47,6 +48,8 @@ export interface ResolvedSessionPolicy {
 
 /** The declared passage: its first and last words, and the ayah range it was declared with. */
 export interface DeclaredPassage extends MemorizationPassage {
+  /** Ending surah when the passage crosses a surah boundary; omitted for single-surah passages. */
+  toSurah?: number;
   from: WordRef;
   to: WordRef;
 }
@@ -113,7 +116,7 @@ export interface EngineOptions extends ResearchEngineOptions {
 
 export interface Engine {
   readonly capabilities: CapabilityEvent;
-  startMemorization(passage: MemorizationPassage, policy?: SessionPolicy): TilawaSession;
+  startMemorization(passage: MemorizationPassage | MemorizationRange, policy?: SessionPolicy): TilawaSession;
   startFreeRecitation(policy?: SessionPolicy): TilawaSession;
 }
 
@@ -156,7 +159,15 @@ export function createEngine(options: EngineOptions): Engine {
     },
     startMemorization(passage, policy) {
       const s = inner.startMemorization(passage, policy);
-      const declared: DeclaredPassage = { surah: passage.surah, fromAyah: passage.fromAyah, toAyah: passage.toAyah, ...s.passage! };
+      const p = s.passage!;
+      const declared: DeclaredPassage = {
+        surah: p.from.surah,
+        fromAyah: p.from.ayah,
+        ...(p.to.surah !== p.from.surah ? { toSurah: p.to.surah } : {}),
+        toAyah: p.to.ayah,
+        from: p.from,
+        to: p.to,
+      };
       return wrap(s, declared, resolvePolicy(policy, frameMs), capsOf(s), rate);
     },
     startFreeRecitation(policy) {
