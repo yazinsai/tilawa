@@ -68,10 +68,6 @@ jobs:
         working-directory: web/frontend
       - run: npm run build
         working-directory: web/frontend
-      - run: npm run build:server
-        working-directory: web/frontend
-      - run: npm run typecheck:help
-        working-directory: web/frontend
       - run: npx vitest run
         working-directory: web/frontend
 

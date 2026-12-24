@@ -16,7 +16,7 @@ The previous generator selected unrelated replacement words and randomly changed
 
 The initial 33-scenario v2 bank was useful for collecting controlled examples, but too small for training diversity. Version 3 applies constrained versions of those mechanisms across the corpus. This expands lexical contexts; it does not establish the real-world distribution of errors.
 
-Current coverage, reproducible with `node web/frontend/scripts/help-diversity.mjs`:
+Current coverage:
 
 | Class | Available mistake scenarios | Target surahs |
 | --- | ---: | ---: |
