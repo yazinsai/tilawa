@@ -1,3 +1,7 @@
+## 3.0.0
+
+- Upgrade bundled web engine, SwiftPM dependency, and Android SDK dependency to `3.0.0` (Tilawa v6 Lite). Removes legacy `models` option and `TilawaTier.full`; defaults to `https://tilawa.dev/v6/`.
+
 ## 2.5.1
 
 - Update the web bundle and native SDK dependencies to 2.5.1. The V5 word verifier now checks for missing internal short vowels in supported contexts.

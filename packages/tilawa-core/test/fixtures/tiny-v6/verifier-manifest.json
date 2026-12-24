@@ -1,0 +1,13 @@
+{
+ "schema": "tilawa.v6.verifier/1",
+ "id": "tiny-v6-verifier-random",
+ "file": "verifier.onnx",
+ "bytes": 14739,
+ "sha256": "484533117af8850d5e9fb0e666cd720f2c5717dd604c85b74bb4fc010beb4c7c",
+ "inventory": "tilawa-hafs-v6-45",
+ "vocabSize": 45,
+ "tokens": "ءهعحغخقكجشيضلɫرʀنمتدطسزصثذظفبوŋɱaiuāīū§QTBJD",
+ "frameMs": 20,
+ "inDim": 83,
+ "streamShift10ms": 0
+}

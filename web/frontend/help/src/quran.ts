@@ -39,12 +39,12 @@ export function splitWords(text: string, surah = 0, ayah = 0): string[] {
     if (!LETTER.test(tok) && words.length) words[words.length - 1] += ` ${tok}`;
     else words.push(tok);
   }
-  // quran.json prefixes the basmala to the first ayah of every surah except 1 and 9; ref-v2 does not.
+  // quran.json prefixes the basmala to the first ayah of every surah except 1 and 9; ref-v6-45 does not.
   if (ayah === 1 && surah !== 1 && surah !== 9 && words.length > BISMILLAH_WORDS) return words.slice(BISMILLAH_WORDS);
   return words;
 }
 
-// Engine ref-v2 splits بَعْدَمَا into two tokens at these three positions where text_uthmani has one word.
+// Engine ref-v6-45 splits بَعْدَمَا into two tokens at these three positions where text_uthmani has one word.
 const MERGED: Record<string, number> = { "2:181": 3, "8:6": 4, "13:37": 8 };
 
 /** Maps a 1-based engine word ref to its 0-based index in `Ayah.words`. */

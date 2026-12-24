@@ -53,7 +53,7 @@ final class CapabilitiesEvent extends TilawaEvent {
   @override
   String get type => 'capabilities';
 
-  /// The model's id, e.g. `tilawa-v2-lite-c16-l128-int8`.
+  /// The model's id, e.g. `tilawa-v6-lite-int8`.
   final String modelVersion;
 
   /// The model's registry version, e.g. `1`.

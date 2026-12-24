@@ -112,18 +112,17 @@ final class Engine: @unchecked Sendable {
 
     private func createOptions() throws -> String {
         var o: [String: Any] = ["recordEvidence": options.recordEvidence]
-        #if os(macOS)
-        // ADR 0002: "auto" means lite (phones); a Mac runs full.
-        o["tier"] = options.tier == .auto ? "full" : options.tier.rawValue
-        #else
-        o["tier"] = options.tier.rawValue
-        #endif
-        if let models = options.models { o["models"] = models }
+        // Tilawa v6 ships the lite tier on all Apple platforms.
+        o["tier"] = "lite"
         if let base = options.assetBase { o["assetBase"] = base.absoluteString }
         if let threads = options.threads { o["threads"] = threads }
         if !options.telemetry { o["telemetry"] = false }
         if let dir = options.modelDirectory {
             o["manifest"] = try JSONSerialization.jsonObject(with: Data(contentsOf: dir.appendingPathComponent("manifest.json")))
+            let vm = dir.appendingPathComponent("verifier-manifest.json")
+            if FileManager.default.fileExists(atPath: vm.path) {
+                o["verifierManifest"] = try JSONSerialization.jsonObject(with: Data(contentsOf: vm))
+            }
         }
         return String(decoding: try JSONSerialization.data(withJSONObject: o), as: UTF8.self)
     }

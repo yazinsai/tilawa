@@ -1,11 +1,11 @@
-import type { ErrorClass } from "../engine/index.js";
-import type { ModelManifest } from "./model.js";
-import type { WordVerifierSpec } from "./word-verifier.js";
+import type { ErrorClass, V6GateConfig } from "../engine/index.js";
+import type { V6StreamManifest } from "./v6-listener.js";
+import type { V6VerifierManifest } from "./v6-verifier.js";
 
-/** PLAN.md: every tier a device holds, together, within 200 MB. */
+/** Device storage budget for cached Tilawa model files (200 MB). */
 export const MODEL_BUDGET_BYTES = 200 * 1024 * 1024;
 
-export type TierName = "lite" | "full";
+export type TierName = "lite";
 
 export interface ModelTier {
   tier: TierName;
@@ -17,21 +17,28 @@ export interface ModelTier {
   bytes: number;
   sha256: string;
   supported: ErrorClass[];
-  manifest: ModelManifest;
-  /** Shown to developers; e.g. that the tier is over budget until it is quantised. */
+  manifest: V6StreamManifest;
   note?: string;
 }
 
+export interface V6VerifierSpec {
+  id: string;
+  version: string;
+  /** URL prefix of the verifier ONNX file; `file` is fetched from here. */
+  base: string;
+  file: string;
+  bytes: number;
+  sha256: string;
+  manifest: V6VerifierManifest;
+}
+
 export interface ModelRegistry {
-  schema: 1;
+  schema: 2;
   tiers: ModelTier[];
-  /** Optional Tilawa v5 local word-level acoustic verifier (2.2 MB int8 ONNX) for Pronunciation Mode. */
-  verifier?: WordVerifierSpec;
-  auxiliary?: {
-    id: string; purpose: "seam-insertion"; precision: "float32"; inventory: string;
-    file: string; bytes: number; sha256: string;
-    externalData: { file: string; bytes: number; sha256: string }[];
-  }[];
+  /** Mandatory Tilawa v6 local acoustic verifier (int8 ONNX). */
+  verifier: V6VerifierSpec;
+  /** Mandatory calibrated v6 confirmation gate parameters paired with this stream + verifier. */
+  gate: V6GateConfig;
 }
 
 /** Persistent bytes by key: Cache API on web, a directory on Node, an app-provided store on React Native. */
@@ -51,7 +58,6 @@ export interface FetchModelOptions {
   storage: ModelStorage;
   fetch?: (url: string) => Promise<Response>;
   onProgress?: (loaded: number, total: number) => void;
-  /** Load a tier that doesn't fit the budget (the fp32 export before ticket 10 quantises it). Default false. */
   allowOverBudget?: boolean;
   budgetBytes?: number;
 }
@@ -62,21 +68,25 @@ export interface FetchedModel {
   fromCache: boolean;
 }
 
-const keyOf = (t: ModelTier) => `${t.id}@${t.version}/${t.manifest.file}`;
+export const modelKey = (t: ModelTier) => `${t.id}@${t.version}/${t.manifest.file}`;
+export const verifierKey = (v: V6VerifierSpec) => `${v.id}@${v.version}/${v.file}`;
 
 export async function fetchModel(o: FetchModelOptions): Promise<FetchedModel> {
   const tier = o.registry.tiers.find((t) => t.tier === o.tier);
   if (!tier) throw new Error(`No ${o.tier} tier in the model registry`);
-  const key = keyOf(tier);
+  const key = modelKey(tier);
   const budget = o.budgetBytes ?? MODEL_BUDGET_BYTES;
   const others = o.registry.tiers.filter((t) => t.tier !== o.tier);
   const held = (await o.storage.keys()).filter((k) => k !== key);
-  const heldOther = others.filter((t) => held.includes(keyOf(t))).reduce((n, t) => n + t.bytes, 0);
+  const heldOther = others.filter((t) => held.includes(modelKey(t))).reduce((n, t) => n + t.bytes, 0);
   if (!o.allowOverBudget && tier.bytes + heldOther > budget)
     throw new ModelBudgetError(`${tier.id}@${tier.version} (${mb(tier.bytes)}) plus cached tiers (${mb(heldOther)}) exceeds the ${mb(budget)} model budget`);
 
   const cached = await o.storage.get(key);
-  if (cached && cached.length === tier.bytes) return { tier, bytes: cached, fromCache: true };
+  if (cached && cached.length === tier.bytes) {
+    const cachedDigest = await sha256(cached);
+    if (cachedDigest === null || cachedDigest === tier.sha256) return { tier, bytes: cached, fromCache: true };
+  }
   if (cached) await o.storage.delete(key);
 
   const fetchFn = o.fetch ?? ((u: string) => fetch(u));
@@ -87,10 +97,47 @@ export async function fetchModel(o: FetchModelOptions): Promise<FetchedModel> {
   const digest = await sha256(bytes);
   if (digest !== null && digest !== tier.sha256) throw new ModelIntegrityError(`Checksum mismatch for ${key}`);
 
-  // Other versions of this model are stale once the new one is in.
   for (const k of held) if (k.startsWith(`${tier.id}@`)) await o.storage.delete(k);
   await o.storage.put(key, bytes);
   return { tier, bytes, fromCache: false };
+}
+
+export interface FetchV6VerifierOptions {
+  verifier: V6VerifierSpec;
+  storage: ModelStorage;
+  fetch?: (url: string) => Promise<Response>;
+  onProgress?: (loaded: number, total: number) => void;
+}
+
+export interface FetchedV6Verifier {
+  verifier: V6VerifierSpec;
+  bytes: Uint8Array;
+  fromCache: boolean;
+}
+
+/** Fetches and SHA-256-verifies the Tilawa v6 local acoustic verifier ONNX into `storage`. */
+export async function fetchV6Verifier(o: FetchV6VerifierOptions): Promise<FetchedV6Verifier> {
+  const v = o.verifier;
+  const key = verifierKey(v);
+  const cached = await o.storage.get(key);
+  if (cached && cached.length === v.bytes) {
+    const cachedDigest = await sha256(cached);
+    if (cachedDigest === null || cachedDigest === v.sha256) return { verifier: v, bytes: cached, fromCache: true };
+  }
+  if (cached) await o.storage.delete(key);
+
+  const fetchFn = o.fetch ?? ((u: string) => fetch(u));
+  const res = await fetchFn(v.base + v.file);
+  if (!res.ok) throw new Error(`${res.status} fetching ${v.base + v.file}`);
+  const bytes = await readAll(res, v.bytes, o.onProgress);
+  if (bytes.length !== v.bytes) throw new ModelIntegrityError(`Truncated ${key}: ${bytes.length} of ${v.bytes} bytes`);
+  const digest = await sha256(bytes);
+  if (digest !== null && digest !== v.sha256) throw new ModelIntegrityError(`Checksum mismatch for ${key}`);
+
+  const held = (await o.storage.keys()).filter((k) => k !== key && k.startsWith(`${v.id}@`));
+  for (const k of held) await o.storage.delete(k);
+  await o.storage.put(key, bytes);
+  return { verifier: v, bytes, fromCache: false };
 }
 
 const mb = (n: number) => `${(n / 1024 / 1024).toFixed(1)} MB`;
@@ -117,43 +164,6 @@ async function sha256(bytes: Uint8Array): Promise<string | null> {
   if (!subtle) return null;
   const d = new Uint8Array(await subtle.digest("SHA-256", bytes as Uint8Array<ArrayBuffer>));
   return Array.from(d, (b) => b.toString(16).padStart(2, "0")).join("");
-}
-
-export const verifierKey = (v: WordVerifierSpec) => `${v.id}@${v.version}/${v.file}`;
-
-export interface FetchWordVerifierOptions {
-  verifier: WordVerifierSpec;
-  storage: ModelStorage;
-  fetch?: (url: string) => Promise<Response>;
-  onProgress?: (loaded: number, total: number) => void;
-}
-
-export interface FetchedWordVerifier {
-  verifier: WordVerifierSpec;
-  bytes: Uint8Array;
-  fromCache: boolean;
-}
-
-/** Fetches and SHA-256-verifies the Tilawa v5 word verifier ONNX into `storage` (cached on subsequent loads). */
-export async function fetchWordVerifier(o: FetchWordVerifierOptions): Promise<FetchedWordVerifier> {
-  const v = o.verifier;
-  const key = verifierKey(v);
-  const cached = await o.storage.get(key);
-  if (cached && cached.length === v.bytes) return { verifier: v, bytes: cached, fromCache: true };
-  if (cached) await o.storage.delete(key);
-
-  const fetchFn = o.fetch ?? ((u: string) => fetch(u));
-  const res = await fetchFn(v.base + v.file);
-  if (!res.ok) throw new Error(`${res.status} fetching ${v.base + v.file}`);
-  const bytes = await readAll(res, v.bytes, o.onProgress);
-  if (bytes.length !== v.bytes) throw new ModelIntegrityError(`Truncated ${key}: ${bytes.length} of ${v.bytes} bytes`);
-  const digest = await sha256(bytes);
-  if (digest !== null && digest !== v.sha256) throw new ModelIntegrityError(`Checksum mismatch for ${key}`);
-
-  const held = (await o.storage.keys()).filter((k) => k !== key && k.startsWith(`${v.id}@`));
-  for (const k of held) await o.storage.delete(k);
-  await o.storage.put(key, bytes);
-  return { verifier: v, bytes, fromCache: false };
 }
 
 export function memoryStorage(): ModelStorage {
