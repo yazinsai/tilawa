@@ -164,8 +164,8 @@ export interface CheckerEvent {
    */
   due?: true;
   /**
-   * Set on a `jumped_passage` (free recitation with `policy.continuousReading`): the last word read at the place the
-   * reciter had settled into (`from`), and the first word of the place the lock moved to (`to`, the same as
+   * Set on a `jumped_passage` (free recitation with `policy.continuousReading`): the last word read right at the place
+   * the reciter had settled into (`from`), and the first word of the place the lock moved to (`to`, the same as
    * `location`). Absent on every other event.
    */
   jump?: { from: WordRef; to: WordRef };

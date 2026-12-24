@@ -99,7 +99,7 @@ interface Tilawa {
 | `countSelfCorrections` | `false` | Whether `resolved` mistakes (self-corrections, recovered skips) count in `session.mistakes()`. |
 | `evidenceMs` | one model frame (40 ms) | The tracker and checker read evidence in cells of this much audio on a fixed grid, so events don't depend on how you chunk audio. Leave it alone unless you know why. |
 | `pronunciation` | `false` | Pronunciation Mode (Tilawa v6). `true` adds pronunciation and tajweed checks for aligned words using the local acoustic verifier. A `PronunciationConfig` accepts a `classes` filter for pronunciation classes (`{ classes: [...] }`). See [Error classes](#checker). |
-| `continuousReading` | `false` | Free recitation only: once the reciter has settled into a place, a lock that does not continue it raises a `jumped_passage` mistake carrying `jump: { from, to }` (where they were and went), instead of being followed silently. The same or next ayah (including into the next surah) and up to two ayahs back for a correction continue; a skip the checker already reported stays `skipped_passage`. |
+| `continuousReading` | `false` | Free recitation only: once the reciter has settled into a place (at least five words read right there), a lock that does not continue it raises a `jumped_passage` mistake carrying `jump: { from, to }` (where they were and went), instead of being followed silently. The same or next ayah (including into the next surah) and up to two ayahs back for a correction continue; a skip the checker already confirmed stays `skipped_passage`. |
 
 `session.policy` is the resolved policy, with every default filled in (`ResolvedSessionPolicy`).
 
@@ -257,6 +257,7 @@ A possible mistake.
 | `observed?` | `string` | The phonemes heard. |
 | `confidence` | `number` | Mean decoder confidence over the mistake's phonemes. |
 | `occurrence?` | `number` | For a word recited more than once, which recitation this decision belongs to, from 1. Added in 2.0. |
+| `jump?` | `{ from: WordRef; to: WordRef }` | On `jumped_passage` under `continuousReading`: the last word read right at the place the reciter had settled into (`from`), and the first word of the place the lock moved to (`to`, the same as `location`). |
 
 Error classes (`ErrorClass` = `MemorizationErrorClass | PronunciationErrorClass`):
 
