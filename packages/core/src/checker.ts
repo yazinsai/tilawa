@@ -26,6 +26,7 @@ export interface CheckerPolicy {
   confirm?: { after: "delay"; ms: number } | { after: "next-word" };
   /**
    * In a declared passage, confirm a sure omission early once at least this many later words are heard correctly.
+   * It waits while those words could still be the start of a non-Quran phrase, such as the basmala before a surah.
    * `afterWords` must be a positive integer. The usual two-ayah and end-of-session deadlines still apply.
    */
   confirmOmission?: { afterWords: number };
@@ -2390,6 +2391,24 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
   };
 
   /**
+   * confirmOmission: the words read on past an omission can be the opening of a non-Quran phrase, above all the basmala
+   * before the next surah. `markPhrases` marks a phrase only once all of it is heard, and until then its opening can
+   * align to later words of the passage (بِسمِ ٱللَّهِ as إِلَٰهِ in 114:3). The early confirmation waits while everything
+   * heard from the first of those words on still fits inside a phrase. The due signal and the usual deadlines are unchanged.
+   */
+  const phraseMayContinue = (o: Open, visits: Visit[]): boolean => {
+    let from = Infinity;
+    for (const v of visits) if (v.word > o.issue.last && v.obsFrom >= 0 && !wrong(v)) from = Math.min(from, v.obsFrom);
+    if (!Number.isFinite(from)) return false;
+    const heard = obs.slice(from).filter((p) => !p.junk).map((p) => p.p).join("");
+    if (!heard) return false;
+    return phrases.some((p) => {
+      const a = alignSubstring(p, 0, p.length, heard, () => true);
+      return a !== null && a.cost / UNIT / heard.length <= PHRASE_MAX_COST;
+    });
+  };
+
+  /**
    * Parallel phrases the alignment has entered and left: the written phonemes against each attested substitute,
    * over the frames from the shared entry word to the shared exit word. Suffix frames sit in that one span, so
    * they cannot be lent to a neighbour and counted again. The best path that clears `PHRASE_SWITCH` is a wrong word.
@@ -2629,7 +2648,8 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
       // word was recited right; otherwise it ends uncertain.
       else if (final) decide(o, out, "uncertain");
       else if (omission && declared && !latched && judged) {
-        if (afterOmissionWords !== undefined && readOnPast(o, judged.visits, afterOmissionWords)) {
+        if (afterOmissionWords !== undefined && readOnPast(o, judged.visits, afterOmissionWords) &&
+          !phraseMayContinue(o, judged.visits)) {
           decide(o, out);
         } else if (omissionDue && !o.due && readOnPast(o, judged.visits)) {
           // The reader has read on past the omission. Send the early signal while the decision stays open.
