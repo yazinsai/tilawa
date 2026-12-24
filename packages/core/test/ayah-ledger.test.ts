@@ -8,7 +8,7 @@ import { PHRASE_SWITCH } from "../src/parallel-phrases.js";
 import { loadReferenceIndex } from "../src/reference.js";
 import type { PositionEvent, WordRef } from "../src/events.js";
 
-const index = loadReferenceIndex(JSON.parse(readFileSync(new URL("../assets/ref-v2.json", import.meta.url), "utf8")));
+const index = loadReferenceIndex(JSON.parse(readFileSync(new URL("../assets/ref-v6-45.json", import.meta.url), "utf8")));
 const w = (surah: number, ayah: number, word: number): WordRef => ({ surah, ayah, word });
 const key = (r: WordRef) => `${r.surah}:${r.ayah}:${r.word}`;
 const words = (surah: number, ayah: number) => index.words.filter((x) => x.surah === surah && x.ayah === ayah);
@@ -253,15 +253,16 @@ describe("a skip after a restart", () => {
     recite(plan, surah, from, to).filter((e) => e.startsWith("confirmed skipped_passage"));
 
   it("starts the skip at the first unread word, not at words read before a restart", () => {
-    // 1:4:1–2 read, back to 1:3, then on to 1:5: only 1:4:3 was never said.
-    const got = skips([{ ayah: 1 }, { ayah: 2 }, { ayah: 3 }, { ayah: 4, words: [1, 2] }, { ayah: 3 }, { ayah: 5 }, { ayah: 6 }, { ayah: 7 }]);
-    expect(got).not.toContain("confirmed skipped_passage 1:4:1");
-    expect(got).toEqual(["confirmed skipped_passage 1:4:3"]);
+    // 7:60:1-4 read, back to 7:59, then on to 7:61: only 7:60:5 onward was never said. The skip is still
+    // judged on the whole ayah, whose neighbours in the audio are 7:59 and 7:61.
+    const got = skips([{ ayah: 59 }, { ayah: 60, words: [1, 2, 3, 4] }, { ayah: 59 }, { ayah: 61 }, { ayah: 62 }], 7, 59, 62);
+    expect(got).not.toContain("confirmed skipped_passage 7:60:1");
+    expect(got).toEqual(["confirmed skipped_passage 7:60:5"]);
   });
 
   it("starts after a single word read before the restart", () => {
-    // Only 1:4:1 read, back to 1:3, then on to 1:5.
-    expect(skips([{ ayah: 1 }, { ayah: 2 }, { ayah: 3 }, { ayah: 4, words: [1] }, { ayah: 3 }, { ayah: 5 }, { ayah: 6 }, { ayah: 7 }])).toEqual(["confirmed skipped_passage 1:4:2"]);
+    // Only 7:60:1 read, back to 7:59, then on to 7:61.
+    expect(skips([{ ayah: 59 }, { ayah: 60, words: [1] }, { ayah: 59 }, { ayah: 61 }, { ayah: 62 }], 7, 59, 62)).toEqual(["confirmed skipped_passage 7:60:2"]);
   });
 
   it("still starts at the ayah's first word when none of it was read", () => {
@@ -273,18 +274,21 @@ describe("a skip after a restart", () => {
     expect(skips([{ ayah: 1 }, { ayah: 2 }, { ayah: 3 }, { ayah: 4 }, { ayah: 3 }, { ayah: 5 }, { ayah: 6 }, { ayah: 7 }])).toEqual([]);
     // Back two ayahs, to 1:2, then on to 1:5.
     expect(skips([{ ayah: 1 }, { ayah: 2 }, { ayah: 3 }, { ayah: 4 }, { ayah: 2 }, { ayah: 5 }, { ayah: 6 }, { ayah: 7 }])).toEqual([]);
+    expect(skips([{ ayah: 59 }, { ayah: 60 }, { ayah: 59 }, { ayah: 61 }, { ayah: 62 }], 7, 59, 62)).toEqual([]);
   });
 
   it("still reports an unread ayah after one read in full before a restart", () => {
     // 1:4 read in full, back to 1:3, then on to 1:6: 1:5 was never said.
     expect(skips([{ ayah: 1 }, { ayah: 2 }, { ayah: 3 }, { ayah: 4 }, { ayah: 3 }, { ayah: 6 }, { ayah: 7 }])).toEqual(["confirmed skipped_passage 1:5:1"]);
+    // 7:60 read in full, back to 7:59, then on to 7:62: 7:61 was never said.
+    expect(skips([{ ayah: 59 }, { ayah: 60 }, { ayah: 59 }, { ayah: 62 }, { ayah: 63 }], 7, 59, 63)).toEqual(["confirmed skipped_passage 7:61:1"]);
   });
 
   it("goes by each word read before a restart, not by the ayah's span", () => {
     // 7:60 read in full, back to 7:59, then on to 7:61: a later pass also grows 7:60's span past the restart.
     expect(recite([{ ayah: 59 }, { ayah: 60 }, { ayah: 59 }, { ayah: 61 }, { ayah: 62 }], 7, 59, 62)).toEqual([]);
-    // 7:60:1-4 read, back to 7:59, then on to 7:61: only 7:60:5 onward was never said.
-    expect(skips([{ ayah: 59 }, { ayah: 60, words: [1, 2, 3, 4] }, { ayah: 59 }, { ayah: 61 }, { ayah: 62 }], 7, 59, 62))
-      .toEqual(["confirmed skipped_passage 7:60:5"]);
+    // 7:60:1-6 read, back to 7:59, then on to 7:61: only 7:60:7 onward was never said.
+    expect(skips([{ ayah: 59 }, { ayah: 60, words: [1, 2, 3, 4, 5, 6] }, { ayah: 59 }, { ayah: 61 }, { ayah: 62 }], 7, 59, 62))
+      .toEqual(["confirmed skipped_passage 7:60:7"]);
   });
 });
