@@ -62,8 +62,14 @@ export function reportProblems(r: unknown): string[] {
     if (session.mode !== "free" && session.mode !== "memorization") e.push("session.mode must be free or memorization");
     const p = session.passage;
     if (p !== null) {
-      if (!isObj(p) || !isInt(p.surah, 1) || p.surah > 114 || !isInt(p.fromAyah, 1) || !isInt(p.toAyah, 1) || p.toAyah < p.fromAyah)
-        e.push("session.passage must be null or {surah, fromAyah, toAyah}");
+      const hasToSurah = isObj(p) && p.toSurah !== undefined;
+      const toSurahOk = !hasToSurah || (isInt(p.toSurah, 1) && p.toSurah <= 114 && isInt(p.surah, 1) && p.toSurah >= p.surah);
+      const orderOk =
+        hasToSurah && isInt(p.toSurah, 1) && isInt(p.surah, 1) && p.toSurah > p.surah
+          ? true
+          : isObj(p) && isInt(p.fromAyah, 1) && isInt(p.toAyah, 1) && p.toAyah >= p.fromAyah;
+      if (!isObj(p) || !isInt(p.surah, 1) || p.surah > 114 || !isInt(p.fromAyah, 1) || !isInt(p.toAyah, 1) || !toSurahOk || !orderOk)
+        e.push("session.passage must be null or {surah, fromAyah, toSurah?, toAyah}");
     }
     if (!isObj(session.policy)) e.push("session.policy must be an object");
     if (typeof session.startedAt !== "string" || !ISO_RE.test(session.startedAt)) e.push("session.startedAt is not an ISO timestamp");

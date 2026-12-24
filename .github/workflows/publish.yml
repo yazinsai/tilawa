@@ -47,6 +47,7 @@ jobs:
       - run: npm publish --access public
 
   maven:
+    needs: publish
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -72,6 +73,7 @@ jobs:
         run: ./gradlew :tilawa-android:publishToMavenCentral --no-configuration-cache
 
   pub:
+    needs: publish
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
     defaults:

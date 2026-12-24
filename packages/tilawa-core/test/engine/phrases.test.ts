@@ -1,16 +1,21 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { createTracker, loadReferenceIndex } from "../../src/engine/index.js";
-import type { DecodedPhoneme, PhraseAsset, PositionEvent, ReferenceAsset, TrackerOptions, WordRef } from "../../src/engine/index.js";
+import { createTracker, loadReferenceIndex, normalizePhonemesForReference } from "../../src/engine/index.js";
+import type { DecodedPhoneme, PhraseAsset, PositionEvent, ReferenceAssetV6, TrackerOptions, WordRef } from "../../src/engine/index.js";
 import { syntheticFixture } from "../fixtures/synthetic.js";
 
-const asset: ReferenceAsset = JSON.parse(readFileSync(new URL("../../assets/ref-v2.json", import.meta.url), "utf8"));
+const asset: ReferenceAssetV6 = JSON.parse(readFileSync(new URL("../../assets/ref-v6-45.json", import.meta.url), "utf8"));
 const phrases: PhraseAsset = JSON.parse(readFileSync(new URL("../../assets/phrases-v1.json", import.meta.url), "utf8"));
 const index = loadReferenceIndex(asset);
 const w = (surah: number, ayah: number, word: number): WordRef => ({ surah, ayah, word });
-const lastWord = (s: number, a: number) => asset.ayahs.find((x) => x.s === s && x.a === a)!.w.length;
-const phrase = (name: string) => phrases.phrases.find((p) => p.name === name)!.p;
-const basmala = asset.ayahs.find((x) => x.s === 1 && x.a === 1)!.p;
+const ayahWords = (s: number, a: number) => index.words.filter((x) => x.surah === s && x.ayah === a);
+const lastWord = (s: number, a: number) => ayahWords(s, a).length;
+const ayahPhonemes = (s: number, a: number) => {
+  const ws = ayahWords(s, a);
+  return index.phonemes.slice(ws[0].start, ws.at(-1)!.end);
+};
+const phrase = (name: string) => normalizePhonemesForReference(phrases.phrases.find((p) => p.name === name)!.p, index);
+const basmala = ayahPhonemes(1, 1);
 const key = (r: WordRef) => `${r.surah}:${r.ayah}:${r.word}`;
 
 type Part = { recite: [WordRef, WordRef] } | { say: string };
@@ -81,7 +86,7 @@ describe("al-Fatiha after a takbir", () => {
 
 describe("Alif Lam Mim twice", () => {
   it("stays ambiguous and doesn't lock on 3:1–2", () => {
-    const alm = asset.ayahs.find((x) => x.s === 2 && x.a === 1)!.p;
+    const alm = ayahPhonemes(2, 1);
     const { events } = run([{ say: basmala }, { say: alm }, { say: alm }]);
     expect(locked(events)).toEqual([]);
     expect(events.at(-1)!.state).toBe("ambiguous");

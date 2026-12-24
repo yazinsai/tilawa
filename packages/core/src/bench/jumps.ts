@@ -135,8 +135,6 @@ export function stitchSession(index: ReferenceIndex, parts: SessionPart[]): Stit
         phonemes: c.phonemes.map(ph => ({ ...ph, start: ph.start + start, end: ph.end + start })),
         ...(c.decodedTo !== undefined && { decodedTo: c.decodedTo + start }),
         ...(c.posteriors && { posteriors: { ...c.posteriors, startFrame: c.posteriors.startFrame + start } }),
-        ...(c.heads && { heads: { ...c.heads, startFrame: c.heads.startFrame + start,
-          ...(c.heads.aux && { aux: { ...c.heads.aux, startFrame: c.heads.aux.startFrame + 2 * start } }) } }),
       });
     }
     ids.push(...(e.posteriors?.ids.slice(0, e.nFrames * k) ?? []));

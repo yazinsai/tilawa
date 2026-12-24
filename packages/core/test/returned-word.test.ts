@@ -1,11 +1,11 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { loadReferenceIndex } from "../src/index.js";
-import type { ReferenceAssetV3, WordRef } from "../src/index.js";
+import type { ReferenceAssetV6, WordRef } from "../src/index.js";
 import { replayChecked, syntheticFixture } from "../src/fixtures/index.js";
 import type { Edit } from "../src/fixtures/index.js";
 
-const index = loadReferenceIndex(JSON.parse(readFileSync(new URL("../assets/ref-v3.json", import.meta.url), "utf8")) as ReferenceAssetV3);
+const index = loadReferenceIndex(JSON.parse(readFileSync(new URL("../assets/ref-v6-45.json", import.meta.url), "utf8")) as ReferenceAssetV6);
 const key = (r: WordRef) => `${r.surah}:${r.ayah}:${r.word}`;
 const word = (k: string) => index.words.find((x) => key(x) === k)!;
 const text = (k: string) => index.phonemes.slice(word(k).start, word(k).end);
@@ -48,8 +48,8 @@ describe("policy.returnedWord", () => {
     for (const insert of ["", text("1:2:2").slice(0, 2)]) expect(confirmed(run("1:2:2", "1:4:1", insert, { chunkSize }))).toContain("omitted_word 1:2:2");
   });
 
-  it("the word is heard between the decoder's boundaries, after an ayah's other ending", () => {
-    const events = run("1:2:2", "1:4:1", `${index.boundary}${text("1:2:2")}${index.boundary}`, {
+  it("the word is heard after an ayah's other ending", () => {
+    const events = run("1:2:2", "1:4:1", text("1:2:2"), {
       chunkSize: 1, edits: [{ kind: "sub", at: word("1:4:1").start - passage.from.start - 1, to: "i" }],
     });
     expect(events.filter((e) => key(e.location) === "1:2:2").at(-1)!.state).toBe("resolved");

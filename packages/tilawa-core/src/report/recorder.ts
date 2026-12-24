@@ -574,12 +574,17 @@ function unref(t: unknown) {
 
 export function passageOf(p: RecordableSession["passage"]): ReportPassage | null {
   if (!p) return null;
-  if ("surah" in p) return { surah: p.surah, fromAyah: p.fromAyah, toAyah: p.toAyah };
-  return { surah: p.from.surah, fromAyah: p.from.ayah, toAyah: p.to.ayah };
+  const surah = "surah" in p ? p.surah : p.from.surah;
+  const fromAyah = "fromAyah" in p ? p.fromAyah : p.from.ayah;
+  const toAyah = "toAyah" in p ? p.toAyah : p.to.ayah;
+  const toSurah = "to" in p && p.to ? p.to.surah : "toSurah" in p ? p.toSurah : undefined;
+  return toSurah !== undefined && toSurah !== surah
+    ? { surah, fromAyah, toSurah, toAyah }
+    : { surah, fromAyah, toAyah };
 }
 
 /**
- * Engine identity from the capabilities event. The engine's `modelVersion` is the model id (`spliced-clean`); the
+ * Engine identity from the capabilities event. The engine's `modelVersion` is the model id (`tilawa-v6-lite-int8`); the
  * registry version comes from `modelRelease` (`1-int8`). Older `name@version` ids are still split.
  */
 export function engineOf(caps: CapabilityEvent, override: Partial<Omit<ReportEngine, "eventSchema">> = {}): ReportEngine {
