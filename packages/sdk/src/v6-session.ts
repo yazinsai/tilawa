@@ -170,6 +170,10 @@ export function extractRawV6Timeline(
 /** Calibrated default 10 ms shift mapping causal c16_l128_r0 40 ms CTC spikes to CMVN audio frames (-80 ms). */
 export const DEFAULT_V6_SHIFT_10MS = -8;
 
+/** Words on each side of a seam between two chunks that are aligned again together, and the overlap that calls for it (80 ms). */
+const SEAM_WORDS = 2;
+const SEAM_OVERLAP_10MS = 8;
+
 export function refineV6TimelineFromPosteriorFrames(
   pf: PosteriorFrames | null,
   rawTimeline: readonly V6TimelineNode[],
@@ -196,7 +200,11 @@ export function refineV6TimelineFromPosteriorFrames(
   }
   if (cur.length) chunks.push(cur);
 
-  const refined: V6TimelineNode[] = [];
+  const parts: { nodes: V6TimelineNode[]; fStart: number; fEnd: number }[] = [];
+  const toNode = (a: { wi: number; start10: number; end10: number }): V6TimelineNode => {
+    const w = index.words[a.wi];
+    return { wi: a.wi, t10: a.end10, start10: a.start10, end10: a.end10, ref: { surah: w.surah, ayah: w.ayah, word: w.word }, aligned: true };
+  };
   for (let ci = 0; ci < chunks.length; ci++) {
     const ch = chunks[ci];
     const prevChunk = ci > 0 ? chunks[ci - 1] : null;
@@ -222,26 +230,33 @@ export function refineV6TimelineFromPosteriorFrames(
       chWis = fillSpokenGapsCtc(pf, index, chWis, fStart, fEnd, { tokenToId });
     }
     const aligned = alignWordsCtc40ms(pf, index, chWis, fStart, fEnd, { shift10ms, tokenToId });
-    if (aligned && aligned.length === chWis.length) {
-      for (let i = 0; i < aligned.length; i++) {
-        const wi = aligned[i].wi;
-        if (wi < minWi || wi > maxWi) continue;
-        const wRef = index.words[wi];
-        refined.push({
-          wi,
-          t10: aligned[i].end10,
-          start10: aligned[i].start10,
-          end10: aligned[i].end10,
-          ref: { surah: wRef.surah, ayah: wRef.ayah, word: wRef.word },
-          aligned: true,
-        });
-      }
-    } else {
-      for (const node of ch) {
-        if (node.wi >= minWi && node.wi <= maxWi) refined.push({ ...node, aligned: false });
-      }
-    }
+    const whole = aligned !== null && aligned.length === chWis.length;
+    parts.push({ nodes: whole ? aligned.map(toNode) : ch.map((node) => ({ ...node, aligned: false })), fStart, fEnd });
   }
+
+  const nllOf = (wis: readonly number[], f0: number, f1: number) =>
+    pf.nll(wis.flatMap((wi) => [...index.phonemes.slice(index.words[wi].start, index.words[wi].end)].map((p) => tokenToId.get(p) ?? 0)).filter((id) => id > 0), f0, f1);
+
+  // Each chunk was aligned in its own window, and two windows meet a little inside each other's words, so the words on
+  // both sides of a seam can claim the same audio. Align those together, between the words around them.
+  for (let ci = 1; ci < parts.length; ci++) {
+    const before = parts[ci - 1], after = parts[ci];
+    const last = before.nodes.at(-1), first = after.nodes[0];
+    if (!last?.aligned || !first?.aligned || first.start10 >= last.end10 - SEAM_OVERLAP_10MS) continue;
+    const left = before.nodes.slice(-SEAM_WORDS), right = after.nodes.slice(0, SEAM_WORDS);
+    const outer = before.nodes.at(-SEAM_WORDS - 1), next = after.nodes[SEAM_WORDS];
+    const f0 = outer ? Math.floor((outer.end10 - shift10ms) / 4) : before.fStart;
+    const f1 = next ? Math.ceil((next.start10 - shift10ms) / 4) : after.fEnd;
+    const said = left.map((n) => n.wi), then = right.map((n) => n.wi);
+    // The tracker can lock a word for a moment and come back. When the audio reads better without that word, it was not
+    // said: the audio is the next word's alone.
+    if (last.wi !== first.wi - 1 && nllOf([...said.slice(0, -1), ...then], f0, f1) < nllOf([...said, ...then], f0, f1)) said.pop();
+    const joint = alignWordsCtc40ms(pf, index, [...said, ...then], f0, f1, { shift10ms, tokenToId });
+    if (!joint || joint.length !== said.length + then.length) continue;
+    before.nodes.splice(-left.length, left.length, ...joint.slice(0, said.length).map(toNode));
+    after.nodes.splice(0, right.length, ...joint.slice(said.length).map(toNode));
+  }
+  const refined = parts.flatMap((p) => p.nodes).filter((n) => n.wi >= minWi && n.wi <= maxWi);
   return refined;
 }
 
