@@ -26,6 +26,8 @@ export interface SessionPolicy {
   confirmOmission?: CheckerPolicy["confirmOmission"];
   /** Below this mean decoder confidence an error ends `uncertain`. Default 0.6. */
   minConfidence?: number;
+  /** Opt in to a second `resolved` event, with `outOfOrder: true`, when skipped ayahs were recited in the wrong order. */
+  outOfOrder?: boolean;
   /** Evidence cell size in ms (default: one CTC frame = 40 ms). */
   evidenceMs?: number;
   /** Refinements of the tracker and checker rules: all on by default unless set `false`. */

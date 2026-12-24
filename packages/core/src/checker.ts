@@ -46,6 +46,14 @@ export interface CheckerPolicy {
    */
   finaliseFree?: boolean;
   /**
+   * Say when skipped ayahs that were recited after all came in the wrong order: the reciter read ahead, said the skipped
+   * ayahs, then went on without saying again the ayahs they had read ahead (4, 6, 5, 7). The skip ends `resolved` as
+   * before, and once two words past them are heard right that `resolved` event is sent again with
+   * {@link CheckerEvent.outOfOrder}. A reciter who goes back and reads on from there (4, 6, 5, 6, 7) corrected
+   * themselves, and nothing more is sent. Nothing is sent either when the take ends before those two words. Default false.
+   */
+  outOfOrder?: boolean;
+  /**
    * The checker's refinements of rc.1's rules ({@link CheckerRefinements}): `omissionDue` is on unless set `false`.
    */
   refinements?: CheckerRefinements;
@@ -288,6 +296,21 @@ interface Open {
   occurrence?: number;
   /** refinements.omissionDue: the reciter read on past this omission; its `suspected` events carry `due`. */
   due?: true;
+  /** policy.outOfOrder: the skipped ayahs were said after the ones that follow them; sent with the last `resolved`. */
+  outOfOrder?: true;
+}
+
+/** policy.outOfOrder: skipped ayahs the reciter came back to, until they read on. */
+interface Recovered {
+  o: Open;
+  /** The `resolved` event already sent. */
+  sent: CheckerEvent;
+  /** The furthest ayah read before coming back. */
+  ahead: number;
+  /** Frame the return starts on. */
+  from: number;
+  /** Skipped words heard since. */
+  said: Set<number>;
 }
 
 const copyTextCache = new WeakMap<ReferenceIndex, ReadonlySet<number>>();
@@ -538,6 +561,8 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
   const confirmedSkips: { word: number; last: number }[] = [];
   const overlapsConfirmedSkip = (word: number, last: number) => confirmedSkips.some((s) => word <= s.last && s.word <= last);
   const emitted: CheckerEvent[] = [];
+  /** policy.outOfOrder: by first skipped word. */
+  const recovered = new Map<number, Recovered>();
   let seq = 0;
 
   const event = (o: Open, state: CheckerState, confidence?: number): CheckerEvent => {
@@ -556,6 +581,7 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
       confidence: conf,
       ...(occurrencesOn ? { occurrence: o.occurrence ?? occurrence } : {}),
       ...(o.due && state === "suspected" && { due: true as const }),
+      ...(o.outOfOrder && { outOfOrder: true as const }),
     };
     emitted.push(e);
     return e;
@@ -915,6 +941,7 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
       passage.to = Math.max(passage.from, passage.to + delta);
     }
     clearLedger();
+    recovered.clear();
     // The next lock in this same batch is the continuation. Score it against the slid window, not the copy's.
     const ayah = ayahOf[anchor!];
     lo = words[ayahFirst[Math.max(0, ayah - 1)]].start;
@@ -937,6 +964,7 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
       out.push(event(o, finalState));
     }
     sealAll(out);
+    recovered.clear();
     anchor = null;
     furthest = -1;
     obs = obs.slice(-AFTER_DROP);
@@ -2378,6 +2406,43 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
     return after.size >= minimumWords && (afterSince.size >= 1 || trackerPast) && sureOf(o);
   };
 
+  /** policy.outOfOrder: a skip of whole ayahs just ended `resolved`. Watch it if the reciter came back to it from ahead. */
+  const noteRecovered = (o: Open, sent: CheckerEvent, visits: Visit[]) => {
+    const { cls, word, last } = o.issue;
+    if (cls !== "skipped_passage" && cls !== "omitted_word") return;
+    if (words[word].start !== words[ayahFirst[ayahOf[word]]].start || words[last].end !== words[ayahLast[ayahOf[last]]].end) return;
+    let at = -1;
+    for (const v of visits) {
+      if (v.obsFrom < 0) continue;
+      if (v.word >= word && v.word <= last && at > last) {
+        recovered.set(word, { o, sent, ahead: ayahOf[at], from: obs[v.obsFrom].start, said: new Set() });
+        return;
+      }
+      if (!wrong(v)) at = v.word;
+    }
+  };
+
+  /**
+   * policy.outOfOrder: once two words past the ayahs read ahead are heard right, those ayahs were either said again after
+   * the skipped ones (a correction) or not (the ayahs came in the wrong order).
+   */
+  const checkOrder = (visits: Visit[], out: CheckerEvent[]) => {
+    for (const [word, r] of [...recovered]) {
+      const { last } = r.o.issue;
+      const since = visits.filter((v) => v.obsFrom >= 0 && obs[v.obsFrom].start >= r.from);
+      for (const v of since) if (v.word >= word && v.word <= last) r.said.add(v.word);
+      if (new Set(since.filter((v) => ayahOf[v.word] > r.ahead && !wrong(v)).map((v) => v.word)).size < 2) continue;
+      recovered.delete(word);
+      if (since.some((v) => v.word > last && ayahOf[v.word] <= r.ahead)) continue;
+      // A word or two heard there by chance is not the skipped ayahs recited.
+      if (r.said.size * 2 < words.slice(word, last + 1).filter((w) => w.end > w.start).length) continue;
+      r.o.outOfOrder = true;
+      // The same mistake said again: `mistakes()` lists it once.
+      emitted.splice(emitted.indexOf(r.sent), 1);
+      out.push(event(r.o, "resolved", r.sent.confidence));
+    }
+  };
+
   /**
    * Parallel phrases the alignment has entered and left: the written phonemes against each attested substitute,
    * over the frames from the shared entry word to the shared exit word. Suffix frames sit in that one span, so
@@ -2578,8 +2643,10 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
           continue;
         }
         open.delete(wi);
-        out.push(event(o, "resolved"));
+        const sent = event(o, "resolved");
+        out.push(sent);
         ledgerSpans.delete(wi);
+        if (policy.outOfOrder && judged) noteRecovered(o, sent, judged.visits);
       } else {
         const moved = now.cls !== o.issue.cls;
         o.issue = now;
@@ -2597,8 +2664,10 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
       }
       const o: Open = { id: `${words[wi].surah}:${words[wi].ayah}:${words[wi].word}#${++seq}`, issue, sinceMs: nowMs, ...(occurrencesOn ? { occurrence } : {}) };
       open.set(wi, o);
+      recovered.delete(wi);
       out.push(event(o, "suspected"));
     }
+    if (recovered.size && judged) checkOrder(judged.visits, out);
     for (const o of [...open.values()]) {
       const { issue } = o;
       const omission = issue.cls === "omitted_word" || issue.cls === "skipped_passage";

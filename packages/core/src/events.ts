@@ -162,6 +162,12 @@ export interface CheckerEvent {
    * `resolved` or `uncertain`. Absent on every other event.
    */
   due?: true;
+  /**
+   * Set on a second `resolved` event of a skip (`policy.outOfOrder`): the skipped ayahs were recited, but after the ayahs
+   * that follow them, which were not said again. `location` is the first skipped word. The same id was sent `resolved`
+   * before, when the reciter came back to them. Absent on every other event.
+   */
+  outOfOrder?: true;
   /** Measured and expected counts for `madd_natural` events. Absent on every other event. */
   madd?: MaddDetail;
 }
