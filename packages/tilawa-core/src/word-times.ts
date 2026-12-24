@@ -1,9 +1,9 @@
 import type { CheckerState, EngineEvent as ResearchEvent, PositionEvent, WordRef } from "./engine/index.js";
 import type { EngineEvent } from "./session.js";
 
-/** The word counts `wordTimes` needs. `@tilawa/core/assets/ref-v3.json` has this shape. */
+/** The words `wordTimes` needs, in mushaf order. What `loadReferenceIndex` returns has this shape. */
 export interface WordTimesReference {
-  ayahs: readonly { s: number; a: number; w: readonly unknown[] }[];
+  words: readonly WordRef[];
 }
 
 /** When a word was heard. The engine measures no word ends, so there is none here. */
@@ -38,9 +38,7 @@ const key = (w: WordRef) => `${w.surah}:${w.ayah}:${w.word}`;
  * - A pause belongs to the word before it.
  * - A word the checker reports as omitted or skipped isn't listed.
  */
-export function wordTimes(events: Iterable<EngineEvent | ResearchEvent>, reference: WordTimesReference): WordTime[] {
-  const words: WordRef[] = [];
-  for (const { s, a, w } of reference.ayahs) for (let n = 1; n <= w.length; n++) words.push({ surah: s, ayah: a, word: n });
+export function wordTimes(events: Iterable<EngineEvent | ResearchEvent>, { words }: WordTimesReference): WordTime[] {
   const indexes = new Map(words.map((w, i) => [key(w), i]));
   const indexOf = (w: WordRef) => {
     const i = indexes.get(key(w));
@@ -125,8 +123,9 @@ export function wordTimes(events: Iterable<EngineEvent | ResearchEvent>, referen
     if (!x.unsure) counts.set(x.i, occurrence);
     const next = entries.slice(n + 1).find((y) => y.heardMs > x.heardMs)?.heardMs ?? (lastReportMs > x.heardMs ? lastReportMs : null);
     const loss = losses.find((t) => t > x.heardMs);
+    const { surah, ayah, word } = words[x.i]!;
     return {
-      word: { ...words[x.i]! },
+      word: { surah, ayah, word },
       occurrence,
       heardMs: x.heardMs,
       untilMs: loss !== undefined && (next === null || loss < next) ? loss : next,

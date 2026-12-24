@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { wordTimes, wordTimesToCsv, wordTimesToSrt, wordTimesToVtt } from "../src/index.js";
+import { loadReferenceIndex, wordTimes, wordTimesToCsv, wordTimesToSrt, wordTimesToVtt } from "../src/index.js";
 import type { CheckerEvent, EngineEvent, PositionEvent, WordRef } from "../src/index.js";
+import { asset } from "./helpers.js";
 
 /** Surah 1: ayahs of 3, 4 and 5 words. */
-const reference = { ayahs: [3, 4, 5].map((n, i) => ({ s: 1, a: i + 1, w: new Array<string>(n).fill("") })) };
+const reference = { words: [3, 4, 5].flatMap((n, i) => Array.from({ length: n }, (_, k): WordRef => ({ surah: 1, ayah: i + 1, word: k + 1 }))) };
 const ref = (s: string): WordRef => {
   const [ayah, word] = s.split(":").map(Number);
   return { surah: 1, ayah: ayah!, word: word! };
@@ -82,6 +83,15 @@ describe("wordTimes", () => {
     expect(show([at(100, "1:1"), at(500, "1:2"), at(900, "2:3", "2:1", { relocated: { from: ref("1:1"), to: ref("2:1") } })])).toEqual([
       "2:1@100-500", "2:2@500-900", "2:3@900-null",
     ]);
+  });
+
+  it("takes the SDK's own reference, and returns plain word references", () => {
+    const real = loadReferenceIndex(asset("ref-v6-45.json"));
+    const w = (word: number): WordRef => ({ surah: 112, ayah: 1, word });
+    const events = [1, 2, 4].map((word): PositionEvent => ({
+      ...at(word * 400, "1:1"), observed: [{ word: w(word), span: { start: w(1), end: w(word) }, confidence: 1, cost: 0, per: 0 }],
+    }));
+    expect(wordTimes(events, real).map((t) => t.word)).toEqual([w(1), w(2), w(3), w(4)]);
   });
 
   it("rejects a word outside the reference", () => {

@@ -273,8 +273,9 @@ The **Tilawa v6 local acoustic verifier** evaluates pronunciation on completed, 
 `wordTimes(events, reference)` turns all of a session's events into the time each word was heard. `wordTimesToSrt`, `wordTimesToVtt` and `wordTimesToCsv` write the result as text. They are pure functions, exported from `@tilawa/core`. The words shown come from you.
 
 ```ts
-import { wordTimes, wordTimesToVtt } from "@tilawa/core";
-import reference from "@tilawa/core/assets/ref-v3.json" with { type: "json" };
+import { loadReferenceIndex, wordTimes, wordTimesToVtt } from "@tilawa/core";
+
+const reference = loadReferenceIndex(refV6); // @tilawa/core/assets/ref-v6-45.json, the session's reference
 
 const events = [];
 session.subscribe((e) => events.push(e));
@@ -285,7 +286,7 @@ const times = wordTimes(events, reference);
 const vtt = wordTimesToVtt(times, { text: ({ surah, ayah, word }) => myWords[`${surah}:${ayah}`][word - 1], endMs: session.now() });
 ```
 
-`reference` only supplies the number of words in each ayah: any `{ ayahs: { s, a, w }[] }` with one entry in `w` per word works.
+`reference` only supplies the list of words: any `{ words: WordRef[] }` in mushaf order works.
 
 **The engine doesn't measure where a word ends.** A `position` event is sent as a word begins, so `heardMs` is a start. `untilMs` says how long to keep the word on screen, and includes any pause. Don't use it to cut audio or to measure how long a word was held.
 
