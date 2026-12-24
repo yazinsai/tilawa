@@ -42,9 +42,23 @@ export interface GatingConfig {
    * words are shorter than a word and naturally carry speech frames without hiding a weak onset. Default 160 ms.
    */
   shortOmissionMinGapMs?: number;
+  /**
+   * On clear audio, also pass the omission of a word of at most 3 phones when the early head alone wins by 0.8 of `need`
+   * and the final head does not prefer the written word. Default false.
+   */
+  shortOmissionEarly?: boolean;
   /** `speech_state`: at or above this mean `P(non_speech)` (cough, breath, mic bump) nothing confirms. Default 0.65. */
   nonSpeechSuppressAbove?: number;
 }
+
+/** `shortOmissionEarly`: share of `need` the early head alone must win by, and the most the audio may be in doubt. */
+const SHORT_EARLY_SHARE = 0.8;
+const SHORT_MAX_DOUBT = 0.1;
+/**
+ * `shortOmissionEarly`: speech in the gap (its length times `P(speech)`), in ms, past which something was said there that
+ * the decoder missed, so the word may well have been. Real omissions of short words left up to about 300 ms.
+ */
+const SHORT_MAX_SPEECH_MS = 600;
 
 export const DEFAULT_ALPHA: Record<MemorizationErrorClass, number> = {
   wrong_word: 0.5,
@@ -107,11 +121,17 @@ export function gate(input: GateInput, cfg: GatingConfig = {}): GateResult {
   const { speechMean, nonSpeechMean } = input.stats;
   const wideGap = input.gapMs === undefined || input.gapMs >= (cfg.shortOmissionMinGapMs ?? 160);
   const spokenGap = input.cls === "omitted_word" && input.shortWord && wideGap && speechMean !== undefined && speechMean >= (cfg.shortOmissionSpeechAbove ?? 0.55);
-  const u = spokenGap ? Math.max(uncertainty(input.stats, cfg, input.cls), 0.5) : uncertainty(input.stats, cfg, input.cls);
+  const audio = uncertainty(input.stats, cfg, input.cls);
+  const u = spokenGap ? Math.max(audio, 0.5) : audio;
   const nonSpeech = nonSpeechMean !== undefined && nonSpeechMean >= (cfg.nonSpeechSuppressAbove ?? 0.65);
   const required = input.need * (1 + (cfg.marginGain ?? 1) * u);
   // Cross-head agreement is asked for only once the audio is doubtful, and only of a model that has the head.
   const agree = u <= (cfg.agreeAbove ?? 0.35) || inter1 === null || inter1 >= (cfg.agreeShare ?? 0.5) * input.need;
-  const pass = !nonSpeech && u < (cfg.suppressAbove ?? 0.95) && fused >= required && agree;
+  // The final head reads the words it expects: over a word of one or two consonants it gives up only a few nats, however
+  // clean the omission. The early head leans on the text less, so there it can decide.
+  const early = cfg.shortOmissionEarly === true && input.cls === "omitted_word" && input.shortWord === true &&
+    audio <= SHORT_MAX_DOUBT && (input.gapMs ?? 0) * (speechMean ?? 0) <= SHORT_MAX_SPEECH_MS &&
+    inter1 !== null && inter1 >= SHORT_EARLY_SHARE * input.need && input.llrFinal >= 0;
+  const pass = !nonSpeech && ((u < (cfg.suppressAbove ?? 0.95) && fused >= required && agree) || early);
   return { pass, fused, required, uncertainty: u, agree };
 }

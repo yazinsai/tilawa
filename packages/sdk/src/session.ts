@@ -31,6 +31,8 @@ export interface SessionPolicy {
   confirmOmission?: CheckerPolicy["confirmOmission"];
   /** Below this mean decoder confidence an error ends `uncertain`. Default 0.6. */
   minConfidence?: number;
+  /** Opt in to confirming the omission of a very short word (مِن, لَا) on the early head's evidence. Default false. */
+  confirmShortOmission?: boolean;
   /**
    * The tracker and checker see evidence in cells of this much audio on a fixed grid, so their events don't depend on
    * how the caller chunks audio or evidence. Default: one CTC frame (40 ms), so a cell is passed on as soon as it is decoded.
@@ -147,6 +149,7 @@ export function createEngine(options: EngineOptions): Engine {
     const checkerOptions = {
       phrases,
       policy: {
+        confirmShortOmission: policy.confirmShortOmission,
         countResolved: policy.countSelfCorrections ?? false, confirm: policy.confirm, minConfidence: policy.minConfidence, refinements: policy.refinements,
         confirmOmission: policy.confirmOmission,
       },

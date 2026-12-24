@@ -41,6 +41,11 @@ export interface CheckerPolicy {
   /** Mean decoder confidence over an error's phonemes below which it ends `uncertain`, never `confirmed`. Default 0.6. */
   minConfidence?: number;
   /**
+   * Opt-in: confirm an omitted word of at most 3 phones (مِن, لَا, فِى) when the early head hears it missing and the final head
+   * does not disagree, though the pair stays under the usual margin. Models without an early head are unchanged. Default false.
+   */
+  confirmShortOmission?: boolean;
+  /**
    * Before confirming a wrong, omitted or added word, compare how well the chunk posteriors around it (the word and one
    * either side) support the written words versus what was decoded, over all CTC timings. If the written words fit
    * nearly as well, the error ends `uncertain`. Default on; it needs posteriors on every chunk, and without them nothing
@@ -423,7 +428,10 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
   const v2 = options.v2 ?? {};
   const v3 = !!boundaryToken;
   const heads = new HeadFrames(boundaryId);
-  const gating = { ...v2.gating, absenceSpanQuality: v2.gating?.absenceSpanQuality ?? v3 };
+  const gating = {
+    ...v2.gating, absenceSpanQuality: v2.gating?.absenceSpanQuality ?? v3,
+    shortOmissionEarly: v2.gating?.shortOmissionEarly ?? policy.confirmShortOmission === true,
+  };
   const gatingOn = () => gating.enabled === true || ((gating.enabled ?? "auto") === "auto" && heads.hasAny);
   const windowsCfg = v2.boundaryWindows ?? v3;
   const snapFrames = typeof windowsCfg === "object" ? (windowsCfg.snapFrames ?? 3) : 3;
