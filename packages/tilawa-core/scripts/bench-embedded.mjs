@@ -46,7 +46,7 @@ const out = a.out;
 mkdirSync(out, { recursive: true });
 const bundlePath = join(pkgDir, "dist/embedded/tilawa-embedded.js");
 const bundle = readFileSync(bundlePath, "utf8");
-const refPath = join(pkgDir, "assets/ref-v3.json");
+const refPath = join(pkgDir, "assets/ref-v6-45.json");
 const JSC = "/System/Library/Frameworks/JavaScriptCore.framework/Versions/Current/Helpers/jsc";
 const ENGINES = {
   node: { cmd: [process.execPath], prelude: "node" },
@@ -139,7 +139,7 @@ function digest(s) {
 // --- 2. Replay --------------------------------------------------------------------------------------------------
 // Fbank alone, from the same source, in each engine.
 await build({
-  stdin: { contents: 'export { Fbank } from "./src/runtime/fbank.js"; export { createListener } from "./src/runtime/listener.js"; export { MODEL_REGISTRY } from "./src/registry.js";', resolveDir: pkgDir, loader: "ts" },
+  stdin: { contents: 'export { Fbank } from "./src/runtime/fbank.js"; export { createV6StreamListener } from "./src/runtime/v6-listener.js"; export { MODEL_REGISTRY } from "./src/registry.js";', resolveDir: pkgDir, loader: "ts" },
   bundle: true, format: "iife", globalName: "Probe", platform: "neutral", target: ["es2022", "safari15"], outfile: join(out, "probe.js"), logLevel: "warning",
 });
 

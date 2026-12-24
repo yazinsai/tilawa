@@ -177,4 +177,25 @@ describe.skipIf(!hasPython)("tools/report_validate.py", () => {
       expect(py.stderr.trim().split("\n")).toHaveLength(ts.errors.length);
     }
   });
+
+  it("preserves and validates cross-surah passages (e.g. 1:7 to 2:2) in both TS and Python", async () => {
+    const s = new FakeSession();
+    s.passage = { from: { surah: 1, ayah: 7, word: 1 }, to: { surah: 2, ayah: 2, word: 5 } };
+    const rec = createRecorder(s, { source: "test", contributor: "anon-1", consent: CONSENT });
+    s.pushMs(4000);
+    s.checker("c1", 4000);
+    s.pushMs(6000);
+    const encoded = encodeReport(await rec.report({ kind: "false_warning", eventId: "c1", claim: { answer: "no" } }));
+    const parsed = JSON.parse(encoded.json) as TilawaReport;
+    expect(parsed.session.passage).toEqual({ surah: 1, fromAyah: 7, toSurah: 2, toAyah: 2 });
+    expect((await validateReport(encoded.json, encoded.wav)).ok).toBe(true);
+    const dir = mkdtempSync(join(tmpdir(), "tilawa-cross-surah-"));
+    writeFileSync(join(dir, "report.json"), encoded.json);
+    writeFileSync(join(dir, "audio.wav"), encoded.wav);
+    const py = spawnSync("python3", [VALIDATOR, join(dir, "report.json"), join(dir, "audio.wav")], { encoding: "utf8" });
+    expect(py.status).toBe(0);
+
+    const bad = await variant((r) => void (r.session.passage = { surah: 2, fromAyah: 1, toSurah: 1, toAyah: 7 }));
+    expect((await validateReport(bad.json, bad.wav)).ok).toBe(false);
+  });
 });

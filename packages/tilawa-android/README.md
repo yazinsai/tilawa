@@ -9,7 +9,7 @@ Live, word-by-word Quran recitation tracking and memorization-mistake detection,
 ```kotlin
 // app/build.gradle.kts (with mavenCentral() in your repositories)
 dependencies {
-    implementation("dev.tilawa:tilawa-android:2.5.1")
+    implementation("dev.tilawa:tilawa-android:3.0.0")
 }
 ```
 
@@ -69,7 +69,7 @@ Pushes run one at a time, in call order. Never call into the session from an aud
 
 | Kotlin | `@tilawa/core` |
 |---|---|
-| `suspend Tilawa.create(context, TilawaOptions(tier, models, assetBase, threads, providers, recordEvidence, telemetry, onProgress, extra, telemetryPlatform))` | `createTilawa(options)` |
+| `suspend Tilawa.create(context, TilawaOptions(tier, assetBase, threads, providers, recordEvidence, telemetry, onProgress, extra, telemetryPlatform))` | `createTilawa(options)` |
 | `tilawa.capabilities`, `tilawa.model` | same |
 | `suspend tilawa.startFreeRecitation(policy?)`, `startMemorization(Passage, policy?)` | same |
 | `suspend tilawa.dispose()` | same |

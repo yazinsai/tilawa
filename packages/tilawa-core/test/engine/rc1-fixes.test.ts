@@ -3,22 +3,22 @@ import { describe, expect, it } from "vitest";
 import { createChecker } from "../../src/engine/checker.js";
 import { lexicalWords } from "../../src/engine/checker-lexical.js";
 import { createTracker } from "../../src/engine/tracker.js";
-import { loadReferenceIndex } from "../../src/engine/reference.js";
+import { loadReferenceIndex, normalizePhonemesForReference } from "../../src/engine/reference.js";
 import { syntheticFixture, withPosteriors } from "../fixtures/synthetic.js";
 import type { CheckerEvent, PositionEvent, WordRef } from "../../src/engine/events.js";
 import type { DecodedPhoneme } from "../../src/engine/evidence.js";
-import type { PhraseAsset, ReferenceAsset } from "../../src/engine/reference.js";
+import type { PhraseAsset, ReferenceAssetV6 } from "../../src/engine/reference.js";
 
-const asset: ReferenceAsset = JSON.parse(readFileSync(new URL("../../assets/ref-v2.json", import.meta.url), "utf8"));
+const asset: ReferenceAssetV6 = JSON.parse(readFileSync(new URL("../../assets/ref-v6-45.json", import.meta.url), "utf8"));
 const phrases: PhraseAsset = JSON.parse(readFileSync(new URL("../../assets/phrases-v1.json", import.meta.url), "utf8"));
 const index = loadReferenceIndex(asset);
 const w = (surah: number, ayah: number, word: number): WordRef => ({ surah, ayah, word });
-const lastWord = (s: number, a: number) => asset.ayahs.find((x) => x.s === s && x.a === a)!.w.length;
+const lastWord = (s: number, a: number) => index.words.filter((x) => x.surah === s && x.ayah === a).length;
 const find = (r: WordRef) => index.words.find((x) => x.surah === r.surah && x.ayah === r.ayah && x.word === r.word)!;
 
 describe("rc.1 field-bug regression tests", () => {
   it("short-madd isti'adha and chunk-end isti'adha never lock onto 2:67 or 16:98", () => {
-    const shortIstiadha = "ءَعُذُبِللَااهِمِنَششَيطَاانِررَجِۦۦم";
+    const shortIstiadha = normalizePhonemesForReference(phrases.phrases.find((p) => p.name === "istiadha")!.p, index);
     const f = syntheticFixture(index, { id: "a87_18", from: w(87, 18, 1), to: w(87, 18, lastWord(87, 18)) });
     const phonemes: DecodedPhoneme[] = [];
     let frame = 20;
@@ -47,7 +47,7 @@ describe("rc.1 field-bug regression tests", () => {
   });
 
   it("fast written 22:1 with short madd/ghunna does not trigger parallel 2:21 false warning", () => {
-    const fast = "يَاءييهَننَاسُتتَقُۥرَببَكُمءِننننَزَلزَلَتَ";
+    const fast = normalizePhonemesForReference("يَاءييهَننَاسُتتَقُۥرَببَكُمءِننننَزَلزَلَتَ", index);
     const phonemes = [...fast].map((p, i) => ({ p, start: i * 2, end: i * 2, conf: 0.96 }));
     const ev = withPosteriors(index, { inventory: index.inventoryId, frameMs: 40, phonemes });
     const checker = createChecker(index, { passage: { from: w(22, 1, 1), to: w(22, 1, 6) }, policy: { confirm: { after: "next-word" } } });
