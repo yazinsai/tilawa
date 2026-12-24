@@ -28,7 +28,7 @@ export interface SessionPolicy {
   minConfidence?: number;
   /** Evidence cell size in ms (default: one CTC frame = 40 ms). */
   evidenceMs?: number;
-  /** Refinements of the tracker and checker rules: all on by default unless set `false`. */
+  /** Refinements of the tracker and checker rules: on by default unless set `false`, except `heardOpening`, which `true` turns on. */
   refinements?: Refinements;
   /**
    * Opt-in Pronunciation Mode (v6 local acoustic verifier): in addition to memorization mistakes, checks aligned words

@@ -83,10 +83,10 @@ export interface TrackerOptions {
 }
 
 /**
- * Refinements of the 1.0.0-rc.1 tracker's rules. All on by default (set `false` to turn off):
+ * Refinements of the 1.0.0-rc.1 tracker's rules. On by default (set `false` to turn off), except `heardOpening`:
  * - Declared-start rules (memorization mode): `declaredStart`, `declaredLeadIn`, `declaredMove`, `noLostBeforeLock`,
  *   `passageWindow`.
- * - Tracker-lock rules: `consonantConfirm`, `rivalHold`, `restartNoEntry`.
+ * - Tracker-lock rules: `consonantConfirm`, `rivalHold`, `restartNoEntry`, and `heardOpening` (off by default).
  *
  * Off, a field keeps the rule it replaces, so each can be measured alone.
  */
@@ -202,6 +202,18 @@ export interface TrackerRefinements {
    * as in rc.1.
    */
   rivalHold?: boolean;
+  /**
+   * Off by default, until a lab run has measured it (set `true` to turn on). A word shows only once one of its consonants
+   * was heard as written (any phoneme, of a word without one). The local search enters a word on whatever sound comes
+   * next, for the cost of a substitution, so a word left out, or one another word is said in place of, shows on a sound
+   * that is not in it. `consonantConfirm` and `rivalHold` hold some of these back, but never an ayah's first word, nor a
+   * sound that fits no word nearby. A vowel does not count: nearly every word has the same few. The word before a held
+   * one, if the run went past it, shows as `consonantConfirm` shows one, and a lock shows its last word on the same
+   * terms. A word whose first consonant is heard as written shows on it, as without this. Risks: a correct word whose
+   * first consonant the decoder misheard shows on the first one it got right, and one it got none of stays dark; a word
+   * left out still shows when a consonant of it was heard, in the word said instead or in the decoder's own guess.
+   */
+  heardOpening?: boolean;
   /**
    * Memorization: no jump out of the declared passage (`passage`). While the local search's position is inside the
    * passage, none of its jumps lands past the passage's end, so a look-alike after it (a phrase of the next ayahs that
@@ -538,6 +550,7 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
   const rivalHold = refine.rivalHold !== false;
   const passageWindow = memorization && refine.passageWindow !== false;
   const restartNoEntry = refine.restartNoEntry !== false;
+  const heardOpening = refine.heardOpening === true;
   /** refinements.passageWindow: the declared passage's first and last words, and its phonemes; null without one. */
   const bounds = passageWindow && passage && passage.from >= 0 && passage.to >= passage.from
     ? { from: passage.from, to: passage.to, phonemes: { from: index.words[passage.from].start, to: index.words[passage.to].end } }
@@ -1289,6 +1302,11 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
   const lockWord = (m: Match, heardAt: HeardAt): number => {
     const last = lastWord(m);
     const before = spokenStep(last, -1);
+    // refinements.heardOpening: no consonant of the last word was heard.
+    if (heardOpening && before >= firstWord(m)) {
+      const { matches, consonants } = lockEntry(m, heardAt);
+      if (!heardAny(last, matches, consonants)) return before;
+    }
     if ((consonantConfirm || rivalHold) && before >= firstWord(m) && !opensAyah(last) && m.offset + m.length < index.words[last].end) {
       const { matches, consonants, weak } = lockEntry(m, heardAt);
       const length = index.words[last].end - index.words[last].start;
@@ -1306,7 +1324,7 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
     rejudge = null;
     // The run goes on counting the matches the lock heard in its last word, from how it entered it
     // (a relocation to a twin passage starts after a whole word, heard).
-    const entry = (consonantConfirm || rivalHold) && m.length > 0 ? lockEntry(m, heardAt) : { matches: 0, consonants: 0, weak: false };
+    const entry = (consonantConfirm || rivalHold || heardOpening) && m.length > 0 ? lockEntry(m, heardAt) : { matches: 0, consonants: 0, weak: false };
     runWord = m.length > 0 ? lastWord(m) : index.wordAt(Math.max(0, m.offset - 1));
     weakEntry = consonantConfirm && entry.weak;
     wordHeard = { word: runWord, heard: (consonantConfirm || rivalHold) && m.length > 0 ? heardIn(m, runWord) : "" };
@@ -1314,8 +1332,8 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
       index,
       { offset: m.offset + m.length, origin: m.offset, edits: Math.round(m.per * m.length), wordMatches: entry.matches, consonantMatches: entry.consonants },
       {
-        countMatches: consonantConfirm || rivalHold,
-        countConsonants: consonantConfirm || rivalHold,
+        countMatches: consonantConfirm || rivalHold || heardOpening,
+        countConsonants: consonantConfirm || rivalHold || heardOpening,
         restartNoEntry,
         ...(bounds && { passage: bounds.phonemes }),
       },
@@ -1641,6 +1659,8 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
     for (let k = w.start; k < w.end; k++) if (CONSONANTS.has(index.phonemes[k]) && (k === w.start || index.phonemes[k - 1] !== index.phonemes[k])) n++;
     return n;
   };
+  /** refinements.heardOpening: a consonant of word `wi` was heard as written (any phoneme, of a word without one). */
+  const heardAny = (wi: number, matches: number, consonants: number) => (consonantsOf(wi) ? consonants : matches) > 0;
   /**
    * refinements.consonantConfirm: the run's word `wi`, entered on weak evidence, has fewer than `CONFIRM_CONSONANTS` of
    * its consonants heard as written, and what was heard of it fits another word's opening as well (`fitsElsewhere`).
@@ -1656,6 +1676,9 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
   const contested = (wi: number, pos: LocalPosition) =>
     rivalHold && pos.wordMatches < Math.min(RIVAL_MATCHES, index.words[wi].end - index.words[wi].start) && wordHeard.word === wi &&
     fitsElsewhere(wi, wordHeard.heard, true);
+
+  /** refinements.heardOpening: none of the consonants of the run's word `wi` was heard as written. */
+  const unheard = (wi: number, pos: LocalPosition) => heardOpening && !heardAny(wi, pos.wordMatches, pos.consonantMatches);
 
   /** The local search's position as an event, or null when its word and run start haven't changed. */
   const localEvent = (shortlist: TraceCandidate[]): PositionEvent | null => {
@@ -1686,10 +1709,11 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
     const later = !newRun && last!.state === "locked" && shown === at && refOrder(word, prev.word) > 0;
     let observed = candidate;
     // refinements.consonantConfirm, refinements.rivalHold: a later word of the run that is not an ayah's first word
-    // waits for its own evidence while the search is still inside it. Meanwhile the word before it, if the run has gone
+    // waits for its own evidence while the search is still inside it; refinements.heardOpening: any later word does until
+    // a consonant of it was heard. Meanwhile the word before it, if the run has gone
     // past it without showing it and heard it as a visit counts a word read (`ADVANCE_MATCHES`), shows on its own: no
     // word that was heard is kept dark, and none shows with the next one. A word the path left out whole stays dark.
-    if (later && !opensAyah(at) && pos.offset < index.words[at].end && (unconfirmed(at, pos) || contested(at, pos))) {
+    if (later && (unheard(at, pos) || (!opensAyah(at) && pos.offset < index.words[at].end && (unconfirmed(at, pos) || contested(at, pos))))) {
       const before = spokenStep(at, -1);
       if (before < 0 || refOrder(ref(before), prev.word) <= 0) return null;
       if (pos.previousMatches < Math.min(ADVANCE_MATCHES, index.words[before].end - index.words[before].start)) return null;
