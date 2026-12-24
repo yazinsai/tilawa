@@ -1,10 +1,10 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { createChecker, loadReferenceIndex } from "../src/index.js";
-import type { ReferenceAssetV3, WordRef } from "../src/index.js";
+import type { ReferenceAssetV6, WordRef } from "../src/index.js";
 import { syntheticFixture } from "../src/fixtures/index.js";
 
-const index = loadReferenceIndex(JSON.parse(readFileSync(new URL("../assets/ref-v3.json", import.meta.url), "utf8")) as ReferenceAssetV3);
+const index = loadReferenceIndex(JSON.parse(readFileSync(new URL("../assets/ref-v6-45.json", import.meta.url), "utf8")) as ReferenceAssetV6);
 const w = (surah: number, ayah: number, word: number): WordRef => ({ surah, ayah, word });
 const find = (r: WordRef) => index.words.find((x) => x.surah === r.surah && x.ayah === r.ayah && x.word === r.word)!;
 
