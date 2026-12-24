@@ -770,6 +770,55 @@ describe("free recitation", () => {
     expect(events.some((e) => e.errorClass === "skipped_passage")).toBe(true);
   });
 
+  it("does not flag a wrong first lock that moves to the right place under continuous reading", () => {
+    const checker = createChecker(index, { phrases, policy: { continuousReading: true } });
+    const a = syntheticFixture(index, { id: "a", from: w(26, 163, 1), to: w(26, 163, 3), chunkSize: 8 });
+    const b = syntheticFixture(index, { id: "b", from: w(79, 1, 1), to: w(79, 3, 2), chunkSize: 8 });
+    const lock = (start: WordRef, end: WordRef) => ({
+      type: "position" as const, v: 1, timeMs: 0, referenceVersion: index.version, expected: end,
+      observed: [{ word: end, span: { start, end }, confidence: 1, cost: 0, per: 0 }], state: "locked" as const,
+    });
+    const lost = { type: "position" as const, v: 1, timeMs: 0, referenceVersion: index.version, expected: null, observed: [], state: "lost" as const };
+    const out: CheckerEvent[] = [];
+    a.evidence.forEach((e, i) => out.push(...checker.push(e, i === 0 ? [lock(w(26, 163, 1), w(26, 163, 3))] : [])));
+    b.evidence.forEach((e, i) => out.push(...checker.push(e, i === 0 ? [lost, lock(w(79, 1, 1), w(79, 3, 2))] : [])));
+    out.push(...checker.end([]));
+    expect(out.filter((e) => e.errorClass === "jumped_passage")).toEqual([]);
+  });
+
+  it("follows a move back two ayahs to the last word read under continuous reading", () => {
+    const start = w(67, 10, 1);
+    const end = w(67, 10, 11);
+    const tail = find(end).end - find(start).start;
+    const back = index.phonemes.slice(find(w(67, 8, 1)).start, find(end).end);
+    const edits: Edit[] = [{ kind: "gap", at: tail, frames: 100 }, { kind: "ins", at: tail, text: back }];
+    expect(free({ from: start, to: end, edits, continuousReading: true })).toEqual([]);
+  });
+
+  const lateSkipJump = () => {
+    const start = w(43, 59, 1);
+    const end = w(43, 59, 10);
+    const tail = find(end).end - find(start).start;
+    const away = index.phonemes.slice(find(w(79, 1, 1)).start, find(w(79, 3, 2)).end);
+    const edits: Edit[] = [{ kind: "gap", at: tail, frames: 100 }, { kind: "ins", at: tail, text: away }];
+    return replayChecked(index, syntheticFixture(index, { id: "late-skip", from: start, to: end, edits, chunkSize: 8 }), { phrases }, { phrases, policy: { continuousReading: true } });
+  };
+
+  it("reports a jump when a skip between the places is only suspected and ends uncertain", () => {
+    const events = lateSkipJump();
+    expect(events.filter((e) => e.errorClass === "jumped_passage")).toMatchObject([{
+      state: "confirmed", location: w(79, 1, 1), jump: { from: w(43, 59, 10), to: w(79, 1, 1) },
+    }]);
+    const skips = events.filter((e) => e.errorClass === "skipped_passage");
+    expect(skips.some((e) => e.state === "uncertain")).toBe(true);
+    expect(skips.some((e) => e.state === "confirmed")).toBe(false);
+  });
+
+  it("reports the last word read at the old place as jump.from", () => {
+    const jump = lateSkipJump().find((e) => e.errorClass === "jumped_passage");
+    expect(jump?.jump?.from).toEqual(w(43, 59, 10));
+  });
+
   it("does not raise a second skipped_passage when a later realignment overlaps an already-confirmed skip", () => {
     // Recite 22:1-22:3:8, then slip into mutashabih 22:8:9-13 (rhyming with 22:4:10-11) and continue with 22:9.
     const a = index.phonemes.slice(find(w(22, 1, 1)).start, find(w(22, 3, 8)).end);
