@@ -7,6 +7,7 @@ import { createApps } from "./apps.js";
 import { createAppLanding } from "./app-landing.js";
 import { createAssets } from "./assets.js";
 import { diagnosticsApp } from "./diagnostics.js";
+import { createFeedback, feedbackConfigFromEnv } from "./feedback.js";
 import { helpApi } from "./help/index.js";
 import { createLegal } from "./legal.js";
 import { configFromEnv, createHelpV2 } from "./help/v2.js";
@@ -14,7 +15,7 @@ import { reportsApp } from "./reports.js";
 import { createTelemetry, telemetryConfigFromEnv } from "./telemetry.js";
 
 // Stored user data and admin pages: never cached, never embeddable cross-origin.
-const DATA_PATH = /^\/(?:api\/(?:reports|diagnostics)|admin|help\/api)(?:\/|$)/;
+const DATA_PATH = /^\/(?:api\/(?:reports|diagnostics|v1\/feedback)|admin|help\/api)(?:\/|$)/;
 const isHelp = (path: string) => path === "/help" || path.startsWith("/help/");
 // The hero's data and fonts: they change only with a deploy, so a day fresh and a week to revalidate in the background.
 const HERO_DATA = /^\/(?:mushaf\.json|field\.json|quran-text\.txt|quran\.json|fonts\/)/;
@@ -23,6 +24,7 @@ export function createApp(env = process.env) {
   const app = new Hono();
   const helpV2 = createHelpV2(configFromEnv(env));
   const telemetry = createTelemetry(telemetryConfigFromEnv(env));
+  const feedback = createFeedback(feedbackConfigFromEnv(env));
 
   // Text responses go out compressed. The SDK assets (byte ranges, set headers) go as they are.
   const gzip = compress();
@@ -78,6 +80,8 @@ export function createApp(env = process.env) {
   app.route("/api/diagnostics", diagnosticsApp);
   app.route("/api/v1/telemetry", telemetry.api);
   app.route("/admin/stats", telemetry.page);
+  app.route("/api/v1/feedback", feedback.api);
+  app.route("/admin/feedback", feedback.page);
   app.route("/admin", adminApp);
 
   // Immutable SDK assets (models / reference / runtime): /v6/ is the 3.0 set the demo uses.
