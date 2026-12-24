@@ -60,7 +60,8 @@ export interface PositionEvent {
   /**
    * Set on the locked event that starts a misfit hold. An open issue stays open only when its own edit makes the
    * heard words after it fit the anchor again; every other open issue ends `uncertain`, as on a lock drop. The
-   * checker's window stays so tokens heard after this are still judged.
+   * checker's window stays so tokens heard after this are still judged. `timeMs` is the held word's own time, not
+   * the time the hold began.
    */
   hold?: "start";
   /**
@@ -83,7 +84,7 @@ export interface PositionEvent {
   withdrawn?: WordRef[];
   /** Present only when the tracker was created with `trace: true`. */
   trace?: TrackerTrace;
-  /** Tilawa-v2, while `ambiguous`: the competing hypotheses retained, best first. */
+  /** While `ambiguous`: the competing hypotheses retained, best first. */
   hypotheses?: PositionCandidate[];
 }
 
@@ -150,7 +151,7 @@ export interface CheckerEvent {
   observed?: string;
   confidence: number;
   /**
-   * Occurrence-aware checker (Tilawa-v2): which recitation of this word the decision belongs to, from 1. Absent
+   * Occurrence-aware checker: which recitation of this word the decision belongs to, from 1. Absent
    * unless the checker tracks occurrences.
    */
   occurrence?: number;

@@ -1,6 +1,6 @@
 # API reference
 
-`@tilawa/core` 2.0.0 (npm tag `next`). Upgrading from 1.0: see [Upgrading from 1.0 to 2.0](migration-1.0-to-2.0.md).
+`@tilawa/core` 3.0.0 (Tilawa v6 Lite). Upgrading from 2.x: see [Upgrading from 2.x to 3.0](migration-2.x-to-3.0.md).
 
 Start with the [quickstart](quickstart.md). This page lists every public export, by import path.
 
@@ -12,7 +12,7 @@ Start with the [quickstart](quickstart.md). This page lists every public export,
 | [`@tilawa/core/react-native`](#tilawacorereact-native) | `createTilawa` for React Native. **Experimental, not yet validated on devices** | `onnxruntime-react-native` ≥ 1.20 |
 | [`@tilawa/core/embedded`](#tilawacoreembedded) | The engine as one script for a native app's JS engine (JavaScriptCore, QuickJS). **Experimental** | a host that runs ONNX Runtime |
 | [`@tilawa/core/report`](#tilawacorereport) | Opt-in problem reports | nothing |
-| [`@tilawa/core/assets/*`](#tilawacoreassets) | `ref-v3.json`, `ref-v2.json`, `phrases-v1.json` | nothing |
+| [`@tilawa/core/assets/*`](#tilawacoreassets) | `ref-v6-45.json`, `phrases-v1.json` | nothing |
 
 The package is ESM only. Every subpath ships its own type declarations.
 
@@ -32,10 +32,9 @@ Exported by `/web`, `/node` and `/react-native`. It loads the model and the Qura
 
 | Option | Type | Default | Meaning |
 |---|---|---|---|
-| `tier` | `"full" \| "lite" \| "auto"` | `"auto"` | Which model. See [tiers](#model-tiers). |
-| `models` | `"v2" \| "v1"` | `"v2"` | Which model set. `"v1"` loads the 1.0 models (`spliced-clean`, with `ref-v2`), and `assetBase` then defaults to `https://tilawa.dev/v1/`. |
-| `assetBase` | `string` | `"https://tilawa.dev/v2/"` (`/v1/` with `models: "v1"`) | Where models, the reference and (web) the ONNX Runtime files are fetched from. Point it at a mirror to [self-host](self-hosting.md). A trailing `/` is added if missing. |
-| `reference` | `ReferenceAsset \| ReferenceAssetV3` | fetched (web, RN) or bundled (Node) | The reference, for offline use. It must match the model: import `@tilawa/core/assets/ref-v3.json` for the v2 models, `ref-v2.json` for the 1.0 models. Without it, `createTilawa` picks the reference from the model's manifest (`REFERENCES`). |
+| `tier` | `"lite"` | `"lite"` | Tilawa v6 ships the `"lite"` tier across all platforms. |
+| `assetBase` | `string` | `"https://tilawa.dev/v6/"` | Where models, the verifier, the reference and (web) the ONNX Runtime files are fetched from. Point it at a mirror to [self-host](self-hosting.md). A trailing `/` is added if missing. |
+| `reference` | `ReferenceAssetV6` | fetched (web, RN) or bundled (Node) | The v6 reference, for offline use: import `@tilawa/core/assets/ref-v6-45.json`. Without it, `createTilawa` loads it from `REFERENCES`. |
 | `phrases` | `PhraseAsset` | the bundled `phrases-v1` | Non-Quran phrases said around a recitation (isti'adha, takbir, amin…). |
 | `model` | `LoadedModel` | loaded from the registry | A model you loaded yourself (`loadWebModel`, `loadNodeModel`, `loadNativeModel`). You keep ownership: `tilawa.dispose()` won't release it. |
 | `storage` | `ModelStorage` | Cache API (web), `fsStorage(cacheDir)` (Node), in memory (RN) | Where downloaded model bytes (and, on web and RN, the reference) are kept. |
@@ -54,19 +53,20 @@ Exported by `/web`, `/node` and `/react-native`. It loads the model and the Qura
 |---|---|---|
 | `providers?: WebProvider[]` | web | `"webgpu"` and/or `"wasm"`. A provider that fails to load or run its first window falls through to the next. |
 | `cacheDir?: string` | Node | Model cache directory. Default `$TILAWA_CACHE_DIR`, else `~/.cache/tilawa`. |
-| `modelDir?: string` | Node | Load `manifest.json` and its `.onnx` file from this directory instead of the registry. Mirrors `/v2/models/<id>/<version>/` (or `/v1/`). The reference follows the model's inventory. |
+| `modelDir?: string` | Node | Load `manifest.json`, `model.onnx`, `verifier.onnx`, `verifier-manifest.json`, and optional `gate.json` from this directory instead of the registry. |
 | `pathOf?: (key: string) => string` | RN | The file path where your `storage` keeps a key. onnxruntime-react-native loads a file path faster than bytes across the bridge. Give `storage` a `size(key)` method too (`NativeModelStorage`), and a cached model is never read into JS. |
 
 The option types are exported as `WebTilawaOptions`, `NodeTilawaOptions` and `NativeTilawaOptions`.
 
-### Model tiers
+### Model set (Tilawa v6 Lite)
 
-| Tier | Model | Download | `tier: "auto"` picks it |
+| Component | Model | Download | Notes |
 |---|---|---|---|
-| `full` | `tilawa-v2-full-c16-l128-int8@1` | 67,805,289 bytes (67.8 MB) | Otherwise. Always on Node. |
-| `lite` | `tilawa-v2-lite-c16-l128-int8@1` | 24,684,101 bytes (24.7 MB) | Web: `navigator.deviceMemory` under 4, iPhone and iPad, or another mobile browser. React Native: always. |
+| Stream (`lite`) | `tilawa-v6-lite-int8@2` | 25,730,001 bytes (25.7 MB) | Default across web, Node, iOS, macOS, Android, React Native |
+| Verifier | `tilawa-v6-verifier-int8@2` | 13,692,713 bytes (13.7 MB) | Mandatory local acoustic verifier + calibrated confirmation gate |
+| Reference | `ref-v6-45.json` | 2,274,422 bytes (2.3 MB) | 45-token `tilawa-hafs-v6-45` losslessly packed Hafs Uthmani reference (`dict` + `packedAyahs`) |
 
-With `models: "v1"`, the tiers are the 1.0 models `spliced-clean@1-int8` (67,759,744 bytes) and `spliced-clean-lite@1-int8` (24,650,054 bytes), picked by the same rules. All four models check the same four error classes. See the [model card](model-card.md).
+See the [model card](model-card.md).
 
 ---
 
@@ -84,7 +84,7 @@ interface Tilawa {
 ```
 
 - **`startFreeRecitation(policy?)`**: a session for recitation from anywhere in the Quran. The tracker finds the place.
-- **`startMemorization({ surah, fromAyah, toAyah }, policy?)`**: a session for a declared passage. The tracker stays in it, `position.expected` is the word the reader should be on, and mistakes are judged against the passage. Throws a `RangeError` for an empty or reversed passage.
+- **`startMemorization({ surah, fromAyah, toAyah }, policy?)`**: a session for a declared passage. The tracker stays in it while the reader is inside it, `position.expected` is the word the reader should be on, and mistakes are judged against the passage. A reader who reads on past `toAyah` is still followed, and the next ayah or two are checked as part of the recitation: call `end()` at the passage's end, or ignore events whose `location` is past it. Throws a `RangeError` for an empty or reversed passage.
 - **`listen(session, options?)`**: web only. Opens the microphone and streams it into the session. On Node and React Native it rejects with `MicrophoneError("unavailable")`: push audio yourself.
 - **`capabilities`**: the `capabilities` event every session sends first.
 - **`model`**: `TilawaModelInfo` `{ id, version, sha256, tier, backend, fallbacks }`. `version`, `sha256` and `tier` are null for a passed-in model that isn't in the registry. `backend` is, for example, `onnxruntime-web/webgpu`. `fallbacks` says why each earlier web provider was skipped.
@@ -98,7 +98,7 @@ interface Tilawa {
 | `minConfidence` | `0.6` | Below this mean decoder confidence over a mistake's phonemes, it ends `uncertain` instead of `confirmed`. |
 | `countSelfCorrections` | `false` | Whether `resolved` mistakes (self-corrections, recovered skips) count in `session.mistakes()`. |
 | `evidenceMs` | one model frame (40 ms) | The tracker and checker read evidence in cells of this much audio on a fixed grid, so events don't depend on how you chunk audio. Leave it alone unless you know why. |
-| `pronunciation` | `false` | Pronunciation Mode (v3 models). `true` adds pronunciation and tajweed checks for aligned words. A `PronunciationConfig` accepts custom thresholds and a `classes` filter for pronunciation classes. See [Error classes](#checker). Added in 2.2. |
+| `pronunciation` | `false` | Pronunciation Mode (Tilawa v6). `true` adds pronunciation and tajweed checks for aligned words using the local acoustic verifier. A `PronunciationConfig` accepts a `classes` filter for pronunciation classes (`{ classes: [...] }`). See [Error classes](#checker). |
 
 `session.policy` is the resolved policy, with every default filled in (`ResolvedSessionPolicy`).
 
@@ -158,7 +158,7 @@ active ──end()──▶ ending ──(drained)──▶ ended
    └──────────────── dispose() from any state ───────────▶ disposed
 ```
 
-- **`pushAudio(samples, sampleRate)`**: mono float samples at any rate. Calls run one at a time in call order; you don't need to await them. Resolves with the events this audio produced (subscribers get the same events; the return value is a convenience for tests). Rejects with `SessionEndedError` once `end()` has started or after `dispose()`.
+- **`pushAudio(samples, sampleRate)`**: mono float samples at any rate. Calls run one at a time in call order; you don't need to await them. Sessions of one `Tilawa` share its model, and their calls are not queued against each other: when you feed several sessions at once, run their `pushAudio` and `end` calls one at a time. Resolves with the events this audio produced (subscribers get the same events; the return value is a convenience for tests). Rejects with `SessionEndedError` once `end()` has started or after `dispose()`.
 - **`end()`**: drains the audio still in the model and decides every open mistake, then the state becomes `ended`. Idempotent: every call returns the same promise. Rejects with `SessionEndedError` after `dispose()`.
 - **`dispose()`**: drops subscribers, audio taps and buffers, and rejects queued pushes with `SessionEndedError`. It doesn't release the model. `mistakes()` and `evidence()` return `[]` afterwards.
 - **Inference failure**: the failing `pushAudio` rejects with the runtime's error, and the session moves to `ended`. Later queued pushes reject with `SessionEndedError`.
@@ -195,14 +195,14 @@ Sent first to every subscriber.
 
 | Field | Type | Meaning |
 |---|---|---|
-| `modelVersion` | `string` | The model's id, for example `tilawa-v2-full-c16-l128-int8` (name kept from schema v1). |
+| `modelVersion` | `string` | The model's id, for example `tilawa-v6-lite-int8` (name kept from schema v1). |
 | `modelRelease` | `string?` | The model's registry version, for example `1`. Absent for an injected model outside the registry. |
-| `referenceVersion` | `string` | The reference, for example `ref-v3`. |
+| `referenceVersion` | `string` | The reference version: `ref-v6-45`. |
 | `supported` | `ErrorClass[]` | Error classes this model checks. In 1.0 and 2.0: `wrong_word`, `omitted_word`, `added_word`, `skipped_passage`. |
 | `unsupported` | `ErrorClass[]` | Every other class. Never emitted, except the pronunciation classes when `policy.pronunciation` is on. |
 | `sdkVersion?` | `string` | The SDK version, `SDK_VERSION`. Added in 1.0. |
 | `modelSha256?` | `string` | The model's sha256. Added in 1.0. |
-| `tier?` | `string` | `full` or `lite`. Added in 1.0. |
+| `tier?` | `string` | `lite` (the only tier in 3.0+). |
 | `backend?` | `string` | The ONNX backend, for example `onnxruntime-web/wasm`. Added in 1.0. |
 
 ### `position`
@@ -226,14 +226,18 @@ Where the reader is.
 
 | Field | Meaning |
 |---|---|
-| `word: WordRef` | The most recently recited word. |
-| `span: WordSpan` | `{ start, end }`: the words covered by the evidence so far. It can cross ayahs. |
+| `word: WordRef` | The tracker's current word for this candidate, at `span.end`. |
+| `span: WordSpan` | The matched range from `start` to `end`. It can cross ayahs. |
 | `confidence: number` | 0..1. |
 | `cost: number` | Weighted alignment cost per phoneme, for ranking. 0 is an exact match. |
 | `per: number` | Phoneme error rate against the span. |
 | `prefix?: "basmala"` | A leading basmala was recited before the span. |
 
 `WordRef` is `{ surah, ayah, word }`. All three are 1-based. `word` indexes the words of the ayah as the reference lists them (Uthmani text). The engine returns no display text.
+
+In a declared passage, the default `refinements.declaredStart` rule can lock on the first word when the opening is clear enough. With `refinements: { declaredStart: false }`, the tracker starts with a wider search that usually needs a match spanning at least two words. The first lock can then put the cursor at `1:1:3` while `span.start` is `1:1:1`.
+
+Use `word` to place the cursor and `span` to show the matched range. A position update can cover several words at once. Use [`checker` events](#checker) for decisions about mistakes.
 
 `ayahsRecited(events)` turns a list of events into the ayahs recited, in order: the best word of every `locked` position, with consecutive repeats of one ayah collapsed.
 
@@ -256,11 +260,11 @@ A possible mistake.
 Error classes (`ErrorClass` = `MemorizationErrorClass | PronunciationErrorClass`):
 
 - **Supported in 1.0 and 2.0** (`MEMORIZATION_CLASSES`): `wrong_word`, `omitted_word`, `added_word`, `skipped_passage`.
-- **Pronunciation Mode only** (`PronunciationErrorClass`, added in 2.2): `short_vowel` and the `consonant_*` pairs (a harakah or a letter heard as a neighbour), `consonant_other` (a swap outside those pairs: a word-initial و or ف read as the other, or a consonant whose replacement makes another word of the Quran), `missing_shadda`, `madd_natural` (an obligatory long madd, muttasil or lazim, held no longer than the reader's natural madd), and the tajweed classes `tafkheem`, `ghunna` and `qalqalah`. Sent only when the session's `policy.pronunciation` is on, with the v3 models. A natural madd cut short and a short vowel stretched are not judged. `capabilities` still lists these classes under `unsupported`, because it reports what the model checks by default.
+- **Pronunciation Mode only** (`PronunciationErrorClass`): `short_vowel`, `long_vowel`, `vowel_length`, the `consonant_*` pairs (a harakah or a letter heard as a neighbour), `consonant_other` (a consonant swap outside those pairs), `missing_shadda`, `madd_natural`, and the tajweed classes `tafkheem`, `ghunna` and `qalqalah`. Sent only when the session's `policy.pronunciation` is enabled.
 
 `ALL_CLASSES` lists every class.
 
-The **V5 word verifier** evaluates pronunciation on completed, aligned words. The memorization checker handles changes in the word sequence and can emit `wrong_word`, `omitted_word`, `added_word`, or `skipped_passage`. Consume those classes from the session's `checker` events in both free recitation and declared memorization, including with `pronunciation: true`. The pronunciation `classes` filter applies only to pronunciation events.
+The **Tilawa v6 local acoustic verifier** evaluates pronunciation on completed, aligned words and vets memorization candidates. The memorization checker handles changes in the word sequence and can emit `wrong_word`, `omitted_word`, `added_word`, or `skipped_passage`. Consume those classes from the session's `checker` events in both free recitation and declared memorization, including with `pronunciation: true`. The pronunciation `classes` filter applies only to pronunciation events.
 
 ---
 
@@ -293,20 +297,20 @@ Runtime-neutral: no Node built-ins, no ONNX Runtime import. Use it for types, or
 
 **Evidence** (types): `PhonemeEvidence` `{ inventory, frameMs, phonemes: DecodedPhoneme[], posteriors?: TopKPosteriors, decodedTo? }`, `DecodedPhoneme`, `TopKPosteriors`.
 
-**Reference**: `loadReferenceIndex(asset: ReferenceAsset | ReferenceAssetV3): ReferenceIndex`; types `ReferenceAsset` (`ref-v2`), `ReferenceAssetV3` (`ref-v3`), `ReferenceIndex`, `PhraseAsset`, `AyahRef` (`{ surah, ayah }`).
+**Reference**: `loadReferenceIndex(asset: ReferenceAsset | ReferenceAssetV6): ReferenceIndex`; types `ReferenceAsset`, `ReferenceAssetV6` (`ref-v6-45`), `ReferenceIndex`, `PhraseAsset`, `AyahRef` (`{ surah, ayah }`), `pageRange`.
 
 **Models**
 
-- `MODEL_REGISTRY: ModelRegistry`: the v2 tiers (the default), with relative `base` paths, sizes, sha256 and manifests.
-- `MODEL_REGISTRY_V1: ModelRegistry`: the 1.0 tiers (`spliced-clean`), served from `https://tilawa.dev/v1/`. Type `ModelSet` is `"v1" | "v2"`.
+- `MODEL_REGISTRY: ModelRegistry`: the Tilawa v6 Lite stream tier, mandatory verifier, and calibrated logistic gate, with relative `base` paths, sizes, sha256 and manifests.
 - `withBase(registry, base)`: the registry with every relative `base` resolved against `base`.
-- `fetchModel(options: FetchModelOptions): Promise<FetchedModel>`: downloads (or reads from `storage`) one tier's bytes. Checks length and sha256 on download; a cache hit is only length-checked. Deletes older versions of the same model id from `storage` once the new one is stored. Throws `ModelBudgetError` before downloading when the tier plus other cached tiers exceed `budgetBytes` (default `MODEL_BUDGET_BYTES`, 200 MiB), unless `allowOverBudget`.
+- `fetchModel` / `fetchV6Verifier`: download (or read from `storage`) stream/verifier bytes with length and SHA-256 verification.
+- `createV6StreamListener` / `createV6Verifier` / `evaluateV6Gate` / `defaultV6GateConfig`.
 - `memoryStorage(): ModelStorage`: an in-memory store.
 - `ortBackend(ort, model, name, sessionOptions?)`: wraps any ONNX Runtime module as an `InferenceBackend`.
 - `MODEL_BUDGET_BYTES`.
-- Types: `ModelRegistry`, `ModelTier`, `TierName` (`"full" | "lite"`), `ModelStorage` (`get`, `put`, `delete`, `keys`, all async), `FetchModelOptions`, `FetchedModel`, `LoadedModel`, `ModelManifest`, `InferenceBackend`, `Tensor`, `StateSpec`, `OrtModule`.
+- Types: `ModelRegistry`, `ModelTier`, `TierName` (`"lite"`), `ModelStorage`, `FetchModelOptions`, `FetchedModel`, `LoadedModel`, `ModelManifest`, `InferenceBackend`, `Tensor`, `StateSpec`, `OrtModule`, `V6GateConfig`, `V6GateFeatures`, `V6GateResult`, `V6DecisionClass`, `V6LogisticClassParams`.
 
-**Constants**: `DEFAULTS` (the defaults in the tables above, frozen), `REFERENCE` (the default models' reference: `{ version: "ref-v3", path, bytes, sha256 }`), `REFERENCES` (each model inventory's reference: `tilawa-atomic-v3` → `ref-v3`, `muaalem-v3_2-phonemes` → `ref-v2`), `SDK_VERSION`. Type `ReferenceFile` is the shape of a `REFERENCE` entry.
+**Constants**: `DEFAULTS` (frozen defaults pointing to `https://tilawa.dev/v6/`), `REFERENCE` (`{ version: "ref-v6-45", path: "reference/ref-v6-45.json", bytes: 2274422, sha256: "09d628ac59dde4dd5f2c6cb159a3019f1ac95761c012d2eea347991aadc8ee08" }`), `REFERENCES` (`tilawa-hafs-v6-45` → `ref-v6-45`), `SDK_VERSION`.
 
 **Errors**: see [Errors](#errors).
 
@@ -315,17 +319,17 @@ Runtime-neutral: no Node built-ins, no ONNX Runtime import. Use it for types, or
 - `createTilawa(options?: WebTilawaOptions)`.
 - `prepareMicrophone(): PreparedMicrophone`: call synchronously inside a tap handler. It creates and resumes an `AudioContext` and requests the microphone while the user gesture is fresh, which iOS Safari needs. Pass the result to `listen(session, { prepared })`. `PreparedMicrophone` is `{ context, stream, release() }`; call `release()` if you never call `listen()`. Throws `MicrophoneError` synchronously when there is no microphone API.
 - `startMicrophone(session, options?)`: what `tilawa.listen` calls.
-- `loadWebModel(options?: WebModelOptions)`: loads a tier with onnxruntime-web and warms it up. Options: `tier` (default `"full"`), `registry` (default `MODEL_REGISTRY`, the v2 tiers, whose relative paths resolve against the page; use `withBase`, or `MODEL_REGISTRY_V1` for a 1.0 tier), `storage` (default `cacheStorage()`), `providers`, `threads`, `wasmPaths`, `allowOverBudget`, `onProgress(loaded, total)`. Resolves with the `LoadedModel` plus `fromCache` and `fallbacks`.
+- `loadWebModel(options?: WebModelOptions)`: loads the v6 Lite stream + verifier with `onnxruntime-web` and warms them up. Options: `tier` (default `"lite"`), `registry` (default `MODEL_REGISTRY`), `storage` (default `cacheStorage()`), `providers`, `threads`, `wasmPaths`, `allowOverBudget`, `onProgress(loaded, total)`. Resolves with the `LoadedModel` plus `fromCache` and `fallbacks`.
 - `cacheStorage(name = "tilawa-models"): ModelStorage`: the Cache API store `createTilawa` uses.
 - `decodeWav(bytes: Uint8Array): { sampleRate, samples }`: PCM WAV (8/16/24/32-bit integer or 32-bit float) to mono floats.
 - Types: `WebTilawaOptions`, `WebModelOptions`, `WebProvider`, `PreparedMicrophone`, and the shared `Tilawa`, `TilawaOptions`, `TilawaModelInfo`, `LoadProgress`, `Microphone`, `MicrophoneOptions`.
 
 ## `@tilawa/core/node`
 
-- `createTilawa(options?: NodeTilawaOptions)`. The reference (`ref-v3.json`, or `ref-v2.json` for a 1.0 model) is read from the package; only the model is downloaded.
+- `createTilawa(options?: NodeTilawaOptions)`. The reference (`ref-v6-45.json`) is read from the package; stream and verifier models are downloaded into `cacheDir`.
 - `readWav(path): Promise<{ sampleRate, samples }>` and `decodeWav(bytes)`.
 - `loadNodeModel(dir, { threads? }): Promise<LoadedModel>`: loads `manifest.json` and its ONNX file from a directory.
-- `loadNodeTier({ tier, cacheDir, registry?, threads?, ... })`: downloads a registry tier into `cacheDir` on first use, then loads it. `registry` defaults to `MODEL_REGISTRY` (v2).
+- `loadNodeTier({ tier, cacheDir, registry?, threads?, ... })`: downloads a registry tier into `cacheDir` on first use, then loads it. `registry` defaults to `MODEL_REGISTRY` (v6).
 - `fsStorage(dir): ModelStorage`: files under `dir`, one per versioned key (`<id>@<version>/model.onnx`).
 - Types: `NodeTilawaOptions`, and the shared `Tilawa`, `TilawaOptions`, `TilawaModelInfo`, `LoadProgress`, `Microphone`, `MicrophoneOptions`.
 
@@ -336,7 +340,7 @@ Runtime-neutral: no Node built-ins, no ONNX Runtime import. Use it for types, or
 - `createTilawa(options?: NativeTilawaOptions)`. There is no microphone helper: record with your own module and call `session.pushAudio(samples, sampleRate)`. The default storage is in memory, so pass a persistent `storage` (and `pathOf`) or the model downloads on every launch. Without WebCrypto, downloads are length-checked only.
 - `NativeModelStorage`: a `ModelStorage` with an optional `size(key): Promise<number | null>`. With `size` and `pathOf`, a cached model whose size matches loads from its file path, without its bytes crossing into JS.
 - Building `onnxruntime-react-native` 1.24.3 on React Native 0.88, Gradle 9 or Expo needs four fixes: see [Support → Building onnxruntime-react-native](support.md#building-onnxruntime-react-native-1243).
-- `loadNativeModel(options: NativeModelOptions)`: `{ storage, tier?, registry?, pathOf?, providers?, threads?, allowOverBudget?, onProgress? }`. `registry` defaults to `MODEL_REGISTRY` (v2). `providers` defaults to `["cpu"]`; for example `["coreml", "cpu"]` on iOS or `["nnapi", "cpu"]` on Android.
+- `loadNativeModel(options: NativeModelOptions)`: `{ storage, tier?, registry?, pathOf?, providers?, threads?, allowOverBudget?, onProgress? }`. `registry` defaults to `MODEL_REGISTRY` (v6). `providers` defaults to `["cpu"]`; for example `["coreml", "cpu"]` on iOS or `["nnapi", "cpu"]` on Android.
 - Types: `NativeTilawaOptions`, `NativeModelOptions`, `NativeModelStorage`, and the shared `Tilawa`, `TilawaOptions`, `TilawaModelInfo`, `LoadProgress`.
 
 ## `@tilawa/core/embedded`
@@ -363,11 +367,10 @@ Plain JSON files, for bundling and self-hosting.
 
 | File | Size | sha256 |
 |---|---|---|
-| `@tilawa/core/assets/ref-v3.json` | 8,517,218 bytes | `e99a307aec4fd5d5d5bf8f3ad0d9dcb7f6f92c92f3e98c56a0ece874482d1c37` |
-| `@tilawa/core/assets/ref-v2.json` | 4,749,281 bytes | `f236384ea91e81ad554ba2777bc4073c3ff41e34120343a8a474571c577b7727` |
+| `@tilawa/core/assets/ref-v6-45.json` | 2,274,422 bytes | `09d628ac59dde4dd5f2c6cb159a3019f1ac95761c012d2eea347991aadc8ee08` |
 | `@tilawa/core/assets/phrases-v1.json` | 1,452 bytes | `0277d8dd78d6042795c1332b5a322d08eb71e262a79ce8887b6d66b08c53f688` |
 
-`ref-v3.json` is the Quran reference for the v2 models (inventory `tilawa-atomic-v3`), and `ref-v2.json` for the 1.0 models. Both are Hafs, Uthmani text from Tanzil, phonemized with quran-transcript 0.6.4, with the same word segmentation. `phrases-v1.json` is bundled into the SDK already.
+`ref-v6-45.json` is the Quran reference for Tilawa v6 (inventory `tilawa-hafs-v6-45`, 45 tokens, Hafs Uthmani text from Tanzil). `phrases-v1.json` is bundled into the SDK already.
 
 ---
 
@@ -382,7 +385,7 @@ Each part is versioned on its own:
 | Reference | `ref-vN` | A new reference is a new file name. A model's phoneme inventory must match its reference. |
 | Events | the `v` field (`EVENT_SCHEMA_VERSION`) | `1` in 1.x and 2.x. New optional fields may be added. |
 | Report | `schema: "tilawa.report/1"` | Readers reject an unknown major. New optional fields may be added (`tilawa.report/1.<minor>` is accepted). |
-| Asset URLs | the `/v2/` path prefix (`/v1/` for the 1.0 models) | Files are immutable and never overwritten: `Cache-Control: public, max-age=31536000, immutable`. |
+| Asset URLs | the `/v6/` path prefix | Files are immutable and never overwritten: `Cache-Control: public, max-age=31536000, immutable`. |
 
 What counts as additive: new exports, new optional options, new optional event or report fields, new values in `unsupported`. Handle unknown fields and unknown future error classes gracefully.
 

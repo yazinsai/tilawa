@@ -3,6 +3,7 @@ package dev.tilawa
 import android.content.Context
 import java.io.File
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
@@ -12,11 +13,9 @@ import org.json.JSONObject
 
 /** `createTilawa`'s options (docs/api.md). */
 data class TilawaOptions(
-    /** `"auto"` (lite, on phones), `"lite"` or `"full"`. */
+    /** `"auto"` (lite) or `"lite"`. */
     val tier: String = "auto",
-    /** `"v3"` (default), `"v2"` or `"v1"`. Null takes @tilawa/core's default. */
-    val models: String? = null,
-    /** Where models and the reference are fetched from. Default `https://tilawa.dev/v3/`. */
+    /** Where models and the reference are fetched from. Default `https://tilawa.dev/v6/`. */
     val assetBase: String? = null,
     /** ONNX Runtime intra-op threads. Default 1. */
     val threads: Int? = null,
@@ -44,7 +43,7 @@ data class SessionPolicy(
     val minConfidence: Double? = null,
     val countSelfCorrections: Boolean? = null,
     val evidenceMs: Int? = null,
-    /** Opt-in Pronunciation Mode (v3 models). Null is off. */
+    /** Opt-in Pronunciation Mode (Tilawa v6). Null is off. */
     val pronunciation: Pronunciation? = null,
     /** Fields a later engine adds, passed through as JSON. */
     val extra: Map<String, Any?> = emptyMap(),
@@ -117,12 +116,14 @@ class Tilawa private constructor(
             .also { engine.sessions[it.id] = it }
     }
 
-    /** Ends every session and releases the model. Idempotent. */
+    /** Ends every session and releases the model, to the end even when the caller is cancelled. Idempotent. */
     suspend fun dispose() {
         if (disposed) return
         disposed = true
-        engine.call("dispose")
-        engine.close()
+        withContext(NonCancellable) {
+            engine.call("dispose")
+            engine.close()
+        }
     }
 
     companion object {
@@ -163,7 +164,7 @@ class Tilawa private constructor(
             val engine = Engine(cacheDir, store, options.onProgress)
             try {
                 engine.boot(bundle)
-                val o = JSONObject(options.extra).put("tier", options.tier).putOpt("models", options.models).put("recordEvidence", options.recordEvidence)
+                val o = JSONObject(options.extra).put("tier", if (options.tier == "auto") "lite" else options.tier).put("recordEvidence", options.recordEvidence)
                     .putOpt("assetBase", options.assetBase).putOpt("threads", options.threads).putOpt("providers", options.providers?.let(::JSONArray))
                 if (!options.telemetry) o.put("telemetry", false)
                 val (model, capabilities) = engine.call("create", JSONObject().put("options", o).put("app", app).putOpt("platform", options.telemetryPlatform))

@@ -15,6 +15,7 @@ import java.util.concurrent.Executors
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
@@ -118,8 +119,11 @@ internal class Engine(
         js.call("__tilawa", JSONObject().put("id", 0).put("op", op).put("arg", arg).toString(), pcm)
     }
 
-    /** Frees the runtime once queued work has run, failing calls still waiting. The engine's own dispose should run first. */
-    suspend fun close() {
+    /**
+     * Frees the runtime once queued work has run, failing calls still waiting. The engine's own dispose should run first.
+     * Runs to its end in a cancelled coroutine too: a cancelled `create` closes its engine from there.
+     */
+    suspend fun close() = withContext(NonCancellable) {
         withContext(thread) {
             closed = true
             val disposed = TilawaException("SessionEndedError", "Tilawa is disposed")

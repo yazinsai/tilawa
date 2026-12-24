@@ -1,8 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
-import { SDK_VERSION, SessionEndedError } from "../src/index.js";
-import type { EngineEvent } from "../src/index.js";
+import { loadReferenceIndex, SDK_VERSION, SessionEndedError } from "../src/index.js";
+import type { EngineEvent, PositionEvent, ReferenceAssetV6, SessionPolicy } from "../src/index.js";
 import { loadNodeModel } from "../src/node.js";
-import { tinyDir, tinyTilawa, wav } from "./helpers.js";
+import { syntheticFixture } from "./fixtures/synthetic.js";
+import { asset, tinyTilawa, tinyV6Dir, wav } from "./helpers.js";
 
 const tilawa = await tinyTilawa();
 const clip = await wav();
@@ -59,7 +60,7 @@ describe("session lifecycle (contract §3)", () => {
     s.subscribe((e) => seen.push(e));
     expect(seen).toHaveLength(1);
     expect(seen[0]).toMatchObject({
-      type: "capabilities", v: 1, modelVersion: "tiny-random", referenceVersion: "ref-v2", sdkVersion: SDK_VERSION, backend: "onnxruntime-node",
+      type: "capabilities", v: 1, modelVersion: "tiny-v6-random", referenceVersion: "ref-v6-45", sdkVersion: SDK_VERSION, backend: "onnxruntime-node",
     });
     expect(tilawa.capabilities).toEqual(seen[0]);
     s.dispose();
@@ -74,6 +75,33 @@ describe("session lifecycle (contract §3)", () => {
     expect(s.mode).toBe("memorization");
     expect(s.passage).toMatchObject({ surah: 18, fromAyah: 60, toAyah: 70, from: { surah: 18, ayah: 60, word: 1 } });
     expect(tilawa.startFreeRecitation().passage).toBeNull();
+  });
+
+  it("locks on a declared opening word by default and distinguishes the wider search's cursor from its span start", async () => {
+    const t = await tinyTilawa();
+    const passage = { surah: 1, fromAyah: 1, toAyah: 7 };
+    const opening = { surah: 1, ayah: 1, word: 1 };
+    const index = loadReferenceIndex(asset<ReferenceAssetV6>("ref-v6-45.json"));
+    const { evidence } = syntheticFixture(index, {
+      id: "declared-opening", from: opening, to: { surah: 1, ayah: 2, word: 4 },
+    });
+    const firstLock = (policy?: SessionPolicy) => {
+      const s = t.startMemorization(passage, policy);
+      const events = [...evidence.flatMap((chunk) => s.pushEvidence(chunk)), ...s.endEvidence()];
+      s.dispose();
+      return events.find((e): e is PositionEvent => e.type === "position" && e.state === "locked")?.observed[0];
+    };
+
+    try {
+      expect(firstLock()).toMatchObject({ word: opening, span: { start: opening, end: opening } });
+      const widerSearch = firstLock({ refinements: { declaredStart: false } });
+      expect(widerSearch?.word).toMatchObject({ surah: 1, ayah: 1 });
+      expect(widerSearch?.word.word).toBeGreaterThan(opening.word);
+      expect(widerSearch?.span.start).toEqual(opening);
+      expect(widerSearch?.span.end).toEqual(widerSearch?.word);
+    } finally {
+      await t.dispose();
+    }
   });
 
   it("dispose() drops subscribers and rejects queued pushes", async () => {
@@ -99,7 +127,7 @@ describe("session lifecycle (contract §3)", () => {
 
   it("an inference failure rejects that push with the backend error and ends the session", async () => {
     const err = new Error("backend exploded");
-    const loaded = await loadNodeModel(tinyDir);
+    const loaded = await loadNodeModel(tinyV6Dir);
     await loaded.backend.release();
     loaded.backend = { name: "broken", run: async () => { throw err; }, release: async () => {} };
     const broken = await tinyTilawa({ model: loaded });

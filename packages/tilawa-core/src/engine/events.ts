@@ -83,7 +83,7 @@ export interface PositionEvent {
   withdrawn?: WordRef[];
   /** Present only when the tracker was created with `trace: true`. */
   trace?: TrackerTrace;
-  /** Tilawa-v2, while `ambiguous`: the competing hypotheses retained, best first. */
+  /** While `ambiguous`: the competing hypotheses retained, best first. */
   hypotheses?: PositionCandidate[];
 }
 
@@ -104,6 +104,8 @@ export type PronunciationErrorClass =
   | "consonant_zha_dhal"
   | "consonant_kha_ha"
   | "consonant_shin_sin"
+  /** A consonant swap outside the pairs above (و/ف, or any that makes another word of the reference). */
+  | "consonant_other"
   | "missing_shadda"
   | "madd_natural"
   | "tafkheem"
@@ -148,7 +150,7 @@ export interface CheckerEvent {
   observed?: string;
   confidence: number;
   /**
-   * Occurrence-aware checker (Tilawa-v2): which recitation of this word the decision belongs to, from 1. Absent
+   * Occurrence-aware checker: which recitation of this word the decision belongs to, from 1. Absent
    * unless the checker tracks occurrences.
    */
   occurrence?: number;

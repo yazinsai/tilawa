@@ -55,9 +55,9 @@ print(try await session.mistakes())
 await tilawa.dispose()
 ```
 
-`startMemorization(Passage(surah: 18, fromAyah: 60, toAyah: 70), policy: SessionPolicy(confirm: .nextWord))` starts a session for a declared passage. `SessionPolicy(pronunciation: .all)` (or `.only(["madd_natural"])`) turns on Pronunciation Mode. The engine returns positions, not text. Show words from your own Quran text. The reference the SDK downloads, `<cacheDirectory>/reference/ref-v3.json`, lists each ayah's Uthmani words under `ayahs[].w`, as the example app does.
+`startMemorization(Passage(surah: 18, fromAyah: 60, toAyah: 70), policy: SessionPolicy(confirm: .nextWord))` starts a session for a declared passage. `SessionPolicy(pronunciation: .all)` (or `.only(["madd_natural"])`) turns on Pronunciation Mode. The engine returns positions, not text. Show words from your own Quran text. The reference the SDK downloads, `<cacheDirectory>/reference/ref-v6-45.json`, stores each ayah's Uthmani words in a compact dictionary (`dict` + `packedAyahs`), as the example app reads.
 
-`tier: .auto` (the default) loads the `lite` model on iPhone and iPad and `full` (68 MB) on a Mac.
+`tier: .auto` (the default) loads Tilawa v6 `lite` (41.7 MB total: 25.7 MB streaming model + 13.7 MB verifier + 2.3 MB packed reference) on iOS and macOS.
 
 ## Your own audio
 
@@ -126,19 +126,20 @@ let tilawa = try await Tilawa.create(TilawaOptions(telemetry: false))
 
 A session's start is sent as it starts, so a session cut off mid-way still counts.
 
+The package carries a privacy manifest (`PrivacyInfo.xcprivacy`) that declares its use of `UserDefaults` (reason `CA92.1`), so Xcode's privacy report and App Store Connect pick it up.
+
 ## Options
 
 | `TilawaOptions` | Default | Meaning |
 |---|---|---|
-| `tier` | `.auto` | `.lite`, `.full`, or `.auto` (lite on iPhone and iPad, full on a Mac). |
-| `models` | `"v3"` | `"v2"` loads the 2.0 models, `"v1"` the 1.0 models. |
-| `assetBase` | `https://tilawa.dev/v3/` | A mirror for the models and the reference. |
+| `tier` | `.auto` | `.lite` or `.auto` (both resolve to Tilawa v6 `lite` in 3.0+). |
+| `assetBase` | `https://tilawa.dev/v6/` | A mirror for the models and the reference. |
 | `threads` | `1` | ONNX Runtime intra-op threads. |
 | `recordEvidence` | `false` | Keep each session's phoneme evidence for `session.evidenceJSON()`. |
 | `telemetry` | `true` | See [Telemetry](#telemetry). |
 | `telemetryPlatform` | `ios` / `macos` | The platform telemetry reports. A wrapper names itself: the Flutter plugin sends `flutter-ios` and `flutter-macos`. |
 | `cacheDirectory` | `Caches/tilawa` | Where the model and the reference are kept. iOS can clear it under storage pressure, and the SDK then downloads them again. |
-| `modelDirectory` | none | A model outside the registry: a directory with `manifest.json` and its `.onnx` file, read in place. |
+| `modelDirectory` | none | A local v6 model directory containing `manifest.json`, `model.onnx`, `verifier.onnx`, and `verifier-manifest.json` (plus optional `gate.json`), read in place. |
 | `onProgress` | none | Download progress for the model and the reference, called on a background thread. |
 
 ## How it works

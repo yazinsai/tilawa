@@ -6,7 +6,7 @@ import { syntheticFixture } from "../fixtures/synthetic.js";
 import type { Edit } from "../fixtures/synthetic.js";
 import type { WordRef } from "../../src/engine/events.js";
 
-const index = loadReferenceIndex(JSON.parse(readFileSync(new URL("../../assets/ref-v2.json", import.meta.url), "utf8")));
+const index = loadReferenceIndex(JSON.parse(readFileSync(new URL("../../assets/ref-v6-45.json", import.meta.url), "utf8")));
 const w = (surah: number, ayah: number, word: number): WordRef => ({ surah, ayah, word });
 const key = (r: WordRef) => `${r.surah}:${r.ayah}:${r.word}`;
 const find = (r: WordRef) => index.words.find(x => key(x) === key(r))!;

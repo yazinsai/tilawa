@@ -7,6 +7,7 @@ import type {
 import { isAssertable, replayChecked, syntheticFixture, withPosteriors } from "../src/fixtures/index.js";
 import type { Edit, Fixture } from "../src/fixtures/index.js";
 import { alignSubstring } from "../src/fuzzy.js";
+import { fatihaMeta } from "../src/reference.js";
 
 const asset: ReferenceAsset = JSON.parse(readFileSync(new URL("../assets/ref-v2.json", import.meta.url), "utf8"));
 const phrases: PhraseAsset = JSON.parse(readFileSync(new URL("../assets/phrases-v1.json", import.meta.url), "utf8"));
@@ -235,6 +236,110 @@ describe("confirm delay", () => {
   it("or confirms at the next word's onset", () => {
     // Three phonemes into the next word, at 60 ms each.
     expect(timing({ policy: { confirm: { after: "next-word" } } })).toBeLessThan(500);
+  });
+});
+
+describe("configurable omission confirmation", () => {
+  const passage = { from, to: w(2, 257, 5) };
+  const omit = (start: WordRef, end = start) => syntheticFixture(index, {
+    id: "confirm-omission",
+    ...passage,
+    edits: [{ kind: "del", at: at(start), count: at(end) + text(end).length - at(start) }],
+    chunkSize: 2,
+  });
+  const word = omit(target);
+  const span = omit(w(2, 255, 30), w(2, 255, 39));
+  const check = (fixture: Fixture, policy?: CheckerOptions["policy"]) =>
+    replayChecked(index, fixture, { mode: "memorization", passage }, { passage, policy });
+
+  it.each([
+    { fixture: word, errorClass: "omitted_word", location: target },
+    { fixture: span, errorClass: "skipped_passage", location: w(2, 255, 30) },
+  ])("confirms a sure $errorClass earlier with the option", ({ fixture, errorClass, location }) => {
+    const normal = confirmed(check(fixture))[0];
+    const early = confirmed(check(fixture, {
+      confirmOmission: { afterWords: 2 },
+      refinements: { omissionDue: false },
+    }))[0];
+    expect(normal).toMatchObject({ errorClass, location });
+    expect(early).toMatchObject({ errorClass, location });
+    expect(early.timeMs).toBeLessThan(normal.timeMs);
+  });
+
+  it("keeps the usual due signal and fallback deadline for a large word count", () => {
+    const normal = check(word);
+    expect(normal).toContainEqual(expect.objectContaining({ state: "suspected", due: true }));
+    expect(check(word, { confirmOmission: { afterWords: Number.MAX_SAFE_INTEGER } })).toEqual(normal);
+  });
+
+  it("keeps a confirmed skip when the reciter repairs it after the earlier deadline", () => {
+    const start = w(2, 255, 22);
+    const resumed = syntheticFixture(index, {
+      id: "repair-omission", ...passage, chunkSize: 2,
+      edits: [
+        { kind: "repeat", from: at(start), to: at(w(2, 255, 27)) },
+        { kind: "del", at: at(start), count: at(w(2, 255, 25)) - at(start) },
+      ],
+    });
+    expect(check(resumed)).toContainEqual(expect.objectContaining({
+      state: "resolved", errorClass: "skipped_passage", location: start,
+    }));
+    expect(confirmed(check(resumed, { confirmOmission: { afterWords: 2 } }))).toContainEqual(expect.objectContaining({
+      state: "confirmed", errorClass: "skipped_passage", location: start,
+    }));
+  });
+
+  it("leaves free recitation on the default confirmation rule", () => {
+    expect(replayChecked(index, span, {}, { policy: { confirmOmission: { afterWords: 2 } } }))
+      .toEqual(replayChecked(index, span));
+  });
+
+  it("rejects invalid word counts", () => {
+    for (const afterWords of [0, -1, 1.5, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1]) {
+      expect(() => createChecker(index, { policy: { confirmOmission: { afterWords } } })).toThrow(RangeError);
+    }
+  });
+});
+
+describe("configurable omission confirmation across surahs", () => {
+  // 112:1 to the end of An-Nas, with the basmala a reciter says before 113 and 114.
+  const start = w(112, 1, 1);
+  const lastOf = (surah: number, ayah: number) =>
+    w(surah, ayah, index.words.filter((x) => x.surah === surah && x.ayah === ayah && x.end > x.start).at(-1)!.word);
+  const passage = { from: start, to: lastOf(114, 6) };
+  const pos = (r: WordRef) => find(r).start - find(start).start;
+  const { basmala } = fatihaMeta(index);
+  const take = (dropped?: [WordRef, WordRef]) => {
+    const fixture = syntheticFixture(index, {
+      id: "cross-surah-basmala", ...passage, chunkSize: 2,
+      edits: [
+        { kind: "ins", at: pos(w(113, 1, 1)), text: basmala },
+        { kind: "ins", at: pos(w(114, 1, 1)), text: basmala },
+        ...(dropped ? [{ kind: "del", at: pos(dropped[0]), count: pos(dropped[1]) + text(dropped[1]).length - pos(dropped[0]) } as Edit] : []),
+      ],
+    });
+    return { ...fixture, evidence: fixture.evidence.map((e) => withPosteriors(index, e)) };
+  };
+  const check = (fixture: Fixture, policy?: CheckerOptions["policy"]) =>
+    replayChecked(index, fixture, { mode: "memorization", passage, phrases }, { passage, phrases, policy });
+  const early = { confirmOmission: { afterWords: 2 } };
+
+  it("does not confirm a skip while the basmala before An-Nas is heard", () => {
+    const clean = take();
+    expect(confirmed(check(clean))).toEqual([]);
+    expect(confirmed(check(clean, early))).toEqual([]);
+  });
+
+  it.each([
+    { name: "113:2", dropped: [w(113, 2, 1), lastOf(113, 2)] as [WordRef, WordRef], errorClass: "skipped_passage" },
+    { name: "the last word of 114:1", dropped: [lastOf(114, 1), lastOf(114, 1)] as [WordRef, WordRef], errorClass: "omitted_word" },
+  ])("still confirms $name left out earlier, and nothing else", ({ dropped, errorClass }) => {
+    const fixture = take(dropped);
+    const normal = confirmed(check(fixture));
+    const fast = confirmed(check(fixture, early));
+    expect(fast).toEqual([expect.objectContaining({ errorClass, location: dropped[0] })]);
+    expect(summary(fast)).toEqual(summary(normal));
+    expect(fast[0].timeMs).toBeLessThan(normal[0].timeMs);
   });
 });
 
