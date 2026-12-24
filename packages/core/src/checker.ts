@@ -151,6 +151,13 @@ export interface CompletedPronunciationWord {
   occurrence: number;
   /** Internal short vowels whose deletion the early acoustic head prefers to every vowel realization. */
   internalVowelDrops?: readonly { position: number; llr: number }[];
+  /**
+   * Nats by which the early acoustic head prefers `heard` to the word as written, over the word's own frames; null once
+   * those frames are gone, or without that head. It leans on the text less than the final head does.
+   */
+  earlyGain?: (heard: string) => number | null;
+  /** No word was heard before this one: the recording may have opened inside it. */
+  opensTake?: boolean;
   isExactForm: (heard: string) => boolean;
 }
 
@@ -3238,6 +3245,14 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
         pendingPronWords.push({
           wi, prevWi, nextWi, cropStartFrame40, cropEndFrame40, confidence, boundary, occurrence,
           internalVowelDrops: internalVowelDrops(wi, f0, f1),
+          ...(heads.hasInter1 && {
+            earlyGain: (heard: string) => {
+              const nll = (text: string) => heads.inter1Nll([...text].map((p) => tokenId.get(p) ?? 0), f0, f1);
+              const written = nll(ref.slice(words[wi].start, words[wi].end)), said = nll(heard);
+              return written === null || said === null || !Number.isFinite(said) ? null : written - said;
+            },
+          }),
+          ...(wi === wordSpans.keys().next().value && { opensTake: true }),
           isExactForm: (heard: string) => lexical.isExactForm(wi, heard),
         });
       }

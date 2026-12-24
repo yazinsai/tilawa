@@ -104,7 +104,7 @@ export type PronunciationErrorClass =
   | "consonant_zha_dhal"
   | "consonant_kha_ha"
   | "consonant_shin_sin"
-  /** A consonant swap outside the pairs above (و/ف, or any that makes another word of the reference). */
+  /** A consonant swap outside the pairs above, or a consonant left out: `observed` spells the word as heard. */
   | "consonant_other"
   | "missing_shadda"
   | "madd_natural"

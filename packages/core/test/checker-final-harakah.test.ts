@@ -48,18 +48,30 @@ describe("early acoustic evidence for the V5 word verifier", () => {
     checker.end();
     const site = checker.drainPronunciationWords().find(s => s.wi === wi);
     expect(site).toBeDefined();
-    return site?.internalVowelDrops;
+    return site!;
   }
 
   it("separates silence at an internal vowel from a vowel substitution", () => {
-    expect(evidence("")).toMatchObject([{ position: 3, llr: expect.any(Number) }]);
-    for (const vowel of "aiuAIU") expect(evidence(vowel)).toBeUndefined();
+    expect(evidence("").internalVowelDrops).toMatchObject([{ position: 3, llr: expect.any(Number) }]);
+    for (const vowel of "aiuAIU") expect(evidence(vowel).internalVowelDrops).toBeUndefined();
+  });
+
+  it("offers its opinion of another spelling with each word: for what it heard, against what it did not", () => {
+    const word = wordOf(ref(104, 2, 2)), written = idx.phonemes.slice(word.start, word.end), at = 4;
+    const swapped = written.slice(0, at) + "ف" + written.slice(at + 1);
+    expect(evidence("ف", ref(104, 2, 2), at).earlyGain!(swapped)).toBeGreaterThan(3);
+    expect(evidence(written[at], ref(104, 2, 2), at).earlyGain!(swapped)).toBeLessThan(-3);
+  });
+
+  it("marks the word that opens the take, and no other", () => {
+    expect(evidence("", ref(104, 2, 1)).opensTake).toBe(true);
+    expect(evidence("").opensTake).toBeUndefined();
   });
 
   it("leaves endings, geminates and long-vowel contexts alone", () => {
-    expect(evidence("", ref(104, 2, 2), 5)).toBeUndefined();
-    expect(evidence("", ref(79, 41, 1))).toBeUndefined();
-    expect(evidence("", ref(18, 61, 2))).toBeUndefined();
+    expect(evidence("", ref(104, 2, 2), 5).internalVowelDrops).toBeUndefined();
+    expect(evidence("", ref(79, 41, 1)).internalVowelDrops).toBeUndefined();
+    expect(evidence("", ref(18, 61, 2)).internalVowelDrops).toBeUndefined();
   });
 });
 

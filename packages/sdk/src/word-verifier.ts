@@ -58,6 +58,18 @@ const MIN_LOCAL_DROP_LLR = 2; // require local support even when the early head 
 /** Nats by which a word with one consonant replaced must beat the word as written. */
 const WAW_FA_NEED = 5;
 const ATTESTED_SWAP_NEED = 9;
+/**
+ * A letter replaced or left out, outside the readings above. So many spellings are tried that one can beat a badly cut
+ * word without being what was said. So it must win by `LETTER_NEED` nats, read cleanly (cost `LETTER_FIT` at most), and
+ * the tracker's early head, which hears the word separately, must prefer it too, by `LETTER_EARLY`. A letter left out
+ * takes its vowel with it, and hurried or badly cut speech loses a syllable too: that needs `LEFT_OUT_NEED`.
+ */
+const LETTER_NEED = 8;
+const LEFT_OUT_NEED = 15;
+const LETTER_FIT = 10;
+const LETTER_EARLY = 3;
+/** The glide a vowel runs into without a seam. */
+const GLIDE_AFTER: Record<string, string> = { i: "ي", I: "ي", u: "و", U: "و" };
 
 const CONSONANTS = [..."ءبتثجحخدذرزسشصضطظعغفقكلمنهوي"];
 const SHORT_VOWELS = new Set(["a", "i", "u"]);
@@ -242,6 +254,55 @@ function consonantSwaps(index: ReferenceIndex, word: string): ConsonantSwap[] {
   return swaps;
 }
 
+/** The two forms of ن, so a doubled letter is known across an assimilation. */
+const plain = (ch: string) => (ch === "ں" ? "ن" : ch);
+
+/**
+ * One consonant of `word` replaced by any other, or left out with its vowel, that the audio spells better than the word
+ * as written. `nll` prices a spelling among the neighbours the crop holds, `peak` is a letter's best log-probability in
+ * the crop, and `agrees` says whether a spelling stands as a mistake. Before a pause the crop can end inside the last
+ * syllable: its consonant is not judged, nor is the one before it called left out. Nor is a letter at either end of the
+ * word, one beside its like, where one spike can stand for both, or one that blends into the vowel before it: a hamza,
+ * or a glide after its own. When the word opens the take, the recording can have started inside it: no letter of it is
+ * called left out.
+ */
+function letterSlip(
+  word: string,
+  alone: string,
+  opensTake: boolean,
+  pausedAfter: boolean,
+  need: number,
+  leftOutNeed: number,
+  nll: (spelling: string) => number,
+  peak: (letter: string) => number,
+  agrees: (spelling: string) => boolean,
+): { llr: number; observed: string } | null {
+  const written = nll(word);
+  if (!Number.isFinite(written) || written < need) return null;
+  const at = [...word].flatMap((ch, i) => (ALL_VOWELS.has(ch) ? [] : [i]));
+  const heard = CONSONANTS.filter((letter) => peak(letter) >= -LETTER_FIT);
+  let best: { llr: number; observed: string } | null = null;
+  const consider = (observed: string, needed: number) => {
+    const cost = nll(observed), llr = written - cost;
+    if (cost <= LETTER_FIT && llr >= needed && llr > (best?.llr ?? 0) && agrees(observed)) best = { llr, observed };
+  };
+  at.forEach((i, n) => {
+    const ch = word[i], last = n === at.length - 1;
+    if (!CONSONANTS.includes(ch) || (last && pausedAfter)) return;
+    if ([at[n - 1], at[n + 1]].some((k) => k !== undefined && plain(word[k]) === ch)) return;
+    const before = word.slice(0, i), after = word.slice(i + 1);
+    for (const letter of heard) {
+      // Said on its own, the word may have this letter, where its edge no longer merges with a neighbour.
+      if (letter === ch || confusionClass(ch, letter) || alone[i] === letter || alone[i - word.length + alone.length] === letter) continue;
+      consider(before + letter + after, need);
+    }
+    const blends = ch === "ء" || ch === GLIDE_AFTER[word[i - 1]];
+    const inner = !opensTake && n > 0 && n < at.length - (pausedAfter ? 2 : 1);
+    if (inner && !blends && ALL_VOWELS.has(after[0])) consider(before + after.slice(1), leftOutNeed);
+  });
+  return best;
+}
+
 /** Creates a runtime-neutral Tilawa v5 LocalWordMicroscope verifier over any ONNX `InferenceBackend`. */
 export function createWordVerifier(spec: WordVerifierSpec, backend: InferenceBackend): WordVerifier {
   const charToId = new Map<string, number>();
@@ -375,6 +436,33 @@ export function createWordVerifier(spec: WordVerifierSpec, backend: InferenceBac
           bestOver = llr - need;
           bestSlip = { llr, errorClass: "consonant_other", observed: swap.word };
         }
+      }
+      // Any other consonant replaced, or one left out: what was said need not be a word of the reference.
+      const { earlyGain } = site, letterNeed = cfg.slipNeed ?? LETTER_NEED;
+      if (!bestSlip && earlyGain && (!cfg.classes || cfg.classes.includes("consonant_other"))) {
+        const row = (t: number) => logProbs.subarray(t * VOCAB_SIZE, (t + 1) * VOCAB_SIZE);
+        const price = (before: string, word: string, after: string) => ctcNll(row, encodeWord(before + word + after)!, 0, t20);
+        // The crop can hold only part of the neighbours: keep the part that suits the word as written best.
+        let before = prevText, after = nextText, written = ctcNll(row, ids, 0, t20);
+        const trim = (pre: string, post: string) => {
+          const cost = price(pre, curText, post);
+          if (cost < written) (written = cost), (before = pre), (after = post);
+        };
+        if (written >= letterNeed) {
+          for (let n = nextText.length - 1; n >= 0; n--) trim(prevText, nextText.slice(0, n));
+          for (let n = 1; n <= prevText.length; n++) trim(prevText.slice(n), after);
+        }
+        const peak = (letter: string) => {
+          let p = -Infinity;
+          for (let t = 0, id = charToId.get(letter)!; t < t20; t++) p = Math.max(p, logProbs[t * VOCAB_SIZE + id]);
+          return p;
+        };
+        const slip = letterSlip(
+          curText, index.isolatedWordForms?.[site.wi] ?? curText, site.opensTake === true, site.boundary.pausedAfter,
+          letterNeed, cfg.slipNeed ?? LEFT_OUT_NEED, (word) => price(before, word, after), peak,
+          (word) => !site.isExactForm(word) && (earlyGain(word) ?? 0) >= LETTER_EARLY,
+        );
+        if (slip) bestSlip = { llr: slip.llr, errorClass: "consonant_other", observed: slip.observed };
       }
       if (bestSlip) {
         results.push({

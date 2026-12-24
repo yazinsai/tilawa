@@ -140,6 +140,8 @@ describe("v5 LocalWordMicroscope verifier", () => {
     spikes: number[];
     gemByFrame: Record<number, number>;
     isolatedWordForms?: string[];
+    /** Log-probability of every letter not spoken in a frame. */
+    floor?: number;
     pausedBefore?: boolean;
     cfg?: PronunciationConfig;
     site?: Partial<CompletedPronunciationWord>;
@@ -147,7 +149,7 @@ describe("v5 LocalWordMicroscope verifier", () => {
     otherWords?: string[];
   }) => {
     const vocab = 38;
-    const lp = new Float32Array(opts.t20 * vocab).fill(-12);
+    const lp = new Float32Array(opts.t20 * vocab).fill(opts.floor ?? -12);
     for (let t = 0; t < opts.t20; t++) lp[t * vocab] = -0.1;
     for (let i = 0; i < opts.word.length; i++) {
       const ch = opts.spoken?.[i] ?? opts.word[i];
@@ -246,6 +248,56 @@ describe("v5 LocalWordMicroscope verifier", () => {
       expect(await runWordCase({ ...drop, cfg: { slipNeed: 50 } })).toEqual([]);
       const low = await runWordCase({ ...drop, cfg: { minConf: 0.99 } });
       expect(low.map(r => r.judgment.state)).toEqual(["uncertain"]);
+    });
+  });
+
+  describe("a letter replaced or left out, whatever word that makes", () => {
+    const site = { earlyGain: () => 5 };
+    const katab = { word: "كaتaبa", gemAux: "000000", spikes: [1, 4, 7, 10, 13, 16], t20: 20, gemByFrame: {}, site };
+    const heard = async (o: Partial<Parameters<typeof runWordCase>[0]>) => (await runWordCase({ ...katab, ...o })).map(r => [r.judgment.errorClass, r.judgment.observed, r.judgment.state]);
+
+    it("reports a consonant replaced by one far from it, first letter included", async () => {
+      expect(await heard({ spoken: "كaلaبa" })).toEqual([["consonant_other", "كaلaبa", "confirmed"]]);
+      expect(await heard({ spoken: "رaتaبa" })).toEqual([["consonant_other", "رaتaبa", "confirmed"]]);
+    });
+
+    it("reports a consonant left out with its vowel, on stronger evidence and unless the word opens the take", async () => {
+      expect(await heard({ spoken: "كa--بa" })).toEqual([["consonant_other", "كaبa", "confirmed"]]);
+      expect(await heard({ spoken: "كa--بa", site: { ...site, opensTake: true } })).toEqual([]);
+      expect(await heard({ spoken: "كa--بa", floor: -6 })).toEqual([]);
+      expect(await heard({ spoken: "كa--بa", floor: -6, cfg: { slipNeed: 8 } })).toEqual([["consonant_other", "كaبa", "confirmed"]]);
+    });
+
+    it("needs the early head to agree, and to be there", async () => {
+      for (const spoken of ["كaلaبa", "كa--بa"]) {
+        for (const other of [{ earlyGain: undefined }, { earlyGain: () => 2 }, { earlyGain: () => null }, { isExactForm: () => true }]) {
+          expect(await heard({ spoken, site: { ...site, ...other } })).toEqual([]);
+        }
+      }
+    });
+
+    it("says nothing of the word as written, nor of a crop no spelling explains", async () => {
+      expect(await heard({ spoken: "كaتaبa" })).toEqual([]);
+      expect(await heard({ spoken: "كaلa--" })).toEqual([]);
+    });
+
+    it("does not judge the last letter before a pause, a letter beside its like, a hamza or a glide", async () => {
+      const paused = { ...site, boundary: { pausedBefore: false, pausedAfter: true } };
+      expect(await heard({ spoken: "كaتaلa", site: paused })).toEqual([]);
+      expect(await heard({ spoken: "كa--بa", site: paused })).toEqual([]);
+      expect(await heard({ word: "كaبaبa", spoken: "كa--بa" })).toEqual([]);
+      expect(await heard({ word: "كaءaبa", spoken: "كa--بa" })).toEqual([]);
+      expect(await heard({ word: "كiيaبa", spoken: "كi--بa" })).toEqual([]);
+    });
+
+    it("reads the word beside neighbours the crop holds only in part", async () => {
+      const out = await heard({ spoken: "كaلaبa", otherWords: ["مiنهuم"], gemAux: "000000000000", site: { ...site, nextWi: 1 } });
+      expect(out).toEqual([["consonant_other", "كaلaبa", "confirmed"]]);
+    });
+
+    it("honors the selected classes and thresholds", async () => {
+      expect(await heard({ spoken: "كaلaبa", cfg: { classes: ["short_vowel"] } })).toEqual([]);
+      expect(await heard({ spoken: "كaلaبa", cfg: { slipNeed: 50 } })).toEqual([]);
     });
   });
 
