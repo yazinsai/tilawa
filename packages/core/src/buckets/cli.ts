@@ -40,7 +40,7 @@ const fail = (msg: string): never => {
 const lines = (path: string) => readFileSync(path, "utf8").split("\n").filter(Boolean);
 const readJsonl = <T>(path: string): T[] => (existsSync(path) ? lines(path).map((l) => JSON.parse(l)) : []);
 const writeJsonl = (path: string, rows: unknown[]) => writeFileSync(path, rows.map((r) => JSON.stringify(r)).join("\n") + (rows.length ? "\n" : ""));
-const asset: ReferenceAsset = JSON.parse(readFileSync(new URL("../../assets/ref-v2.json", import.meta.url), "utf8"));
+const asset: ReferenceAsset = JSON.parse(readFileSync(new URL("../../assets/ref-v6-45.json", import.meta.url), "utf8"));
 
 switch (positionals[0]) {
   case "build": {
