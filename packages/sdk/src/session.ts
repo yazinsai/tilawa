@@ -20,6 +20,8 @@ import { createV6Session } from "./v6-session.js";
 export interface SessionPolicy {
   /** A self-correction (or a recovered skip) goes `suspected` then `resolved`; count it as a mistake? Default false. */
   countSelfCorrections?: boolean;
+  /** Opt in: a word left out and then said later, before its omission is confirmed, ends `resolved`. */
+  returnedWord?: CheckerPolicy["returnedWord"];
   /** When a suspected wrong or added word is confirmed. Default 2.5 s after it. */
   confirm?: CheckerPolicy["confirm"];
   /** Opt in to earlier confirmation of omissions in a declared passage once this many later words are heard correctly. */

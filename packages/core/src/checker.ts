@@ -31,6 +31,13 @@ export interface CheckerPolicy {
   confirmOmission?: { afterWords: number };
   /** Whether resolved errors (self-corrections, recovered skips) count as mistakes. Default false. */
   countResolved?: boolean;
+  /**
+   * In a declared passage, a single word left out and then said after a later word, before its omission is confirmed,
+   * ends `resolved`, and is not an added word where it was said. A long word does so already: the alignment follows the
+   * reciter back to it. A short one costs less to read as extra speech, so without this it is reported twice, omitted
+   * and added. Default false.
+   */
+  returnedWord?: boolean;
   /** Mean decoder confidence over an error's phonemes below which it ends `uncertain`, never `confirmed`. Default 0.6. */
   minConfidence?: number;
   /**
@@ -163,6 +170,8 @@ const JUMP_WORDS = 4;
  * shares most of its words with the passage, a deliberate jump doesn't.
  */
 const FITS_PASSAGE = 0.35;
+/** policy.returnedWord: the share of the missing word's cost as extra speech that reading it there has to save. */
+const RETURNED = 0.6;
 /** Nats by which the decoded words must beat the written ones over the local window for the error to stand. */
 const SUPPORT = 10;
 /**
@@ -2568,6 +2577,24 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
     // cannot be located or reported; without this its index is out of range and the session dies.
     for (const wi of [...issues.keys()]) if (wi >= words.length) issues.delete(wi);
     furthest = Math.max(furthest, reached);
+    if (policy.returnedWord && declared && !latched && judged) {
+      const { visits } = judged;
+      const excuse = (from: number, to: number) => {
+        for (const [k, i] of [...issues]) if (i.cls === "added_word" && i.obsFrom >= from && i.obsTo <= to) issues.delete(k);
+      };
+      for (const [wi, issue] of [...issues]) {
+        if (issue.cls !== "omitted_word" || issue.word !== issue.last || decided.has(wi)) continue;
+        const at = returnedAt(issue, visits);
+        if (!at) continue;
+        issues.delete(wi);
+        excuse(at[0], at[1]);
+      }
+      // The alignment went back to the word and read it there, so it is no omission: nor is it extra speech.
+      visits.forEach((v, i) => {
+        const before = visits[i - 1];
+        if (before && v.word < before.word && !wrong(v) && v.obsFrom >= 0 && !decided.has(v.word) && !visits.slice(0, i).some((x) => x.word === v.word)) excuse(v.obsFrom, v.obsTo);
+      });
+    }
     for (const [wi, o] of [...open]) {
       const now = issues.get(wi);
       if (!now) {
@@ -2613,7 +2640,10 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
           (confirm.after === "next-word" || nowMs - o.sinceMs >= confirm.ms || (final && declared && (!latched || (policy.finaliseFree ?? true)) && [...right].some((wi) => wi > issue.last)));
       // A slot the two copies disagree on stays open until the continuation picks a copy.
       if (heldSlot(issue.word)) continue;
-      if (due) decide(o, out);
+      // policy.returnedWord: what sounds like the first word two ayahs on can be the missing word, being said. Wait for
+      // the word after it.
+      const settling = policy.returnedWord && omission && !final && ayahOf[reached] === ayahOf[issue.last] + 2 && ayahFirst[ayahOf[reached]] === reached;
+      if (due && !settling) decide(o, out);
       // The session ended first. A declared passage (or a latched free one, with `finaliseFree`) confirms once a later
       // word was recited right; otherwise it ends uncertain.
       else if (final) decide(o, out, "uncertain");
@@ -2634,6 +2664,37 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
     // Same commit a locked step uses, including while a span is held. Skipping it left `lead` set and the
     // whole opening in one alignment, so the word-1 gap the spelled-surplus rule reads was no longer that gap.
     if (!final && obs.length > MAX_WINDOW) commit(steps, out);
+  };
+
+  /**
+   * policy.returnedWord: where the omitted word `issue` names was said after all: between two consecutive words read
+   * after the gap, or after the last word read, as the obs range of that stretch; or null. The stretch has to read as
+   * those words with the missing one between them, better by an edit than with the first said twice (a repeat) or with
+   * the second begun twice (a false start).
+   */
+  const returnedAt = (issue: Issue, visits: Visit[]): [number, number] | null => {
+    const text = (wi: number) => ref.slice(words[wi].start, words[wi].end);
+    const missing = text(issue.word);
+    const cost = (reference: string, from: number, to: number) => fitSpan(reference, from, to)?.cost ?? Infinity;
+    let whole = 0;
+    for (const p of missing) whole += insertionCost("", 0, p);
+    const read = visits.filter((v) => !wrong(v) && v.obsFrom >= issue.obsFrom);
+    for (let i = 0; i < read.length; i++) {
+      const left = read[i];
+      if (left.word <= issue.last) continue;
+      // The word said there may have been read as its twin elsewhere in the window: one visit can stand between.
+      const right = [read[i + 1], read[i + 2]].find((v) => v?.word === nextWord(left.word));
+      if (!right && read.length > i + 2) continue;
+      const from = left.obsFrom, to = right ? right.obsTo : obs.length;
+      const l = text(left.word), r = right ? text(right.word) : "";
+      if (to - from - l.length - r.length < Math.max(2, missing.length - 1) || obs.slice(from, to).some((p) => p.junk)) continue;
+      const said = cost(l + missing + r, from, to);
+      if (said / UNIT / (l.length + missing.length + r.length) > FITS_PASSAGE) continue;
+      // Of what the missing word costs as extra speech, the reading with it has to save most.
+      if (cost(l + r, from, to) - said < RETURNED * whole) continue;
+      if ([l + l + r, l + r + r].every((other) => said + UNIT <= cost(other, from, to))) return [from, to];
+    }
+    return null;
   };
 
   /** Freeze the window's older part at a word boundary, deciding errors left behind it. */
