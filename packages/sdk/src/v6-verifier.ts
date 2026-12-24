@@ -1315,7 +1315,8 @@ export function createV6Verifier(manifest: V6VerifierManifest, backend: Inferenc
       // 2. Phoneme-level pronunciation verification (`short_vowel`, `long_vowel`, `makharij`, `tafkheem`, `qalqalah`)
       // Guard `editRatio <= 0.67`: allows 3-phoneme words with 1 vowel swap + 1 boundary edit while blocking
       // full wrong-word substitutions.
-      if (editRatio <= 0.67) {
+      const wordHeard = editRatio <= 0.67;
+      if (wordHeard) {
         const streamBestExpNll = span.streamSeqNll ? span.streamSeqNll(bestExpIds) : NaN;
         const pairStreamLlrFor = (altIds: number[]): number => {
           if (span.streamSeqNll && Number.isFinite(streamBestExpNll)) {
@@ -1496,8 +1497,9 @@ export function createV6Verifier(manifest: V6VerifierManifest, backend: Inferenc
         }
       }
 
-      // 3. Overlapping prosodic holds verification (`shadda` ch 0, `ghunna` ch 1, `madd_natural` ch 2)
-      if (index.holds) {
+      // 3. Overlapping prosodic holds verification (`shadda` ch 0, `ghunna` ch 1, `madd_natural` ch 2).
+      // Under the same guard: over another word's audio, a hold of this word is missing whatever the reciter did.
+      if (index.holds && wordHeard) {
         const w = index.words[span.wi];
         const gemSlice = index.holds.gem.slice(w.start, w.end);
         const nasalSlice = index.holds.nasal.slice(w.start, w.end);
