@@ -24,7 +24,7 @@ void main() {
     final watch = Stopwatch()..start();
     final tilawa = await Tilawa.create(const TilawaOptions(tier: TilawaTier.lite, telemetry: false));
     final created = watch.elapsedMilliseconds;
-    expect(tilawa.model.id, 'tilawa-v2-lite-c16-l128-int8');
+    expect(tilawa.model.id, 'tilawa-v6-lite-int8');
     final clip = await loadClip();
 
     final free = await tilawa.startFreeRecitation();

@@ -4,7 +4,7 @@ import { loadReferenceIndex } from "../../src/engine/index.js";
 import type { ReferenceAsset, WordRef } from "../../src/engine/index.js";
 import { disambiguationWords, lcpArray, suffixArray } from "../../src/engine/disambiguation.js";
 
-const asset: ReferenceAsset = JSON.parse(readFileSync(new URL("../../assets/ref-v2.json", import.meta.url), "utf8"));
+const asset: ReferenceAsset = JSON.parse(readFileSync(new URL("../../assets/ref-v6-45.json", import.meta.url), "utf8"));
 const index = loadReferenceIndex(asset);
 const at = (r: WordRef) => index.words.findIndex((w) => w.surah === r.surah && w.ayah === r.ayah && w.word === r.word);
 

@@ -147,7 +147,7 @@ export function editDistance(a: string, b: string): number {
   }
   return prev[b.length];
 }
-/** Ensures planted `said` phonemes match `index`'s inventory (converts legacy `ref-v2` strings when scoring `ref-v3`). */
+/** Ensures planted `said` phonemes match `index`'s inventory. */
 export function normalizeSessionForReference(s: BenchSession, index: ReferenceIndex): BenchSession {
   if (!s.events.some((e) => e.said !== undefined && [...e.said].some((c) => !index.tokens.has(c)))) return s;
   return {
@@ -158,7 +158,7 @@ export function normalizeSessionForReference(s: BenchSession, index: ReferenceIn
 
 /** The decode against what was said; decoded phonemes inside non-Quran spans are left out. */
 export function listenerErrors(s: BenchSession, evidence: SessionEvidence, index: ReferenceIndex): { edits: number; phonemes: number } {
-  const identity = (p: string) => !index.boundary || (p !== index.boundary && p !== "~");
+  const identity = (p: string) => p !== "§" && p !== "~";
   const ref = saidItems(s, index).flatMap(x => [...x.phonemes].filter(identity)).join("");
   const noise = s.spans.filter(p => p.kind === "non_quran");
   const obs = evidence.phonemes.filter(p => {
@@ -260,14 +260,12 @@ function checkEvidence(s: BenchSession, e: SessionEvidence, index: ReferenceInde
   if (!evidenceFits(s, e, index)) throw new Error(`Evidence mismatch: ${s.id} ${what}`);
 }
 export function chunks(e: SessionEvidence) {
-  // Older ref-v3 calibration runs flattened the recording after a gap decode.
-  const flat = e.inventory === "tilawa-atomic-v3" && e.cells?.length === 1 &&
-    !e.cells[0].heads && e.cells[0].decodedTo === undefined;
-  return chunk(flat ? { ...e, cells: undefined } : e, CHUNK_S, !!e.posteriors?.ids.length);
+  return chunk(e, CHUNK_S, !!e.posteriors?.ids.length);
 }
 
 function labTracker(index: ReferenceIndex, phrases?: PhraseAsset) {
-  return createTracker(index, { mode: "free", phrases, acquireMs: index.boundary ? TRACKER_ACQUIRE_MS : undefined });
+  const useAcquire = Boolean(index.capabilities?.legalVariants);
+  return createTracker(index, { mode: "free", phrases, acquireMs: useAcquire ? TRACKER_ACQUIRE_MS : undefined });
 }
 /** The product: free recitation, no context, tracker and checker on `evidence`. */
 export function runEngine(s: BenchSession, evidence: SessionEvidence, index: ReferenceIndex, phrases?: PhraseAsset): EngineEvent[] {

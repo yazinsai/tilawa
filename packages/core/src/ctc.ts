@@ -21,11 +21,7 @@ export class PosteriorFrames {
    */
   private readonly chains = new Map<string, { from: number; nll: number }>();
 
-  /**
-   * `boundaryId`: a word-boundary token (`ref-v3` `|`) whose probability is merged into blank, exactly, in every
-   * row. Label sequences never carry it, so its mass is timing, not identity. Omitted, rows are unchanged.
-   */
-  constructor(private readonly size: number, private readonly boundaryId?: number) {}
+  constructor(private readonly size: number) {}
 
   get startFrame() {
     return this.start;
@@ -93,11 +89,6 @@ export class PosteriorFrames {
     for (let i = 0; i <= this.size; i++) {
       if (p[i] === 0) p[i] = rest;
       total += p[i];
-    }
-    const b = this.boundaryId;
-    if (b !== undefined && b > 0 && b <= this.size) {
-      p[0] += p[b];
-      p[b] = 0;
     }
     row = new Float64Array(this.size + 1);
     for (let i = 0; i <= this.size; i++) row[i] = Math.log(Math.max(MIN_P, p[i] / total));

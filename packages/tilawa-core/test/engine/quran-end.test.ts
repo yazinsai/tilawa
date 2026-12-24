@@ -8,7 +8,7 @@ import type { CheckerEvent, WordRef } from "../../src/engine/events.js";
 
 // The witr-muawwidhat session died at the end of An-Nas: a word heard after the Quran's last word, or an error on
 // that last word, looked up the word after it (index words.length) and threw on every later push.
-const index = loadReferenceIndex(JSON.parse(readFileSync(new URL("../../assets/ref-v2.json", import.meta.url), "utf8")));
+const index = loadReferenceIndex(JSON.parse(readFileSync(new URL("../../assets/ref-v6-45.json", import.meta.url), "utf8")));
 const from: WordRef = { surah: 113, ayah: 1, word: 1 };
 const last = index.words[index.words.length - 1];
 const to: WordRef = { surah: last.surah, ayah: last.ayah, word: last.word };

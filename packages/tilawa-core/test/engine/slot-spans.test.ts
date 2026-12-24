@@ -7,7 +7,7 @@ import { loadReferenceIndex } from "../../src/engine/reference.js";
 import { continuationDecision, longestSpanAt, slotSpans, wordSubstringCost } from "../../src/engine/slot-spans.js";
 import { commitMargin, MISFIT_MAX_COST } from "../../src/engine/tracker.js";
 
-const index = loadReferenceIndex(JSON.parse(readFileSync(new URL("../../assets/ref-v2.json", import.meta.url), "utf8")));
+const index = loadReferenceIndex(JSON.parse(readFileSync(new URL("../../assets/ref-v6-45.json", import.meta.url), "utf8")));
 const w = (surah: number, ayah: number, word: number): WordRef => ({ surah, ayah, word });
 const at = (r: WordRef) => index.words.findIndex((x) => x.surah === r.surah && x.ayah === r.ayah && x.word === r.word);
 const phone = (r: WordRef) => index.phonemes.slice(index.words[at(r)].start, index.words[at(r)].end);
