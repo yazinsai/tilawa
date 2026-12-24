@@ -30,9 +30,9 @@
   </head>
   <body data-view="idle">
     <script>if (new URLSearchParams(location.search).get("hero") !== "field") document.body.classList.add("hero-mushaf");</script>
-    <a class="release" href="/blog/tilawa-v5">
-      <span>Tilawa v5 checks pronunciation and Tajweed offline.</span>
-      <span class="release-more">Read the release</span>
+    <a class="release" href="#developers">
+      <span>Tilawa v6 (@tilawa/core 3.0) runs our new standalone Quran acoustic stack offline.</span>
+      <span class="release-more">See the SDK</span>
     </a>
     <div id="app">
       <main>
@@ -210,32 +210,31 @@
           </div>
           <div class="free">
             <strong>Free and open source.</strong>
-            <p>No account, no subscription, no limits. The code is MIT licensed and the model weights are CC BY 4.0, so you can read every line, run it yourself or build it into your own app. <a href="https://github.com/yazinsai/tilawa" target="_blank" rel="noopener">See the source on GitHub</a></p>
+            <p>No account, no subscription, no limits. Both the code and the Tilawa v6 model weights are MIT licensed, so you can read every line, run it yourself or build it into your own app. <a href="https://github.com/yazinsai/tilawa" target="_blank" rel="noopener">See the source on GitHub</a></p>
           </div>
         </section>
 
         <section class="paper compare" aria-labelledby="compare-title">
-          <!-- TODO(v2): add the V2 benchmark figures here once the V2 thread has them. -->
           <div class="compare-head">
             <div>
-              <h2 id="compare-title">State of the art, and the only one that runs on your device.</h2>
-              <p class="lede">Tilawa V2 is the most accurate model we know of for following Quran recitation and catching memorization mistakes. <a href="/blog/tilawa-v2">Read the V2 release</a></p>
+              <h2 id="compare-title">Fast, private, and built to run entirely on your device.</h2>
+              <p class="lede">Tilawa v6 is our independently redesigned on-device Quran recitation model for following recitation word by word and catching memorization mistakes.</p>
             </div>
             <figure id="sizes" class="sizes">
               <div class="size-big"><span>A large speech model, about 3 GB</span><div class="size-small"></div></div>
-              <figcaption>Tilawa is the solid square: about 70 MB, drawn to scale.</figcaption>
+              <figcaption>Tilawa v6 Lite is the solid square: 41.7 MB total (stream, verifier, and packed reference), drawn to scale.</figcaption>
             </figure>
           </div>
           <table>
             <thead>
-              <tr><td></td><th scope="col">Tilawa V2</th><th scope="col">Cloud recitation apps</th><th scope="col">General speech models</th></tr>
+              <tr><td></td><th scope="col">Tilawa v6</th><th scope="col">Cloud recitation apps</th><th scope="col">General speech models</th></tr>
             </thead>
             <tbody>
               <tr><th scope="row">Works with no connection</th><td>Yes, after one download</td><td data-label="Cloud apps">No</td><td data-label="Speech models">Only the small, less accurate ones on a phone</td></tr>
               <tr><th scope="row">Where your audio goes</th><td>Stays on your device</td><td data-label="Cloud apps">To their servers</td><td data-label="Speech models">Depends on who runs it</td></tr>
               <tr><th scope="row">Follows each word as you say it</th><td>Yes</td><td data-label="Cloud apps">Yes</td><td data-label="Speech models">No. They transcribe a few seconds at a time</td></tr>
               <tr><th scope="row">Catches missed, added and different words</th><td>Yes</td><td data-label="Cloud apps">Yes</td><td data-label="Speech models">No. They tend to write what you meant to say</td></tr>
-              <tr><th scope="row">Download</th><td>About 70 MB</td><td data-label="Cloud apps">An app and a connection</td><td data-label="Speech models">Up to 3 GB for the accurate ones</td></tr>
+              <tr><th scope="row">Download</th><td>About 42 MB</td><td data-label="Cloud apps">An app and a connection</td><td data-label="Speech models">Up to 3 GB for the accurate ones</td></tr>
               <tr><th scope="row">Price</th><td>Free</td><td data-label="Cloud apps">Free to start, paid plans</td><td data-label="Speech models">Free to pay per minute</td></tr>
               <tr><th scope="row">Open source</th><td>Yes</td><td data-label="Cloud apps">No</td><td data-label="Speech models">Some</td></tr>
             </tbody>
@@ -248,7 +247,7 @@
             <h2 id="developers-title">The same engine, in your app.</h2>
             <p>Five lines get you live, word-by-word tracking. This page is the same package with no options. Free, MIT licensed code, for the browser and Node.</p>
             <div class="install">
-              <code id="install-cmd">npm i @tilawa/core@next onnxruntime-web</code>
+              <code id="install-cmd">npm i @tilawa/core onnxruntime-web</code>
               <button id="btn-copy" type="button">Copy</button>
             </div>
             <div class="developer-links">

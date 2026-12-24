@@ -2,18 +2,16 @@ import XCTest
 @testable import Tilawa
 
 final class TilawaTests: XCTestCase {
-    func testTinyV2SessionMatchesNode() async throws {
+    func testTinyV6SessionMatchesNode() async throws {
         let tilawa = try await Tilawa.create(try tinyOptions())
-        XCTAssertEqual(tilawa.model.id, "tiny-v2-random")
+        XCTAssertEqual(tilawa.model.id, "tiny-v6-random")
         XCTAssertEqual(tilawa.model.backend, "onnxruntime-native")
-        XCTAssertEqual(tilawa.capabilities.modelVersion, "tiny-v2-random")
+        XCTAssertEqual(tilawa.capabilities.modelVersion, "tiny-v6-random")
 
         let (events, session) = try await recite(tilawa, try readClip(quietClip))
-        XCTAssertNil(jsonDifference(array(events), array(try expectedEvents("tiny-v2-events.json"))))
-        // Every model output the engine read, the extra heads and the recurrent state included, as Node read them.
+        XCTAssertNil(jsonDifference(array(events), array(try expectedEvents("tiny-v6-events.json"))))
         let evidence = try await session.evidenceJSON()
-        XCTAssertTrue(evidence.contains("\"heads\""))
-        XCTAssertNil(jsonDifference(evidence, try String(contentsOf: fixtures.appendingPathComponent("tiny-v2-evidence.json"), encoding: .utf8)))
+        XCTAssertNil(jsonDifference(evidence, try String(contentsOf: fixtures.appendingPathComponent("tiny-v6-evidence.json"), encoding: .utf8)))
         await tilawa.dispose()
     }
 
@@ -75,9 +73,11 @@ final class TilawaTests: XCTestCase {
         // The manifest names a state input the model doesn't have, so the first inference fails.
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("tilawa-badstate-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        try FileManager.default.copyItem(at: tinyV2.appendingPathComponent("model.onnx"), to: dir.appendingPathComponent("model.onnx"))
-        let manifest = try String(contentsOf: tinyV2.appendingPathComponent("manifest.json"), encoding: .utf8)
-        try manifest.replacingOccurrences(of: "\"cached_avg\"", with: "\"no_such_state\"").write(to: dir.appendingPathComponent("manifest.json"), atomically: true, encoding: .utf8)
+        try FileManager.default.copyItem(at: tinyV6.appendingPathComponent("model.onnx"), to: dir.appendingPathComponent("model.onnx"))
+        try FileManager.default.copyItem(at: tinyV6.appendingPathComponent("verifier.onnx"), to: dir.appendingPathComponent("verifier.onnx"))
+        try FileManager.default.copyItem(at: tinyV6.appendingPathComponent("verifier-manifest.json"), to: dir.appendingPathComponent("verifier-manifest.json"))
+        let manifest = try String(contentsOf: tinyV6.appendingPathComponent("manifest.json"), encoding: .utf8)
+        try manifest.replacingOccurrences(of: "\"state_in_0\"", with: "\"no_such_state\"").write(to: dir.appendingPathComponent("manifest.json"), atomically: true, encoding: .utf8)
         var options = try tinyOptions()
         options.modelDirectory = dir
         let tilawa = try await Tilawa.create(options)
@@ -95,7 +95,7 @@ final class TilawaTests: XCTestCase {
     func testMissingModelIsALoadError() async throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("tilawa-nomodel-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        try FileManager.default.copyItem(at: tinyV2.appendingPathComponent("manifest.json"), to: dir.appendingPathComponent("manifest.json"))
+        try FileManager.default.copyItem(at: tinyV6.appendingPathComponent("manifest.json"), to: dir.appendingPathComponent("manifest.json"))
         var options = try tinyOptions()
         options.modelDirectory = dir
         do {

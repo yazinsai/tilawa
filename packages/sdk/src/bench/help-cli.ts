@@ -7,14 +7,14 @@ import { mkdirSync, readFileSync, writeFileSync, existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { loadReferenceIndex } from "@tilawa/core";
-import type { PhraseAsset, ReferenceAsset, ReferenceAssetV3 } from "@tilawa/core";
+import type { PhraseAsset, ReferenceAsset, ReferenceAssetV6 } from "@tilawa/core";
 import { loadNodeModel } from "../node.js";
 import { percentile } from "../latency.js";
 import { runHelpBench } from "./help.js";
 
 const { values } = parseArgs({ options: {
   model: { type: "string", default: process.env.TILAWA_MODEL_DIR ?? "../../../tilawa/.scratch/models/spliced-clean" },
-  ref: { type: "string", description: "explicit reference asset JSON override (default: ref-v3.json for tilawa-atomic-v3, else ref-v2.json)" },
+  ref: { type: "string", description: "explicit reference asset JSON override (default: ref-v6-45.json)" },
   help: { type: "string", default: process.env.HELP_DIR ?? "../../../tilawa/.scratch/help" },
   out: { type: "string", default: "../../../tilawa/.scratch/sdk-help/spliced-clean-onnx-node" },
   torch: { type: "string", default: "../../../tilawa/.scratch/gold/spliced-clean", description: "PyTorch evidence of the same clips" },
@@ -30,10 +30,8 @@ const phrases = asset("phrases-v1.json") as PhraseAsset;
 const out = resolve(values.out!);
 mkdirSync(out, { recursive: true });
 const model = await loadNodeModel(resolve(values.model!));
-const refAsset = values.ref
-  ? JSON.parse(readFileSync(resolve(values.ref), "utf8"))
-  : asset(model.manifest.inventory === "tilawa-atomic-v3" ? "ref-v3.json" : "ref-v2.json");
-const reference = loadReferenceIndex(refAsset as ReferenceAsset | ReferenceAssetV3);
+const refAsset = values.ref ? JSON.parse(readFileSync(resolve(values.ref), "utf8")) : asset("ref-v6-45.json");
+const reference = loadReferenceIndex(refAsset as ReferenceAsset | ReferenceAssetV6);
 
 let same = 0, compared = 0;
 const res = await runHelpBench({
@@ -51,7 +49,7 @@ const res = await runHelpBench({
 });
 const pct = (x: number) => `${(100 * x).toFixed(1)}%`;
 const summary = {
-  model: model.manifest.id, format: model.manifest.format, runtime: model.backend.name, pushMs: Number(values.push), evidenceMs: values["evidence-ms"] ? Number(values["evidence-ms"]) : model.manifest.frameMs,
+  model: model.manifest.id, format: "onnx-int8", runtime: model.backend.name, pushMs: Number(values.push), evidenceMs: values["evidence-ms"] ? Number(values["evidence-ms"]) : model.manifest.frameMs,
   clips: res.clips.length, audioS: res.seconds.audio, rtf: res.seconds.compute / res.seconds.audio / 2,
   decodeIdenticalToPyTorch: `${same}/${compared}`,
   free: res.free, declared: res.declared,

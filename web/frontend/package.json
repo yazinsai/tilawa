@@ -12,9 +12,7 @@
     "preview": "vite preview",
     "help:dashboard": "node scripts/help-dashboard.mjs",
     "test": "vitest run",
-    "assets:v1": "node scripts/prepare-assets.mjs --set v1",
-    "assets:v2": "node scripts/prepare-assets.mjs --set v2",
-    "assets:v3": "node scripts/prepare-assets.mjs --set v3",
+    "assets:v6": "node scripts/prepare-assets.mjs --set v6",
     "test:e2e": "playwright test",
     "typecheck:help": "tsc -p tsconfig.help.json --noEmit",
     "test:help-e2e": "BUILD_ONLY=help vite build && node test/help-e2e/flow.mjs"

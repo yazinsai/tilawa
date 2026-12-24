@@ -1,33 +1,20 @@
 #!/usr/bin/env node
-// Builds an immutable asset tree that server/assets.ts serves: /v3/ (the default, ASSETS_V3_DIR, dist/v3),
-// /v2/ (--set v2, ASSETS_V2_DIR, dist/v2), or /v1/ (--set v1, ASSETS_V1_DIR, dist/v1):
+// Builds the immutable /v6/ asset tree that server/assets.ts serves (ASSETS_V6_DIR, dist/v6):
 //
-//   models/<id>/<version>/model.onnx      every tier in the set's registry (@tilawa/core MODEL_REGISTRY for v3,
-//                                         MODEL_REGISTRY_V2 for v2, MODEL_REGISTRY_V1 for v1)
+//   models/<id>/<version>/model.onnx      v6 stream model from @tilawa/core MODEL_REGISTRY
 //   models/<id>/<version>/manifest.json   that tier's manifest, from the registry
-//   reference/ref-v3.json (v3, v2)        the set's reference (local packages/tilawa-core/assets when hashes match,
-//   reference/ref-v2.json (v1)            otherwise from --models-dir or --models-url)
-//   runtime/ort/<version>/ort-wasm-*      the onnxruntime-web files @tilawa/core/web loads, for the
-//                                         onnxruntime-web version in this package's lock file
+//   models/<vid>/<vver>/verifier.onnx     mandatory v6 local acoustic verifier
+//   reference/ref-v6-45.json              the v6 reference (local packages/tilawa-core/assets when hashes match)
+//   runtime/ort/<version>/ort-wasm-*      the onnxruntime-web files @tilawa/core/web loads
 //   manifest.json                         every file above: path, bytes, sha256
 //
-// Model sources (one of):
-//   --models-dir <dir>   local exports laid out as <dir>/<id>-<suffix>/model.onnx, <dir>/<id>/<version>/model.onnx,
-//                        or <dir>/<id>-<version>.onnx. Only model.onnx is read.
-//   --models-url <url>   downloads. With {id} / {version} placeholders the URL is a template
-//                        (e.g. a GitHub release: .../download/models-v3/{id}-{version}.onnx);
-//                        otherwise it is a mirror of the set's layout (<url>/models/<id>/<version>/model.onnx).
-//
-// Every model and the reference are checked against the sha256 in the registry; a mismatch fails the run.
-// Files already in --out are never overwritten: the same bytes are kept, different bytes fail (they're immutable).
-//
 // Run after `vite build` (which empties dist/). Usage:
-//   node scripts/prepare-assets.mjs [--set v3|v2|v1] --models-dir ../../.scratch/models [--out dist/v3] [--tiers full,lite]
+//   node scripts/prepare-assets.mjs [--set v6] --models-dir ../../.scratch/v6/release-3.0.0-models [--out dist/v6]
 import { createHash } from "node:crypto";
 import { createReadStream, createWriteStream, existsSync } from "node:fs";
-import { copyFile, mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join, resolve, sep } from "node:path";
-import { Readable, Transform } from "node:stream";
+import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -70,15 +57,16 @@ export async function ortRuntimeFiles(dist) {
 function modelCandidates(dir, tier) {
   const short = tier.version.replace(/^\d+-/, "");
   return [
-    ...[`${tier.id}-${short}`, `${tier.id}-${tier.version}`, join(tier.id, tier.version)].map((d) => join(dir, d, tier.manifest.file)),
+    join(dir, `${tier.id}.onnx`),
     join(dir, `${tier.id}-${tier.version}.onnx`),
+    ...[`${tier.id}-${short}`, `${tier.id}-${tier.version}`, join(tier.id, tier.version)].map((d) => join(dir, d, tier.manifest.file)),
   ];
 }
 
-function modelUrl(base, tier) {
+function modelUrl(base, id, version, file) {
   if (/\{(id|version|file)\}/.test(base))
-    return base.replaceAll("{id}", tier.id).replaceAll("{version}", tier.version).replaceAll("{file}", tier.manifest.file);
-  return `${base.replace(/\/?$/, "/")}models/${tier.id}/${tier.version}/${tier.manifest.file}`;
+    return base.replaceAll("{id}", id).replaceAll("{version}", version).replaceAll("{file}", file);
+  return `${base.replace(/\/?$/, "/")}models/${id}/${version}/${file}`;
 }
 
 function referenceUrl(base, ref) {
@@ -141,25 +129,16 @@ async function verify(path, want, what) {
   if (got !== want.sha256) throw new AssetError(`${what}: sha256 mismatch for ${path}\n  expected ${want.sha256}\n  got      ${got}`);
 }
 
-/** Each set's registry in the SDK source, to catch a stale packages/tilawa-core/dist. */
-const SOURCES = { v3: "src/models-v3.json", v2: "src/models-v2.json", v1: "src/runtime/models-v1.json" };
-/** The immutable ref-v3.json served under /v2/ (before the 6-ayah v3 fix). */
-const V2_REFERENCE = {
-  version: "ref-v3",
-  path: "reference/ref-v3.json",
-  bytes: 8_517_218,
-  sha256: "e99a307aec4fd5d5d5bf8f3ad0d9dcb7f6f92c92f3e98c56a0ece874482d1c37",
-};
-
-export async function defaults(set = "v3") {
-  if (!SOURCES[set]) throw new AssetError(`Unknown --set ${set}: use v3, v2 or v1`);
-  const registry = JSON.parse(await readFile(join(core, SOURCES[set]), "utf8"));
-  // The registry and the reference's expected size and digest, from the built package.
-  const { REFERENCES, MODEL_REGISTRY, MODEL_REGISTRY_V2, MODEL_REGISTRY_V1 } = await import("@tilawa/core");
-  const built = set === "v1" ? MODEL_REGISTRY_V1 : set === "v2" ? MODEL_REGISTRY_V2 : MODEL_REGISTRY;
+export async function defaults(set = "v6") {
+  if (set !== "v6") throw new AssetError(`Unknown --set ${set}: use v6`);
+  const registry = JSON.parse(await readFile(join(core, "src/models-v6.json"), "utf8"));
+  const { REFERENCES, MODEL_REGISTRY } = await import("@tilawa/core");
   for (const t of registry.tiers)
-    if (built.tiers.find((x) => x.tier === t.tier)?.sha256 !== t.sha256) throw new AssetError(`packages/tilawa-core/dist is stale: rebuild it (tier ${t.tier})`);
-  const ref = set === "v2" ? V2_REFERENCE : REFERENCES[registry.tiers[0].manifest.inventory];
+    if (MODEL_REGISTRY.tiers.find((x) => x.tier === t.tier)?.sha256 !== t.sha256)
+      throw new AssetError(`packages/tilawa-core/dist is stale: rebuild it (tier ${t.tier})`);
+  if (MODEL_REGISTRY.verifier?.sha256 !== registry.verifier?.sha256)
+    throw new AssetError("packages/tilawa-core/dist is stale: rebuild it (verifier)");
+  const ref = REFERENCES[registry.tiers[0].manifest.inventory];
   return {
     registry,
     reference: { path: join(core, "assets", ref.path.split("/").pop()), rel: ref.path, bytes: ref.bytes, sha256: ref.sha256 },
@@ -168,14 +147,14 @@ export async function defaults(set = "v3") {
 }
 
 /**
- * @param {{ out: string, set?: "v1" | "v2" | "v3", modelsDir?: string, modelsUrl?: string, tiers?: string[], registry?: any,
+ * @param {{ out: string, set?: "v6", modelsDir?: string, modelsUrl?: string, tiers?: string[], registry?: any,
  *           reference?: { path: string, rel: string, bytes: number, sha256: string },
  *           ort?: { version: string, dist: string }, log?: (s: string) => void }} o
  */
 export async function prepare(o) {
   const log = o.log ?? ((s) => console.log(s));
   if (!o.modelsDir === !o.modelsUrl) throw new AssetError("Pass exactly one of --models-dir or --models-url");
-  const d = o.registry && o.reference && o.ort ? o : { ...(await defaults(o.set)), ...o };
+  const d = o.registry && o.reference && o.ort ? o : { ...(await defaults(o.set ?? "v6")), ...o };
   const out = resolve(o.out);
   const written = [];
 
@@ -194,7 +173,7 @@ export async function prepare(o) {
       src = cleanup = join(out, `.download-${t.id}-${t.version}.onnx`);
     }
     try {
-      if (o.modelsUrl) await download(modelUrl(o.modelsUrl, t), src, log);
+      if (o.modelsUrl) await download(modelUrl(o.modelsUrl, t.id, t.version, t.manifest.file), src, log);
       await verify(src, t, `${t.id}@${t.version}`);
       await place(out, join(rel, t.manifest.file), src, t, written);
     } finally {
@@ -203,6 +182,7 @@ export async function prepare(o) {
     await placeText(out, join(rel, "manifest.json"), `${JSON.stringify(t.manifest, null, 1)}\n`, written);
   }
 
+  // v6 verifier is mandatory (fail closed if missing or checksum differs).
   const v = d.registry.verifier;
   if (v) {
     const vRel = join("models", v.id, v.version);
@@ -211,33 +191,25 @@ export async function prepare(o) {
     let vCleanup = null;
     if (o.modelsDir) {
       const dir = resolve(o.modelsDir);
-      vSrc = [
-        join(dir, v.id, v.version, vFile),
-        join(dir, `${v.id}-${v.version}`, vFile),
+      const candidates = [
         join(dir, `${v.id}.onnx`),
         join(dir, `${v.id}-${v.version}.onnx`),
-        join(dir, "word-verifier.onnx"),
-      ].find((p) => existsSync(p)) ?? null;
+        join(dir, v.id, v.version, vFile),
+        join(dir, `${v.id}-${v.version}`, vFile),
+        join(dir, vFile),
+      ];
+      vSrc = candidates.find((p) => existsSync(p)) ?? null;
+      if (!vSrc) throw new AssetError(`No verifier for ${v.id}@${v.version} in ${o.modelsDir} (tried ${candidates.join(", ")})`);
     } else if (o.modelsUrl) {
       vSrc = vCleanup = join(out, `.download-${v.id}-${v.version}.onnx`);
     }
-    if (vSrc) {
-      try {
-        if (o.modelsUrl) {
-          const url = /\{(id|version|file)\}/.test(o.modelsUrl)
-            ? o.modelsUrl.replaceAll("{id}", v.id).replaceAll("{version}", v.version).replaceAll("{file}", vFile)
-            : `${o.modelsUrl.replace(/\/?$/, "/")}models/${v.id}/${v.version}/${vFile}`;
-          await download(url, vSrc, log);
-        }
-        await verify(vSrc, v, `${v.id}@${v.version}`);
-        log(`verifier ${v.id}@${v.version}`);
-        await place(out, join(vRel, vFile), vSrc, v, written);
-      } catch (e) {
-        if (e instanceof AssetError && /sha256 mismatch|bytes, the registry says/.test(e.message)) throw e;
-        log(`verifier ${v.id}@${v.version} skipped (${e instanceof Error ? e.message : e})`);
-      } finally {
-        if (vCleanup) await rm(vCleanup, { force: true });
-      }
+    try {
+      if (o.modelsUrl) await download(modelUrl(o.modelsUrl, v.id, v.version, vFile), vSrc, log);
+      await verify(vSrc, v, `${v.id}@${v.version}`);
+      log(`verifier ${v.id}@${v.version}`);
+      await place(out, join(vRel, vFile), vSrc, v, written);
+    } finally {
+      if (vCleanup) await rm(vCleanup, { force: true });
     }
   }
 
@@ -267,14 +239,13 @@ export async function prepare(o) {
 
   written.sort((a, b) => a.path.localeCompare(b.path));
   const manifest = { schema: 1, ort: d.ort.version, files: written };
-  // The listing changes when files are added, so it's rewritten (it isn't one of the immutable files).
   await writeFile(join(out, "manifest.json"), `${JSON.stringify(manifest, null, 1)}\n`);
   log(`wrote ${written.length} files to ${out}`);
   return manifest;
 }
 
 function parseArgs(argv) {
-  const o = { set: "v3" };
+  const o = { set: "v6" };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     const v = () => {

@@ -39,7 +39,7 @@ const readJsonl = <T>(path: string): T[] =>
         .filter(Boolean)
         .map((l) => JSON.parse(l))
     : [];
-const asset: ReferenceAsset = JSON.parse(readFileSync(new URL("../../assets/ref-v2.json", import.meta.url), "utf8"));
+const asset: ReferenceAsset = JSON.parse(readFileSync(new URL("../../assets/ref-v6-45.json", import.meta.url), "utf8"));
 const lastWord = (s: number, a: number) => asset.ayahs.find((x) => x.s === s && x.a === a)?.w.length ?? 0;
 const ordinals = new Map<string, number>();
 for (const a of asset.ayahs) a.w.forEach((_, k) => ordinals.set(`${a.s}:${a.a}:${k + 1}`, ordinals.size));

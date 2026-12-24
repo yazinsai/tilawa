@@ -5,7 +5,7 @@ import type { Edit } from "../fixtures/synthetic.js";
 import type { PhraseAsset, PositionEvent, ReferenceAsset, WordRef } from "../../src/engine/index.js";
 import { loadReferenceIndex } from "../../src/engine/index.js";
 
-const asset: ReferenceAsset = JSON.parse(readFileSync(new URL("../../assets/ref-v2.json", import.meta.url), "utf8"));
+const asset: ReferenceAsset = JSON.parse(readFileSync(new URL("../../assets/ref-v6-45.json", import.meta.url), "utf8"));
 const phrases: PhraseAsset = JSON.parse(readFileSync(new URL("../../assets/phrases-v1.json", import.meta.url), "utf8"));
 const index = loadReferenceIndex(asset);
 const w = (surah: number, ayah: number, word: number): WordRef => ({ surah, ayah, word });

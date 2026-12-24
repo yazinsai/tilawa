@@ -3,7 +3,7 @@ import { SDK_VERSION } from "../src/index.js";
 import type { TelemetryPayload, TelemetryStore } from "../src/index.js";
 import { createTilawa, loadNodeModel } from "../src/node.js";
 import { createTelemetry, describeError, scrubPaths } from "../src/telemetry.js";
-import { tinyDir, tinyTilawa, wav } from "./helpers.js";
+import { tinyTilawa, tinyV6Dir, wav } from "./helpers.js";
 
 const clip = await wav();
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -47,7 +47,7 @@ describe("telemetry", () => {
     expect(init).toMatchObject({ method: "POST", keepalive: true, headers: { "content-type": "text/plain" } });
     const body = bodies[0];
     expect(Object.keys(body).sort()).toEqual(["app", "events", "installId", "model", "platform", "sdkVersion"]);
-    expect(body).toMatchObject({ app: "com.example.hifz", platform: "node", sdkVersion: SDK_VERSION, model: { id: "tiny-random", version: null } });
+    expect(body).toMatchObject({ app: "com.example.hifz", platform: "node", sdkVersion: SDK_VERSION, model: { id: "tiny-v6-random", version: null } });
     expect(body.installId).toMatch(UUID);
     expect(store.data.get("tilawa.telemetry.installId")).toBe(body.installId);
     expect(events()).toEqual([
@@ -81,7 +81,7 @@ describe("telemetry", () => {
 
   it("reports an inference failure surfaced through the session", async () => {
     const { fetch, events } = capture();
-    const model = await loadNodeModel(tinyDir);
+    const model = await loadNodeModel(tinyV6Dir);
     const broken = { ...model, backend: { ...model.backend, name: model.backend.name, run: async () => { throw new Error("kernel failed"); } } };
     const t = await createTilawa({ model: broken, telemetry: { fetch: fetch as never, store: memoryStore() } });
     const s = t.startFreeRecitation();

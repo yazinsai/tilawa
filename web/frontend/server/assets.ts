@@ -1,7 +1,6 @@
-// Immutable SDK assets (models, reference corpora, runtime) under /v1/, /v2/, and /v3/.
+// Immutable SDK assets (models, reference corpora, runtime) under /v6/ (and optional legacy /v1/, /v2/, /v3/).
 // Files are never overwritten: a new version gets a new name (contract §5).
-// They come from ASSETS_V1_DIR / ASSETS_V2_DIR / ASSETS_V3_DIR (default ./dist/v1, ./dist/v2, ./dist/v3),
-// populated at build/deploy time, never from git.
+// They come from ASSETS_V6_DIR (default ./dist/v6), populated at build/deploy time, never from git.
 import { createReadStream, statSync } from "node:fs";
 import { extname, join, resolve, sep } from "node:path";
 import { Readable } from "node:stream";
@@ -39,7 +38,7 @@ function parseRange(header: string, size: number): { start: number; end: number 
   return start > end || start >= size ? "bad" : { start, end };
 }
 
-// Folder URLs (/v3/, /v1/models/) have no listing; people and crawlers reach them from the docs, so send them back there.
+// Folder URLs (/v6/, /v6/models/) have no listing; people and crawlers reach them from the docs, so send them back there.
 const DOCS = "https://github.com/yazinsai/tilawa/blob/main/docs/self-hosting.md";
 
 /** Serves `dir` under whichever `/vN/` prefix the app mounts it at. */
