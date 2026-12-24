@@ -63,6 +63,8 @@ web/frontend/public/zipformer_quran.json
 *.aac
 *.onnx
 *.onnx.data
+!packages/tilawa-core/test/fixtures/tiny-v6/*.onnx
+!packages/sdk/test/fixtures/tiny-v6/*.onnx
 *.pt
 *.pth
 *.ckpt
