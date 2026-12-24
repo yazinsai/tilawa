@@ -1271,8 +1271,14 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
     }
     dp.rows = m;
 
+    // The same word can also end the ayah before a declared passage (ٱلْمِيزَانَ in 55:8 and 55:9). At equal cost the reciter
+    // is inside the passage, past an omission, not back before its start.
+    const start = declared && !latched && passage ? words[passage.from].start - lo : -1;
     let i = 0;
-    for (let k = 1; k <= n; k++) if (d[m * w + k] < d[m * w + i]) i = k;
+    for (let k = 1; k <= n; k++) {
+      const v = d[m * w + k], best = d[m * w + i];
+      if (v < best || (v === best && i <= start && k > start)) i = k;
+    }
     const steps: Step[] = [];
     let j = m;
     for (;;) {
