@@ -1,50 +1,72 @@
-/** Node entry: onnxruntime-node, models from a directory, WAV input. */
-import { access, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
+/** Node entry: onnxruntime-node, v6 models from a directory or registry cache, WAV input. */
+import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { dirname, join, relative, sep } from "node:path";
 import * as ort from "onnxruntime-node";
-import { MEMORIZATION_CLASSES } from "./capabilities.js";
+import type { V6GateConfig } from "@tilawa/core";
+import { ALL_CLASSES } from "./capabilities.js";
 import type { LoadedModel, ModelManifest } from "./model.js";
-import { fetchModel } from "./models.js";
+import { fetchModel, fetchV6Verifier } from "./models.js";
 import type { FetchModelOptions, ModelRegistry, ModelStorage } from "./models.js";
-import { MODEL_REGISTRY } from "./registry.js";
 import type { OrtModule } from "./ort.js";
 import { ortBackend } from "./ort.js";
+import { createV6Verifier } from "./v6-verifier.js";
+import type { V6VerifierManifest } from "./v6-verifier.js";
 import { decodeWav } from "./wav.js";
-import { createInsertionTeacher } from "./insertion-teacher.js";
 
 export * from "./index.js";
 export { decodeWav };
 
-/** Loads `manifest.json` and its ONNX file from `dir`. `providers`: ONNX Runtime execution providers, default `["cpu"]`. */
-export async function loadNodeModel(dir: string, options: { threads?: number; providers?: string[] } = {}): Promise<LoadedModel> {
-  const manifest = JSON.parse(await readFile(join(dir, "manifest.json"), "utf8")) as ModelManifest & { supported?: LoadedModel["supported"] };
-  const backend = await ortBackend(ort as unknown as OrtModule, join(dir, manifest.file), "onnxruntime-node", {
-    executionProviders: options.providers ?? ["cpu"],
-    intraOpNumThreads: options.threads ?? 1,
-  });
-  return attachInsertionTeacher({ manifest, backend, supported: manifest.supported ?? MEMORIZATION_CLASSES }, dir, options.threads);
+export interface LoadNodeModelOptions {
+  threads?: number;
+  providers?: string[];
+  verifierPath?: string;
+  verifierManifest?: V6VerifierManifest;
+  gate?: V6GateConfig;
+  shift10ms?: number;
 }
 
-/** The student's normal directory loader resolves declared auxiliary assets from the same bundle. */
-async function attachInsertionTeacher(model: LoadedModel, dir: string, threads = 1): Promise<LoadedModel> {
-  const asset = MODEL_REGISTRY.auxiliary?.find(a => a.purpose === "seam-insertion");
-  if (!asset) return model;
-  const installed = await access(join(dir, asset.file)).then(() => true,
-    e => { if (e.code === "ENOENT") return false; throw e; });
-  if (!installed) return model;
-  if (asset.inventory !== model.manifest.inventory) throw new Error("Insertion teacher inventory differs from the primary model");
-  for (const data of asset.externalData) await access(join(dir, data.file));
-  let auxiliary: Promise<ReturnType<typeof createInsertionTeacher>> | undefined;
-  let teacherBackend: import("./model.js").InferenceBackend | undefined;
-  const release = model.backend.release.bind(model.backend);
-  model.backend.release = async () => { if (auxiliary) await auxiliary; await teacherBackend?.release(); await release(); };
-  model.insertionTeacher = { async decode(samples, k) {
-    auxiliary ??= ortBackend(ort as unknown as OrtModule, join(dir, asset.file), "onnxruntime-node", {
-      executionProviders: ["cpu"], intraOpNumThreads: threads, graphOptimizationLevel: "disabled",
-    }).then(b => { teacherBackend = b; return createInsertionTeacher(b, model.manifest.tokens, model.manifest.inventory); });
-    return (await auxiliary).decode(samples, k);
-  } };
-  return model;
+/** Loads a v6 stream `manifest.json` + ONNX file (and optional sibling verifier + gate) from `dir`. */
+export async function loadNodeModel(dir: string, options: LoadNodeModelOptions = {}): Promise<LoadedModel> {
+  const manifest = JSON.parse(await readFile(join(dir, "manifest.json"), "utf8")) as ModelManifest & { supported?: LoadedModel["supported"] };
+  const providers = options.providers ?? ["cpu"];
+  const threads = options.threads ?? 1;
+  const backend = await ortBackend(ort as unknown as OrtModule, join(dir, manifest.file), "onnxruntime-node", {
+    executionProviders: providers,
+    intraOpNumThreads: threads,
+  });
+
+  let verifier: LoadedModel["verifier"];
+  if (options.verifierPath) {
+    const vManifest: V6VerifierManifest = options.verifierManifest ?? {
+      schema: "tilawa.v6.verifier/1",
+      id: "tilawa-v6-verifier-int8",
+      inventory: manifest.inventory,
+      vocabSize: manifest.vocabSize,
+      tokens: manifest.tokens,
+      frameMs: 20,
+      inDim: 83,
+      streamShift10ms: 0,
+    };
+    const vBackend = await ortBackend(ort as unknown as OrtModule, options.verifierPath, "onnxruntime-node", {
+      executionProviders: providers,
+      intraOpNumThreads: threads,
+    });
+    verifier = createV6Verifier(vManifest, vBackend);
+    const releaseStream = backend.release.bind(backend);
+    backend.release = async () => {
+      await vBackend.release();
+      await releaseStream();
+    };
+  }
+
+  return {
+    manifest,
+    backend,
+    supported: manifest.supported ?? ALL_CLASSES,
+    ...(verifier && { verifier }),
+    ...(options.gate && { gate: options.gate }),
+    ...(options.shift10ms !== undefined && { shift10ms: options.shift10ms }),
+  };
 }
 
 export async function readWav(path: string) {
@@ -79,14 +101,36 @@ export function fsStorage(dir: string): ModelStorage {
   };
 }
 
-/** Downloads a registry tier into `cacheDir` on first use, then loads it from there. */
-export async function loadNodeTier(o: Omit<FetchModelOptions, "storage" | "registry"> & { registry?: ModelRegistry; cacheDir: string; threads?: number; providers?: string[] }): Promise<LoadedModel> {
+/** Downloads a v6 registry tier + mandatory verifier into `cacheDir` on first use, then loads both. */
+export async function loadNodeTier(
+  o: Omit<FetchModelOptions, "storage"> & { cacheDir: string; threads?: number; providers?: string[] },
+): Promise<LoadedModel> {
   const storage = fsStorage(o.cacheDir);
-  const { tier } = await fetchModel({ ...o, registry: o.registry ?? MODEL_REGISTRY, storage });
-  const backend = await ortBackend(ort as unknown as OrtModule, join(o.cacheDir, `${tier.id}@${tier.version}`, tier.manifest.file), "onnxruntime-node", {
-    executionProviders: o.providers ?? ["cpu"],
-    intraOpNumThreads: o.threads ?? 1,
+  const { tier } = await fetchModel({ ...o, storage });
+  const { verifier: vSpec } = await fetchV6Verifier({ verifier: o.registry.verifier, storage, fetch: o.fetch });
+  const providers = o.providers ?? ["cpu"];
+  const threads = o.threads ?? 1;
+  const streamPath = join(o.cacheDir, `${tier.id}@${tier.version}`, tier.manifest.file);
+  const verifierPath = join(o.cacheDir, `${vSpec.id}@${vSpec.version}`, vSpec.file);
+  const backend = await ortBackend(ort as unknown as OrtModule, streamPath, "onnxruntime-node", {
+    executionProviders: providers,
+    intraOpNumThreads: threads,
   });
-  return attachInsertionTeacher({ manifest: tier.manifest, backend, supported: tier.supported },
-    join(o.cacheDir, `${tier.id}@${tier.version}`), o.threads);
+  const vBackend = await ortBackend(ort as unknown as OrtModule, verifierPath, "onnxruntime-node", {
+    executionProviders: providers,
+    intraOpNumThreads: threads,
+  });
+  const releaseStream = backend.release.bind(backend);
+  backend.release = async () => {
+    await vBackend.release();
+    await releaseStream();
+  };
+  return {
+    manifest: tier.manifest,
+    backend,
+    supported: tier.supported,
+    verifier: createV6Verifier(vSpec.manifest, vBackend),
+    gate: o.registry.gate,
+    shift10ms: tier.manifest.shift10ms,
+  };
 }

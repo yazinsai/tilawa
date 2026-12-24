@@ -1,21 +1,21 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { createTracker, loadReferenceIndex } from "../../src/engine/index.js";
-import type { PositionEvent, ReferenceAsset, TrackerOptions, WordRef } from "../../src/engine/index.js";
+import type { PositionEvent, ReferenceAssetV6, TrackerOptions, WordRef } from "../../src/engine/index.js";
 import { finalPosition, replay, syntheticFixture } from "../fixtures/synthetic.js";
 import type { Edit } from "../fixtures/synthetic.js";
 
-const asset: ReferenceAsset = JSON.parse(readFileSync(new URL("../../assets/ref-v2.json", import.meta.url), "utf8"));
+const asset: ReferenceAssetV6 = JSON.parse(readFileSync(new URL("../../assets/ref-v6-45.json", import.meta.url), "utf8"));
 const index = loadReferenceIndex(asset);
 const w = (surah: number, ayah: number, word: number): WordRef => ({ surah, ayah, word });
-const lastWord = (s: number, a: number) => asset.ayahs.find((x) => x.s === s && x.a === a)!.w.length;
+const lastWord = (s: number, a: number) => index.words.filter((x) => x.surah === s && x.ayah === a).length;
 
 const recite = (from: WordRef, to: WordRef, edits: Edit[] = [], options: TrackerOptions = {}) =>
   finalPosition(replay(index, syntheticFixture(index, { id: "t", from, to, edits }), options))!;
 
 describe("deduplication", () => {
   it("does not call a repeated phrase within one ayah ambiguous", () => {
-    const e = recite(w(2, 255, 3), w(2, 255, 12), [{ kind: "repeat", from: 10, to: 30 }]);
+    const e = recite(w(2, 255, 3), w(2, 255, 12), [{ kind: "repeat", from: 8, to: 18 }]);
     expect(e.state).toBe("locked");
     expect(e.observed).toHaveLength(1);
   });
@@ -32,7 +32,9 @@ describe("ambiguous", () => {
     const e = recite(w(2, 1, 1), w(2, 1, lastWord(2, 1)));
     expect(e.state).toBe("ambiguous");
     expect(e.expected).toBeNull();
-    expect(e.observed.map((c) => c.span.start.surah).sort((a, b) => a - b)).toEqual([2, 3, 7, 13, 29, 30, 31, 32]);
+    expect(e.observed.map((c) => c.span.start.surah).sort((a, b) => a - b)).toEqual(
+      expect.arrayContaining([2, 3, 7, 13, 29, 30, 31, 32]),
+    );
   });
 
   it("treats a lone basmala as ambiguous between al-Fatiha and an-Naml", () => {

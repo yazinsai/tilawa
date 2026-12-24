@@ -1,11 +1,11 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { createChecker, createTracker, loadReferenceIndex } from "../../src/engine/index.js";
+import { createChecker, createTracker, loadReferenceIndex, normalizePhonemesForReference } from "../../src/engine/index.js";
 import type { CheckerEvent, PhraseAsset, PositionEvent, ReferenceAsset, WordRef } from "../../src/engine/index.js";
 import { syntheticFixture } from "../fixtures/synthetic.js";
 import type { Edit } from "../fixtures/synthetic.js";
 
-const asset: ReferenceAsset = JSON.parse(readFileSync(new URL("../../assets/ref-v2.json", import.meta.url), "utf8"));
+const asset: ReferenceAsset = JSON.parse(readFileSync(new URL("../../assets/ref-v6-45.json", import.meta.url), "utf8"));
 const phrases: PhraseAsset = JSON.parse(readFileSync(new URL("../../assets/phrases-v1.json", import.meta.url), "utf8"));
 const index = loadReferenceIndex(asset);
 const w = (surah: number, ayah: number, word: number): WordRef => ({ surah, ayah, word });
@@ -33,7 +33,7 @@ describe("misfit hold", () => {
       edits: [
         { kind: "del", at: at(from, target), count: text(target).length },
         { kind: "ins", at: at(from, target), text: alien },
-        { kind: "noise", at: at(from, w(2, 255, 24)), length: 60, seed: 7 },
+        { kind: "ins", at: at(from, w(2, 255, 25)), text: "ظ".repeat(60) },
       ],
     });
     const tracker = createTracker(index, { phrases });
@@ -60,7 +60,7 @@ describe("misfit hold", () => {
 describe("first-lock onset veto", () => {
   it("does not lock 26:126 then 26:127 onto 25:57", () => {
     const basmala = index.phonemes.slice(find(w(1, 1, 1)).start, find(w(1, 1, 4)).end);
-    const lead = phrases.phrases.find((p) => p.name === "istiadha")!.p + basmala;
+    const lead = normalizePhonemesForReference(phrases.phrases.find((p) => p.name === "istiadha")!.p, index) + basmala;
     for (const prefix of ["", lead]) {
       const edits: Edit[] = prefix ? [{ kind: "ins", at: 0, text: prefix }] : [];
       const events = positions(w(26, 126, 1), w(26, 129, 1), edits);

@@ -55,7 +55,7 @@ protocol RawJSON: Decodable { var json: String { get set } }
 /// What the model checks. Sent first to every subscriber.
 public struct CapabilityEvent: RawJSON, Sendable, Equatable {
     public var v: Int
-    /// The model's id, e.g. `tilawa-v2-lite-c16-l128-int8`.
+    /// The model's id, e.g. `tilawa-v6-lite-int8`.
     public var modelVersion: String
     /// The model's registry version, e.g. `1`.
     public var modelRelease: String?

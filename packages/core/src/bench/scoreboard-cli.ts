@@ -8,7 +8,7 @@ import { basename, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { loadReferenceIndex } from "../reference.js";
-import type { PhraseAsset, ReferenceAsset, ReferenceAssetV3 } from "../reference.js";
+import type { PhraseAsset, ReferenceAsset, ReferenceAssetV6 } from "../reference.js";
 import type { WordRef } from "../events.js";
 import { MEMORIZATION_CLASSES, attribute, scoreClip, slices, visibleInEvidence } from "./acceptance.js";
 import type { AcceptanceClip, ClipScore } from "./acceptance.js";
@@ -27,9 +27,9 @@ import type { DelaySummary, RecallSlice } from "./sessions.js";
 
 const { values } = parseArgs({ options: {
   listener: { type: "string", default: "teacher" },
-  /** Optional model directory (or manifest.json) used to auto-select ref-v3.json vs ref-v2.json. */
+  /** Optional model directory (or manifest.json). */
   model: { type: "string" },
-  /** Explicit reference asset JSON override (e.g. packages/core/assets/ref-v3.json). */
+  /** Explicit reference asset JSON override (default packages/core/assets/ref-v6-45.json). */
   ref: { type: "string" },
   help: { type: "string", default: process.env.HELP_DIR ?? "../../.scratch/help" },
   /** Directory holding `<clip>.evidence.json` from this listener; defaults to the teacher's, next to the wavs. */
@@ -105,8 +105,8 @@ const detectInventory = (): string | undefined => {
 };
 const refPath = values.ref
   ? resolve(values.ref)
-  : fileURLToPath(new URL(detectInventory() === "tilawa-atomic-v3" ? "../../assets/ref-v3.json" : "../../assets/ref-v2.json", import.meta.url));
-const asset = JSON.parse(readFileSync(refPath, "utf8")) as ReferenceAsset | ReferenceAssetV3;
+  : fileURLToPath(new URL("../../assets/ref-v6-45.json", import.meta.url));
+const asset = JSON.parse(readFileSync(refPath, "utf8")) as ReferenceAsset | ReferenceAssetV6;
 const index = loadReferenceIndex(asset);
 const phrases = JSON.parse(readFileSync(new URL("../../assets/phrases-v1.json", import.meta.url), "utf8")) as PhraseAsset;
 const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0);

@@ -1,0 +1,61 @@
+{
+ "schema": 3,
+ "id": "tiny-v6-random",
+ "file": "model.onnx",
+ "bytes": 18436,
+ "sha256": "6b7ce8d47fcd7bc23b8d38197ce859a823a5bf01e7ef93b4bda112280076a36b",
+ "inventory": "tilawa-hafs-v6-45",
+ "vocabSize": 45,
+ "tokens": "ءهعحغخقكجشيضلɫرʀنمتدطسزصثذظفبوŋɱaiuāīū§QTBJD",
+ "sampleRate": 16000,
+ "frameMs": 40,
+ "auxFrameMs": 20,
+ "chunkFrames20ms": 16,
+ "leftContextFrames20ms": 0,
+ "rightContextFrames20ms": 0,
+ "inputWindow10ms": 45,
+ "stride10ms": 32,
+ "shift10ms": 0,
+ "inputNames": [
+  "fbank",
+  "state_in_0"
+ ],
+ "outputNames": [
+  "stream_phonemes",
+  "vad_probs",
+  "prosody_holds",
+  "signal_quality",
+  "state_out_0"
+ ],
+ "stateShapes": [
+  [
+   1,
+   80
+  ]
+ ],
+ "stateDtypes": [
+  "float32"
+ ],
+ "heads": {
+  "stream_phonemes": [
+   "B",
+   8,
+   45
+  ],
+  "vad_probs": [
+   "B",
+   16,
+   3
+  ],
+  "prosody_holds": [
+   "B",
+   16,
+   3
+  ],
+  "signal_quality": [
+   "B",
+   8,
+   2
+  ]
+ }
+}
