@@ -1591,6 +1591,12 @@ export function createV6Session(opts: CreateV6SessionOptions): Session {
   };
 
   const emit = (events: EngineEvent[]) => {
+    // The v6 listener provides finalized posterior rows, even during silence. Date the emitted
+    // position with that watermark without changing the evidence used for tracker acquisition.
+    const audioMs = pf.endFrame * streamManifest.frameMs;
+    if (usedAudio && audioMs > 0) {
+      events = events.map(e => e.type === "position" ? { ...e, audioMs } : e);
+    }
     for (const e of events) {
       if (e.type === "checker") latestChecker.set(e.id, e);
       for (const s of subscribers) s(e);

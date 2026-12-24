@@ -1,4 +1,5 @@
 import { CONSONANTS, UNIT, deletionCost, insertionCost, subCost } from "./fuzzy.js";
+import type { WordSupport } from "./events.js";
 import type { ReferenceIndex } from "./reference.js";
 
 /**
@@ -66,12 +67,23 @@ export interface LocalSearchOptions {
    * restart, not an entry into the surah, which pays `SURAH_ENTRY`.
    */
   restartNoEntry?: boolean;
+  /** Keep older word evidence while an opening contest can display a word behind the local search. */
+  openingContest?: boolean;
+}
+
+interface SupportHistory {
+  word: number;
+  matched: number;
+  covered: number;
+  earlier: SupportHistory | undefined;
 }
 
 export interface LocalSearch {
   /** Consume one observed phoneme. */
   step(p: string): void;
   position(): LocalPosition;
+  support(word: number): WordSupport | undefined;
+  endSupportHistory(): void;
   /** The search state, to rewind to with `restore`. */
   save(): unknown;
   restore(state: unknown): void;
@@ -86,11 +98,13 @@ export function createLocalSearch(
   start: Omit<LocalPosition, "recentCost" | "stepCost" | "wordMatches" | "consonantMatches" | "previousMatches"> & {
     wordMatches?: number;
     consonantMatches?: number;
+    support?: ReadonlyMap<number, WordSupport>;
   },
   options: LocalSearchOptions = {},
 ): LocalSearch {
   const counting = options.countMatches !== false;
   const consonants = options.countConsonants === true && counting;
+  let keepHistory = options.openingContest === true;
   const passage = options.passage;
   const ref = index.phonemes;
   const ayahOfWord: number[] = [];
@@ -120,6 +134,11 @@ export function createLocalSearch(
   let consonantHits = new Int32Array(0);
   /** Exact matches of the word before each state's current word along its best path (`LocalPosition.previousMatches`). */
   let previous = new Int32Array(0);
+  let matched = new Int32Array(0);
+  let covered = new Int32Array(0);
+  let previousMatched = new Int32Array(0);
+  let previousCovered = new Int32Array(0);
+  let history: (SupportHistory | undefined)[] = [];
   let best = start.offset;
   let ayah = -1;
   const recent: number[] = [];
@@ -136,6 +155,11 @@ export function createLocalSearch(
     const m = new Int32Array(counting ? c.length : 0);
     const q = new Int32Array(consonants ? c.length : 0);
     const r = new Int32Array(consonants ? c.length : 0);
+    const h = new Int32Array(c.length);
+    const exact = new Int32Array(c.length);
+    const pm = new Int32Array(c.length);
+    const ph = new Int32Array(c.length);
+    const past: (SupportHistory | undefined)[] = keepHistory ? new Array(c.length) : [];
     for (let i = 0; i < c.length; i++) {
       const old = newLo + i - lo;
       if (old >= 0 && old < cost.length) {
@@ -143,6 +167,11 @@ export function createLocalSearch(
         o[i] = origin[old];
         e[i] = edits[old];
         if (counting) m[i] = matches[old];
+        h[i] = covered[old];
+        exact[i] = matched[old];
+        pm[i] = previousMatched[old];
+        ph[i] = previousCovered[old];
+        if (keepHistory) past[i] = history[old];
         if (consonants) {
           q[i] = consonantHits[old];
           r[i] = previous[old];
@@ -156,14 +185,40 @@ export function createLocalSearch(
     matches = m;
     consonantHits = q;
     previous = r;
+    covered = h;
+    matched = exact;
+    previousMatched = pm;
+    previousCovered = ph;
+    history = past;
   };
 
   recentre(start.offset);
   cost[start.offset - lo] = 0;
   origin[start.offset - lo] = start.origin;
   edits[start.offset - lo] = start.edits;
+  const initialWord = index.wordAt(Math.max(0, start.offset - 1));
+  const previousWord = (word: number) => {
+    const offset = index.words[word].start;
+    return offset > 0 ? index.wordAt(offset - 1) : -1;
+  };
+  const initial = start.support?.get(initialWord);
+  const prior = start.support?.get(previousWord(initialWord));
   if (counting) matches[start.offset - lo] = start.wordMatches ?? 0;
+  matched[start.offset - lo] = initial?.matched ?? 0;
+  covered[start.offset - lo] = initial?.covered ?? 0;
+  previousMatched[start.offset - lo] = prior?.matched ?? 0;
+  previousCovered[start.offset - lo] = prior?.covered ?? 0;
   if (consonants) consonantHits[start.offset - lo] = start.consonantMatches ?? 0;
+  if (keepHistory) {
+    let earlier: SupportHistory | undefined;
+    for (const [word, support] of start.support ?? []) {
+      if (word < initialWord) earlier = { word, matched: support.matched, covered: support.covered, earlier };
+    }
+    history[start.offset - lo] = earlier;
+  }
+
+  const remember = (at: number, nMatched: number, nCovered: number, earlier: SupportHistory | undefined) =>
+    keepHistory && at > 1 ? { word: index.wordAt(at - 2), matched: nMatched, covered: nCovered, earlier } : earlier;
 
   return {
     step(p) {
@@ -177,6 +232,11 @@ export function createLocalSearch(
       const m = new Int32Array(counting ? n : 0);
       const q = new Int32Array(consonants ? n : 0);
       const r = new Int32Array(consonants ? n : 0);
+      const h = new Int32Array(n);
+      const exact = new Int32Array(n);
+      const pm = new Int32Array(n);
+      const ph = new Int32Array(n);
+      const past: (SupportHistory | undefined)[] = keepHistory ? new Array(n) : [];
       for (let i = 0; i < n; i++) {
         const at = lo + i;
         let bc = cost[i] + insertionCost(ref, at, p);
@@ -185,6 +245,12 @@ export function createLocalSearch(
         let bm = counting ? matches[i] : 0;
         let bq = consonants ? consonantHits[i] : 0;
         let br = consonants ? previous[i] : 0;
+        let bh = covered[i];
+        let bExact = matched[i];
+        let bpm = previousMatched[i];
+        let bph = previousCovered[i];
+        let earlier = history[i];
+
         if (i > 0) {
           const s = subCost(ref[at - 1], p) + entry(at - 1);
           const edit = ref[at - 1] === p ? 0 : 1;
@@ -198,6 +264,11 @@ export function createLocalSearch(
             bo = origin[i - 1];
             be = edits[i - 1] + edit;
             if (counting) bm = (opens ? 0 : matches[i - 1]) + 1 - edit;
+            bh = (opens ? 0 : covered[i - 1]) + 1;
+            bExact = (opens ? 0 : matched[i - 1]) + 1 - edit;
+            bpm = opens ? matched[i - 1] : previousMatched[i - 1];
+            bph = opens ? covered[i - 1] : previousCovered[i - 1];
+            earlier = opens && keepHistory && Number.isFinite(bc) ? remember(at, bpm, bph, history[i - 1]) : history[i - 1];
             if (consonants) {
               bq = (opens ? 0 : consonantHits[i - 1]) + hit;
               br = opens ? matches[i - 1] : previous[i - 1];
@@ -215,6 +286,11 @@ export function createLocalSearch(
               bm = 1 - edit;
               bq = hit;
               br = 0;
+              bh = 1;
+              bExact = 1 - edit;
+              bpm = 0;
+              bph = 0;
+              earlier = undefined;
             }
           }
           const d = c[i - 1] + deletionCost(ref, at - 1) + entry(at - 1);
@@ -223,6 +299,11 @@ export function createLocalSearch(
             bo = o[i - 1];
             be = e[i - 1] + 1;
             if (counting) bm = opens ? 0 : m[i - 1];
+            bh = opens ? 0 : h[i - 1];
+            bExact = opens ? 0 : exact[i - 1];
+            bpm = opens ? exact[i - 1] : pm[i - 1];
+            bph = opens ? h[i - 1] : ph[i - 1];
+            earlier = opens && keepHistory && Number.isFinite(bc) ? remember(at, bpm, bph, past[i - 1]) : past[i - 1];
             if (consonants) {
               bq = opens ? 0 : q[i - 1];
               br = opens ? m[i - 1] : r[i - 1];
@@ -233,6 +314,11 @@ export function createLocalSearch(
         o[i] = bo;
         e[i] = be;
         if (counting) m[i] = bm;
+        h[i] = bh;
+        exact[i] = bExact;
+        pm[i] = bpm;
+        ph[i] = bph;
+        if (keepHistory) past[i] = earlier;
         if (consonants) {
           q[i] = bq;
           r[i] = br;
@@ -254,6 +340,11 @@ export function createLocalSearch(
       matches = m;
       consonantHits = q;
       previous = r;
+      covered = h;
+      matched = exact;
+      previousMatched = pm;
+      previousCovered = ph;
+      history = past;
       best = lo + k;
       recentre(best);
     },
@@ -265,15 +356,36 @@ export function createLocalSearch(
         wordMatches: counting ? matches[i] : 0, consonantMatches: consonants ? consonantHits[i] : 0, previousMatches: consonants ? previous[i] : 0,
       };
     },
+    support(word) {
+      const w = index.words[word];
+      const i = best - lo;
+      if (!w || w.end <= w.start || w.end <= origin[i] || w.start >= best) return undefined;
+      const length = w.end - w.start;
+      const current = index.wordAt(best - 1);
+      if (word === current) return { matched: matched[i], covered: covered[i], length };
+      if (word === previousWord(current)) return { matched: previousMatched[i], covered: previousCovered[i], length };
+      for (let entry = history[i]; entry; entry = entry.earlier) {
+        if (entry.word === word) return { matched: entry.matched, covered: entry.covered, length };
+      }
+      return undefined;
+    },
+    endSupportHistory() {
+      keepHistory = false;
+      history = [];
+    },
     // Steps replace the arrays rather than writing into them, so a saved state can share them.
-    save: () => ({ lo, cost, origin, edits, matches, consonantHits, previous, best, ayah, recent: [...recent] }),
+    save: () => ({
+      lo, cost, origin, edits, matches, consonantHits, previous, matched, covered, previousMatched, previousCovered, history, best, ayah, recent: [...recent],
+    }),
     restore(state) {
       const s = state as {
         lo: number; cost: typeof cost; origin: typeof origin; edits: typeof edits; matches: typeof matches;
         consonantHits: typeof consonantHits; previous: typeof previous;
+        matched: typeof matched; covered: typeof covered; previousMatched: typeof previousMatched; previousCovered: typeof previousCovered; history: typeof history;
         best: number; ayah: number; recent: number[];
       };
-      ({ lo, cost, origin, edits, matches, consonantHits, previous, best, ayah } = s);
+      ({ lo, cost, origin, edits, matches, consonantHits, previous, matched, covered, previousMatched, previousCovered, best, ayah } = s);
+      history = keepHistory ? s.history : [];
       recent.splice(0, recent.length, ...s.recent);
     },
   };
