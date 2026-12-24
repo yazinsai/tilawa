@@ -1,17 +1,17 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { createChecker, createTracker, loadReferenceIndex } from "../src/index.js";
-import type { CheckerEvent, CheckerPolicy, DecodedPhoneme, PhraseAsset, PositionEvent, ReferenceAssetV3, WordRef } from "../src/index.js";
+import type { CheckerEvent, CheckerPolicy, DecodedPhoneme, PhraseAsset, PositionEvent, ReferenceAssetV6, WordRef } from "../src/index.js";
 import { withPosteriors } from "../src/fixtures/index.js";
 
-const index = loadReferenceIndex(JSON.parse(readFileSync(new URL("../assets/ref-v3.json", import.meta.url), "utf8")) as ReferenceAssetV3);
+const index = loadReferenceIndex(JSON.parse(readFileSync(new URL("../assets/ref-v6-45.json", import.meta.url), "utf8")) as ReferenceAssetV6);
 const phrases = JSON.parse(readFileSync(new URL("../assets/phrases-v1.json", import.meta.url), "utf8")) as PhraseAsset;
 const key = (r: WordRef) => `${r.surah}:${r.ayah}:${r.word}`;
 const word = (k: string) => index.words.find((x) => key(x) === k)!;
 const text = (k: string) => index.phonemes.slice(word(k).start, word(k).end);
 const ayah = (surah: number, a: number) => index.words.filter((x) => x.surah === surah && x.ayah === a).map(key);
 
-/** A declared take of `from`..`to` in which `said` is heard, word by word, as a v3 listener decodes it. */
+/** A declared take of `from`..`to` in which `said` is heard, word by word, as the v6 listener decodes it. */
 function take(from: string, to: string, said: string[], o: { policy?: CheckerPolicy; chunk?: number; conf?: number } = {}) {
   const passage = { from: word(from), to: word(to) };
   const tracker = createTracker(index, { mode: "memorization", phrases, acquireMs: 1000, passage });
@@ -20,7 +20,6 @@ function take(from: string, to: string, said: string[], o: { policy?: CheckerPol
   said.forEach((w, i) => {
     // The last word at `conf`, the rest heard surely.
     for (const p of w) phonemes.push({ p, start: phonemes.length * 3, end: phonemes.length * 3 + 1, conf: i === said.length - 1 ? (o.conf ?? 0.99) : 0.99 });
-    if (i + 1 < said.length) phonemes.push({ p: "|", start: phonemes.length * 3, end: phonemes.length * 3 + 1, conf: 0.99 });
   });
   const events: CheckerEvent[] = [];
   const locked: string[] = [];
@@ -100,6 +99,6 @@ describe("a take that ends early, recited right", () => {
   it("does not judge other speech after an ayah's end as the next ayah's first word", () => {
     // صدق الله العظيم, said to close the recitation.
     const said = [...ayah(1, 1), ...ayah(1, 2)].map(text);
-    expect(take("1:1:1", "1:7:9", [...said, "صaدaقa", "لAهu", "لعaظIم"]).mistakes).toEqual([]);
+    expect(take("1:1:1", "1:7:9", [...said, "صaدaقa", "ɫāهu", "لعaظīم"]).mistakes).toEqual([]);
   });
 });

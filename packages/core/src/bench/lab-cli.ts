@@ -22,7 +22,7 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { disambiguationWords } from "../disambiguation.js";
 import { loadReferenceIndex } from "../reference.js";
-import type { ReferenceAsset, ReferenceAssetV3 } from "../reference.js";
+import type { ReferenceAsset, ReferenceAssetV6 } from "../reference.js";
 import { DEFAULT_CANDIDATE } from "./scoreboard.js";
 import { VARIANTS, exclusionsFor, labReport, labSession, markDataChecks, mergeReports, normalizeSessionForReference, shardEntries } from "./lab.js";
 import type { DataChecks, LabExclusions, LabReport, SessionResult, Split, Variant } from "./lab.js";
@@ -31,9 +31,9 @@ import type { BenchSession, SessionEvidence } from "./sessions.js";
 const { values } = parseArgs({ args: process.argv.slice(2).filter(a => a !== "--"), options: {
   manifest: { type: "string", default: process.env.LAB_MANIFEST ?? `${process.env.LAB_DATA ?? "/lab/data"}/lab-v1.4/manifest-v1.json` },
   listener: { type: "string", default: DEFAULT_CANDIDATE },
-  /** Optional model directory (or manifest.json) used to auto-select ref-v3.json vs ref-v2.json. */
+  /** Optional model directory (or manifest.json). */
   model: { type: "string" },
-  /** Explicit reference asset JSON override (e.g. packages/core/assets/ref-v3.json). */
+  /** Explicit reference asset JSON override (default packages/core/assets/ref-v6-45.json). */
   ref: { type: "string" },
   /** Teacher reference listener; `none` skips it. Scored only where its evidence exists. */
   teacher: { type: "string", default: "teacher" },
@@ -122,8 +122,8 @@ const detectInventory = (): string | undefined => {
 };
 const refPath = values.ref
   ? resolve(values.ref)
-  : fileURLToPath(new URL(detectInventory() === "tilawa-atomic-v3" ? "../../assets/ref-v3.json" : "../../assets/ref-v2.json", import.meta.url));
-const asset = JSON.parse(readFileSync(refPath, "utf8")) as ReferenceAsset | ReferenceAssetV3;
+  : fileURLToPath(new URL("../../assets/ref-v6-45.json", import.meta.url));
+const asset = JSON.parse(readFileSync(refPath, "utf8")) as ReferenceAsset | ReferenceAssetV6;
 const index = loadReferenceIndex(asset);
 const phrases = JSON.parse(readFileSync(new URL("../../assets/phrases-v1.json", import.meta.url), "utf8"));
 const disamb = disambiguationWords(index);

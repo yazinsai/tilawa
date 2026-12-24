@@ -71,7 +71,6 @@ public final class TilawaPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
                     self?.sink?(["tilawa": id, "progress": ["stage": p.stage, "loaded": p.loaded, "total": p.total]])
                 }
             }
-            options.models = o["models"] as? String
             options.assetBase = (o["assetBase"] as? String).flatMap(URL.init(string:))
             options.threads = o["threads"] as? Int
             #if os(iOS)

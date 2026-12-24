@@ -2,13 +2,13 @@ import type { ReferenceIndex } from "./reference.js";
 import { wordSkeletons } from "./parallel-phrases.js";
 
 /** Madd letters in the reference inventory. A run of these at a word end is the long vowel. */
-const MADD = new Set(["ا", "ۦ", "ۥ", "A", "I", "U"]);
-const CONSONANTS = new Set("ءبتثجحخدذرزسشصضطظعغفقكلمنهوي");
+const MADD = new Set(["ā", "ī", "ū"]);
+const CONSONANTS = new Set("ءبتثجحخدذرزسشصضطظعغفقكلمنهويɫʀQTBJD");
 
 export const isMaddLetter = (p: string): boolean => MADD.has(p);
 
 function isMaddCode(c: number): boolean {
-  return c === 0x0627 || c === 0x06e6 || c === 0x06e5 || c === 65 || c === 73 || c === 85;
+  return c === 0x0101 || c === 0x012b || c === 0x016b;
 }
 
 /**

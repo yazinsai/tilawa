@@ -20,11 +20,11 @@ export const PHRASE_PEAK = 0.1;
 const PHRASE = 4;
 
 /**
- * Vowels, madd and marks. Everything else in the inventory is a consonant, including the tajweed variants
- * (ڇ ں ۾) the checker's plain consonant set does not list. A parallel that keeps the same consonants is a
- * vowel or waqf ending, which the phrase graph does not switch.
+ * Vowels and non-speech tokens in `tilawa-hafs-v6`. Everything else in the inventory is a consonant
+ * (including heavy `ɫ/ʀ`, qalqalah `Q/T/B/J/D`, and concealed nasals `ŋ/ɱ`). A parallel that keeps
+ * the same consonants is a vowel or waqf ending, which the phrase graph does not switch.
  */
-const MARKS = new Set("َُِ۪ۦۥاـؙۜ");
+const MARKS = new Set("aiuāīū§");
 
 /** Letter skeleton of a mushaf word: diacritics off, alef and alif maqsura folded. */
 export function letterSkeleton(word: string): string {

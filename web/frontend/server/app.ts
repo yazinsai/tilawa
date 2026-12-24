@@ -80,10 +80,11 @@ export function createApp(env = process.env) {
   app.route("/admin/stats", telemetry.page);
   app.route("/admin", adminApp);
 
-  // Immutable SDK assets (models / reference / runtime): 1.0, v2, and the v3 set the demo uses.
+  // Immutable SDK assets (models / reference / runtime): /v6/ is the 3.0 set the demo uses.
   app.route("/v1", createAssets(env.ASSETS_V1_DIR ?? "./dist/v1"));
   app.route("/v2", createAssets(env.ASSETS_V2_DIR ?? "./dist/v2"));
   app.route("/v3", createAssets(env.ASSETS_V3_DIR ?? "./dist/v3"));
+  app.route("/v6", createAssets(env.ASSETS_V6_DIR ?? "./dist/v6"));
 
   // Mistake-recording site: static page in dist/help, API here. v2 first.
   app.route("/help/api/v2", helpV2.app);

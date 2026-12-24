@@ -214,7 +214,7 @@ nav .nav-app{align-self:center;white-space:nowrap;padding:6px 14px;border-radius
 export function page(o: { title: string; description: string; path: string; image?: string | null; hero: string; body: string; cover?: boolean; jsonLd?: object; cta?: boolean; css?: string; scripts?: string; lang?: Lang; alt?: string; head?: string; release?: boolean }): string {
   const url = SITE + o.path;
   const t = UI[o.lang ?? "en"];
-  const release = t.lang === "ar" ? "/blog/tilawa-v5-ar" : "/blog/tilawa-v5";
+  const release = t.lang === "ar" ? "/ar/#developers" : "/#developers";
   return `<!doctype html>
 <html lang="${t.lang}" dir="${t.dir}">
 <head>
@@ -260,14 +260,14 @@ export type Lang = "en" | "ar";
 const UI = {
   en: {
     lang: "en", dir: "ltr", home: "/", app: "/app", appLabel: "Get the app", apps: "/apps", appsLabel: "Apps", developers: "Developers", blog: "Blog", mainNav: "Main navigation", footerNav: "Footer",
-    release: "Tilawa v5 checks pronunciation and tajweed offline.", releaseMore: "Read the release",
+    release: "Tilawa v6 (@tilawa/core 3.0) runs our new standalone Quran acoustic stack offline.", releaseMore: "See the SDK",
     colophon: "Free and open source. Runs on your device; your audio is never uploaded.", help: "Help improve Tilawa",
     cta: cta("Recite, and be followed word by word.", "Tilawa listens on your device, finds your place anywhere in the Quran and notes missed, added or different words. Nothing is uploaded.", "Start reciting", "/"),
     other: { lang: "ar", name: "العربية", home: "/ar/" },
   },
   ar: {
     lang: "ar", dir: "rtl", home: "/ar/", app: "/ar/app", appLabel: "حمّل التطبيق", apps: "/ar/apps", appsLabel: "التطبيقات", developers: "للمطورين", blog: "المدونة", mainNav: "التنقل الرئيسي", footerNav: "روابط التذييل",
-    release: "تلاوة v5 يراجع النطق والتجويد على جهازك.", releaseMore: "اقرأ الإعلان",
+    release: "تلاوة v6 (@tilawa/core 3.0) يعمل بحزمة صوتية مستقلة جديدة دون إنترنت.", releaseMore: "تعرّف على الحزمة",
     colophon: "مجاني ومفتوح المصدر. يعمل على جهازك، وصوتك لا يُرفع أبدًا.", help: "ساعدنا في تحسين تلاوة",
     cta: cta("رتّل، ويتابعك كلمة بكلمة.", "تلاوة يستمع على جهازك، ويجد موضعك في أي مكان من القرآن، وينبّهك إلى الكلمات الناقصة أو الزائدة أو المختلفة. لا يُرفع شيء.", "ابدأ التلاوة", "/ar/"),
     other: { lang: "en", name: "English", home: "/" },

@@ -60,13 +60,11 @@ public final class Tilawa: @unchecked Sendable {
 
 /// `createTilawa`'s options for a native app.
 public struct TilawaOptions: Sendable {
-    public enum Tier: String, Sendable { case auto, lite, full }
+    public enum Tier: String, Sendable { case auto, lite }
 
-    /// `auto` is `lite` on iPhone and iPad and `full` on a Mac.
+    /// Tilawa v6 ships the `lite` tier across iPhone, iPad and Mac.
     public var tier: Tier = .auto
-    /// `"v3"` (default), `"v2"` or `"v1"`.
-    public var models: String?
-    /// Mirror for the models and the reference. Default `https://tilawa.dev/v3/`.
+    /// Mirror for the models and the reference. Default `https://tilawa.dev/v6/`.
     public var assetBase: URL?
     /// ONNX Runtime intra-op threads. Default 1.
     public var threads: Int?
@@ -154,7 +152,7 @@ public struct SessionPolicy: Codable, Sendable, Equatable {
     public var minConfidence: Double?
     /// Whether `resolved` mistakes count in `mistakes()`. Default false.
     public var countSelfCorrections: Bool?
-    /// Opt-in Pronunciation Mode (v3 models). Default off.
+    /// Opt-in Pronunciation Mode (Tilawa v6). Default off.
     public var pronunciation: Pronunciation?
 
     /// Pronunciation Mode: check aligned words for makharij, harakat, shadda, madd and tajweed too.
