@@ -1411,8 +1411,8 @@ export function createV6Verifier(manifest: V6VerifierManifest, backend: Inferenc
             }
           }
         }
-        // Missing qalqalah on an ayah-final ب: the verifier writes `B` (released) whether or not it hears the release, so the
-        // greedy decode never shows the mistake. Compare `B` with plain `ب` directly, measured from a normal release.
+        // Missing qalqalah on an ayah-final ب: the greedy decode writes `B` (released) or some other letter, hardly ever plain
+        // `ب`, so it doesn't show the mistake. Compare `B` with plain `ب` directly, measured from a normal release.
         const lastPos = bestExpIds.length - 1;
         const plainBa = charToId.get("ب");
         if (ayahEnd && plainBa && lastPos > 0 && idToChar[bestExpIds[lastPos]] === "B") {

@@ -315,7 +315,7 @@ describe("Tilawa v6 running CMVN + calibrated gate + full-coverage verifier", ()
     }, cmvn, idx45);
     expect(fSlow.find((f) => f.errorClass === "makharij" && f.gate.state === "confirmed")).toBeDefined();
 
-    // 4b. Missing qalqalah on an ayah-final ب (5:109:15 ٱلْغُيُوبِ): the decode is `B` either way, so plain ب is compared directly.
+    // 4b. Missing qalqalah on an ayah-final ب (5:109:15 ٱلْغُيُوبِ): the decode is `B` here either way, so plain ب is compared directly.
     //    A clear release (ب far behind) passes; a weak one (ب close behind) is noted.
     const wiGhuyub = wordIdx(5, 109, 15);
     const ghuyub = idx45.waqfForms![wiGhuyub][0] ?? idx45.phonemes.slice(idx45.words[wiGhuyub].start, idx45.words[wiGhuyub].end);
