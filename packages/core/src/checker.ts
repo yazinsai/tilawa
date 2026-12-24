@@ -436,6 +436,11 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
   let frameMs = 0;
   let nowMs = 0;
   let trackerLocked = false;
+  /**
+   * The tracker has locked at least once. A declared passage is aligned from the first sound on, before that, and the
+   * opening of a phrase not yet heard whole (isti'adha) can fit words two ayahs into it.
+   */
+  let placed = false;
   /** Aligning against the declared passage; false while following a deliberate jump off it. */
   let declared = !!passage;
   /** Phonemes since the last anchor (or the latest `HISTORY` while not anchored). */
@@ -2613,7 +2618,7 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
       const followed = issue.pairOnset || onset(steps, issue);
       const past = head !== issue.word || (issue.pairOnset === true && final);
       const due = omission
-        ? final || ayahOf[reached] >= ayahOf[issue.last] + 2
+        ? final || (placed && ayahOf[reached] >= ayahOf[issue.last] + 2)
         : past &&
           followed &&
           (confirm.after === "next-word" || nowMs - o.sinceMs >= confirm.ms || (final && declared && (!latched || (policy.finaliseFree ?? true)) && [...right].some((wi) => wi > issue.last)));
@@ -2682,7 +2687,7 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
       const p = e as PositionEvent;
       // The continuation picked a copy. Held slots are judged against that member, not sealed here.
       if (p.relocated) {
-        trackerLocked = true;
+        trackerLocked = placed = true;
         const from = wordIndex(p.relocated.from);
         const to = wordIndex(p.relocated.to);
         resolveWatching();
@@ -2718,7 +2723,7 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
         next = null;
         continue;
       }
-      trackerLocked = true;
+      trackerLocked = placed = true;
       const start = wordIndex(p.observed[0].span.start);
       const end = wordIndex(p.observed[0].word);
       if (latched && !passage) {
