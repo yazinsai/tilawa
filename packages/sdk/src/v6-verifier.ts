@@ -1504,8 +1504,11 @@ export function createV6Verifier(manifest: V6VerifierManifest, backend: Inferenc
         const maddSlice = index.holds.madd.slice(w.start, w.end);
         // In *waqf* (stopped), a word-final geminate before silence has no following vowel release, and
         // word-final cross-word *wasl* ghunna (idgham/ikhfaa into the next word) does not apply.
-        const gemInterior = isWaqf ? gemSlice.slice(0, Math.max(0, gemSlice.length - 1)) : gemSlice;
-        const nasalEffective = isWaqf ? nasalSlice.slice(0, Math.max(0, nasalSlice.length - 1)) : nasalSlice;
+        // A first letter doubled only by joining (مَّا after a tanween) is read single when the reciter starts on the
+        // word: its isolated form opens with that same letter. ٱلنَّاسِ opens with a hamza there and keeps its shadda.
+        const from = isPhraseStart && index.isolatedWordForms?.[span.wi]?.[0] === index.phonemes[w.start] ? 1 : 0;
+        const gemInterior = gemSlice.slice(from, isWaqf ? Math.max(0, gemSlice.length - 1) : undefined);
+        const nasalEffective = nasalSlice.slice(from, isWaqf ? Math.max(0, nasalSlice.length - 1) : undefined);
         const hasGem = gemInterior.includes("1");
         const hasNasal = nasalEffective.includes("1");
         let maxMaddClass = 0;
