@@ -119,3 +119,17 @@ final class Flag: @unchecked Sendable {
     var value: Bool { lock.lock(); defer { lock.unlock() }; return on }
     func set() { lock.lock(); on = true; lock.unlock() }
 }
+
+final class PrivacyManifestTests: XCTestCase {
+    /// Xcode reads an SDK's required-reason APIs from the PrivacyInfo.xcprivacy at the root of its resource bundle.
+    func testDeclaresTheRequiredReasonAPIsTheSourcesUse() throws {
+        let url = try XCTUnwrap(Bundle.module.url(forResource: "PrivacyInfo", withExtension: "xcprivacy"))
+        let plist = try XCTUnwrap(PropertyListSerialization.propertyList(from: Data(contentsOf: url), format: nil) as? [String: Any])
+        XCTAssertEqual(plist["NSPrivacyTracking"] as? Bool, false)
+        let apis = try XCTUnwrap(plist["NSPrivacyAccessedAPITypes"] as? [[String: Any]])
+        let declared = Dictionary(uniqueKeysWithValues: apis.map {
+            ($0["NSPrivacyAccessedAPIType"] as? String ?? "", $0["NSPrivacyAccessedAPITypeReasons"] as? [String] ?? [])
+        })
+        XCTAssertEqual(declared, ["NSPrivacyAccessedAPICategoryUserDefaults": ["CA92.1"]])
+    }
+}

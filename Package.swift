@@ -15,7 +15,7 @@ let package = Package(
             name: "Tilawa",
             dependencies: ["COnnxRuntime"],
             path: "\(swift)/Sources/Tilawa",
-            resources: [.copy("Resources/tilawa-embedded.js")]
+            resources: [.copy("Resources/tilawa-embedded.js"), .copy("Resources/PrivacyInfo.xcprivacy")]
         ),
         .target(
             name: "COnnxRuntime",
