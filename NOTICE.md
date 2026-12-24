@@ -23,6 +23,7 @@ This repository's code is MIT-licensed (`LICENSE`). The notices below cover the 
 - **Non-Quran phrases (`assets/phrases-v1.json`):** Derived from **quran-transcript** (`obadx/quran-transcript`, 0.6.4, **MIT**) and normalized into `tilawa-hafs-v6-45` at runtime.
 - **ONNX Runtime** (`microsoft/onnxruntime`, **MIT**): inference peer dependency.
 - **QuickJS** (**MIT**, Android SDK) and **JavaScriptCore** (Apple OS framework, Swift SDK): embedded JS runtime for native SDKs.
+- **quran.sh** (`smashah/quran.sh`), licensed **MIT**, Copyright (c) 2026 smashah: the approach and FFmpeg arguments of the Node microphone helper (`packages/tilawa-core/src/node-microphone.ts`).
 
 ## `@tilawa/core` 1.x and 2.x (historical / retired)
 
@@ -60,7 +61,6 @@ The 1.0 listener models (`spliced-clean`, `spliced-clean-lite`) and their refere
 - **quran-transcript** (`obadx/quran-transcript`, 0.6.4), licensed **MIT**: the phonemization behind `assets/ref-v3.json`, `assets/ref-v2.json` and `assets/phrases-v1.json`.
 - **k2-fsa icefall** (`k2-fsa/icefall`), licensed **Apache-2.0**: the streaming Zipformer architecture, training recipe and ONNX export. The full tier is initialised from icefall's LibriSpeech streaming Zipformer.
 - **Tanzil** (tanzil.net): the Uthmani Quran text the reference is derived from. Tanzil's terms ask that the text be reproduced verbatim, with Tanzil credited as its source and a link to tanzil.net.
-- **quran.sh** (`smashah/quran.sh`), licensed **MIT**, Copyright (c) 2026 smashah: the approach and FFmpeg arguments of the Node microphone helper (`packages/tilawa-core/src/node-microphone.ts`).
 - **ONNX Runtime** (`microsoft/onnxruntime`, MIT): inference. It is a peer dependency, installed by the app.
 
 ## Web demo and lab pages (not part of `@tilawa/core`)
