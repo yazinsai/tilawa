@@ -2,6 +2,7 @@ import { deletionCost, insertionCost, subCost, UNIT } from "./fuzzy.js";
 import { wordSkeletons } from "./parallel-phrases.js";
 import { ayahLayout } from "./reference.js";
 import type { ReferenceIndex } from "./reference.js";
+import type { WordSupport } from "./events.js";
 
 /**
  * A run of ayahs, four words or longer, copied elsewhere in the mushaf with at most one different word in each
@@ -214,6 +215,44 @@ export interface ContinuationPick {
   id: number;
   edits: number;
   phones: number;
+  support?: WordSupport;
+}
+
+/** Count a minimum-cost path through the continuation's already selected speech slice. */
+function continuationSupport(word: string, heard: string): WordSupport {
+  const width = heard.length + 1;
+  const cost = new Float64Array((word.length + 1) * width).fill(Infinity);
+  cost[0] = 0;
+  for (let i = 1; i <= word.length; i++) {
+    const row = i * width;
+    cost[row] = cost[row - width] + deletionCost(word, i - 1);
+    for (let j = 1; j < width; j++) {
+      const h = heard[j - 1];
+      cost[row + j] = Math.min(
+        cost[row - width + j - 1] + subCost(word[i - 1], h),
+        cost[row - width + j] + deletionCost(word, i - 1),
+        cost[row + j - 1] + insertionCost(word, i, h, word.length),
+      );
+    }
+  }
+  let matched = 0;
+  let covered = 0;
+  let i = word.length;
+  let j = heard.length;
+  while (i > 0 && j > 0) {
+    const at = i * width + j;
+    if (cost[at] === cost[at - width - 1] + subCost(word[i - 1], heard[j - 1])) {
+      if (word[i - 1] === heard[j - 1]) matched++;
+      covered++;
+      i--;
+      j--;
+    } else if (cost[at] === cost[at - width] + deletionCost(word, i - 1)) {
+      i--;
+    } else {
+      j--;
+    }
+  }
+  return { matched, covered, length: word.length };
 }
 
 /**
@@ -229,12 +268,12 @@ export function continuationDecision(
   maxCost: number,
 ): ContinuationPick | null {
   if (heard.length < 4 || candidates.length < 2) return null;
-  const scored: { id: number; edits: number; phones: number; per: number }[] = [];
+  const scored: { id: number; edits: number; phones: number; per: number; end: number; word: string }[] = [];
   for (const c of candidates) {
     if (!c.phonemes) return null;
     const fit = wordSubstringCost(c.phonemes, heard, true);
     if (!fit) return null;
-    scored.push({ id: c.id, edits: fit.edits, phones: fit.phones, per: fit.edits / c.phonemes.length });
+    scored.push({ id: c.id, edits: fit.edits, phones: fit.phones, per: fit.edits / c.phonemes.length, end: fit.end, word: c.phonemes });
   }
   const cur = scored.find((s) => s.id === current);
   if (!cur) return null;
@@ -243,6 +282,9 @@ export function continuationDecision(
     return { id: current, edits: cur.edits, phones: cur.phones };
   }
   const winners = scored.filter((s) => s.id !== current && s.per <= maxCost && beats(s, cur) && scored.every((o) => o.id === s.id || beats(s, o)));
-  if (cur.per > maxCost && winners.length === 1) return { id: winners[0].id, edits: winners[0].edits, phones: winners[0].phones };
+  if (cur.per > maxCost && winners.length === 1) {
+    const { id, edits, phones, end, word } = winners[0];
+    return { id, edits, phones, support: continuationSupport(word, heard.slice(end - phones, end)) };
+  }
   return null;
 }

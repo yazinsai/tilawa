@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { defaultV6GateConfig, loadReferenceIndex, pageRange } from "@tilawa/core";
-import type { CheckerEvent, EngineEvent, PageAsset, PhraseAsset, ReferenceAssetV6, WordRef } from "@tilawa/core";
+import type { CheckerEvent, EngineEvent, PageAsset, PhraseAsset, PositionEvent, ReferenceAssetV6, WordRef } from "@tilawa/core";
 import { syntheticFixture } from "../../core/src/fixtures/index.js";
 import type { Edit } from "../../core/src/fixtures/index.js";
 import { ALL_CLASSES } from "../src/capabilities.js";
@@ -137,9 +137,32 @@ describe("v6 sessions", () => {
       for (let a = 0; a < wav.samples.length; a += 8000) out.push(...(await sAudio.pushAudio(wav.samples.subarray(a, a + 8000), wav.sampleRate)));
       expect(() => sAudio.endEvidence()).toThrow(/end\(\)/i);
       out.push(...(await sAudio.end()));
-      expect(out.some((ev) => ev.type === "position")).toBe(true);
+      const positions = out.filter((ev): ev is PositionEvent => ev.type === "position");
+      expect(positions.length).toBeGreaterThan(0);
+      expect(positions.every(({ audioMs, speechMs }) =>
+        audioMs !== undefined && speechMs !== undefined && audioMs >= speechMs)).toBe(true);
     } finally {
       await model.backend.release();
     }
   });
+  it("carries the evidence watermark through silence without moving the speech clock", async () => {
+    const { model, eng } = await engine(false);
+    try {
+      const session = eng.startMemorization({ surah: 1, fromAyah: 1, toAyah: 1 });
+      const [speech] = syntheticFixture(index, { id: "opening", ...session.passage! }).evidence;
+      const speechFrame = speech.phonemes.at(-1)!.end + 1;
+      const quietFrame = speechFrame + 500;
+      expect(session.pushEvidence(speech).some(e => e.type === "position" && e.state === "locked")).toBe(true);
+      expect(session.pushEvidence({ ...speech, phonemes: [], decodedTo: quietFrame })).toEqual([]);
+      const final = session.endEvidence().filter((e): e is PositionEvent => e.type === "position").at(-1);
+      expect(final).toMatchObject({
+        audioMs: quietFrame * speech.frameMs,
+        speechMs: speechFrame * speech.frameMs,
+        freeRun: true,
+      });
+    } finally {
+      await model.backend.release();
+    }
+  });
+
 });

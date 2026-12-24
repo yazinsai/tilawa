@@ -13,6 +13,13 @@ export interface WordSpan {
   end: WordRef;
 }
 
+/** Phonemes aligned to the named reference word, excluding insertions and deletions from coverage. */
+export interface WordSupport {
+  matched: number;
+  covered: number;
+  length: number;
+}
+
 export interface PositionCandidate {
   /** The most recently recited word. */
   word: WordRef;
@@ -23,6 +30,8 @@ export interface PositionCandidate {
   cost: number;
   /** Unweighted phoneme error rate against the matched span, from the same alignment path. */
   per: number;
+  /** Evidence so far for this candidate's word when its locked alignment is available. */
+  support?: WordSupport;
   /** Set when a leading basmala was recited before the span; it is excluded from `span` and `per`. */
   prefix?: "basmala";
 }
@@ -52,10 +61,18 @@ export interface PositionEvent {
   type: "position";
   v: typeof EVENT_SCHEMA_VERSION;
   timeMs: number;
+  /** Finalized decoder audio time, in ms, when its progress is available. Advances during silence. */
+  audioMs?: number;
+  /** End of the latest decoded speech phoneme in ms. Stays at the last speech during silence. */
+  speechMs?: number;
+  /** A hold report or a terminal settlement. The position can still carry updated word evidence. */
+  freeRun?: true;
   referenceVersion: string;
   expected: WordRef | null;
   /** Ranked best first; deduplicated so each entry is a distinct location. */
   observed: PositionCandidate[];
+  /** Updated alignment evidence for the preceding reported word as the same run moves past it. */
+  previousWordSupport?: { word: WordRef; support: WordSupport };
   state: TrackerState;
   /**
    * Set on the locked event that starts a misfit hold. An open issue stays open only when its own edit makes the
