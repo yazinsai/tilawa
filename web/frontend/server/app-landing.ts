@@ -2,8 +2,8 @@ import { Hono } from "hono";
 import { type Lang, page } from "./blog.js";
 
 /**
- * /app and /ar/app: the Tilawa app (tilawa-app, dev.tilawa.app) — live on the App Store for iPhone and iPad (with
- * TestFlight for early builds) and in Google Play closed testing on Android, where joining a Google Group is the
+ * /app and /ar/app: the Tilawa app (tilawa-app, dev.tilawa.app) — live on the App Store for iPhone and iPad
+ * and in Google Play closed testing on Android, where joining a Google Group is the
  * invite. Everything the page shows is self-hosted in public/app/, since the site sends COEP require-corp:
  * - screenshots: tilawa-app/store/media/raw/ios-*.png at 640px wide, as WebP
  * - qr-*.svg: `npx qrcode@1.5.4 -t svg -e M -q 2 -d '#101114' -l '#ffffff' -o public/app/qr-<name>.svg <url>`
@@ -14,7 +14,6 @@ const SITE = "https://tilawa.dev";
 
 export const LINKS = {
   appStore: "https://apps.apple.com/app/id6843028659",
-  testflight: "https://testflight.apple.com/join/RY1N7mzq",
   group: "https://groups.google.com/g/tilawa-android-testers",
   optIn: "https://play.google.com/apps/testing/dev.tilawa.app",
   play: "https://play.google.com/store/apps/details?id=dev.tilawa.app",
@@ -42,7 +41,7 @@ const T = {
     allDone: "You’re all set. Open Tilawa from your home screen.",
     ios: {
       name: "iPhone and iPad",
-      intro: `Available now on the App Store for iPhone and iPad. Want early releases first? Join the <a href="${LINKS.testflight}" target="_blank" rel="noopener">TestFlight beta</a>.`,
+      intro: `Available now on the App Store for iPhone and iPad.`,
       qr: "/app/qr-iphone.svg", qrAlt: "QR code that opens Tilawa on the App Store",
       qrText: "<b>On a computer?</b> Point your iPhone’s camera here to open Tilawa on the App Store.",
       steps: [
@@ -107,7 +106,6 @@ const T = {
     faq: [
       ["Google Play says “Item not found”. What do I do?", `Google only shows Tilawa to testers. Open the <a href="${LINKS.group}" target="_blank" rel="noopener">testers group</a> and tap Join group, then open the <a href="${LINKS.optIn}" target="_blank" rel="noopener">invite page</a> and tap Become a tester. Do both with the Google account that’s signed in to the Play Store on your phone. If the phone has more than one account, switch to that one in the Play Store. Then try step 3 again. It can take a few minutes to show up.`],
       ["Why does Android need a Google Group?", "While an app is in testing, Google Play lets only invited testers install it. Joining the group is the invite: one tap adds your Google account to Tilawa’s testers. Testers who keep Tilawa installed for 14 days help unlock the public release on Google Play."],
-      ["Should I install from the App Store or TestFlight on iPhone?", `Most people should install directly from the <a href="${LINKS.appStore}">App Store</a>. If you want early builds before they finish App Store review, you can join the public <a href="${LINKS.testflight}" target="_blank" rel="noopener">TestFlight beta</a> with no invite code needed.`],
       ["Does my voice leave my phone?", "No. Tilawa listens only while the mic is on, and recognition runs on your phone. A short recording is sent only if you choose to send a report about a mistake the app made, and you can delete it later from Settings → Sent reports. There’s no account, no analytics and no ads."],
       ["How do Easy, Normal and Strict checking levels work?", "Tilawa starts in Normal mode, checking words, letters, vowels and madd as you recite. Switch between Easy (words only, with 2 seconds to self-correct), Normal, and Strict (all six pronunciation and tajweed checks, more closely) anytime in Settings or from the Display sheet while reading. You can also customize individual rules."],
       ["Is Tilawa really free?", "Yes. No ads, no account and no subscription. The recognition engine inside it is open source."],
@@ -131,7 +129,7 @@ const T = {
     allDone: "تمّ كل شيء. افتح تلاوة من الشاشة الرئيسية.",
     ios: {
       name: "آيفون وآيباد",
-      intro: `متاح الآن على App Store للآيفون والآيباد. وإن أردت تجربة التحديثات مبكرًا قبل وصولها إلى المتجر، يمكنك الانضمام إلى <a href="${LINKS.testflight}" target="_blank" rel="noopener">نسخة TestFlight التجريبية</a>.`,
+      intro: `متاح الآن على App Store للآيفون والآيباد.`,
       qr: "/app/qr-iphone.svg", qrAlt: "رمز QR يفتح تلاوة في App Store",
       qrText: "<b>على الحاسوب؟</b> وجّه كاميرا الآيفون إلى الرمز ليفتح تلاوة في <bdi>App Store</bdi>.",
       steps: [
@@ -196,7 +194,6 @@ const T = {
     faq: [
       ["متجر Play يقول إن التطبيق غير موجود (Item not found). ماذا أفعل؟", `لا يُظهر Google تلاوة إلا للمختبِرين. افتح <a href="${LINKS.group}" target="_blank" rel="noopener">مجموعة المختبِرين</a> واضغط «الانضمام إلى المجموعة»، ثم افتح <a href="${LINKS.optIn}" target="_blank" rel="noopener">صفحة الدعوة</a> واضغط «أصبح مختبِرًا». افعل الأمرين بحساب Google المسجَّل في متجر Play على هاتفك، وإن كان على الهاتف أكثر من حساب فبدّل إليه في متجر Play. ثم أعد الخطوة ٣، وقد يستغرق ظهوره بضع دقائق.`],
       ["لماذا يحتاج الأندرويد إلى مجموعة Google؟", "ما دام التطبيق في مرحلة الاختبار، لا يسمح Google Play بتثبيته إلا للمختبِرين المدعوّين. والانضمام إلى المجموعة هو الدعوة: ضغطة واحدة تضيف حسابك إلى مختبِري تلاوة. والمختبِرون الذين يُبقونه مثبّتًا ١٤ يومًا يساعدون على إطلاقه للجميع على Google Play."],
-      ["هل أثبّت التطبيق من App Store أم TestFlight على الآيفون؟", `الأفضل لمعظم المستخدمين التثبيت مباشرةً من <a href="${LINKS.appStore}">App Store</a>. وإن أردت تجربة التحديثات الجديدة مبكرًا قبل إتمام مراجعة المتجر، يمكنك الانضمام إلى <a href="${LINKS.testflight}" target="_blank" rel="noopener">نسخة TestFlight التجريبية</a> دون الحاجة إلى رمز دعوة.`],
       ["هل يغادر صوتي هاتفي؟", "لا. لا يستمع تلاوة إلا والميكروفون مفعّل، ويجري التعرّف على هاتفك. ولا يُرسَل تسجيل قصير إلا إذا اخترت إرسال بلاغ عن خطأ وقع فيه التطبيق، ويمكنك حذفه لاحقًا من الإعدادات ← البلاغات المرسلة. لا حساب ولا تحليلات ولا إعلانات."],
       ["كيف تعمل مستويات التدقيق: مبسّط ومتوازن ودقيق؟", "يبدأ تلاوة على الوضع «متوازن» لمراجعة الكلمات ومخارج الحروف والحركات والمدود أثناء القراءة. يمكنك التبديل في أي وقت من الإعدادات أو من لوحة «العرض» أثناء التلاوة بين «مبسّط» (أخطاء الحفظ فقط مع ثانيتين للتصحيح)، و«متوازن»، و«دقيق» (أحكام النطق والتجويد الستة بدقة أعلى)، أو تخصيص القواعد واحدةً واحدة."],
       ["هل تلاوة مجاني فعلًا؟", "نعم. بلا إعلانات ولا حساب ولا اشتراك. ومحرّك التعرّف الذي يعمل بداخله مفتوح المصدر."],

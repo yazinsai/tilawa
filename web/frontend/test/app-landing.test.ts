@@ -36,7 +36,7 @@ describe.each([
     expect(slash.headers.get("location")).toBe(path);
   });
 
-  it("links every install step to its exact store, TestFlight or Google page", async () => {
+  it("links every install step to its exact store or Google page", async () => {
     const doc = await html(path);
     for (const url of Object.values(LINKS)) expect(doc).toContain(`href="${url}"`);
     expect(doc).toContain(lang === "en" ? "14 days" : "١٤ يومًا");
