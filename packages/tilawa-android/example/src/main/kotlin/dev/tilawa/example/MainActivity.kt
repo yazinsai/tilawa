@@ -41,6 +41,7 @@ import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.sin
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -81,7 +82,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
-        tilawa?.let { lifecycleScope.launch { it.dispose() } }
+        // lifecycleScope is cancelled by now: a coroutine launched in it would never start.
+        tilawa?.let { CoroutineScope(Dispatchers.Default).launch { it.dispose() } }
     }
 
     @Composable

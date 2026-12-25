@@ -166,4 +166,4 @@ The SDK code and Tilawa v6 weights (`tilawa-v6-lite-int8@2` and `tilawa-v6-verif
 
 - `packages/tilawa-core/`: the published SDK (`@tilawa/core`). `src/engine/` and `src/runtime/` are copied from `packages/core/` and `packages/sdk/` at a pinned commit by `scripts/sync-engine.mjs`.
 - `packages/core/`, `packages/sdk/`: the research engine and runtime, with the lab (`tools/lab.py`, `modal/`).
-- `web/`: the demo at tilawa.dev.
+- `web/`: a small web demo, the SDK's end-to-end check. The tilawa.dev site is in a separate repository.

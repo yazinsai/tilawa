@@ -26,6 +26,7 @@ export interface CheckerPolicy {
   confirm?: { after: "delay"; ms: number } | { after: "next-word" };
   /**
    * In a declared passage, confirm a sure omission early once at least this many later words are heard correctly.
+   * It waits while those words could still be the start of a non-Quran phrase, such as the basmala before a surah.
    * `afterWords` must be a positive integer. The usual two-ayah and end-of-session deadlines still apply.
    */
   confirmOmission?: { afterWords: number };
@@ -448,6 +449,11 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
   let frameMs = 0;
   let nowMs = 0;
   let trackerLocked = false;
+  /**
+   * The tracker has locked at least once. A declared passage is aligned from the first sound on, before that, and the
+   * opening of a phrase not yet heard whole (isti'adha) can fit words two ayahs into it.
+   */
+  let placed = false;
   /** Aligning against the declared passage; false while following a deliberate jump off it. */
   let declared = !!passage;
   /** Phonemes since the last anchor (or the latest `HISTORY` while not anchored). */
@@ -1283,8 +1289,14 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
     }
     dp.rows = m;
 
+    // The same word can also end the ayah before a declared passage (ٱلْمِيزَانَ in 55:8 and 55:9). At equal cost the reciter
+    // is inside the passage, past an omission, not back before its start.
+    const start = declared && !latched && passage ? words[passage.from].start - lo : -1;
     let i = 0;
-    for (let k = 1; k <= n; k++) if (d[m * w + k] < d[m * w + i]) i = k;
+    for (let k = 1; k <= n; k++) {
+      const v = d[m * w + k], best = d[m * w + i];
+      if (v < best || (v === best && i <= start && k > start)) i = k;
+    }
     const steps: Step[] = [];
     let j = m;
     for (;;) {
@@ -2395,6 +2407,24 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
   };
 
   /**
+   * confirmOmission: the words read on past an omission can be the opening of a non-Quran phrase, above all the basmala
+   * before the next surah. `markPhrases` marks a phrase only once all of it is heard, and until then its opening can
+   * align to later words of the passage (بِسمِ ٱللَّهِ as إِلَٰهِ in 114:3). The early confirmation waits while everything
+   * heard from the first of those words on still fits inside a phrase. The due signal and the usual deadlines are unchanged.
+   */
+  const phraseMayContinue = (o: Open, visits: Visit[]): boolean => {
+    let from = Infinity;
+    for (const v of visits) if (v.word > o.issue.last && v.obsFrom >= 0 && !wrong(v)) from = Math.min(from, v.obsFrom);
+    if (!Number.isFinite(from)) return false;
+    const heard = obs.slice(from).filter((p) => !p.junk).map((p) => p.p).join("");
+    if (!heard) return false;
+    return phrases.some((p) => {
+      const a = alignSubstring(p, 0, p.length, heard, () => true);
+      return a !== null && a.cost / UNIT / heard.length <= PHRASE_MAX_COST;
+    });
+  };
+
+  /**
    * Parallel phrases the alignment has entered and left: the written phonemes against each attested substitute,
    * over the frames from the shared entry word to the shared exit word. Suffix frames sit in that one span, so
    * they cannot be lent to a neighbour and counted again. The best path that clears `PHRASE_SWITCH` is a wrong word.
@@ -2704,7 +2734,7 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
       const followed = issue.pairOnset || onset(steps, issue);
       const past = head !== issue.word || (issue.pairOnset === true && final);
       const due = omission
-        ? final || ayahOf[reached] >= ayahOf[issue.last] + 2
+        ? final || (placed && ayahOf[reached] >= ayahOf[issue.last] + 2)
         : issue.closing || past &&
           followed &&
           (confirm.after === "next-word" || nowMs - o.sinceMs >= confirm.ms || (final && declared && (!latched || (policy.finaliseFree ?? true)) && [...right].some((wi) => wi > issue.last)));
@@ -2715,7 +2745,8 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
       // word was recited right; otherwise it ends uncertain.
       else if (final) decide(o, out, "uncertain");
       else if (omission && declared && !latched && judged) {
-        if (afterOmissionWords !== undefined && readOnPast(o, judged.visits, afterOmissionWords)) {
+        if (afterOmissionWords !== undefined && readOnPast(o, judged.visits, afterOmissionWords) &&
+          !phraseMayContinue(o, judged.visits)) {
           decide(o, out);
         } else if (omissionDue && !o.due && readOnPast(o, judged.visits)) {
           // The reader has read on past the omission. Send the early signal while the decision stays open.
@@ -2773,7 +2804,7 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
       const p = e as PositionEvent;
       // The continuation picked a copy. Held slots are judged against that member, not sealed here.
       if (p.relocated) {
-        trackerLocked = true;
+        trackerLocked = placed = true;
         const from = wordIndex(p.relocated.from);
         const to = wordIndex(p.relocated.to);
         resolveWatching();
@@ -2810,7 +2841,7 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
         next = null;
         continue;
       }
-      trackerLocked = true;
+      trackerLocked = placed = true;
       const start = wordIndex(p.observed[0].span.start);
       const end = wordIndex(p.observed[0].word);
       if (latched && !passage) {
