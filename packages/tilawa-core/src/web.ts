@@ -157,12 +157,8 @@ export async function startMicrophone(session: TilawaSession, o: MicrophoneOptio
     o.prepared?.release();
     throw new SessionEndedError("listen() on a session that has ended");
   }
-  const vadOptions = o.vad === true ? {} : o.vad ?? DEFAULTS.vad;
-  const onError = o.onError ?? ((e: unknown) => {
-    if (!(e instanceof SessionEndedError)) console.error("@tilawa/core: audio push failed", e);
-  });
-  let stream: MediaStream;
-  let ctx: AudioContext;
+  let stream: MediaStream | undefined;
+  let ctx: AudioContext | undefined;
   try {
     if (o.prepared) {
       ctx = o.prepared.context;
@@ -174,17 +170,40 @@ export async function startMicrophone(session: TilawaSession, o: MicrophoneOptio
     }
     if (ctx.state === "suspended") await ctx.resume().catch(() => {});
     const url = URL.createObjectURL(new Blob([WORKLET], { type: "application/javascript" }));
-    await ctx.audioWorklet.addModule(url);
-    URL.revokeObjectURL(url);
+    try {
+      await ctx.audioWorklet.addModule(url);
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+    if (session.state !== "active") throw new SessionEndedError("The session ended during microphone startup");
+    return attachMicrophone(ctx, stream, session, o);
   } catch (e) {
-    o.prepared?.release();
-    if (e instanceof MicrophoneError) throw e;
+    if (o.prepared) o.prepared.release();
+    else releaseCapture(ctx, stream);
+    if (e instanceof SessionEndedError) throw e;
     throw microphoneError(e);
   }
+}
+
+function releaseCapture(ctx?: AudioContext, stream?: MediaStream): void {
+  stream?.getTracks().forEach((t) => t.stop());
+  void ctx?.close().catch(() => {});
+}
+
+function attachMicrophone(ctx: AudioContext, stream: MediaStream, session: TilawaSession, o: MicrophoneOptions): Microphone {
+  const vadOptions = o.vad === true ? {} : o.vad ?? DEFAULTS.vad;
+  const onError = o.onError ?? ((e: unknown) => {
+    if (!(e instanceof SessionEndedError)) console.error("@tilawa/core: audio push failed", e);
+  });
   const source = ctx.createMediaStreamSource(stream);
   const tap = new AudioWorkletNode(ctx, "tilawa-tap");
   const resampler = new Resampler(ctx.sampleRate, 16000);
   const vad = vadOptions === false ? null : new Vad(vadOptions);
+  const mute = ctx.createGain();
+  mute.gain.value = 0;
+  source.connect(tap);
+  tap.connect(mute).connect(ctx.destination);
+
   let pending: Promise<unknown> = Promise.resolve();
   let levelAcc = 0, levelN = 0;
   let stopped = false;
@@ -193,13 +212,8 @@ export async function startMicrophone(session: TilawaSession, o: MicrophoneOptio
     if (stopped) return;
     stopped = true;
     tap.port.onmessage = null;
-    stream.getTracks().forEach((t) => t.stop());
-    void ctx.close().catch(() => {});
+    releaseCapture(ctx, stream);
   };
-
-  const hooks = internals.get(session);
-  hooks?.setVad(!!vad);
-  hooks?.onClose(stopTracks);
 
   tap.port.onmessage = (ev: MessageEvent<Float32Array>) => {
     if (stopped || session.state !== "active") return;
@@ -215,10 +229,9 @@ export async function startMicrophone(session: TilawaSession, o: MicrophoneOptio
     if (!gated.length) return;
     pending = session.pushAudio(gated, 16000).then((events) => events.length && o.onEvents?.(events), onError);
   };
-  source.connect(tap);
-  const mute = ctx.createGain();
-  mute.gain.value = 0;
-  tap.connect(mute).connect(ctx.destination);
+  const hooks = internals.get(session);
+  hooks?.setVad(!!vad);
+  hooks?.onClose(stopTracks);
   return {
     sampleRate: ctx.sampleRate,
     get speaking() {
