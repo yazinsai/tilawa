@@ -61,4 +61,14 @@ describe("continuous reading in a repeated passage", () => {
       s === 1 ? [lock(w(26, 131, 1), last(26, 132))] : s === 2 ? [lock(w(26, 166, 1), last(26, 166))] : []);
     expect(jumps).toEqual([]);
   });
+
+  it("still reports a genuine jump after a settled repeated passage", () => {
+    const away = text(w(79, 1, 1), last(79, 2));
+    const jumps = run([repeating, away], (s) =>
+      s === 0 ? [lock(w(26, 108, 1), last(26, 110))] : [lost, lock(w(79, 1, 1), last(79, 2))]);
+    expect(jumps).toMatchObject([{
+      state: "confirmed", errorClass: "jumped_passage", location: w(79, 1, 1),
+      jump: { from: w(26, 110, 3), to: w(79, 1, 1) },
+    }]);
+  });
 });
