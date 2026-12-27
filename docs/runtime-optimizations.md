@@ -1,6 +1,6 @@
 # Runtime optimizations: same weights, smaller and faster
 
-Read this before exporting a new model or cutting a release. A trained model can be made smaller to ship and faster to run without retraining, and without changing what it tells the reader. So an export isn't finished when it matches PyTorch: work through the checklist below first.
+Read this before exporting a new model or cutting a release. It is step 4 and step 8 of the [training playbook](model-training.md). A trained model can be made smaller to ship and faster to run without retraining, and without changing what it tells the reader. So an export isn't finished when it matches PyTorch: work through the checklist below first.
 
 The evidence is [@abdelkareemkobo](https://github.com/abdelkareemkobo)'s LiteRT port of v6 Lite (December 2026): [Android branch](https://github.com/abdelkareemkobo/tilawa/tree/litert-android), [models and conversion scripts](https://huggingface.co/Abdelkareem/tilawa-v6-litert). It is not merged.
 
