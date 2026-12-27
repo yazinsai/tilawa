@@ -50,6 +50,8 @@ docs/                     # SDK docs; docs/benchmarks (scoreboard, lab results),
 
 The scoreboard (`docs/benchmarks/scoreboard.md`) holds the release gates, checked before a release rather than per change. Day-to-day changes are lab experiments (below).
 
+Before exporting a new model or cutting a release, work through the checklist in `docs/runtime-optimizations.md`: the same weights can ship smaller and run faster with no change in the mistakes reported.
+
 ## Lab experiments
 
 Any change that can move a lab number (listener, tracker, checker) is an experiment with a recorded result (`.scratch/lab/spec.md`): `python3 tools/lab.py new <id> --component ... --hypothesis '...' --expect-component N --expect-overall N` makes its worktree and card, and `python3 tools/lab.py run <worktree>` records its practice result and verdict. For hand-run experiments the user decides `lab fold` or `lab discard`; pass `fold --yes` only when the user has approved that fold. Autolab's experiments (`tools/autolab.py`) are folded or discarded by its gate (`tools/lab_gate.py`) straight onto `main`, tagged `autolab/fold/<id>`; the user can take one back out with `python3 tools/autolab.py revert <id>`. Fold-in updates the main line (`main`). See `tools/lab.py` for every command. Autolab is paused: don't start or resume it unless the user asks.
