@@ -50,6 +50,10 @@ No accuracy cost showed up in our tests. The engineering cost is real:
 - The int8 step uses a tool called `litert-slim` that we couldn't find on PyPI. Get it, or replace it, before relying on the scripts.
 - State kept outside JS must be kept per session. The branch reuses the first session's buffers when a second one starts, which corrupts the first.
 
+## Default: prefer the hand-built version
+
+Decided by Yazin, 2026-12-27: when a hand-built graph or runtime brings a significant gain in size or speed with the same mistakes reported, prefer it over the automatic export. Having to rebuild it after a change of architecture is an accepted cost, not a reason to skip it. Measure the gain on a real phone first.
+
 ## Checklist for the next release
 
 Each step stands alone. Measure it, and keep it only if it helps.
