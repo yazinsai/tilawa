@@ -1770,11 +1770,21 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
       if (!gap) return;
       // Evidence inside the gap means the words were said, differently: a wrong word, not an omission. Phrase marks
       // don't count against that, a garbled word can look like "amin".
-      const said = after ? obs.slice(gap.obsFrom, after.obsFrom) : [];
       const expected = words[gap.last].end - words[gap.word].start;
-      if (said.length >= Math.max(MIN_ADDED, expected / 2) && said.some((p) => CONSONANTS.has(p.p))) {
+      const enough = Math.max(MIN_ADDED, expected / 2);
+      let from = gap.obsFrom;
+      // A word from earlier in the passage said in this word's place is aligned as a jump back to its own copy, and the
+      // gap after that visit looks empty. The gap starts where the word before it ended, when one such visit is all
+      // there is between them.
+      const left = last.get(prevWord(gap.word));
+      if (gap.word === gap.last && after && after.obsFrom - from < enough && left && right.has(left.word) && left.obsTo < from) {
+        const between = visits.filter((v) => counts(v) && v.obsFrom >= left.obsTo && v.obsTo <= after.obsFrom);
+        if (between.length === 1 && between[0].word < left.word) from = left.obsTo;
+      }
+      const said = after ? obs.slice(from, after.obsFrom) : [];
+      if (said.length >= enough && said.some((p) => CONSONANTS.has(p.p))) {
         if (wrong(scoreGap(gap.word, gap.last, said), gap.last)) {
-          issues.set(gap.word, { ...gap, cls: "wrong_word", obsTo: after!.obsFrom, observed: said.map((p) => p.p).join(""), stringPath: true });
+          issues.set(gap.word, { ...gap, cls: "wrong_word", obsFrom: from, obsTo: after!.obsFrom, observed: said.map((p) => p.p).join(""), stringPath: true });
         }
         gap = null;
         return;
