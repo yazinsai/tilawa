@@ -172,6 +172,8 @@ const JUMP_WORDS = 4;
 const CONTINUOUS_BACK_AYAHS = 2;
 /** Continuous reading: words read right at a place before it counts as settled, so a wrong first lock is not a jump. */
 const CONTINUOUS_SETTLE_WORDS = 5;
+/** Continuous reading: words an echo of the old place needs to match; a repeated ayah can be as short as three words (26:131, 26:163). */
+const CONTINUOUS_ECHO_WORDS = 3;
 /**
  * Below this cost per phoneme the lock's words also fit the declared passage: a wrong word that forms another ayah
  * shares most of its words with the passage, a deliberate jump doesn't.
@@ -2823,24 +2825,32 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
     confirmedSkips.some((s) => s.word <= toWi && s.last >= fromWi);
 
   /**
-   * Continuous reading: the words read at the old place are a repeated lookalike of the text just before the new lock.
-   * A settled place in a repeated passage can lock on another copy (26:108-110 for 26:163-164-163); when the tracker
-   * continues at the right copy, the words already read match the reference words ending right before the new lock.
+   * Continuous reading: the words read at the old place are a repeated lookalike of the text shortly before the new
+   * lock. A settled place in a repeated passage can lock on another copy (26:108-110 for 26:163-164-163); when the
+   * tracker continues at the right copy, the words already read match an earlier copy, with up to two ayahs the
+   * reciter read in between (26:131 for 26:163, then 164-165 read before the lock at 26:166).
    */
   const echoesBefore = (fromStart: number, fromRead: number, toWi: number) => {
     if (fromStart < 0 || fromRead < fromStart || toWi <= 0) return false;
-    const count = Math.min(fromRead - fromStart + 1, toWi);
-    for (let k = count; k >= CONTINUOUS_SETTLE_WORDS; k--) {
-      let same = true;
-      for (let j = 0; j < k; j++) {
-        const a = words[fromStart + j];
-        const b = words[toWi - k + j];
-        if (a.start === a.end || b.start === b.end || ref.slice(a.start, a.end) !== ref.slice(b.start, b.end)) {
-          same = false;
-          break;
+    const count = fromRead - fromStart + 1;
+    const same = (a: number, b: number) => {
+      const x = words[a];
+      const y = words[b];
+      return x.start !== x.end && y.start !== y.end && ref.slice(x.start, x.end) === ref.slice(y.start, y.end);
+    };
+    const minAyah = ayahOf[toWi] - 1 - CONTINUOUS_BACK_AYAHS;
+    for (let end = toWi - 1; end >= 0 && ayahOf[end] >= minAyah; end--) {
+      if (!same(fromRead, end)) continue;
+      for (let k = Math.min(count, end + 1); k >= CONTINUOUS_ECHO_WORDS; k--) {
+        let match = true;
+        for (let j = 1; j < k; j++) {
+          if (!same(fromRead - j, end - j)) {
+            match = false;
+            break;
+          }
         }
+        if (match) return true;
       }
-      if (same) return true;
     }
     return false;
   };

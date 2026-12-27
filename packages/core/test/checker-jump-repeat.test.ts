@@ -52,4 +52,13 @@ describe("continuous reading in a repeated passage", () => {
       s === 0 ? [lock(w(26, 108, 1), last(26, 110))] : [lock(w(26, 165, 1), last(26, 166))]);
     expect(jumps).toEqual([]);
   });
+
+  it("does not report a jump when the right copy starts one ayah after the repeated passage", () => {
+    // Audio 26:163, 164, 163, 165, 166; the tracker first locks at 26:132 during 165, then at 26:166.
+    const ayah165 = text(w(26, 165, 1), last(26, 165));
+    const ayah166 = text(w(26, 166, 1), last(26, 166));
+    const jumps = run([repeating, ayah165, ayah166], (s) =>
+      s === 1 ? [lock(w(26, 131, 1), last(26, 132))] : s === 2 ? [lock(w(26, 166, 1), last(26, 166))] : []);
+    expect(jumps).toEqual([]);
+  });
 });
