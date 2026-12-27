@@ -115,6 +115,7 @@ TILAWA_MODELS_DIR=<models> npx playwright test   # opt-in: recites a real clip i
 
 - **SDK engine change** → change `packages/core` / `packages/sdk` (a lab experiment if it can move a lab number), then promote it (see SDK rules). **Wrapper/API change** → edit `packages/tilawa-core/src/` outside the vendored dirs, add a deterministic test, keep `vitest` and `test:pack` green.
 - **Demo change** → edit `web/frontend/src/`. Verify `npm run build` typechecks and the demo still recognizes recitation.
+- **New model or training run** (planning, data, pilot, retrain, fine-tune) → read `docs/model-training.md` first and follow its steps. Its last step, adding what you learned, is part of the work.
 - **New model / matching strategy / training** → lab work (see Lab experiments). Research code never imports from `packages/tilawa-core` or `web/`.
 
 ## Worktree + merge discipline
