@@ -561,6 +561,8 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
   let furthest = -1;
   /** Continuous reading: the last word read right before the lock was lost, so the re-lock can be judged against it. */
   let leftAt = -1;
+  /** Continuous reading: the first word of the place whose lock was lost. */
+  let leftStart = -1;
   /** Continuous reading: the last word the alignment read right at the current place. */
   let placeRead = -1;
   /** Continuous reading: the first word of the current place. */
@@ -2821,6 +2823,29 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
     confirmedSkips.some((s) => s.word <= toWi && s.last >= fromWi);
 
   /**
+   * Continuous reading: the words read at the old place are a repeated lookalike of the text just before the new lock.
+   * A settled place in a repeated passage can lock on another copy (26:108-110 for 26:163-164-163); when the tracker
+   * continues at the right copy, the words already read match the reference words ending right before the new lock.
+   */
+  const echoesBefore = (fromStart: number, fromRead: number, toWi: number) => {
+    if (fromStart < 0 || fromRead < fromStart || toWi <= 0) return false;
+    const count = Math.min(fromRead - fromStart + 1, toWi);
+    for (let k = count; k >= CONTINUOUS_SETTLE_WORDS; k--) {
+      let same = true;
+      for (let j = 0; j < k; j++) {
+        const a = words[fromStart + j];
+        const b = words[toWi - k + j];
+        if (a.start === a.end || b.start === b.end || ref.slice(a.start, a.end) !== ref.slice(b.start, b.end)) {
+          same = false;
+          break;
+        }
+      }
+      if (same) return true;
+    }
+    return false;
+  };
+
+  /**
    * Continuous reading: the lock left the place the reciter had settled into. Confirmed on the lock itself: where the
    * tracker locked is a fact, not a reading of the audio to wait on.
    */
@@ -2877,7 +2902,10 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
         trackerLocked = false;
         // Lost, it latches again on the next lock.
         if (latched && passage) {
-          if (continuousReading) leftAt = placeSettled ? placeRead : -1;
+          if (continuousReading) {
+            leftAt = placeSettled ? placeRead : -1;
+            leftStart = placeSettled ? placeStart : -1;
+          }
           passage = undefined;
           declared = false;
           if (continuousReading) {
@@ -2895,9 +2923,11 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
       const start = wordIndex(p.observed[0].span.start);
       const end = wordIndex(p.observed[0].word);
       if (latched && !passage) {
-        if (continuousReading && leftAt >= 0 && !continuesPlace(leftAt, start) && !skipReported(leftAt, start))
+        if (continuousReading && leftAt >= 0 && !continuesPlace(leftAt, start) && !skipReported(leftAt, start) &&
+          !echoesBefore(leftStart, leftAt, start))
           jump(leftAt, start, p.observed[0].confidence, out);
         leftAt = -1;
+        leftStart = -1;
         passage = { from: start, to: end };
         declared = true;
         if (continuousReading) enterPlace(start);
@@ -2906,7 +2936,8 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
       }
       if (declared) {
         if (end - start + 1 < JUMP_WORDS || !offPassage(start) || !offPassage(end) || fitsPassage(start, end)) continue;
-        if (continuousReading && placeSettled && !continuesPlace(placeRead, start) && !skipReported(placeRead, start))
+        if (continuousReading && placeSettled && !continuesPlace(placeRead, start) && !skipReported(placeRead, start) &&
+          !echoesBefore(placeStart, placeRead, start))
           jump(placeRead, start, p.observed[0].confidence, out);
         if (latched) {
           passage = { from: start, to: end };
