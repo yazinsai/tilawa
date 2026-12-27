@@ -24,6 +24,8 @@ export interface SessionPolicy {
   confirm?: CheckerPolicy["confirm"];
   /** Opt in to earlier confirmation of omissions in a declared passage once this many later words are heard correctly. */
   confirmOmission?: CheckerPolicy["confirmOmission"];
+  /** Free recitation only: once the reciter has settled into a place, a lock that does not continue it raises a `jumped_passage` mistake instead of being followed silently. Default false. */
+  continuousReading?: CheckerPolicy["continuousReading"];
   /** Below this mean decoder confidence an error ends `uncertain`. Default 0.6. */
   minConfidence?: number;
   /** Evidence cell size in ms (default: one CTC frame = 40 ms). */
