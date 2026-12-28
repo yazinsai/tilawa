@@ -126,11 +126,15 @@ function fft(re: Float64Array, im: Float64Array) {
   }
 }
 
+type NativeFbankFn = (buf: ArrayBuffer, byteOffset: number, byteLength: number) => ArrayBuffer;
+
 export class Fbank {
   private readonly bank: typeof melBank;
+  private readonly useNative: boolean;
   /** The bank's weights end to end, and each filter's first and last-plus-one bin: one array read a weight. */
   private readonly flat: { starts: Int32Array; ends: Int32Array; weights: Float64Array };
   constructor(options: { highFrequency?: number } = {}) {
+    this.useNative = options.highFrequency === undefined;
     this.bank = options.highFrequency === undefined ? melBank : makeMelBank(options.highFrequency);
     const starts = Int32Array.from(this.bank, (b) => b.start);
     const ends = Int32Array.from(this.bank, (b) => b.start + b.weights.length);
@@ -151,6 +155,17 @@ export class Fbank {
     const buf = new Float32Array(this.pending.length + samples.length);
     buf.set(this.pending);
     buf.set(samples, this.pending.length);
+    const nativeFn = this.useNative ? (globalThis as unknown as { __fbank?: NativeFbankFn }).__fbank : undefined;
+    if (nativeFn) {
+      const nFrames = buf.length >= WIN ? Math.floor((buf.length - WIN) / HOP) + 1 : 0;
+      const out: Float32Array[] = [];
+      if (nFrames > 0) {
+        const flat = new Float32Array(nativeFn(buf.buffer as ArrayBuffer, buf.byteOffset, buf.byteLength));
+        for (let f = 0; f < nFrames; f++) out.push(flat.subarray(f * MELS, (f + 1) * MELS));
+      }
+      this.pending = buf.slice(nFrames * HOP);
+      return out;
+    }
     const { re, im } = this;
     const out: Float32Array[] = [];
     let off = 0;

@@ -17,4 +17,7 @@ else()
   # The NDK's jni.h stands alone and JNI's ABI is the same on every JVM, so the build machine needs no JDK headers.
   configure_file(${JNI_H} ${CMAKE_BINARY_DIR}/jni/jni.h COPYONLY)
   target_include_directories(tilawa PRIVATE ${CMAKE_BINARY_DIR}/jni)
+  if(UNIX AND NOT APPLE)
+    target_link_libraries(tilawa m pthread)
+  endif()
 endif()
