@@ -1,15 +1,10 @@
 package dev.tilawa
 
-import ai.onnxruntime.OnnxJavaType
-import ai.onnxruntime.OnnxTensor
-import ai.onnxruntime.OrtEnvironment
-import ai.onnxruntime.OrtSession
 import java.io.File
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.nio.ByteBuffer
-import java.nio.ByteOrder
 import java.security.MessageDigest
 import java.util.concurrent.Executors
 import kotlinx.coroutines.CompletableDeferred
@@ -72,11 +67,10 @@ internal class Engine(
     private val executor = Executors.newSingleThreadExecutor { Thread(null, it, "tilawa-engine", STACK_BYTES) }
     private val thread = executor.asCoroutineDispatcher()
     private val io = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val ort = OrtEnvironment.getEnvironment()
     private lateinit var js: QuickJs
 
     // Engine-thread state.
-    private val models = HashMap<String, OrtSession>()
+    private val models = HashMap<String, ModelRunner>()
     private val calls = HashMap<Int, CompletableDeferred<Reply>>()
     private var nextId = 0
     private var nextModel = 0
@@ -187,50 +181,26 @@ internal class Engine(
     private fun error(e: JSONObject) = TilawaException(e.getString("name"), e.getString("message"), e.optString("detail").ifEmpty { null })
 
     private fun loadModel(file: JSONObject): String {
-        val options = OrtSession.SessionOptions().apply {
-            setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
-            setIntraOpNumThreads(file.optInt("threads", 1))
-            val providers = file.optJSONArray("providers") ?: JSONArray()
-            for (i in 0 until providers.length()) when (val p = providers.getString(i)) {
-                "cpu" -> {}
-                "xnnpack" -> addXnnpack(emptyMap())
-                "nnapi" -> addNnapi()
-                else -> throw IllegalArgumentException("Unsupported ONNX Runtime provider: $p")
+        val threads = file.optInt("threads", 1).coerceAtLeast(1)
+        val providers = file.optJSONArray("providers")
+        var useXnnpack = true
+        if (providers != null && providers.length() > 0) {
+            val list = List(providers.length()) { providers.getString(it) }
+            for (p in list) {
+                require(p == "cpu" || p == "xnnpack") { "Unsupported LiteRT provider: $p" }
             }
+            useXnnpack = "xnnpack" in list || list.all { it == "cpu" }
         }
         val id = (++nextModel).toString()
-        models[id] = ort.createSession(ensure(file).path, options)
+        models[id] = LiteRtRuntime.load(ensure(file), threads = threads, useXnnpack = useXnnpack)
         return id
     }
 
     /** One inference: every output, as `[outputs' JSON, bytes, bytes, ...]`. */
     private fun run(req: JSONObject, buffers: Array<ByteBuffer>): Array<Any> {
-        val session = models[req.getString("model")] ?: error("No model ${req.getString("model")}")
-        val feeds = req.getJSONArray("feeds")
-        val inputs = HashMap<String, OnnxTensor>()
-        try {
-            for (i in 0 until feeds.length()) {
-                val f = feeds.getJSONObject(i)
-                val dims = f.getJSONArray("dims").let { d -> LongArray(d.length()) { d.getLong(it) } }
-                val type = TYPES[f.getString("type")] ?: error("Unsupported tensor type ${f.getString("type")}")
-                // A direct buffer over the JS ArrayBuffer: ONNX Runtime reads it in place.
-                inputs[f.getString("name")] = OnnxTensor.createTensor(ort, buffers[i].order(ByteOrder.nativeOrder()), dims, type)
-            }
-            session.run(inputs).use { result ->
-                val meta = JSONArray()
-                val out = arrayListOf<Any>("")
-                for ((name, value) in result) {
-                    val t = value as OnnxTensor
-                    meta.put(JSONObject().put("name", name).put("type", NAMES[t.info.type]).put("dims", JSONArray(t.info.shape)))
-                    // byteBuffer is already a copy on a heap array of exactly the tensor's size: hand that array over as-is.
-                    out += t.byteBuffer.let { b -> if (b.hasArray() && b.arrayOffset() == 0 && b.remaining() == b.array().size) b.array() else ByteArray(b.remaining()).also { b.get(it) } }
-                }
-                out[0] = meta.toString()
-                return out.toTypedArray()
-            }
-        } finally {
-            inputs.values.forEach { it.close() }
-        }
+        val modelId = req.getString("model")
+        val runner = models[modelId] ?: error("No model $modelId")
+        return runner.run(req, buffers)
     }
 
     /** The cached file for `file.key`, downloaded and verified when missing or the wrong size (ADR 0002, Files). */
@@ -296,13 +266,7 @@ internal class Engine(
     }
 
     companion object {
-        private const val STACK_BYTES = 4L shl 20 // QuickJS's own limit is 1 MB; ONNX Runtime and JNI run on top
-        private val TYPES = mapOf(
-            "float32" to OnnxJavaType.FLOAT, "float64" to OnnxJavaType.DOUBLE, "float16" to OnnxJavaType.FLOAT16,
-            "bfloat16" to OnnxJavaType.BFLOAT16, "int8" to OnnxJavaType.INT8, "uint8" to OnnxJavaType.UINT8,
-            "int16" to OnnxJavaType.INT16, "int32" to OnnxJavaType.INT32, "int64" to OnnxJavaType.INT64, "bool" to OnnxJavaType.BOOL,
-        )
-        private val NAMES = TYPES.entries.associate { (k, v) -> v to k }
+        private const val STACK_BYTES = 4L shl 20 // QuickJS's own limit is 1 MB; LiteRT and JNI run on top
 
         /** Runs after the bundle: the host object for Tilawa.create, and the ops Kotlin calls through `__tilawa`. */
         private val GLUE = """
@@ -340,7 +304,7 @@ internal class Engine(
               };
               const native = {
                 platform: "android",
-                backend: "onnxruntime-android",
+                backend: "litert-android",
                 loadModel: (file) => host("loadModel", JSON.stringify(file)),
                 run(model, feeds) {
                   const out = host("run", JSON.stringify({ model, feeds: feeds.map(({ name, type, dims }) => ({ name, type, dims })) }), feeds.map((f) => f.data));

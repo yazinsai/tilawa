@@ -82,7 +82,11 @@ mavenPublishing {
 publishing.repositories.maven(rootDir.resolve("build/repo")) { name = "local" }
 
 kotlin {
-    compilerOptions.jvmTarget.set(JvmTarget.JVM_17)
+    compilerOptions {
+        jvmTarget.set(JvmTarget.JVM_17)
+        // litert-api:2.5.0 ships Kotlin 2.4 metadata; we only call its pure-Java org.tensorflow.lite.Interpreter API.
+        freeCompilerArgs.add("-Xskip-metadata-version-check")
+    }
 }
 
 /** Copies the built @tilawa/core/embedded bundle into the AAR's assets (`tilawa/tilawa-embedded.js`). */
@@ -147,18 +151,12 @@ val deviceFixtures = tasks.register<Sync>("deviceFixtures") {
 }
 tasks.configureEach { if (name.matches(Regex("merge\\w*AndroidTestAssets"))) dependsOn(deviceFixtures) }
 
-configurations.configureEach {
-    // The JVM tests run ONNX Runtime's desktop build (same Java API) instead of the Android one.
-    if (name.endsWith("UnitTestRuntimeClasspath")) exclude(group = "com.microsoft.onnxruntime", module = "onnxruntime-android")
-}
-
 dependencies {
-    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.32.0")
+    implementation("com.google.ai.edge.litert:litert:2.5.0")
     api("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20250517")
-    testImplementation("com.microsoft.onnxruntime:onnxruntime:1.32.0")
     androidTestImplementation("androidx.test:runner:1.6.2")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
 }
