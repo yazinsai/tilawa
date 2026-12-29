@@ -25,11 +25,8 @@ modal.toml
 # ---------- Internal plans and notes (this repo is public; they live in ../tilawa-private) ----------
 PLAN*.md
 .private/
-.scratch/autolab/config.json
-.scratch/v6/
-.scratch/pron-ff/
-.scratch/cleanup/
-.impeccable/config.json
+.scratch/
+.impeccable/
 
 # ---------- Python ----------
 __pycache__/
@@ -72,29 +69,6 @@ web/frontend/public/zipformer_quran.json
 *.parquet
 
 # ---------- Research scratch outputs ----------
-.scratch/bookmark-tracker/review/audio/
-.scratch/v1-roadmap/review-55/audio/
-.scratch/v1-roadmap/bucket-review/audio/
-.scratch/bench/
-.scratch/e2e/
-.scratch/clips/
-.scratch/e1b/
-.scratch/help/
-.scratch/tlog/
-.scratch/student/
-.scratch/jumps/
-.scratch/models/
-.scratch/gold/
-.scratch/help-dev/
-.scratch/leadin/
-.scratch/sdk-help/
-.scratch/qasr-listener-comparison-monitor/
-.scratch/scoreboard/
-.scratch/session-bench/qud/
-.scratch/session-bench/build/
-.scratch/help-review/
-.scratch/lab/cache/
-.scratch/autolab/run/
 .autolab/
 output/
 modal/live-dist/
@@ -105,7 +79,6 @@ packages/sample/public/models/
 packages/sample/public/ort/
 packages/sample/public/clips/
 # Raw /help server data and user audio: never public
-.scratch/help-v2/
 web/frontend/storage/
 # Regenerated on every e2e run
 web/frontend/test/help-screens/
