@@ -8,6 +8,12 @@ export class Resampler {
   private static readonly TAPS = 16;
 
   constructor(readonly from: number, readonly to: number) {
+    if (!Number.isFinite(from) || from <= 0) {
+      throw new RangeError(`sampleRate (from) must be a finite number above 0, got ${from}`);
+    }
+    if (!Number.isFinite(to) || to <= 0) {
+      throw new RangeError(`sampleRate (to) must be a finite number above 0, got ${to}`);
+    }
     this.ratio = from / to;
     this.cutoff = Math.min(1, to / from) * 0.95;
   }

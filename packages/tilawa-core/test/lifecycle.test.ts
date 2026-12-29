@@ -191,6 +191,23 @@ describe("session lifecycle (contract §3)", () => {
     expect(errors).toHaveLength(out.length);
   });
 
+  it("rejects an invalid sample rate before changing session state", async () => {
+    const s = tilawa.startFreeRecitation();
+    for (const bad of [0, -48000, Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+      await expect(s.pushAudio(second, bad)).rejects.toSatisfy(
+        (e: unknown) => e instanceof RangeError && e.message.includes(String(bad)),
+      );
+      expect(s.state).toBe("active");
+      expect(s.startedAt).toBeNull();
+      expect(s.now()).toBe(0);
+    }
+    await s.pushAudio(second, 16000);
+    expect(s.now()).toBe(1000);
+    expect(s.startedAt).not.toBeNull();
+    await s.end();
+    expect(s.state).toBe("ended");
+  });
+
   it("tilawa.dispose() disposes open sessions and refuses new ones", async () => {
     const t = await tinyTilawa();
     const s = t.startFreeRecitation();

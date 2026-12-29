@@ -11571,6 +11571,9 @@ var Tilawa = (() => {
       },
       pushAudio(samples, sampleRate) {
         if (state !== "active") return Promise.reject(ended(`pushAudio after the session ${state === "disposed" ? "was disposed" : "ended"}`));
+        if (!Number.isFinite(sampleRate) || sampleRate <= 0) {
+          return Promise.reject(new RangeError(`sampleRate must be a finite number above 0, got ${sampleRate}`));
+        }
         if (startedAt === null && samples.length) startedAt = (/* @__PURE__ */ new Date()).toISOString();
         return enqueue(async () => {
           if (failed || !inner) throw ended("The session ended after an earlier inference failure");
