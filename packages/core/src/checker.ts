@@ -2815,8 +2815,11 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
   };
 
   /** Continuous reading: the same ayah, the next one (any surah), or up to two ayahs back for a correction. */
-  const continuesPlace = (fromWi: number, toWi: number) => {
-    const d = ayahOf[toWi] - ayahOf[fromWi];
+  const continuesPlace = (fromWi: number, toWi: number, fromStart = -1) => {
+    let d = ayahOf[toWi] - ayahOf[fromWi];
+    // A place that started in the ayah before and has only touched the first word of the next ayah is still
+    // counted from the ayah the reciter read, so going back two ayahs from there is a correction.
+    if (d < 0 && fromStart >= 0 && fromStart < fromWi && toRef(fromWi).word === 1) d += 1;
     return d <= 1 && d >= -CONTINUOUS_BACK_AYAHS;
   };
 
@@ -2830,14 +2833,17 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
    * tracker continues at the right copy, the words already read match an earlier copy, with up to two ayahs the
    * reciter read in between (26:131 for 26:163, then 164-165 read before the lock at 26:166).
    */
+  const sameWordText = (a: number, b: number) => {
+    if (a < 0 || b < 0 || a >= words.length || b >= words.length) return false;
+    const x = words[a];
+    const y = words[b];
+    return x.start !== x.end && y.start !== y.end && ref.slice(x.start, x.end) === ref.slice(y.start, y.end);
+  };
+
   const echoesBefore = (fromStart: number, fromRead: number, toWi: number) => {
     if (fromStart < 0 || fromRead < fromStart || toWi <= 0) return false;
     const count = fromRead - fromStart + 1;
-    const same = (a: number, b: number) => {
-      const x = words[a];
-      const y = words[b];
-      return x.start !== x.end && y.start !== y.end && ref.slice(x.start, x.end) === ref.slice(y.start, y.end);
-    };
+    const same = sameWordText;
     const minAyah = ayahOf[toWi] - 1 - CONTINUOUS_BACK_AYAHS;
     for (let end = toWi - 1; end >= 0 && ayahOf[end] >= minAyah; end--) {
       if (!same(fromRead, end)) continue;
@@ -2851,6 +2857,30 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
         }
         if (match) return true;
       }
+    }
+    return false;
+  };
+
+  /**
+   * Continuous reading: the old place was a lookalike copy of an ayah up to two ayahs after the new lock, so a move
+   * back is the reciter correcting from that ayah (for example, a lock on 79:17 for 20:24, then back to 20:22).
+   */
+  const correctsFromLookalike = (fromStart: number, fromRead: number, toWi: number) => {
+    if (fromStart < 0 || fromRead < fromStart || toWi < 0) return false;
+    const first = toRef(fromStart);
+    const count = fromRead - fromStart + 1;
+    if (first.word !== 1 || count < CONTINUOUS_SETTLE_WORDS) return false;
+    const target = toRef(toWi);
+    for (let ahead = 1; ahead <= CONTINUOUS_BACK_AYAHS; ahead++) {
+      const cand = wordIndex({ surah: target.surah, ayah: target.ayah + ahead, word: 1 });
+      if (cand < 0) continue;
+      let match = true;
+      for (let j = 0; j < count; j++) {
+        const b = cand + j;
+        if (b >= words.length || words[b].surah !== target.surah || words[b].ayah !== target.ayah + ahead ||
+          !sameWordText(fromStart + j, b)) { match = false; break; }
+      }
+      if (match) return true;
     }
     return false;
   };
@@ -2933,8 +2963,8 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
       const start = wordIndex(p.observed[0].span.start);
       const end = wordIndex(p.observed[0].word);
       if (latched && !passage) {
-        if (continuousReading && leftAt >= 0 && !continuesPlace(leftAt, start) && !skipReported(leftAt, start) &&
-          !echoesBefore(leftStart, leftAt, start))
+        if (continuousReading && leftAt >= 0 && !continuesPlace(leftAt, start, leftStart) && !skipReported(leftAt, start) &&
+          !echoesBefore(leftStart, leftAt, start) && !correctsFromLookalike(leftStart, leftAt, start))
           jump(leftAt, start, p.observed[0].confidence, out);
         leftAt = -1;
         leftStart = -1;
@@ -2946,8 +2976,8 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
       }
       if (declared) {
         if (end - start + 1 < JUMP_WORDS || !offPassage(start) || !offPassage(end) || fitsPassage(start, end)) continue;
-        if (continuousReading && placeSettled && !continuesPlace(placeRead, start) && !skipReported(placeRead, start) &&
-          !echoesBefore(placeStart, placeRead, start))
+        if (continuousReading && placeSettled && !continuesPlace(placeRead, start, placeStart) && !skipReported(placeRead, start) &&
+          !echoesBefore(placeStart, placeRead, start) && !correctsFromLookalike(placeStart, placeRead, start))
           jump(placeRead, start, p.observed[0].confidence, out);
         if (latched) {
           passage = { from: start, to: end };

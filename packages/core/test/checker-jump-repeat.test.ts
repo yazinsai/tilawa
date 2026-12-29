@@ -2,6 +2,8 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { createChecker, loadReferenceIndex } from "../src/index.js";
 import type { CheckerEvent, EngineEvent, PhraseAsset, ReferenceAssetV6, WordRef } from "../src/index.js";
+import { replayChecked, syntheticFixture } from "../src/fixtures/index.js";
+import type { Edit } from "../src/fixtures/index.js";
 
 const index = loadReferenceIndex(JSON.parse(readFileSync(new URL("../assets/ref-v6-45.json", import.meta.url), "utf8")) as ReferenceAssetV6);
 const phrases: PhraseAsset = JSON.parse(readFileSync(new URL("../assets/phrases-v1.json", import.meta.url), "utf8"));
@@ -70,5 +72,26 @@ describe("continuous reading in a repeated passage", () => {
       state: "confirmed", errorClass: "jumped_passage", location: w(79, 1, 1),
       jump: { from: w(26, 110, 3), to: w(79, 1, 1) },
     }]);
+  });
+
+  it("does not report a jump when a place touches the next ayah's first word and goes back two ayahs", () => {
+    // Audio 26:73 then 26:71; 26:71 starts with the same word (قالوا) as 26:74, so the alignment can reach 26:74:1.
+    const from = w(26, 73, 1);
+    const to = w(26, 74, 1);
+    const tail = find(to).end - find(from).start;
+    const back = text(w(26, 71, 1), last(26, 71));
+    const edits: Edit[] = [{ kind: "gap", at: tail, frames: 100 }, { kind: "ins", at: tail, text: back }];
+    const events = replayChecked(index, syntheticFixture(index, { id: "back-26-73", from, to, edits, chunkSize: 8 }),
+      { phrases }, { phrases, policy: { continuousReading: true } });
+    expect(events.filter((e) => e.state === "confirmed" && e.errorClass === "jumped_passage")).toEqual([]);
+  });
+
+  it("does not report a jump back two ayahs from a lookalike lock on another surah", () => {
+    // Audio 20:24 then 20:22; 79:17 has the same text as 20:24 and is locked first.
+    const ayah2024 = text(w(20, 24, 1), last(20, 24));
+    const ayah2022 = text(w(20, 22, 1), last(20, 22));
+    const jumps = run([ayah2024, ayah2022], (s) =>
+      s === 0 ? [lock(w(79, 17, 1), last(79, 17))] : [lock(w(20, 22, 1), last(20, 22))]);
+    expect(jumps).toEqual([]);
   });
 });
