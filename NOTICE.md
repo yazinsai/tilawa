@@ -36,6 +36,8 @@ In `@tilawa/core` 2.x, the 38-symbol phoneme alphabet (`tilawa-atomic-v3`), the 
 
 ### Tilawa v5 (2.5.x)
 
+The v3 and v5 models were retired on 29 December 2026 and are no longer distributed.
+
 The [MIT licence](LICENSE) covers Tilawa’s weights for the v5 word verifier (`tilawa-v5-word-microscope-int8@1`) and both v3 trackers (`tilawa-v3-full-c16-l256-int8@1` and `tilawa-v3-lite-c16-l256-int8@1`). Include the copyright and permission notice when redistributing these weights. Third-party data and reference assets retain their own terms. See the [model card](docs/model-card.md) for source credits.
 
 ### The v2 models (retired)
