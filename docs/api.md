@@ -158,7 +158,7 @@ active ──end()──▶ ending ──(drained)──▶ ended
    └──────────────── dispose() from any state ───────────▶ disposed
 ```
 
-- **`pushAudio(samples, sampleRate)`**: mono float samples at any rate. Calls run one at a time in call order; you don't need to await them. Sessions of one `Tilawa` share its model, and their calls are not queued against each other: when you feed several sessions at once, run their `pushAudio` and `end` calls one at a time. Resolves with the events this audio produced (subscribers get the same events; the return value is a convenience for tests). Rejects with `SessionEndedError` once `end()` has started or after `dispose()`.
+- **`pushAudio(samples, sampleRate)`**: mono float samples at any rate. Calls run in order within each session. `pushAudio` and `end` share an inference queue across sessions of one `Tilawa` instance. On web, the queue also covers other `Tilawa` instances in the same page or worker because they share ONNX Runtime. Resolves with the events this audio produced (subscribers get the same events; the return value is a convenience for tests). Rejects with `SessionEndedError` once `end()` has started or after `dispose()`.
 - **`end()`**: drains the audio still in the model and decides every open mistake, then the state becomes `ended`. Idempotent: every call returns the same promise. Rejects with `SessionEndedError` after `dispose()`.
 - **`dispose()`**: drops subscribers, audio taps and buffers, and rejects queued pushes with `SessionEndedError`. It doesn't release the model. `mistakes()` and `evidence()` return `[]` afterwards.
 - **Inference failure**: the failing `pushAudio` rejects with the runtime's error, and the session moves to `ended`. Later queued pushes reject with `SessionEndedError`.

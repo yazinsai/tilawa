@@ -10,7 +10,7 @@ import { MicrophoneError, SessionEndedError } from "./errors.js";
 import { createTilawaWith, fetchReference, holding, tierKey } from "./tilawa.js";
 import type { Microphone, MicrophoneOptions, Platform, PreparedMicrophone, Tilawa, TilawaOptions } from "./tilawa.js";
 import type { TelemetryStore } from "./telemetry.js";
-import { internals } from "./session.js";
+import { createAudioQueue, internals } from "./session.js";
 import type { EngineEvent, TilawaSession } from "./session.js";
 import { DEFAULTS } from "./defaults.js";
 
@@ -18,7 +18,7 @@ export { cacheStorage };
 
 /** Loads v6 Lite stream + verifier with onnxruntime-web and warms up. `registry` defaults to `MODEL_REGISTRY` (v6). */
 export const loadWebModel = (o: Omit<WebModelOptions, "registry"> & { registry?: WebModelOptions["registry"] } = {}) =>
-  loadRuntimeWebModel({ ...o, registry: o.registry ?? MODEL_REGISTRY });
+  runAudio(() => loadRuntimeWebModel({ ...o, registry: o.registry ?? MODEL_REGISTRY }));
 export type { WebModelOptions, WebProvider } from "./runtime/web.js";
 export { decodeWav } from "./runtime/wav.js";
 export type { Microphone, MicrophoneOptions, PreparedMicrophone, Tilawa, TilawaOptions, LoadProgress, TilawaModelInfo } from "./tilawa.js";
@@ -35,7 +35,10 @@ export function createTilawa(options: WebTilawaOptions = {}): Promise<Tilawa> {
 const defaultStorage = (): ModelStorage =>
   typeof caches !== "undefined" ? cacheStorage(DEFAULTS.cacheName) : memoryStorage();
 
+// The v6 encoder and verifier use the same ONNX Runtime in this page or worker.
+const runAudio = createAudioQueue();
 const web: Platform<WebTilawaOptions> = {
+  runAudio,
   autoTier: () => "lite",
   async loadModel(o, ctx) {
     const storage = o.storage ?? defaultStorage();

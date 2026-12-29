@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **Concurrent sessions.** Sessions of one Tilawa instance queue their audio inference. Web instances in the same page or worker also share the queue for their streaming encoder and verifier.
+
 ## 3.0.0
 
 Engine re-vendored at `d486d87b`. **Tilawa v6 (Lite)** — a breaking major release that removes all legacy 1.x/2.x models, alphabets, output heads, and confirmation gates in favor of the independently redesigned Tilawa v6 stack.
