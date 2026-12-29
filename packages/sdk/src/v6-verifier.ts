@@ -115,6 +115,11 @@ const QALQALAH_PAIR = new Set(["ق:Q", "Q:ق", "ط:T", "T:ط", "ب:B", "B:ب", "
 const QALQALAH_CHARS = new Set(["Q", "T", "B", "J", "D"]);
 /** How much better `B` fits than plain `ب` on a normally released ayah-final ب (mean of 56 correct ayahs, 21 reciters). */
 const BA_RELEASE_LLR = 9;
+/**
+ * How much better (nats) a word opening with `و` must fit with `ف`, or the reverse, to be reported. The `makharij` bar is
+ * set for near sounds; these two sound nothing alike.
+ */
+const WAW_FA_LLR = 5;
 const LEXICAL_ALLOPHONE_BASE: Readonly<Record<string, string>> = {
   "ɫ": "ل", "ʀ": "ر", "ŋ": "ن", "ɱ": "م",
   Q: "ق", T: "ط", B: "ب", J: "ج", D: "د",
@@ -196,6 +201,12 @@ function isAttestedLexicalWordSwap(
   if (altKey.length < 2) return false;
   if (ownWordLexicalKeys(index, wi).has(altKey)) return false;
   return knownQuranLexicalKeys(index).has(altKey);
+}
+
+/** The word's opening `و` read as `ف`, or the reverse. */
+function isWawFaSwap(index: ReferenceIndex, wi: number, expCh?: string, obsCh?: string, altWordStr?: string): boolean {
+  const pair = `${expCh}${obsCh}`;
+  return (pair === "وف" || pair === "فو") && index.phonemes[index.words[wi].start] === expCh && altWordStr?.[0] === obsCh;
 }
 
 const MAX_VERIFIER_FRAMES_10MS = 600; // Verifier hard max (6.0 s)
@@ -1317,7 +1328,8 @@ export function createV6Verifier(manifest: V6VerifierManifest, backend: Inferenc
       // 2. Phoneme-level pronunciation verification (`short_vowel`, `long_vowel`, `makharij`, `tafkheem`, `qalqalah`)
       // Guard `editRatio <= 0.67`: allows 3-phoneme words with 1 vowel swap + 1 boundary edit while blocking
       // full wrong-word substitutions.
-      if (editRatio <= 0.67) {
+      const wordHeard = editRatio <= 0.67;
+      if (wordHeard) {
         const streamBestExpNll = span.streamSeqNll ? span.streamSeqNll(bestExpIds) : NaN;
         const pairStreamLlrFor = (altIds: number[]): number => {
           if (span.streamSeqNll && Number.isFinite(streamBestExpNll)) {
@@ -1442,10 +1454,18 @@ export function createV6Verifier(manifest: V6VerifierManifest, backend: Inferenc
             verifierEditRatio: Math.max(editRatio, 1 / Math.max(1, bestExpIds.length)),
             declaredMode: span.declaredMode,
           };
+          let gate = evaluateV6Gate(pClass, features, gateCfg);
+          if (
+            pClass === "makharij" && gate.state !== "confirmed" && signalQuality >= gateCfg.classes.makharij.minSignalQuality &&
+            best.siteLlr >= WAW_FA_LLR && isWawFaSwap(index, span.wi, best.expCh, best.hypCh, best.altWordStr)
+          ) {
+            // The two spellings were compared directly: their likelihood ratio is the confidence.
+            gate = { state: "confirmed", probability: 1 / (1 + Math.exp(-best.siteLlr)), logit: best.siteLlr, reason: "confirmed" };
+          }
           classResults.push({
             pClass,
             features,
-            gate: evaluateV6Gate(pClass, features, gateCfg),
+            gate,
             expectedToken: best.expCh,
             observedToken: best.hypCh,
             altWordStr: best.altWordStr,
@@ -1508,8 +1528,9 @@ export function createV6Verifier(manifest: V6VerifierManifest, backend: Inferenc
         }
       }
 
-      // 3. Overlapping prosodic holds verification (`shadda` ch 0, `ghunna` ch 1, `madd_natural` ch 2)
-      if (index.holds) {
+      // 3. Overlapping prosodic holds verification (`shadda` ch 0, `ghunna` ch 1, `madd_natural` ch 2).
+      // Under the same guard: over another word's audio, a hold of this word is missing whatever the reciter did.
+      if (index.holds && wordHeard) {
         const w = index.words[span.wi];
         const gemSlice = index.holds.gem.slice(w.start, w.end);
         const nasalSlice = index.holds.nasal.slice(w.start, w.end);

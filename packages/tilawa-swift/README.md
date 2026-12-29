@@ -126,7 +126,15 @@ let tilawa = try await Tilawa.create(TilawaOptions(telemetry: false))
 
 A session's start is sent as it starts, so a session cut off mid-way still counts.
 
-The package carries a privacy manifest (`PrivacyInfo.xcprivacy`) that declares its use of `UserDefaults` (reason `CA92.1`), so Xcode's privacy report and App Store Connect pick it up.
+The package carries a privacy manifest (`PrivacyInfo.xcprivacy`), which Xcode adds to your app's privacy report. It declares the use of `UserDefaults` (reason `CA92.1`) and what telemetry collects by default. None of it is linked to the user's identity or used for tracking.
+
+| Data type | What it is | Purpose |
+|---|---|---|
+| Device ID | the random install id | Analytics |
+| Product Interaction | sessions started and ended, their mode and length | Analytics |
+| Other Diagnostic Data | errors | App Functionality |
+
+The manifest can't follow your options. With `telemetry: false` the SDK collects none of this, and your answers in App Store Connect can say so. The manifest doesn't cover `sendReport` either: if your app offers it, declare the audio and what the reader writes in your own manifest.
 
 ## Options
 

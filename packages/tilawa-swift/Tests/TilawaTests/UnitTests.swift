@@ -121,15 +121,36 @@ final class Flag: @unchecked Sendable {
 }
 
 final class PrivacyManifestTests: XCTestCase {
-    /// Xcode reads an SDK's required-reason APIs from the PrivacyInfo.xcprivacy at the root of its resource bundle.
-    func testDeclaresTheRequiredReasonAPIsTheSourcesUse() throws {
+    /// Xcode reads an SDK's privacy manifest from the PrivacyInfo.xcprivacy at the root of its resource bundle.
+    func manifest() throws -> [String: Any] {
         let url = try XCTUnwrap(Bundle.module.url(forResource: "PrivacyInfo", withExtension: "xcprivacy"))
-        let plist = try XCTUnwrap(PropertyListSerialization.propertyList(from: Data(contentsOf: url), format: nil) as? [String: Any])
+        return try XCTUnwrap(PropertyListSerialization.propertyList(from: Data(contentsOf: url), format: nil) as? [String: Any])
+    }
+
+    func testDeclaresTheRequiredReasonAPIsTheSourcesUse() throws {
+        let plist = try manifest()
         XCTAssertEqual(plist["NSPrivacyTracking"] as? Bool, false)
         let apis = try XCTUnwrap(plist["NSPrivacyAccessedAPITypes"] as? [[String: Any]])
         let declared = Dictionary(uniqueKeysWithValues: apis.map {
             ($0["NSPrivacyAccessedAPIType"] as? String ?? "", $0["NSPrivacyAccessedAPITypeReasons"] as? [String] ?? [])
         })
         XCTAssertEqual(declared, ["NSPrivacyAccessedAPICategoryUserDefaults": ["CA92.1"]])
+    }
+
+    /// What telemetry sends by default (docs/telemetry.md): an install id, session starts and lengths, and errors.
+    func testDeclaresTheDataTelemetryCollects() throws {
+        let types = try XCTUnwrap(try manifest()["NSPrivacyCollectedDataTypes"] as? [[String: Any]])
+        let declared = Dictionary(uniqueKeysWithValues: types.map {
+            ($0["NSPrivacyCollectedDataType"] as? String ?? "", $0["NSPrivacyCollectedDataTypePurposes"] as? [String] ?? [])
+        })
+        XCTAssertEqual(declared, [
+            "NSPrivacyCollectedDataTypeDeviceID": ["NSPrivacyCollectedDataTypePurposeAnalytics"],
+            "NSPrivacyCollectedDataTypeProductInteraction": ["NSPrivacyCollectedDataTypePurposeAnalytics"],
+            "NSPrivacyCollectedDataTypeOtherDiagnosticData": ["NSPrivacyCollectedDataTypePurposeAppFunctionality"],
+        ])
+        for type in types {
+            XCTAssertEqual(type["NSPrivacyCollectedDataTypeLinked"] as? Bool, false)
+            XCTAssertEqual(type["NSPrivacyCollectedDataTypeTracking"] as? Bool, false)
+        }
     }
 }
