@@ -235,6 +235,5 @@ If inference fails mid-take, the `pushAudio` call rejects with the runtime's err
 - [Support matrix](support.md): browsers, Node, React Native, model sizes.
 - [Self-hosting and offline use](self-hosting.md).
 - [Reporting](reporting.md): let readers report a wrong warning or a missed mistake.
-- [Upgrading from 1.0 to 2.0](migration-1.0-to-2.0.md).
-- [Migrating from 0.x](migration-0.x-to-1.0.md).
+- [Upgrading from 2.x to 3.0](migration-2.x-to-3.0.md).
 - [Model card](model-card.md): what the model can and can't do.
