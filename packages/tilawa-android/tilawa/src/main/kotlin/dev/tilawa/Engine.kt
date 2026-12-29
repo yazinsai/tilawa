@@ -55,7 +55,7 @@ internal interface KeyValueStore {
 }
 
 /**
- * The host of docs/adr/0002: the embedded engine on its own thread in QuickJS, ONNX Runtime for the model, the file cache
+ * The host of docs/adr/0002: the embedded engine on its own thread in QuickJS, the model runtime, the file cache
  * and telemetry's HTTP. Calls go through [call]; the engine answers each with lines of JSON (events stay as the engine
  * serialised them).
  */
@@ -63,6 +63,7 @@ internal class Engine(
     private val cacheDir: File,
     private val store: KeyValueStore?,
     private val onProgress: ((DownloadProgress) -> Unit)?,
+    private val runtime: ModelRuntime = androidRuntime,
 ) {
     private val executor = Executors.newSingleThreadExecutor { Thread(null, it, "tilawa-engine", STACK_BYTES) }
     private val thread = executor.asCoroutineDispatcher()
@@ -71,6 +72,7 @@ internal class Engine(
 
     // Engine-thread state.
     private val models = HashMap<String, ModelRunner>()
+    private var activeSession: String? = null
     private val calls = HashMap<Int, CompletableDeferred<Reply>>()
     private var nextId = 0
     private var nextModel = 0
@@ -99,7 +101,7 @@ internal class Engine(
             val id = ++nextId
             calls[id] = done
             try {
-                js.call("__tilawa", JSONObject().put("id", id).put("op", op).put("arg", arg).toString(), pcm)
+                dispatch(id, op, arg, pcm)
             } catch (e: Throwable) {
                 calls.remove(id)
                 done.completeExceptionally(e) // no-op when the call settled before the throw
@@ -110,7 +112,18 @@ internal class Engine(
 
     /** Queues `op` without waiting for it (the microphone's pushes). A failed push reaches the session's events. */
     fun post(op: String, arg: JSONObject, pcm: FloatArray? = null) = onThread {
-        js.call("__tilawa", JSONObject().put("id", 0).put("op", op).put("arg", arg).toString(), pcm)
+        dispatch(0, op, arg, pcm)
+    }
+
+    // Model runs are synchronous. QuickJs.call drains every push/end job on this thread before
+    // the next command (including a microphone push) can run. A pause can reset any one listener.
+    private fun dispatch(id: Int, op: String, arg: JSONObject, pcm: FloatArray?) {
+        activeSession = if (op == "push" || op == "end") arg.getString("session") else null
+        try {
+            js.call("__tilawa", JSONObject().put("id", id).put("op", op).put("arg", arg).toString(), pcm)
+        } finally {
+            activeSession = null
+        }
     }
 
     /**
@@ -145,7 +158,11 @@ internal class Engine(
     private fun host(op: String, arg: String?, buffers: Array<ByteBuffer>?): Any? = when (op) {
         "done" -> done(JSONObject(arg!!), buffers)
         "event" -> JSONObject(arg!!).let { sessions[it.getString("session")]?.deliver(it.getString("event")) }
-        "ended" -> JSONObject(arg!!).let { sessions.remove(it.getString("session"))?.finish(it.optJSONObject("error")?.let(::error)) }
+        "ended" -> JSONObject(arg!!).let {
+            val id = it.getString("session")
+            models.values.forEach { model -> model.endSession(id) }
+            sessions.remove(id)?.finish(it.optJSONObject("error")?.let(::error))
+        }
         "uuid" -> java.util.UUID.randomUUID().toString() // SecureRandom
         "loadModel" -> loadModel(JSONObject(arg!!))
         "run" -> run(JSONObject(arg!!), buffers!!)
@@ -181,18 +198,8 @@ internal class Engine(
     private fun error(e: JSONObject) = TilawaException(e.getString("name"), e.getString("message"), e.optString("detail").ifEmpty { null })
 
     private fun loadModel(file: JSONObject): String {
-        val threads = file.optInt("threads", 1).coerceAtLeast(1)
-        val providers = file.optJSONArray("providers")
-        var useXnnpack = true
-        if (providers != null && providers.length() > 0) {
-            val list = List(providers.length()) { providers.getString(it) }
-            for (p in list) {
-                require(p == "cpu" || p == "xnnpack") { "Unsupported LiteRT provider: $p" }
-            }
-            useXnnpack = "xnnpack" in list || list.all { it == "cpu" }
-        }
         val id = (++nextModel).toString()
-        models[id] = LiteRtRuntime.load(ensure(file), threads = threads, useXnnpack = useXnnpack)
+        models[id] = runtime.load(ensure(file), file)
         return id
     }
 
@@ -200,7 +207,7 @@ internal class Engine(
     private fun run(req: JSONObject, buffers: Array<ByteBuffer>): Array<Any> {
         val modelId = req.getString("model")
         val runner = models[modelId] ?: error("No model $modelId")
-        return runner.run(req, buffers)
+        return runner.run(req.putOpt("session", activeSession), buffers)
     }
 
     /** The cached file for `file.key`, downloaded and verified when missing or the wrong size (ADR 0002, Files). */
@@ -266,7 +273,7 @@ internal class Engine(
     }
 
     companion object {
-        private const val STACK_BYTES = 4L shl 20 // QuickJS's own limit is 1 MB; LiteRT and JNI run on top
+        private const val STACK_BYTES = 4L shl 20 // QuickJS's own limit is 1 MB; the model runtime and JNI run on top
 
         /** Runs after the bundle: the host object for Tilawa.create, and the ops Kotlin calls through `__tilawa`. */
         private val GLUE = """
@@ -304,7 +311,6 @@ internal class Engine(
               };
               const native = {
                 platform: "android",
-                backend: "litert-android",
                 loadModel: (file) => host("loadModel", JSON.stringify(file)),
                 run(model, feeds) {
                   const out = host("run", JSON.stringify({ model, feeds: feeds.map(({ name, type, dims }) => ({ name, type, dims })) }), feeds.map((f) => f.data));
@@ -322,8 +328,8 @@ internal class Engine(
                 return s;
               };
               const ops = {
-                async create({ options, app, platform = native.platform }) {
-                  tilawa = await Tilawa.create(options, { ...native, app, platform });
+                async create({ options, app, platform = native.platform, backend }) {
+                  tilawa = await Tilawa.create(options, { ...native, app, platform, backend });
                   return [JSON.stringify(tilawa.model), JSON.stringify(tilawa.capabilities)];
                 },
                 start({ passage, policy }) {

@@ -14,8 +14,9 @@ val core: File = rootDir.resolve("../tilawa-core")
 val coreBundle: File = core.resolve("dist/embedded/tilawa-embedded.js")
 group = "dev.tilawa"
 val coreVersion = Regex("\"version\":\\s*\"([^\"]+)\"").find(core.resolve("package.json").readText())!!.groupValues[1]
-// Distinct fork version (e.g. 2.5.1-hifz.<sha>) so Maven Central cannot satisfy the app.
-version = coreVersion + providers.gradleProperty("tilawaVersionSuffix").getOrElse("")
+// Keep the default artifact compatible with the hosted registry. A LiteRT build never replaces it.
+val liteRt = providers.gradleProperty("tilawa.litert").getOrElse("false").toBooleanStrict()
+version = coreVersion + (if (liteRt) "-litert" else "") + providers.gradleProperty("tilawaVersionSuffix").getOrElse("")
 
 android {
     namespace = "dev.tilawa"
@@ -36,6 +37,9 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     sourceSets {
+        getByName("main").java.srcDir(if (liteRt) "src/litert/kotlin" else "src/onnx/kotlin")
+        // The desktop parity fixtures are ONNX even when building the optional Android backend.
+        if (liteRt) getByName("test").java.srcDirs("src/onnx/kotlin", "src/litertTest/kotlin")
         getByName("test").java.srcDir("src/sharedTest/kotlin")
         getByName("test").resources.srcDir("src/sharedTest/fixtures")
         getByName("androidTest").java.srcDir("src/sharedTest/kotlin")
@@ -85,7 +89,7 @@ kotlin {
     compilerOptions {
         jvmTarget.set(JvmTarget.JVM_17)
         // litert-api:2.5.0 ships Kotlin 2.4 metadata; we only call its pure-Java org.tensorflow.lite.Interpreter API.
-        freeCompilerArgs.add("-Xskip-metadata-version-check")
+        if (liteRt) freeCompilerArgs.add("-Xskip-metadata-version-check")
     }
 }
 
@@ -145,18 +149,31 @@ val deviceFixtures = tasks.register<Sync>("deviceFixtures") {
     into(layout.buildDirectory.dir("generated/deviceFixtures"))
     from(files(core.resolve("test/fixtures/tlog-clean-00010-630.wav"), rootDir.resolve("../../web/frontend/e2e/fixtures/multi_036_001_005.wav"))) { into("clips") }
     from(core.resolve("assets/ref-v6-45.json")) { into("registry/reference") }
-    from(core.resolve("test/fixtures/tiny-v6")) { into("tiny-v6") }
-    from(modelsDir.resolve("tilawa-v6-lite-int8@2/model.onnx")) { into("registry/models/tilawa-v6-lite-int8/2") }
-    from(modelsDir.resolve("tilawa-v6-verifier-int8@2/verifier.onnx")) { into("registry/models/tilawa-v6-verifier-int8/2") }
+    if (liteRt) {
+        from(modelsDir) {
+            include("stream_manifest.json", "verifier_manifest.json", "*/*.tflite")
+            into("registry")
+        }
+    } else {
+        from(core.resolve("test/fixtures/tiny-v6")) { into("tiny-v6") }
+        from(modelsDir.resolve("tilawa-v6-lite-int8@2/model.onnx")) { into("registry/models/tilawa-v6-lite-int8/2") }
+        from(modelsDir.resolve("tilawa-v6-verifier-int8@2/verifier.onnx")) { into("registry/models/tilawa-v6-verifier-int8/2") }
+    }
 }
 tasks.configureEach { if (name.matches(Regex("merge\\w*AndroidTestAssets"))) dependsOn(deviceFixtures) }
 
+configurations.configureEach {
+    // The JVM tests run ONNX Runtime's desktop build (same Java API) instead of the Android one.
+    if (name.endsWith("UnitTestRuntimeClasspath")) exclude(group = "com.microsoft.onnxruntime", module = "onnxruntime-android")
+}
+
 dependencies {
-    implementation("com.google.ai.edge.litert:litert:2.5.0")
+    implementation(if (liteRt) "com.google.ai.edge.litert:litert:2.5.0" else "com.microsoft.onnxruntime:onnxruntime-android:1.32.0")
     api("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20250517")
+    testImplementation("com.microsoft.onnxruntime:onnxruntime:1.32.0")
     androidTestImplementation("androidx.test:runner:1.6.2")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
 }

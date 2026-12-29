@@ -1,23 +1,50 @@
-# Tilawa Android — LiteRT Runtime
+# LiteRT for Android (opt-in)
 
-Replaces `onnxruntime-android` (`36.4 MB` arm64 / `25.9 MB` armv7) with **`com.google.ai.edge.litert:litert:2.5.0`** (`6.4 MB` arm64 / `4.1 MB` armv7) on Android (`-30 MB` / `-82%` native runtime footprint on `arm64-v8a`).
+The default AAR uses ONNX Runtime and the existing Tilawa registry. Use LiteRT only if you supply both converted models. The LiteRT build replaces the ONNX Android dependency rather than shipping both runtimes, saving about 30 MB of native libraries on arm64. It does not change the public registry or send requests to a third-party model host.
 
-## What Changed
+## Build
 
-1. **`LiteRtRuntime.kt` + `Engine.kt`:**
-   - Runs `stream_int8.tflite` on XNNPACK with ping-pong native `ByteBuffer` state pinning (zero QuickJS JNI copies for the 80 streaming states).
-   - Runs 4-bucket `verifier_multi_int8.tflite` (`verify_100`, `verify_200`, `verify_400`, `verify_600` up to 6.0 s, matching `MAX_VERIFIER_FRAMES_10MS = 600`).
-2. **`tilawa/build.gradle.kts`:**
-   - Swaps `com.microsoft.onnxruntime:onnxruntime-android` for `com.google.ai.edge.litert:litert:2.5.0`.
+Build `@tilawa/core` as in the [Android README](README.md), then run from `packages/tilawa-android`:
 
-## Model Files & Conversion Scripts
+```sh
+./gradlew -Ptilawa.litert=true :tilawa-android:publishAllPublicationsToLocalRepository
+```
 
-Published under MIT at `https://huggingface.co/Abdelkareem/tilawa-v6-litert`:
-- `stream_int8.tflite` (`25.25 MB`) + `stream_manifest.json`
-- `verifier_multi_int8.tflite` (`15.87 MB`, 4 buckets: `100 / 200 / 400 / 600`) + `verifier_manifest.json`
-- Conversion & quantization scripts under `scripts/` (`build_tf_stream_v2.py`, `build_verifier_multi4.py`)
+Use `dev.tilawa:tilawa-android:<core-version>-litert` from `build/repo` instead of the standard dependency. Omit `-Ptilawa.litert=true` for the normal build. The default LiteRT provider is XNNPACK; `providers = listOf("cpu")` turns it off.
 
-## Verified Parity & Speed (`OPD2415`, `arm64-v8a`)
+## Supply the stream and verifier together
 
-- **598 / 598** exact warning parity verified by Tilawa team against shipped ONNX INT8, plus **20 / 20** on-device clip parity.
-- **4.8–5.3 ms** per 320 ms streaming chunk (`~60× RT` on 1 thread).
+The [v6 conversions](https://huggingface.co/Abdelkareem/tilawa-v6-litert) include `stream_manifest.json`, `verifier_manifest.json`, both `.tflite` files and conversion scripts. Bundle the two manifests in your app's assets. Serve the following under your `assetBase`, using each manifest's exact `id` and `file`:
+
+- `<stream id>/<stream file>` — the v6 stream with 80 state inputs
+- `<verifier id>/<verifier file>` — the matching verifier with 100, 200, 400 and 600 frame signatures
+- `reference/ref-v6-45.json` — the v6 reference from `packages/tilawa-core/assets`
+
+```kotlin
+fun manifest(name: String) = context.assets.open(name).bufferedReader().use { org.json.JSONObject(it.readText()) }
+val options = TilawaOptions(
+    assetBase = registryUrl,
+    extra = mapOf(
+        "manifest" to manifest("stream_manifest.json"),
+        "verifierManifest" to manifest("verifier_manifest.json"),
+    ),
+)
+val tilawa = Tilawa.create(context, options)
+```
+
+LiteRT rejects missing or ONNX manifests before downloading anything. Keep `bytes` and `sha256` matched to the served files; use new model IDs when replacing cached models.
+
+## Tests
+
+Both builds run the existing QuickJS/JVM parity tests with desktop ONNX Runtime. `-Ptilawa.litert=true` also exercises independent state banks and manifest errors on the JVM. These tests do not run the Android LiteRT interpreter.
+
+```sh
+./gradlew :tilawa-android:testDebugUnitTest
+./gradlew -Ptilawa.litert=true :tilawa-android:testDebugUnitTest
+```
+
+To compare solo and interleaved recitation with the real LiteRT interpreter, put both manifests at the root of a local directory and the `.tflite` files under their `<id>/<file>` paths. The device test supplies the reference and clips.
+
+```sh
+./gradlew -Ptilawa.litert=true -Ptilawa.modelsDir=/path/to/registry :tilawa-android:connectedDebugAndroidTest
+```

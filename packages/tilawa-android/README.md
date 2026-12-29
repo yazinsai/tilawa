@@ -4,6 +4,8 @@ Live, word-by-word Quran recitation tracking and memorization-mistake detection,
 
 **Experimental.** On Maven Central as `dev.tilawa:tilawa-android`.
 
+The default build uses the hosted ONNX models. For a smaller build with your own `.tflite` files, see [LiteRT](LITERT.md).
+
 ## Install
 
 ```kotlin

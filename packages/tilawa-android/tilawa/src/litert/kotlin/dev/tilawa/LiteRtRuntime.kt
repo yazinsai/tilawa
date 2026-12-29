@@ -8,6 +8,8 @@ import org.json.JSONObject
 import org.tensorflow.lite.DataType
 import org.tensorflow.lite.Interpreter
 
+internal val androidRuntime: ModelRuntime = LiteRtRuntime
+
 /**
  * LiteRT (TFLite + XNNPACK) inference backend for Tilawa v6 on Android.
  *
@@ -21,15 +23,32 @@ import org.tensorflow.lite.Interpreter
  *    dispatches variable-length `feats_83` (`1..600` frames) to the smallest matching `verify_<B>` signature with zero
  *    truncation and slices outputs back to exact `lengths_20ms`.
  */
-internal interface ModelRunner : AutoCloseable {
-    fun run(req: JSONObject, buffers: Array<ByteBuffer>): Array<Any>
-}
+internal object LiteRtRuntime : ModelRuntime {
+    override val name = "litert-android"
 
-internal object LiteRtRuntime {
-    fun load(modelFile: File, threads: Int, useXnnpack: Boolean = true): ModelRunner {
+    // The public registry still points at ONNX. Check BOTH manifests before the first download.
+    override fun validate(options: JSONObject) {
+        for (key in listOf("manifest", "verifierManifest")) {
+            val manifest = options.optJSONObject(key)
+            if (manifest == null || !manifest.optString("file").endsWith(".tflite") ||
+                manifest.optString("id").isBlank() || manifest.optLong("bytes") <= 0 || manifest.optString("sha256").length != 64
+            ) {
+                throw TilawaException("TilawaLoadError", "LiteRT needs a .tflite $key with id, bytes and sha256 in TilawaOptions.extra", "model")
+            }
+        }
+    }
+
+    override fun load(modelFile: File, spec: JSONObject): ModelRunner {
+        val providers = spec.optJSONArray("providers") ?: JSONArray()
+        var xnnpack = providers.length() == 0
+        for (i in 0 until providers.length()) when (val p = providers.getString(i)) {
+            "xnnpack" -> xnnpack = true
+            "cpu" -> Unit
+            else -> throw IllegalArgumentException("Unsupported LiteRT provider: $p")
+        }
         val opts = Interpreter.Options().apply {
-            setNumThreads(threads.coerceAtLeast(1))
-            setUseXNNPACK(useXnnpack)
+            setNumThreads(spec.optInt("threads", 1).coerceAtLeast(1))
+            setUseXNNPACK(xnnpack)
         }
         val interpreter = Interpreter(modelFile, opts)
         try {
@@ -65,26 +84,12 @@ private class LiteRtStreamRunner(
     private val stateInNames = Array(nStates) { "state_in_$it" }
     private val stateOutTflNames: Array<String>
     private val headTflNames: Map<String, String>
-    private val stateByteSizes = IntArray(nStates)
+    private val states: StreamStateBanks
     private val fbankBytes: Int
     private val fbankBuf: ByteBuffer
     private val headBufs: Array<ByteBuffer>
     private val headDims: Array<IntArray>
     private val headJsNames = arrayOf("stream_phonemes", "vad_probs", "prosody_holds", "signal_quality")
-
-    private val slots = LinkedHashMap<Int, StateSlot>(4, 0.75f, true)
-    private var nextSlotId = 1
-
-    private class StateSlot(
-        val id: Int,
-        val useLitertOutNames: Boolean,
-        var bankA: Array<ByteBuffer>,
-        var bankB: Array<ByteBuffer>,
-        var procFrames: Int = 0,
-    ) {
-        val inMap = HashMap<String, Any>(81)
-        val outMap = HashMap<String, Any>(84)
-    }
 
     init {
         val outNames = interpreter.getSignatureOutputs(sigKey) ?: error("Missing signature outputs for $sigKey")
@@ -99,7 +104,7 @@ private class LiteRtStreamRunner(
             "signal_quality" to findOut("signal_quality"),
         )
         stateOutTflNames = Array(nStates) { i ->
-            val pad = "%02d".format(i)
+            val pad = i.toString().padStart(2, '0')
             outNames.firstOrNull { it == "state_out_$i" || it.endsWith("_state_$pad") }
                 ?: error("Missing LiteRT state output $i")
         }
@@ -107,9 +112,9 @@ private class LiteRtStreamRunner(
         fbankBytes = interpreter.getInputTensorFromSignature("fbank", sigKey).numBytes()
         fbankBuf = ByteBuffer.allocateDirect(fbankBytes).order(ByteOrder.nativeOrder())
 
-        for (i in 0 until nStates) {
-            stateByteSizes[i] = interpreter.getInputTensorFromSignature(stateInNames[i], sigKey).numBytes()
-        }
+        states = StreamStateBanks(IntArray(nStates) { i ->
+            interpreter.getInputTensorFromSignature(stateInNames[i], sigKey).numBytes()
+        })
 
         headBufs = Array(headJsNames.size) { idx ->
             val t = interpreter.getOutputTensorFromSignature(headTflNames.getValue(headJsNames[idx]), sigKey)
@@ -117,31 +122,6 @@ private class LiteRtStreamRunner(
         }
         headDims = Array(headJsNames.size) { idx ->
             interpreter.getOutputTensorFromSignature(headTflNames.getValue(headJsNames[idx]), sigKey).shape()
-        }
-    }
-
-    private fun allocateSlot(useLitertOutNames: Boolean): StateSlot {
-        if (slots.size >= MAX_SLOTS) {
-            val eldestKey = slots.keys.first()
-            slots.remove(eldestKey)
-        }
-        val id = nextSlotId++
-        val bankA = Array(nStates) { i -> ByteBuffer.allocateDirect(stateByteSizes[i]).order(ByteOrder.nativeOrder()) }
-        val bankB = Array(nStates) { i -> ByteBuffer.allocateDirect(stateByteSizes[i]).order(ByteOrder.nativeOrder()) }
-        return StateSlot(id, useLitertOutNames, bankA, bankB).also { slots[id] = it }
-    }
-
-    private fun zeroBank(bank: Array<ByteBuffer>) {
-        for (buf in bank) {
-            buf.clear()
-            val n = buf.capacity()
-            var off = 0
-            while (off < n) {
-                val step = minOf(ZERO_PAGE.size, n - off)
-                buf.put(ZERO_PAGE, 0, step)
-                off += step
-            }
-            buf.rewind()
         }
     }
 
@@ -153,7 +133,7 @@ private class LiteRtStreamRunner(
 
         for (i in 0 until feeds.length()) {
             val f = feeds.getJSONObject(i)
-            when (val name = f.getString("name")) {
+            when (f.getString("name")) {
                 "fbank" -> fbankIdx = i
                 "state_in_79" -> state79Idx = i
                 "state_in_4" -> {
@@ -161,33 +141,11 @@ private class LiteRtStreamRunner(
                     // LiteRT stream_manifest.json has NHWC [1, 15, 160]; ONNX models-v6.json has NCHW [1, 160, 30]
                     state4IsNhwc = d.length() == 3 && d.getInt(1) == 15 && d.getInt(2) == 160
                 }
-                else -> if (name.startsWith("state_in_")) Unit
             }
         }
         require(fbankIdx >= 0 && state79Idx >= 0) { "Stream model requires fbank and state_in_79" }
 
-        val s79Buf = buffers[state79Idx].duplicate().order(ByteOrder.nativeOrder())
-        val token: Long = when (s79Buf.remaining()) {
-            8 -> s79Buf.getLong(0)
-            4 -> s79Buf.getInt(0).toLong()
-            else -> 0L
-        }
-
-        val slot = if (token == 0L) {
-            // Fresh session or inter-ayah pause reset (`initStates()`). Reuse slot 1 when only 1 slot exists to avoid allocs.
-            val reused = if (slots.size == 1 && slots.values.first().useLitertOutNames == state4IsNhwc) {
-                slots.values.first().also {
-                    zeroBank(it.bankA)
-                    it.procFrames = 0
-                }
-            } else {
-                allocateSlot(state4IsNhwc).also { zeroBank(it.bankA) }
-            }
-            reused
-        } else {
-            val slotId = (token ushr 32).toInt()
-            slots[slotId] ?: allocateSlot(state4IsNhwc).also { zeroBank(it.bankA) }
-        }
+        val banks = states.forChunk(req.getString("session"), buffers[state79Idx], state4IsNhwc)
 
         // Copy fbank (14.4 KB) into reusable direct buffer.
         val srcFbank = buffers[fbankIdx].duplicate()
@@ -196,28 +154,22 @@ private class LiteRtStreamRunner(
         fbankBuf.rewind()
 
         // Wire ping-pong native state buffers (0 bytes copied across QuickJS JNI!).
-        slot.inMap["fbank"] = fbankBuf
+        banks.inMap["fbank"] = fbankBuf
         for (i in 0 until nStates) {
-            slot.bankA[i].rewind()
-            slot.bankB[i].clear()
-            slot.inMap[stateInNames[i]] = slot.bankA[i]
-            slot.outMap[stateOutTflNames[i]] = slot.bankB[i]
+            banks.input[i].rewind()
+            banks.output[i].clear()
+            banks.inMap[stateInNames[i]] = banks.input[i]
+            banks.outMap[stateOutTflNames[i]] = banks.output[i]
         }
         for (idx in headJsNames.indices) {
             headBufs[idx].clear()
-            slot.outMap[headTflNames.getValue(headJsNames[idx])] = headBufs[idx]
+            banks.outMap[headTflNames.getValue(headJsNames[idx])] = headBufs[idx]
         }
 
-        interpreter.runSignature(slot.inMap, slot.outMap, sigKey)
+        interpreter.runSignature(banks.inMap, banks.outMap, sigKey)
+        val processedFrames = banks.swap()
 
-        // Swap ping-pong banks in O(1): bankB becomes the next chunk's input states!
-        val tmp = slot.bankA
-        slot.bankA = slot.bankB
-        slot.bankB = tmp
-        slot.bankA[nStates - 1].rewind()
-        slot.procFrames = slot.bankA[nStates - 1].getInt(0)
-
-        // Pack 4 real head outputs (1,888 bytes total) + 79 tiny 4-byte placeholders + 8-byte int64 token.
+        // Only the head outputs, tiny placeholders and the real frame count cross JNI.
         val meta = JSONArray()
         val out = ArrayList<Any>(1 + headJsNames.size + nStates)
         out.add("")
@@ -235,7 +187,7 @@ private class LiteRtStreamRunner(
             out.add(bytes)
         }
 
-        val stateJsNames = if (slot.useLitertOutNames) LITERT_STATE_OUT_NAMES else ONNX_STATE_OUT_NAMES
+        val stateJsNames = if (banks.useLiteRtNames) LITERT_STATE_OUT_NAMES else ONNX_STATE_OUT_NAMES
         for (i in 0 until nStates - 1) {
             meta.put(
                 JSONObject()
@@ -245,33 +197,34 @@ private class LiteRtStreamRunner(
             )
             out.add(PLACEHOLDER_F32)
         }
-        val nextToken = (slot.id.toLong() shl 32) or (slot.procFrames.toLong() and 0xFFFFFFFFL)
-        val tokenBytes = ByteArray(8)
-        ByteBuffer.wrap(tokenBytes).order(ByteOrder.nativeOrder()).putLong(nextToken)
+        val frameBytes = ByteArray(8)
+        ByteBuffer.wrap(frameBytes).order(ByteOrder.nativeOrder()).putLong(processedFrames)
         meta.put(
             JSONObject()
                 .put("name", stateJsNames[nStates - 1])
                 .put("type", "int64")
                 .put("dims", PLACEHOLDER_DIMS),
         )
-        out.add(tokenBytes)
+        out.add(frameBytes)
 
         out[0] = meta.toString()
         return out.toTypedArray()
     }
 
+    override fun endSession(id: String) = states.endSession(id)
+
     override fun close() {
-        slots.clear()
+        states.clear()
         interpreter.close()
     }
 
     companion object {
-        private const val MAX_SLOTS = 4
-        private val ZERO_PAGE = ByteArray(4096)
         private val PLACEHOLDER_F32 = ByteArray(4)
         private val PLACEHOLDER_DIMS = JSONArray(intArrayOf(1))
         private val ONNX_STATE_OUT_NAMES = Array(80) { "state_out_$it" }
-        private val LITERT_STATE_OUT_NAMES = Array(80) { "out_%02d_state_%02d".format(it + 4, it) }
+        private val LITERT_STATE_OUT_NAMES = Array(80) {
+            "out_${(it + 4).toString().padStart(2, '0')}_state_${it.toString().padStart(2, '0')}"
+        }
     }
 }
 
