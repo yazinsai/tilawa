@@ -643,6 +643,7 @@ var Tilawa = (() => {
   function createLocalSearch(index, start, options = {}) {
     const counting = options.countMatches !== false;
     const consonants2 = options.countConsonants === true && counting;
+    let keepHistory = options.openingContest === true;
     const passage = options.passage;
     const ref = index.phonemes;
     const ayahOfWord = [];
@@ -667,6 +668,11 @@ var Tilawa = (() => {
     let matches = new Int32Array(0);
     let consonantHits = new Int32Array(0);
     let previous = new Int32Array(0);
+    let matched = new Int32Array(0);
+    let covered = new Int32Array(0);
+    let previousMatched = new Int32Array(0);
+    let previousCovered = new Int32Array(0);
+    let history = [];
     let best = start.offset;
     let ayah = -1;
     const recent = [];
@@ -682,6 +688,11 @@ var Tilawa = (() => {
       const m = new Int32Array(counting ? c.length : 0);
       const q = new Int32Array(consonants2 ? c.length : 0);
       const r = new Int32Array(consonants2 ? c.length : 0);
+      const h = new Int32Array(c.length);
+      const exact = new Int32Array(c.length);
+      const pm = new Int32Array(c.length);
+      const ph = new Int32Array(c.length);
+      const past = keepHistory ? new Array(c.length) : [];
       for (let i = 0; i < c.length; i++) {
         const old = newLo + i - lo;
         if (old >= 0 && old < cost.length) {
@@ -689,6 +700,11 @@ var Tilawa = (() => {
           o[i] = origin[old];
           e[i] = edits[old];
           if (counting) m[i] = matches[old];
+          h[i] = covered[old];
+          exact[i] = matched[old];
+          pm[i] = previousMatched[old];
+          ph[i] = previousCovered[old];
+          if (keepHistory) past[i] = history[old];
           if (consonants2) {
             q[i] = consonantHits[old];
             r[i] = previous[old];
@@ -702,13 +718,37 @@ var Tilawa = (() => {
       matches = m;
       consonantHits = q;
       previous = r;
+      covered = h;
+      matched = exact;
+      previousMatched = pm;
+      previousCovered = ph;
+      history = past;
     };
     recentre(start.offset);
     cost[start.offset - lo] = 0;
     origin[start.offset - lo] = start.origin;
     edits[start.offset - lo] = start.edits;
+    const initialWord = index.wordAt(Math.max(0, start.offset - 1));
+    const previousWord = (word) => {
+      const offset = index.words[word].start;
+      return offset > 0 ? index.wordAt(offset - 1) : -1;
+    };
+    const initial = start.support?.get(initialWord);
+    const prior = start.support?.get(previousWord(initialWord));
     if (counting) matches[start.offset - lo] = start.wordMatches ?? 0;
+    matched[start.offset - lo] = initial?.matched ?? 0;
+    covered[start.offset - lo] = initial?.covered ?? 0;
+    previousMatched[start.offset - lo] = prior?.matched ?? 0;
+    previousCovered[start.offset - lo] = prior?.covered ?? 0;
     if (consonants2) consonantHits[start.offset - lo] = start.consonantMatches ?? 0;
+    if (keepHistory) {
+      let earlier;
+      for (const [word, support] of start.support ?? []) {
+        if (word < initialWord) earlier = { word, matched: support.matched, covered: support.covered, earlier };
+      }
+      history[start.offset - lo] = earlier;
+    }
+    const remember = (at, nMatched, nCovered, earlier) => keepHistory && at > 1 ? { word: index.wordAt(at - 2), matched: nMatched, covered: nCovered, earlier } : earlier;
     return {
       step(p) {
         const n = cost.length;
@@ -720,6 +760,11 @@ var Tilawa = (() => {
         const m = new Int32Array(counting ? n : 0);
         const q = new Int32Array(consonants2 ? n : 0);
         const r = new Int32Array(consonants2 ? n : 0);
+        const h = new Int32Array(n);
+        const exact = new Int32Array(n);
+        const pm = new Int32Array(n);
+        const ph = new Int32Array(n);
+        const past = keepHistory ? new Array(n) : [];
         for (let i = 0; i < n; i++) {
           const at = lo + i;
           let bc = cost[i] + insertionCost(ref, at, p);
@@ -728,6 +773,11 @@ var Tilawa = (() => {
           let bm = counting ? matches[i] : 0;
           let bq = consonants2 ? consonantHits[i] : 0;
           let br = consonants2 ? previous[i] : 0;
+          let bh = covered[i];
+          let bExact = matched[i];
+          let bpm = previousMatched[i];
+          let bph = previousCovered[i];
+          let earlier = history[i];
           if (i > 0) {
             const s = subCost(ref[at - 1], p) + entry(at - 1);
             const edit = ref[at - 1] === p ? 0 : 1;
@@ -738,6 +788,11 @@ var Tilawa = (() => {
               bo = origin[i - 1];
               be = edits[i - 1] + edit;
               if (counting) bm = (opens ? 0 : matches[i - 1]) + 1 - edit;
+              bh = (opens ? 0 : covered[i - 1]) + 1;
+              bExact = (opens ? 0 : matched[i - 1]) + 1 - edit;
+              bpm = opens ? matched[i - 1] : previousMatched[i - 1];
+              bph = opens ? covered[i - 1] : previousCovered[i - 1];
+              earlier = opens && keepHistory && Number.isFinite(bc) ? remember(at, bpm, bph, history[i - 1]) : history[i - 1];
               if (consonants2) {
                 bq = (opens ? 0 : consonantHits[i - 1]) + hit;
                 br = opens ? matches[i - 1] : previous[i - 1];
@@ -754,6 +809,11 @@ var Tilawa = (() => {
                 bm = 1 - edit;
                 bq = hit;
                 br = 0;
+                bh = 1;
+                bExact = 1 - edit;
+                bpm = 0;
+                bph = 0;
+                earlier = void 0;
               }
             }
             const d = c[i - 1] + deletionCost(ref, at - 1) + entry(at - 1);
@@ -762,6 +822,11 @@ var Tilawa = (() => {
               bo = o[i - 1];
               be = e[i - 1] + 1;
               if (counting) bm = opens ? 0 : m[i - 1];
+              bh = opens ? 0 : h[i - 1];
+              bExact = opens ? 0 : exact[i - 1];
+              bpm = opens ? exact[i - 1] : pm[i - 1];
+              bph = opens ? h[i - 1] : ph[i - 1];
+              earlier = opens && keepHistory && Number.isFinite(bc) ? remember(at, bpm, bph, past[i - 1]) : past[i - 1];
               if (consonants2) {
                 bq = opens ? 0 : q[i - 1];
                 br = opens ? m[i - 1] : r[i - 1];
@@ -772,6 +837,11 @@ var Tilawa = (() => {
           o[i] = bo;
           e[i] = be;
           if (counting) m[i] = bm;
+          h[i] = bh;
+          exact[i] = bExact;
+          pm[i] = bpm;
+          ph[i] = bph;
+          if (keepHistory) past[i] = earlier;
           if (consonants2) {
             q[i] = bq;
             r[i] = br;
@@ -791,6 +861,11 @@ var Tilawa = (() => {
         matches = m;
         consonantHits = q;
         previous = r;
+        covered = h;
+        matched = exact;
+        previousMatched = pm;
+        previousCovered = ph;
+        history = past;
         best = lo + k;
         recentre(best);
       },
@@ -808,11 +883,45 @@ var Tilawa = (() => {
           previousMatches: consonants2 ? previous[i] : 0
         };
       },
+      support(word) {
+        const w = index.words[word];
+        const i = best - lo;
+        if (!w || w.end <= w.start || w.end <= origin[i] || w.start >= best) return void 0;
+        const length = w.end - w.start;
+        const current = index.wordAt(best - 1);
+        if (word === current) return { matched: matched[i], covered: covered[i], length };
+        if (word === previousWord(current)) return { matched: previousMatched[i], covered: previousCovered[i], length };
+        for (let entry2 = history[i]; entry2; entry2 = entry2.earlier) {
+          if (entry2.word === word) return { matched: entry2.matched, covered: entry2.covered, length };
+        }
+        return void 0;
+      },
+      endSupportHistory() {
+        keepHistory = false;
+        history = [];
+      },
       // Steps replace the arrays rather than writing into them, so a saved state can share them.
-      save: () => ({ lo, cost, origin, edits, matches, consonantHits, previous, best, ayah, recent: [...recent] }),
+      save: () => ({
+        lo,
+        cost,
+        origin,
+        edits,
+        matches,
+        consonantHits,
+        previous,
+        matched,
+        covered,
+        previousMatched,
+        previousCovered,
+        history,
+        best,
+        ayah,
+        recent: [...recent]
+      }),
       restore(state) {
         const s = state;
-        ({ lo, cost, origin, edits, matches, consonantHits, previous, best, ayah } = s);
+        ({ lo, cost, origin, edits, matches, consonantHits, previous, matched, covered, previousMatched, previousCovered, best, ayah } = s);
+        history = keepHistory ? s.history : [];
         recent.splice(0, recent.length, ...s.recent);
       }
     };
@@ -1618,6 +1727,41 @@ var Tilawa = (() => {
     if (!Number.isFinite(best)) return null;
     return { edits: best / UNIT, phones, end };
   }
+  function continuationSupport(word, heard) {
+    const width = heard.length + 1;
+    const cost = new Float64Array((word.length + 1) * width).fill(Infinity);
+    cost[0] = 0;
+    for (let i2 = 1; i2 <= word.length; i2++) {
+      const row = i2 * width;
+      cost[row] = cost[row - width] + deletionCost(word, i2 - 1);
+      for (let j2 = 1; j2 < width; j2++) {
+        const h = heard[j2 - 1];
+        cost[row + j2] = Math.min(
+          cost[row - width + j2 - 1] + subCost(word[i2 - 1], h),
+          cost[row - width + j2] + deletionCost(word, i2 - 1),
+          cost[row + j2 - 1] + insertionCost(word, i2, h, word.length)
+        );
+      }
+    }
+    let matched = 0;
+    let covered = 0;
+    let i = word.length;
+    let j = heard.length;
+    while (i > 0 && j > 0) {
+      const at = i * width + j;
+      if (cost[at] === cost[at - width - 1] + subCost(word[i - 1], heard[j - 1])) {
+        if (word[i - 1] === heard[j - 1]) matched++;
+        covered++;
+        i--;
+        j--;
+      } else if (cost[at] === cost[at - width] + deletionCost(word, i - 1)) {
+        i--;
+      } else {
+        j--;
+      }
+    }
+    return { matched, covered, length: word.length };
+  }
   function continuationDecision(heard, candidates, current, margin, maxCost) {
     if (heard.length < 4 || candidates.length < 2) return null;
     const scored = [];
@@ -1625,7 +1769,7 @@ var Tilawa = (() => {
       if (!c.phonemes) return null;
       const fit = wordSubstringCost(c.phonemes, heard, true);
       if (!fit) return null;
-      scored.push({ id: c.id, edits: fit.edits, phones: fit.phones, per: fit.edits / c.phonemes.length });
+      scored.push({ id: c.id, edits: fit.edits, phones: fit.phones, per: fit.edits / c.phonemes.length, end: fit.end, word: c.phonemes });
     }
     const cur = scored.find((s) => s.id === current);
     if (!cur) return null;
@@ -1634,7 +1778,10 @@ var Tilawa = (() => {
       return { id: current, edits: cur.edits, phones: cur.phones };
     }
     const winners = scored.filter((s) => s.id !== current && s.per <= maxCost && beats(s, cur) && scored.every((o) => o.id === s.id || beats(s, o)));
-    if (cur.per > maxCost && winners.length === 1) return { id: winners[0].id, edits: winners[0].edits, phones: winners[0].phones };
+    if (cur.per > maxCost && winners.length === 1) {
+      const { id, edits, phones, end, word } = winners[0];
+      return { id, edits, phones, support: continuationSupport(word, heard.slice(end - phones, end)) };
+    }
     return null;
   }
 
@@ -1751,9 +1898,11 @@ var Tilawa = (() => {
     return Math.max(minSeparation, separationScale / Math.max(1, n));
   }
   function anchorFitCost(reference, heard) {
+    return anchorFit(reference, heard)?.cost ?? null;
+  }
+  function anchorFit(reference, heard) {
     if (!reference || !heard) return null;
-    const fit = alignSubstring(reference, 0, reference.length, heard, (offset) => offset === 0, { strictStart: true });
-    return fit ? fit.cost : null;
+    return alignSubstring(reference, 0, reference.length, heard, (offset) => offset === 0, { strictStart: true });
   }
   function issueDropFit(written, edited, heard, maxCost = MISFIT_MAX_COST, minSeparation = COMMIT_MIN_SEPARATION, separationScale = COMMIT_SEPARATION_SCALE) {
     const uneditedCost = anchorFitCost(written, heard);
@@ -1857,6 +2006,9 @@ var Tilawa = (() => {
     let withPosteriors = false;
     let frameMs = null;
     let lastFrame = 0;
+    let audioFrame;
+    let speechFrame = 0;
+    let previousPhoneEnd = -1;
     let last = null;
     let local = null;
     let lockedOn = null;
@@ -2038,6 +2190,22 @@ var Tilawa = (() => {
     const fitCost = (m) => Math.min(m.cost, m.decodedCost ?? m.cost) / UNIT / observed.length;
     const firstWord = (m) => index.wordAt(m.offset);
     const lastWord = (m) => index.wordAt(m.offset + Math.max(0, m.length - 1));
+    const supportFromPath = (path, offset, wi) => {
+      const w = index.words[wi];
+      if (!w || w.end <= w.start) return void 0;
+      let matched = 0;
+      let covered = 0;
+      for (const op of path) {
+        if (op.op !== "match" && op.op !== "sub") continue;
+        const r = offset + op.refAt;
+        if (r < w.start || r >= w.end) continue;
+        covered++;
+        if (op.op === "match") matched++;
+      }
+      return { matched, covered, length: w.end - w.start };
+    };
+    const matchSupport = (m, wi) => supportFromPath(m.path, m.offset, wi);
+    const withSupport = (candidate, support) => support ? { ...candidate, support } : candidate;
     const toCandidate = (m, confidence) => {
       const end = ref(lockWord(m, observedAt));
       return { word: end, span: { start: ref(firstWord(m)), end }, confidence, cost: normCost(m), per: m.per, ...m.basmala ? { prefix: "basmala" } : {} };
@@ -2225,8 +2393,8 @@ var Tilawa = (() => {
       return lo;
     };
     const settled = (event) => {
-      if (!event.withdrawn) return event;
-      const { withdrawn: _, ...rest } = event;
+      if (!event.withdrawn && !event.previousWordSupport) return event;
+      const { withdrawn: _, previousWordSupport: __, ...rest } = event;
       return rest;
     };
     const emit = (event, trace) => {
@@ -2234,11 +2402,14 @@ var Tilawa = (() => {
       const out = marked(event);
       if (openingContest) pageLit(openingContest, out);
       last = out;
-      return options.trace ? { ...out, trace: trace(from) } : out;
+      const stamped = { ...out, speechMs: speechFrame * (frameMs ?? 0) };
+      return options.trace ? { ...stamped, trace: trace(from) } : stamped;
     };
+    const emitMatch = (event, trace, m) => emit(m ? { ...event, observed: event.observed.map((c) => withSupport(c, matchSupport(m, wordOf(c.word)))) } : event, trace);
+    const freeRun = (event) => ({ ...event, speechMs: speechFrame * (frameMs ?? 0), freeRun: true });
     const bare = (event) => {
-      const { spanHold: _, timeMs: __, trace: ___, withdrawn: ____, ...rest } = event;
-      return JSON.stringify(rest);
+      const { spanHold: _, timeMs: __, trace: ___, withdrawn: ____, previousWordSupport: _____, ...rest } = event;
+      return JSON.stringify(rest, (key, value) => key === "support" ? void 0 : value);
     };
     const unchanged = (event) => !!last && bare(last) === bare(event);
     const evaluate = (final) => {
@@ -2247,7 +2418,7 @@ var Tilawa = (() => {
       if (a.lock && !everLocked && longestSpanAt(allSpans, lastWord(a.lock)) !== null) arm = true;
       if (unchanged(a.event) && !final) return [];
       if (a.lock && !final) lockedOn = a.lock;
-      const out = emit(a.event, a.trace);
+      const out = emitMatch(a.event, a.trace, a.lock);
       if (noLostBeforeLock && !everLocked && out.state === "lost" && !final) {
         return [{ ...out, state: "acquiring", ...out.trace && { trace: { ...out.trace, transition: { ...out.trace.transition, to: "acquiring" } } } }];
       }
@@ -2259,7 +2430,14 @@ var Tilawa = (() => {
       path: null,
       decision: null
     });
+    const observeSpeech = (ph) => {
+      if (ph.end <= previousPhoneEnd) return;
+      const isBreath = previousPhoneEnd >= 0 && isPause(previousPhoneEnd, ph.start) && ph.conf < BREATH_CONFIDENCE;
+      previousPhoneEnd = ph.end;
+      if (!isBreath) speechFrame = ph.end + 1;
+    };
     const observe = (ph) => {
+      observeSpeech(ph);
       breath = heardEnd >= 0 && isPause(heardEnd, ph.start) && ph.conf < BREATH_CONFIDENCE;
       heardEnd = ph.end;
       observedFrames.push({ start: ph.start, end: ph.end });
@@ -2423,19 +2601,28 @@ var Tilawa = (() => {
       }
       return last2;
     };
-    const startLocal = (m, heardAt = observedAt) => {
+    const startLocal = (m, heardAt = observedAt, contest = false) => {
       openingContest = null;
       rejudge = null;
       const entry = (consonantConfirm || rivalHold) && m.length > 0 ? lockEntry(m, heardAt) : { matches: 0, consonants: 0, weak: false };
       runWord = m.length > 0 ? lastWord(m) : index.wordAt(Math.max(0, m.offset - 1));
       weakEntry = consonantConfirm && entry.weak;
       wordHeard = { word: runWord, heard: (consonantConfirm || rivalHold) && m.length > 0 ? heardIn(m, runWord) : "" };
+      const support = /* @__PURE__ */ new Map();
+      if (m.length > 0) {
+        const from = contest ? firstWord(m) : Math.max(firstWord(m), spokenStep(runWord, -1));
+        for (let wi = from; wi <= runWord; wi++) {
+          const own = matchSupport(m, wi);
+          if (own) support.set(wi, own);
+        }
+      }
       local = createLocalSearch(
         index,
-        { offset: m.offset + m.length, origin: m.offset, edits: Math.round(m.per * m.length), wordMatches: entry.matches, consonantMatches: entry.consonants },
+        { offset: m.offset + m.length, origin: m.offset, edits: Math.round(m.per * m.length), wordMatches: entry.matches, consonantMatches: entry.consonants, support },
         {
           countMatches: consonantConfirm || rivalHold,
           countConsonants: consonantConfirm || rivalHold,
+          openingContest: contest,
           restartNoEntry,
           ...bounds && { passage: bounds.phonemes }
         }
@@ -2528,13 +2715,13 @@ var Tilawa = (() => {
         twin = null;
       }
       if (memorization) frozen ??= steady;
-      const anchor = settled(last);
+      const anchor = refreshPositionSupport(settled(last));
       holding = anchor;
       local = null;
       weak = false;
       pending = null;
       reacquiring = true;
-      const event = { ...anchor, timeMs: lastFrame * (frameMs ?? 0), hold: "start" };
+      const event = { ...anchor, hold: "start" };
       return options.trace ? { ...event, trace: quietTrace(anchor.state, "locked") } : event;
     };
     const lostEvent = (timeMs, trace) => emit(
@@ -2603,17 +2790,18 @@ var Tilawa = (() => {
       const from = ex.entry;
       const homeText = phonesBetween(ex.home + from, ex.home + ex.length);
       const destText = phonesBetween(ex.dest + from, ex.dest + ex.length);
-      const homeCost = anchorFitCost(homeText, ex.phones);
+      const homeFit = anchorFit(homeText, ex.phones);
       const destCost = anchorFitCost(destText, ex.phones);
-      if (homeCost === null || destCost === null || homeCost > destCost) return null;
+      if (!homeFit || destCost === null || homeFit.cost > destCost) return null;
       const end = ex.home + ex.length - 1;
+      const support = supportFromPath(homeFit.path, index.words[ex.home + from].start + homeFit.start, end);
       const event = {
         type: "position",
         v: EVENT_SCHEMA_VERSION,
         timeMs: lastFrame * (frameMs ?? 0),
         referenceVersion: index.version,
         expected: expectedFor(ref(ex.home)),
-        observed: [{ word: ref(end), span: { start: ref(ex.home), end: ref(end) }, confidence: 1, cost: 0, per: 0 }],
+        observed: [withSupport({ word: ref(end), span: { start: ref(ex.home), end: ref(end) }, confidence: 1, cost: 0, per: 0 }, support)],
         state: "locked",
         relocated: { from: ref(ex.dest), to: ref(ex.home) }
       };
@@ -2672,7 +2860,7 @@ var Tilawa = (() => {
           timeMs: lastFrame * (frameMs ?? 0),
           referenceVersion: index.version,
           expected: expectedFor(word2),
-          observed: [{ word: word2, span: { start: ref(index.wordAt(pos.origin)), end: word2 }, confidence: 1, cost: pos.recentCost, per: 0 }],
+          observed: [withSupport({ word: word2, span: { start: ref(index.wordAt(pos.origin)), end: word2 }, confidence: 1, cost: pos.recentCost, per: 0 }, local?.support(wi))],
           state: "locked",
           relocated: { from: ref(fromWi2), to: ref(fromWi2) }
         }, (from) => quietTrace(from, "locked"));
@@ -2691,13 +2879,13 @@ var Tilawa = (() => {
         timeMs: lastFrame * (frameMs ?? 0),
         referenceVersion: index.version,
         expected: expectedFor(word),
-        observed: [{
+        observed: [withSupport({
           word,
           span: { start: ref(origin), end: word },
           confidence: 1,
           cost: pos.recentCost,
           per: 0
-        }],
+        }, toWi === fromWi ? local?.support(wi) : pick.support)],
         state: "locked",
         relocated: { from: ref(fromWi), to: ref(toWi) }
       };
@@ -2719,6 +2907,24 @@ var Tilawa = (() => {
     };
     const unconfirmed = (wi, pos) => consonantConfirm && weakEntry && pos.consonantMatches < Math.min(CONFIRM_CONSONANTS, consonantsOf2(wi)) && wordHeard.word === wi && fitsElsewhere(wi, wordHeard.heard, false);
     const contested = (wi, pos) => rivalHold && pos.wordMatches < Math.min(RIVAL_MATCHES, index.words[wi].end - index.words[wi].start) && wordHeard.word === wi && fitsElsewhere(wi, wordHeard.heard, true);
+    const localReportSupport = (wi) => {
+      const support = local?.support(wi);
+      if (support || !openingContest || wi < declaredFirst || wi > openingContest.shows) return support;
+      const fit = fitAt(declaredOffset, openingContest.text);
+      return fit ? supportFromPath(fit.path, fit.start, wi) : void 0;
+    };
+    const refreshedSupport = (candidate) => {
+      if (!local || refOrder(candidate.span.start, ref(index.wordAt(local.position().origin))) !== 0) return void 0;
+      const support = localReportSupport(wordOf(candidate.word));
+      if (support && (support.matched !== candidate.support?.matched || support.covered !== candidate.support?.covered)) return support;
+      return void 0;
+    };
+    const refreshPositionSupport = (event) => {
+      if (event.state !== "locked") return event;
+      const [candidate, ...others] = event.observed;
+      const support = refreshedSupport(candidate);
+      return support ? { ...event, observed: [withSupport(candidate, support), ...others] } : event;
+    };
     const localEvent = (shortlist) => {
       const pos = local.position();
       const at = index.wordAt(pos.offset - 1);
@@ -2745,14 +2951,16 @@ var Tilawa = (() => {
         if (pos.previousMatches < Math.min(ADVANCE_MATCHES, index.words[before].end - index.words[before].start)) return null;
         observed2 = { ...candidate, word: ref(before), span: { ...candidate.span, end: ref(before) } };
       }
+      const previousSupport = last.state === "locked" && !newRun && refOrder(observed2.word, prev.word) > 0 ? refreshedSupport(prev) : void 0;
       const event = {
         type: "position",
         v: EVENT_SCHEMA_VERSION,
         timeMs: lastFrame * (frameMs ?? 0),
         referenceVersion: index.version,
         expected: expectedFor(observed2.word),
-        observed: [observed2],
-        state: "locked"
+        observed: [withSupport(observed2, localReportSupport(wordOf(observed2.word)))],
+        state: "locked",
+        ...previousSupport && { previousWordSupport: { word: prev.word, support: previousSupport } }
       };
       emittedSinceLock = true;
       return emit(event, (from) => quietTrace(from, "locked", shortlist));
@@ -2784,14 +2992,13 @@ var Tilawa = (() => {
           const fromWi = anchorWi >= 0 ? anchorWi : -1;
           const rebind = fromWi >= 0 ? takeJump(fromWi, a.lock) : null;
           startLocal(a.lock);
-          return [...released, ...rebind ? [rebind] : [], emit({ ...a.event, expected: expectedFor(a.event.observed[0].word) }, a.trace)];
+          return [...released, ...rebind ? [rebind] : [], emitMatch({ ...a.event, expected: expectedFor(a.event.observed[0].word) }, a.trace, a.lock)];
         }
       }
       if (afterBasmala && ++afterBasmala.held < WINDOW) return [];
       if (a.event.state === "lost") keepLast(LOOKBACK);
       if (holding) {
-        const event2 = { ...holding, timeMs: lastFrame * (frameMs ?? 0) };
-        return unchanged(event2) ? [] : [emit(event2, (from) => quietTrace(from, "locked"))];
+        return unchanged(holding) ? [] : [emit(holding, (from) => quietTrace(from, "locked"))];
       }
       const event = { ...a.event, expected: expectedWhileLost() };
       return unchanged(event) ? [] : [emit(event, a.trace)];
@@ -2813,6 +3020,7 @@ var Tilawa = (() => {
         if (openingContest) {
           const contest = openingContest;
           const rival = hearContest(ph);
+          if (!openingContest) local?.endSupportHistory();
           if (rival !== null) {
             local = null;
             weak = false;
@@ -2841,7 +3049,8 @@ var Tilawa = (() => {
             if (heardPhrase2.name === "takbir") fatihaNext = true;
             continue;
           }
-          events.push(...reacquire());
+          const positions = reacquire();
+          events.push(...holding ? positions.map(freeRun) : positions);
           continue;
         }
         const before = local.save();
@@ -2908,7 +3117,7 @@ var Tilawa = (() => {
             if (rebind) events.push(rebind);
             startLocal(pending.m);
           } else if (!pending && a.event.state === "lost" && pos.recentCost > maxCost && observed.length >= LOST_AFTER) {
-            events.push(beginHold());
+            events.push(freeRun(beginHold()));
             continue;
           }
         }
@@ -2941,7 +3150,7 @@ var Tilawa = (() => {
       if (a.lock) {
         lockedOn = a.lock;
         if (!everLocked && longestSpanAt(allSpans, lastWord(a.lock)) !== null) arm = true;
-        return [emit(a.event, a.trace)];
+        return [emitMatch(a.event, a.trace, a.lock)];
       }
       observed = saved.observed;
       observedConf = saved.observedConf;
@@ -2974,13 +3183,13 @@ var Tilawa = (() => {
       const timeMs = lastFrame * (frameMs ?? 0);
       if (holding) {
         holding = null;
-        return [lostEvent(timeMs, (from) => quietTrace(from, "lost"))];
+        return [freeRun(lostEvent(timeMs, (from) => quietTrace(from, "lost")))];
       }
+      const event = settled(local && !emittedSinceLock ? lockEvent : last);
+      const final = freeRun({ ...refreshPositionSupport(event), timeMs });
       if (local && !emittedSinceLock) {
-        const e = { ...settled(lockEvent), timeMs };
-        return [e.trace ? { ...e, trace: { ...e.trace, transition: { from: "locked", to: "locked" } } } : e];
+        return [final.trace ? { ...final, trace: { ...final.trace, transition: { from: "locked", to: "locked" } } } : final];
       }
-      const final = { ...settled(last), timeMs };
       return [options.trace ? { ...final, trace: quietTrace(final.state, final.state) } : final];
     };
     let cell = [];
@@ -3229,14 +3438,14 @@ var Tilawa = (() => {
         timeMs: lastFrame * (frameMs ?? 0),
         referenceVersion: index.version,
         expected: expectedFor(end),
-        observed: [{ word: end, span: { start: ref(firstWord(m)), end }, confidence, cost, per: m.per }],
+        observed: [withSupport({ word: end, span: { start: ref(firstWord(m)), end }, confidence, cost, per: m.per }, matchSupport(m, shown))],
         state: "locked"
       };
       if (longestSpanAt(allSpans, lastWord(m)) !== null) arm = true;
       hyps?.reset();
       const out = emit(event, (from) => quietTrace(from, "locked"));
       lockEvent = out;
-      startLocal(m, heardAt);
+      startLocal(m, heardAt, contest !== null);
       openingContest = contest;
       if (contest) pageLit(contest, out);
       if (!midTake) {
@@ -3271,7 +3480,7 @@ var Tilawa = (() => {
         timeMs: lastFrame * (frameMs ?? 0),
         referenceVersion: index.version,
         expected: expectedFor(end),
-        observed: [{ word: end, span: { start: ref(firstWord(m)), end }, confidence, cost, per: m.per }],
+        observed: [withSupport({ word: end, span: { start: ref(firstWord(m)), end }, confidence, cost, per: m.per }, matchSupport(m, word))],
         state: "locked",
         ...withdrawn.length && { withdrawn }
       };
@@ -3308,13 +3517,19 @@ var Tilawa = (() => {
       if (!c) return;
       for (let wi = wordOf(c.span.start); wi >= 0 && wi <= wordOf(c.word); wi = spokenStep(wi, 1)) contest.lit.add(wi);
     }
+    const stamp = (events) => {
+      if (!events.length || frameMs === null || audioFrame === void 0) return events;
+      const audioMs = audioFrame * frameMs;
+      return events.map((event) => event.type === "position" ? { ...event, audioMs } : event);
+    };
     return {
-      push: pushPhonemes,
-      end: endTake
+      push: (evidence) => stamp(pushPhonemes(evidence)),
+      end: () => stamp(endTake())
     };
     function pushPhonemes(evidence) {
       validate(evidence);
       frameMs = evidence.frameMs;
+      if (evidence.decodedTo !== void 0) audioFrame = Math.max(audioFrame ?? 0, evidence.decodedTo);
       if (evidence.posteriors) withPosteriors = true;
       else decodedOnly = true;
       if (local || reacquiring) return follow(evidence);
@@ -3333,6 +3548,7 @@ var Tilawa = (() => {
           if (local) return [...events, ...follow({ ...evidence, phonemes: phs.slice(i), posteriors: void 0 })];
         }
         if (opens && !everLocked) {
+          observeSpeech(phs[i]);
           hearOpening(phs[i]);
           const lock = declaredLock();
           if (lock) {
@@ -3356,7 +3572,7 @@ var Tilawa = (() => {
       if (!local && !reacquiring) {
         const events = cell.length ? acquire(cell) : [];
         cell = [];
-        return [...events, ...local ? endLocal() : evaluate(true)];
+        return [...events, ...local ? endLocal() : evaluate(true).map(freeRun)];
       }
       return endLocal();
     }
@@ -4398,6 +4614,7 @@ var Tilawa = (() => {
     let cursor = -1;
     const readAyah = /* @__PURE__ */ new Map();
     const lockedAyah = /* @__PURE__ */ new Map();
+    const readEnds = /* @__PURE__ */ new Map();
     let settled = -1;
     let lockSurah = -1;
     let pendingGap = null;
@@ -4436,6 +4653,7 @@ var Tilawa = (() => {
     let frameMs = 0;
     let nowMs = 0;
     let trackerLocked = false;
+    let placed = false;
     let declared = !!passage;
     let obs = [];
     const pastMadd = [];
@@ -4523,8 +4741,8 @@ var Tilawa = (() => {
         timeMs: nowMs,
         state,
         errorClass: issue.cls,
-        location: toRef(issue.word),
-        expected: ref.slice(words[issue.word].start, words[issue.last].end),
+        location: toRef(issue.shownFrom ?? issue.word),
+        expected: ref.slice(words[issue.shownFrom ?? issue.word].start, words[issue.last].end),
         ...issue.heardUnion ? { observed: issue.heardUnion.observed } : issue.observed !== void 0 ? { observed: issue.observed } : {},
         confidence: conf,
         ...occurrencesOn ? { occurrence: o.occurrence ?? occurrence } : {},
@@ -4832,6 +5050,7 @@ var Tilawa = (() => {
     const clearLedger = () => {
       readAyah.clear();
       lockedAyah.clear();
+      readEnds.clear();
       settled = -1;
       lockSurah = -1;
       pendingGap = null;
@@ -4846,6 +5065,31 @@ var Tilawa = (() => {
         h.frameFrom = Math.min(h.frameFrom, frameFrom);
         h.frameTo = Math.max(h.frameTo, frameTo);
       }
+    };
+    const noteRead = (word, end) => {
+      const ends = readEnds.get(word);
+      if (!ends) return void readEnds.set(word, [end]);
+      if (ends.includes(end)) return;
+      ends.push(end);
+      ends.sort((x, y) => x - y);
+      if (ends.length > 8) ends.shift();
+    };
+    const saidBefore = (word, by, past) => {
+      const ends = readEnds.get(word);
+      let end = -1;
+      if (ends) {
+        for (const e of ends) if (e <= by) end = e;
+      }
+      if (end < 0) return false;
+      let onPast = Infinity;
+      for (const [w, later] of readEnds) {
+        if (w <= past) continue;
+        const next = readEnds.get(nextWord(w));
+        for (const e of later) if (e > end && e < onPast && next?.some((f) => f > e && f <= by)) onPast = e;
+      }
+      if (onPast === Infinity) return true;
+      for (const [w, later] of readEnds) if (w <= word && later.some((e) => e > onPast && e <= by)) return false;
+      return true;
     };
     const ayahText = (ayah) => {
       const ws = wordSkeletons(index);
@@ -4896,6 +5140,9 @@ var Tilawa = (() => {
         const margin = absenceMargin(frames, idOf, [leftWords, wordPhones(ayahFirst[a], ayahLast[a]), rightWords], 1, leftSpan.frameFrom, rightTo);
         ledgerDone.add(a);
         if (margin === null || margin < PHRASE_SWITCH) continue;
+        let shown = ayahFirst[a];
+        while (shown <= ayahLast[a] && saidBefore(shown, boundary, ayahLast[a])) shown++;
+        if (shown > ayahLast[a]) continue;
         const wi = ayahFirst[a];
         if (decided.has(wi) || heldSlot(wi) || overlapsConfirmedSkip(wi, ayahLast[a])) continue;
         const openIssue = open.get(wi);
@@ -4912,7 +5159,7 @@ var Tilawa = (() => {
           open.delete(wi);
           out.push(event(openIssue, "resolved"));
         }
-        const issue = { cls: "skipped_passage", word: wi, last: ayahLast[a], obsFrom: at, obsTo: at };
+        const issue = { cls: "skipped_passage", word: wi, last: ayahLast[a], obsFrom: at, obsTo: at, ...shown > wi && { shownFrom: shown } };
         ledgerIssues.set(wi, issue);
         ledgerSpans.set(wi, issue.last);
         issues.set(wi, issue);
@@ -4927,6 +5174,11 @@ var Tilawa = (() => {
         }
         const now = issues.get(wi);
         if (!now || now.cls === "wrong_word" || now.cls === "omitted_word") issues.set(wi, issue);
+        const from = issue.shownFrom;
+        if (from !== void 0 && issues.get(wi) === issue) {
+          const misfiled = issues.get(from);
+          if (misfiled && (misfiled.cls === "wrong_word" || misfiled.cls === "omitted_word")) issues.delete(from);
+        }
       }
     };
     const ayahFinished = (ayah) => (lockedAyah.get(ayah)?.wordTo ?? -1) >= ayahLast[ayah] || (readAyah.get(ayah)?.wordTo ?? -1) >= ayahLast[ayah];
@@ -5119,8 +5371,12 @@ var Tilawa = (() => {
         dp.junk[j2] = !!obs[j2].junk;
       }
       dp.rows = m;
+      const start = declared && !latched && passage ? words[passage.from].start - lo : -1;
       let i = 0;
-      for (let k = 1; k <= n; k++) if (d[m * w + k] < d[m * w + i]) i = k;
+      for (let k = 1; k <= n; k++) {
+        const v = d[m * w + k], best = d[m * w + i];
+        if (v < best || v === best && i <= start && k > start) i = k;
+      }
       const steps2 = [];
       let j = m;
       for (; ; ) {
@@ -5494,6 +5750,7 @@ var Tilawa = (() => {
       for (const v of visits) {
         if (!counts(v) || wrong(v) || v.word < anchor || v.obsFrom < 0 || v.obsTo <= v.obsFrom) continue;
         growSpan(readAyah, ayahOf[v.word], v.word, obs[v.obsFrom].start, obs[v.obsTo - 1].end + 1);
+        noteRead(v.word, obs[v.obsTo - 1].end + 1);
       }
       if (recoverAdditions) {
         const original = visits.filter((v) => counts(v) && !wrong(v));
@@ -5563,11 +5820,18 @@ var Tilawa = (() => {
       let gap = null;
       const flush = (after) => {
         if (!gap) return;
-        const said = after ? obs.slice(gap.obsFrom, after.obsFrom) : [];
         const expected = words[gap.last].end - words[gap.word].start;
-        if (said.length >= Math.max(MIN_ADDED, expected / 2) && said.some((p) => CONSONANTS.has(p.p))) {
+        const enough = Math.max(MIN_ADDED, expected / 2);
+        let from = gap.obsFrom;
+        const left = last.get(prevWord(gap.word));
+        if (gap.word === gap.last && after && after.obsFrom - from < enough && left && right.has(left.word) && left.obsTo < from) {
+          const between = visits.filter((v) => counts(v) && v.obsFrom >= left.obsTo && v.obsTo <= after.obsFrom);
+          if (between.length === 1 && between[0].word < left.word) from = left.obsTo;
+        }
+        const said = after ? obs.slice(from, after.obsFrom) : [];
+        if (said.length >= enough && said.some((p) => CONSONANTS.has(p.p))) {
           if (wrong(scoreGap(gap.word, gap.last, said), gap.last)) {
-            issues.set(gap.word, { ...gap, cls: "wrong_word", obsTo: after.obsFrom, observed: said.map((p) => p.p).join(""), stringPath: true });
+            issues.set(gap.word, { ...gap, cls: "wrong_word", obsFrom: from, obsTo: after.obsFrom, observed: said.map((p) => p.p).join(""), stringPath: true });
           }
           gap = null;
           return;
@@ -5577,14 +5841,14 @@ var Tilawa = (() => {
         if (rankOmission && gap.word === gap.last && after && !said.length && !issues.has(prevWord(gap.word))) {
           const y = gap.word;
           const x = prevWord(y);
-          const left = prevWord(x);
+          const left2 = prevWord(x);
           const seg = last.get(x);
-          const leftV = last.get(left);
-          if (ayahOf[x] === ayahOf[y] && seg && right.has(x) && seg.obsTo === gap.obsFrom && seg.obsFrom >= 0 && seg.stepFrom !== void 0 && seg.stepTo !== void 0 && leftV && right.has(left) && leftV.obsTo >= 0 && after.word === nextWord(y)) {
-            const from = leftV.obsTo;
+          const leftV = last.get(left2);
+          if (ayahOf[x] === ayahOf[y] && seg && right.has(x) && seg.obsTo === gap.obsFrom && seg.obsFrom >= 0 && seg.stepFrom !== void 0 && seg.stepTo !== void 0 && leftV && right.has(left2) && leftV.obsTo >= 0 && after.word === nextWord(y)) {
+            const from2 = leftV.obsTo;
             const to = seg.obsTo;
             const budget = words[x].end - words[x].start + (words[y].end - words[y].start);
-            const heard2 = to > from && to - from <= budget ? collapseHeld(obs.slice(from, to).filter((p) => !p.junk).map((p) => p.p)) : [];
+            const heard2 = to > from2 && to - from2 <= budget ? collapseHeld(obs.slice(from2, to).filter((p) => !p.junk).map((p) => p.p)) : [];
             const written = (wi) => collapseHeld([...ref.slice(words[wi].start, words[wi].end)]);
             if (heard2.length && spanLogP(heard2, written(y), omissionChannel) > spanLogP(heard2, written(x), omissionChannel)) {
               const dels = [];
@@ -5596,7 +5860,7 @@ var Tilawa = (() => {
                 const o = s.op === "diag" || s.op === "ins" || s.op === "lead" ? s.obs : -1;
                 const at = s.op === "diag" || s.op === "del" ? s.ref : s.op === "ins" ? s.at : -1;
                 const w = at >= 0 ? index.wordAt(at) : -1;
-                if (o >= from && o < to || w === x || w === y) {
+                if (o >= from2 && o < to || w === x || w === y) {
                   lo2 = Math.min(lo2, k);
                   hi2 = Math.max(hi2, k + 1);
                 }
@@ -5608,9 +5872,9 @@ var Tilawa = (() => {
                 const at = s && (s.op === "diag" || s.op === "del") ? s.ref : s && s.op === "ins" ? s.at : -1;
                 if (at >= 0 && index.wordAt(at) === after.word) hi2++;
               }
-              stepEdits.push({ lo: lo2, hi: hi2, path: [...dels, ...chargeAlign(y, from, to)] });
+              stepEdits.push({ lo: lo2, hi: hi2, path: [...dels, ...chargeAlign(y, from2, to)] });
               right.delete(x);
-              issues.set(x, { cls: "omitted_word", word: x, last: x, obsFrom: from, obsTo: from });
+              issues.set(x, { cls: "omitted_word", word: x, last: x, obsFrom: from2, obsTo: from2 });
               gap = null;
               return;
             }
@@ -5637,10 +5901,10 @@ var Tilawa = (() => {
           }
           return out;
         };
-        const blankOwned = (from, to) => {
-          if (!frames || frames.startFrame < 0 || from < frames.startFrame || to > frames.endFrame) return true;
+        const blankOwned = (from2, to) => {
+          if (!frames || frames.startFrame < 0 || from2 < frames.startFrame || to > frames.endFrame) return true;
           const owns = Math.log(0.5);
-          for (let f = from; f < to; f++) if (frames.row(f)[0] < owns) return false;
+          for (let f = from2; f < to; f++) if (frames.row(f)[0] < owns) return false;
           return true;
         };
         const anchored = (i) => {
@@ -5656,8 +5920,15 @@ var Tilawa = (() => {
           const pauseSeam = onStart(today) ? void 0 : slide(alike).find((i) => onStart(i) && anchored(i));
           gap = pauseSeam ?? today;
         }
+        const start = obs[0]?.start ?? 0;
+        const past = gap.last;
+        const readBefore = (w) => saidBefore(w, start, past);
+        let shown = gap.word;
+        while (shown <= gap.last && readBefore(shown)) shown = nextWord(shown);
+        while (gap.last > shown && readBefore(gap.last)) gap.last = prevWord(gap.last);
+        if (shown > gap.last) return void (gap = null);
         const n = words.slice(gap.word, gap.last + 1).filter((x) => x.end > x.start).length;
-        issues.set(gap.word, { ...gap, cls: n >= 3 ? "skipped_passage" : "omitted_word" });
+        issues.set(gap.word, { ...gap, cls: n >= 3 ? "skipped_passage" : "omitted_word", ...shown > gap.word && { shownFrom: shown } });
         gap = null;
       };
       for (let wi = first, top = Math.max(...seen); wi <= top; wi++) {
@@ -6178,6 +6449,17 @@ var Tilawa = (() => {
       if (nowMs - o.sinceMs < delay) return false;
       return after.size >= minimumWords && (afterSince.size >= 1 || trackerPast) && sureOf(o);
     };
+    const phraseMayContinue = (o, visits) => {
+      let from = Infinity;
+      for (const v of visits) if (v.word > o.issue.last && v.obsFrom >= 0 && !wrong(v)) from = Math.min(from, v.obsFrom);
+      if (!Number.isFinite(from)) return false;
+      const heard = obs.slice(from).filter((p) => !p.junk).map((p) => p.p).join("");
+      if (!heard) return false;
+      return phrases.some((p) => {
+        const a = alignSubstring(p, 0, p.length, heard, () => true);
+        return a !== null && a.cost / UNIT / heard.length <= PHRASE_MAX_COST2;
+      });
+    };
     const parallelCandidates = (aligned) => {
       if (!frames || frames.startFrame < 0 || !parallels.size) return [];
       let loW = Infinity;
@@ -6392,12 +6674,12 @@ var Tilawa = (() => {
         const omission = issue.cls === "omitted_word" || issue.cls === "skipped_passage";
         const followed = issue.pairOnset || onset(steps, issue);
         const past = head !== issue.word || issue.pairOnset === true && final;
-        const due = omission ? final || ayahOf[reached] >= ayahOf[issue.last] + 2 : past && followed && (confirm.after === "next-word" || nowMs - o.sinceMs >= confirm.ms || final && declared && (!latched || (policy.finaliseFree ?? true)) && [...right].some((wi) => wi > issue.last));
+        const due = omission ? final || placed && ayahOf[reached] >= ayahOf[issue.last] + 2 : past && followed && (confirm.after === "next-word" || nowMs - o.sinceMs >= confirm.ms || final && declared && (!latched || (policy.finaliseFree ?? true)) && [...right].some((wi) => wi > issue.last));
         if (heldSlot(issue.word)) continue;
         if (due) decide(o, out);
         else if (final) decide(o, out, "uncertain");
         else if (omission && declared && !latched && judged) {
-          if (afterOmissionWords !== void 0 && readOnPast(o, judged.visits, afterOmissionWords)) {
+          if (afterOmissionWords !== void 0 && readOnPast(o, judged.visits, afterOmissionWords) && !phraseMayContinue(o, judged.visits)) {
             decide(o, out);
           } else if (omissionDue && !o.due && readOnPast(o, judged.visits)) {
             o.due = true;
@@ -6452,7 +6734,7 @@ var Tilawa = (() => {
         if (e.type !== "position") continue;
         const p = e;
         if (p.relocated) {
-          trackerLocked = true;
+          trackerLocked = placed = true;
           const from = wordIndex(p.relocated.from);
           const to = wordIndex(p.relocated.to);
           resolveWatching();
@@ -6484,7 +6766,7 @@ var Tilawa = (() => {
           next = null;
           continue;
         }
-        trackerLocked = true;
+        trackerLocked = placed = true;
         const start = wordIndex(p.observed[0].span.start);
         const end = wordIndex(p.observed[0].word);
         if (latched && !passage) {
@@ -6940,6 +7222,8 @@ var Tilawa = (() => {
   var TAFKHEEM_PAIR = /* @__PURE__ */ new Set(["\u0644:\u026B", "\u026B:\u0644", "\u0631:\u0280", "\u0280:\u0631"]);
   var QALQALAH_PAIR = /* @__PURE__ */ new Set(["\u0642:Q", "Q:\u0642", "\u0637:T", "T:\u0637", "\u0628:B", "B:\u0628", "\u062C:J", "J:\u062C", "\u062F:D", "D:\u062F"]);
   var QALQALAH_CHARS = /* @__PURE__ */ new Set(["Q", "T", "B", "J", "D"]);
+  var BA_RELEASE_LLR = 9;
+  var WAW_FA_LLR = 5;
   var LEXICAL_ALLOPHONE_BASE = {
     "\u026B": "\u0644",
     "\u0280": "\u0631",
@@ -7009,6 +7293,10 @@ var Tilawa = (() => {
     if (altKey.length < 2) return false;
     if (ownWordLexicalKeys(index, wi).has(altKey)) return false;
     return knownQuranLexicalKeys(index).has(altKey);
+  }
+  function isWawFaSwap(index, wi, expCh, obsCh, altWordStr) {
+    const pair = `${expCh}${obsCh}`;
+    return (pair === "\u0648\u0641" || pair === "\u0641\u0648") && index.phonemes[index.words[wi].start] === expCh && altWordStr?.[0] === obsCh;
   }
   var MAX_VERIFIER_FRAMES_10MS = 600;
   var RELIABLE_SKIP_VERIFIER_FRAMES_10MS = 400;
@@ -7939,7 +8227,8 @@ var Tilawa = (() => {
           };
           pushIfEmit(findings, includePass, span.kind, span.wi, "wrong_word", features, gateCfg, midObsTokens);
         }
-        if (editRatio <= 0.67) {
+        const wordHeard = editRatio <= 0.67;
+        if (wordHeard) {
           const streamBestExpNll = span.streamSeqNll ? span.streamSeqNll(bestExpIds) : NaN;
           const pairStreamLlrFor = (altIds) => {
             if (span.streamSeqNll && Number.isFinite(streamBestExpNll)) {
@@ -8016,6 +8305,14 @@ var Tilawa = (() => {
               }
             }
           }
+          const lastPos = bestExpIds.length - 1;
+          const plainBa = charToId.get("\u0628");
+          if (ayahEnd && plainBa && lastPos > 0 && idToChar[bestExpIds[lastPos]] === "B") {
+            const altWordIds = [...bestExpIds.slice(0, lastPos), plainBa];
+            const altPhraseIds = prevIds.length || nextIds.length ? [...prevIds, ...altWordIds, ...nextIds] : altWordIds;
+            const siteLlr = bestExpNll - ctcNll(rowAt, altPhraseIds, 0, t20) + BA_RELEASE_LLR;
+            recordBest("qalqalah", siteLlr, pairStreamLlrFor(altWordIds), "B", "\u0628", altWordIds);
+          }
           const classResults = [];
           for (const [pClass, best] of bestByClass.entries()) {
             if (!includePass && best.siteLlr <= 0 && best.streamLlr < 1.5) continue;
@@ -8030,10 +8327,14 @@ var Tilawa = (() => {
               verifierEditRatio: Math.max(editRatio, 1 / Math.max(1, bestExpIds.length)),
               declaredMode: span.declaredMode
             };
+            let gate = evaluateV6Gate(pClass, features, gateCfg);
+            if (pClass === "makharij" && gate.state !== "confirmed" && signalQuality >= gateCfg.classes.makharij.minSignalQuality && best.siteLlr >= WAW_FA_LLR && isWawFaSwap(index, span.wi, best.expCh, best.hypCh, best.altWordStr)) {
+              gate = { state: "confirmed", probability: 1 / (1 + Math.exp(-best.siteLlr)), logit: best.siteLlr, reason: "confirmed" };
+            }
             classResults.push({
               pClass,
               features,
-              gate: evaluateV6Gate(pClass, features, gateCfg),
+              gate,
               expectedToken: best.expCh,
               observedToken: best.hypCh,
               altWordStr: best.altWordStr
@@ -8085,13 +8386,14 @@ var Tilawa = (() => {
             }
           }
         }
-        if (index.holds) {
+        if (index.holds && wordHeard) {
           const w = index.words[span.wi];
           const gemSlice = index.holds.gem.slice(w.start, w.end);
           const nasalSlice = index.holds.nasal.slice(w.start, w.end);
           const maddSlice = index.holds.madd.slice(w.start, w.end);
-          const gemInterior = isWaqf ? gemSlice.slice(0, Math.max(0, gemSlice.length - 1)) : gemSlice;
-          const nasalEffective = isWaqf ? nasalSlice.slice(0, Math.max(0, nasalSlice.length - 1)) : nasalSlice;
+          const from = isPhraseStart && index.isolatedWordForms?.[span.wi]?.[0] === index.phonemes[w.start] ? 1 : 0;
+          const gemInterior = gemSlice.slice(from, isWaqf ? Math.max(0, gemSlice.length - 1) : void 0);
+          const nasalEffective = nasalSlice.slice(from, isWaqf ? Math.max(0, nasalSlice.length - 1) : void 0);
           const hasGem = gemInterior.includes("1");
           const hasNasal = nasalEffective.includes("1");
           let maxMaddClass = 0;
@@ -9290,50 +9592,85 @@ var Tilawa = (() => {
   });
 
   // src/runtime/audio.ts
+  var gcd = (a, b) => b ? gcd(b, a % b) : a;
   var Resampler = class _Resampler {
     constructor(from, to) {
       this.from = from;
       this.to = to;
-      this.ratio = from / to;
+      if (!Number.isFinite(from) || from <= 0) {
+        throw new RangeError(`sampleRate (from) must be a finite number above 0, got ${from}`);
+      }
+      if (!Number.isFinite(to) || to <= 0) {
+        throw new RangeError(`sampleRate (to) must be a finite number above 0, got ${to}`);
+      }
       this.cutoff = Math.min(1, to / from) * 0.95;
+      this.taps = Math.ceil(_Resampler.TAPS / this.cutoff);
+      const whole = Number.isInteger(from) && Number.isInteger(to);
+      const g = whole ? gcd(from, to) : 1;
+      this.up = to / g;
+      this.down = from / g;
+      this.keep = whole && this.up * 2 * this.taps <= _Resampler.MAX_KEPT;
     }
     from;
     to;
-    ratio;
     cutoff;
+    taps;
+    /** from / to, in lowest terms when they're whole. */
+    up;
+    down;
+    /** One filter per phase. When they'd take too much room, each is computed in `scratch` as it's needed. */
+    keep;
+    kernels = [];
+    scratch;
     history = new Float32Array(0);
     /** Input position of the next output sample, relative to `history[0]`. */
-    pos = 0;
+    at = 0;
+    phase = 0;
     static TAPS = 16;
+    /** Coefficients kept at most, half a megabyte. 11.025 kHz to 16 kHz, the most of the usual rates, needs 21,760. */
+    static MAX_KEPT = 65536;
+    /** The filter around `at` for this phase, its sum 1. */
+    kernel(phase) {
+      const known = this.keep && this.kernels[phase];
+      if (known) return known;
+      const { taps, cutoff } = this;
+      const h = this.keep ? this.kernels[phase] = new Float64Array(2 * taps) : this.scratch ??= new Float64Array(2 * taps);
+      let norm2 = 0;
+      for (let j = 0; j < h.length; j++) {
+        const d = j - taps + 1 - phase / this.up;
+        const x = d * cutoff;
+        const w = 0.5 + 0.5 * Math.cos(Math.PI * d / (taps + 1));
+        h[j] = (x === 0 ? 1 : Math.sin(Math.PI * x) / (Math.PI * x)) * w;
+        norm2 += h[j];
+      }
+      for (let j = 0; j < h.length; j++) h[j] /= norm2;
+      return h;
+    }
     push(input) {
       if (this.from === this.to) return input;
       const buf = new Float32Array(this.history.length + input.length);
       buf.set(this.history);
       buf.set(input, this.history.length);
-      const taps = Math.ceil(_Resampler.TAPS / this.cutoff);
+      const { taps, up } = this;
       const out = [];
-      for (; this.pos + taps < buf.length; this.pos += this.ratio) {
-        const c = Math.floor(this.pos);
+      while (this.at + taps < buf.length) {
+        const h = this.kernel(this.phase);
+        const first = this.at - taps + 1;
         let s = 0;
-        let norm2 = 0;
-        for (let k = c - taps + 1; k <= c + taps; k++) {
-          const x = (k - this.pos) * this.cutoff;
-          const w = 0.5 + 0.5 * Math.cos(Math.PI * (k - this.pos) / (taps + 1));
-          const h = (x === 0 ? 1 : Math.sin(Math.PI * x) / (Math.PI * x)) * w;
-          norm2 += h;
-          if (k >= 0) s += buf[k] * h;
-        }
-        out.push(s / norm2);
+        for (let j = Math.max(0, -first); j < h.length; j++) s += buf[first + j] * h[j];
+        out.push(s);
+        const next = this.phase + this.down;
+        this.phase = next % up;
+        this.at += Math.round((next - this.phase) / up);
       }
-      const keep = Math.max(0, Math.floor(this.pos) - taps);
+      const keep = Math.max(0, this.at - taps);
       this.history = buf.slice(keep);
-      this.pos -= keep;
+      this.at -= keep;
       return Float32Array.from(out);
     }
     /** The samples still held back for the filter's right side. */
     flush() {
-      const taps = Math.ceil(_Resampler.TAPS / this.cutoff);
-      return this.from === this.to ? new Float32Array(0) : this.push(new Float32Array(taps + 1));
+      return this.from === this.to ? new Float32Array(0) : this.push(new Float32Array(this.taps + 1));
     }
   };
 
@@ -9979,6 +10316,8 @@ var Tilawa = (() => {
     };
   }
   var DEFAULT_V6_SHIFT_10MS = -8;
+  var SEAM_WORDS = 2;
+  var SEAM_OVERLAP_10MS = 8;
   function refineV6TimelineFromPosteriorFrames(pf, rawTimeline, index, tokenToId, opts = {}) {
     if (!rawTimeline.length || !pf || pf.endFrame <= pf.startFrame) return [...rawTimeline];
     const minWi = opts.minWi ?? 0;
@@ -9997,7 +10336,11 @@ var Tilawa = (() => {
       }
     }
     if (cur.length) chunks.push(cur);
-    const refined = [];
+    const parts = [];
+    const toNode = (a) => {
+      const w = index.words[a.wi];
+      return { wi: a.wi, t10: a.end10, start10: a.start10, end10: a.end10, ref: { surah: w.surah, ayah: w.ayah, word: w.word }, aligned: true };
+    };
     for (let ci = 0; ci < chunks.length; ci++) {
       const ch = chunks[ci];
       const prevChunk = ci > 0 ? chunks[ci - 1] : null;
@@ -10016,26 +10359,26 @@ var Tilawa = (() => {
         chWis = fillSpokenGapsCtc(pf, index, chWis, fStart, fEnd, { tokenToId });
       }
       const aligned = alignWordsCtc40ms(pf, index, chWis, fStart, fEnd, { shift10ms, tokenToId });
-      if (aligned && aligned.length === chWis.length) {
-        for (let i = 0; i < aligned.length; i++) {
-          const wi = aligned[i].wi;
-          if (wi < minWi || wi > maxWi) continue;
-          const wRef = index.words[wi];
-          refined.push({
-            wi,
-            t10: aligned[i].end10,
-            start10: aligned[i].start10,
-            end10: aligned[i].end10,
-            ref: { surah: wRef.surah, ayah: wRef.ayah, word: wRef.word },
-            aligned: true
-          });
-        }
-      } else {
-        for (const node of ch) {
-          if (node.wi >= minWi && node.wi <= maxWi) refined.push({ ...node, aligned: false });
-        }
-      }
+      const whole = aligned !== null && aligned.length === chWis.length;
+      parts.push({ nodes: whole ? aligned.map(toNode) : ch.map((node) => ({ ...node, aligned: false })), fStart, fEnd });
     }
+    const nllOf = (wis, f0, f1) => pf.nll(wis.flatMap((wi) => [...index.phonemes.slice(index.words[wi].start, index.words[wi].end)].map((p) => tokenToId.get(p) ?? 0)).filter((id) => id > 0), f0, f1);
+    for (let ci = 1; ci < parts.length; ci++) {
+      const before = parts[ci - 1], after = parts[ci];
+      const last = before.nodes.at(-1), first = after.nodes[0];
+      if (!last?.aligned || !first?.aligned || first.start10 >= last.end10 - SEAM_OVERLAP_10MS) continue;
+      const left = before.nodes.slice(-SEAM_WORDS), right = after.nodes.slice(0, SEAM_WORDS);
+      const outer = before.nodes.at(-SEAM_WORDS - 1), next = after.nodes[SEAM_WORDS];
+      const f0 = outer ? Math.floor((outer.end10 - shift10ms) / 4) : before.fStart;
+      const f1 = next ? Math.ceil((next.start10 - shift10ms) / 4) : after.fEnd;
+      const said = left.map((n) => n.wi), then = right.map((n) => n.wi);
+      if (last.wi !== first.wi - 1 && nllOf([...said.slice(0, -1), ...then], f0, f1) < nllOf([...said, ...then], f0, f1)) said.pop();
+      const joint = alignWordsCtc40ms(pf, index, [...said, ...then], f0, f1, { shift10ms, tokenToId });
+      if (!joint || joint.length !== said.length + then.length) continue;
+      before.nodes.splice(-left.length, left.length, ...joint.slice(0, said.length).map(toNode));
+      after.nodes.splice(0, right.length, ...joint.slice(said.length).map(toNode));
+    }
+    const refined = parts.flatMap((p) => p.nodes).filter((n) => n.wi >= minWi && n.wi <= maxWi);
     return refined;
   }
   function buildV6WordSpanIndex(timeline) {
@@ -10942,6 +11285,10 @@ var Tilawa = (() => {
       }
     };
     const emit = (events) => {
+      const audioMs = pf.endFrame * streamManifest.frameMs;
+      if (usedAudio && audioMs > 0) {
+        events = events.map((e) => e.type === "position" ? { ...e, audioMs } : e);
+      }
       for (const e of events) {
         if (e.type === "checker") latestChecker.set(e.id, e);
         for (const s of subscribers) s(e);
@@ -11412,7 +11759,7 @@ var Tilawa = (() => {
   }
 
   // src/version.ts
-  var SDK_VERSION = "3.0.0";
+  var SDK_VERSION = "3.1.0";
 
   // src/session.ts
   var internals = /* @__PURE__ */ new WeakMap();

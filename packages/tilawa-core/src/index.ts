@@ -40,6 +40,7 @@ export type {
   TrackerState,
   WordRef,
   WordSpan,
+  WordSupport,
 } from "./engine/index.js";
 export { ALL_CLASSES, MEMORIZATION_CLASSES } from "./runtime/capabilities.js";
 export { ayahsRecited } from "./recited.js";

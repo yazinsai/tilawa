@@ -1,6 +1,6 @@
 # API reference
 
-`@tilawa/core` 3.0.0 (Tilawa v6 Lite). Upgrading from 2.x: see [Upgrading from 2.x to 3.0](migration-2.x-to-3.0.md).
+`@tilawa/core` 3.1.0 (Tilawa v6 Lite). Upgrading from 2.x: see [Upgrading from 2.x to 3.0](migration-2.x-to-3.0.md).
 
 Start with the [quickstart](quickstart.md). This page lists every public export, by import path.
 
@@ -220,6 +220,10 @@ Where the reader is.
 | `relocated?` | `{ from: WordRef; to: WordRef }` | A passage that appears in near-identical copies resolved to one copy. `from` equal to `to` means the current copy was confirmed. |
 | `spanHold?` | `true` | The first lock is inside such a passage and is still waiting for a word that tells the copies apart. |
 | `hypotheses?` | `PositionCandidate[]` | While `ambiguous`: the competing places the tracker is holding, best first. Added in 2.0. |
+| `audioMs?` | `number` | How far the audio has been decoded, on the session clock. Advances during silence. Added in 3.1. |
+| `speechMs?` | `number` | End of the latest speech heard. Stays put during silence. Added in 3.1. |
+| `freeRun?` | `true` | The event repeats a place while the tracker holds, or at the take's end. Added in 3.1. |
+| `previousWordSupport?` | `{ word: WordRef; support: WordSupport }` | Updated evidence for the word the reader just left. Added in 3.1. |
 | `trace?` | `TrackerTrace` | Tracker internals. Not set by `createTilawa` sessions. |
 
 `PositionCandidate`:
@@ -232,6 +236,7 @@ Where the reader is.
 | `cost: number` | Weighted alignment cost per phoneme, for ranking. 0 is an exact match. |
 | `per: number` | Phoneme error rate against the span. |
 | `prefix?: "basmala"` | A leading basmala was recited before the span. |
+| `support?: WordSupport` | How much of `word` was heard so far: `{ matched, covered, length }` in phonemes, where `covered` also counts substitutions. Not a mistake decision. Added in 3.1. |
 
 `WordRef` is `{ surah, ayah, word }`. All three are 1-based. `word` indexes the words of the ayah as the reference lists them (Uthmani text). The engine returns no display text.
 
