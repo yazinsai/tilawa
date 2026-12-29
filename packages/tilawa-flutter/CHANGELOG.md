@@ -1,3 +1,7 @@
+## 3.1.0
+
+- Update the bundled web engine, SwiftPM dependency and Android SDK dependency to `3.1.0`: fewer false pronunciation notes, more accurate skipped-passage warnings, and safe concurrent sessions.
+
 ## 3.0.0
 
 - Upgrade bundled web engine, SwiftPM dependency, and Android SDK dependency to `3.0.0` (Tilawa v6 Lite). Removes legacy `models` option and `TilawaTier.full`; defaults to `https://tilawa.dev/v6/`.
