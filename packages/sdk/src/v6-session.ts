@@ -179,7 +179,7 @@ export function refineV6TimelineFromPosteriorFrames(
   rawTimeline: readonly V6TimelineNode[],
   index: ReferenceIndex,
   tokenToId: ReadonlyMap<string, number>,
-  opts: { minWi?: number; maxWi?: number; fillGaps?: boolean; shift10ms?: number } = {},
+  opts: { minWi?: number; maxWi?: number; fillGaps?: boolean; shift10ms?: number; joinSeams?: boolean } = {},
 ): V6TimelineNode[] {
   if (!rawTimeline.length || !pf || pf.endFrame <= pf.startFrame) return [...rawTimeline];
   const minWi = opts.minWi ?? 0;
@@ -239,7 +239,7 @@ export function refineV6TimelineFromPosteriorFrames(
 
   // Each chunk was aligned in its own window, and two windows meet a little inside each other's words, so the words on
   // both sides of a seam can claim the same audio. Align those together, between the words around them.
-  for (let ci = 1; ci < parts.length; ci++) {
+  for (let ci = 1; ci < parts.length && opts.joinSeams !== false; ci++) {
     const before = parts[ci - 1], after = parts[ci];
     const last = before.nodes.at(-1), first = after.nodes[0];
     if (!last?.aligned || !first?.aligned || first.start10 >= last.end10 - SEAM_OVERLAP_10MS) continue;
@@ -835,6 +835,12 @@ export async function vetSingleV6MemorizationEvent(opts: {
   minWi?: number;
   maxWi?: number;
   onCandidate?: V6CandidateCallback;
+  /**
+   * policy.judgeLastWord, at `end()`: the timeline with each chunk aligned alone. When the word the take ended on was
+   * replaced by an earlier one, the seam between the two leaves that word out of `timeline`, and nothing follows it to
+   * anchor it. Its own chunk still says where it was heard.
+   */
+  ownChunks?: () => readonly V6TimelineNode[];
 }): Promise<{ keep: boolean; vetted: boolean }> {
   const {
     ev,
@@ -859,7 +865,12 @@ export async function vetSingleV6MemorizationEvent(opts: {
   const t10 = Math.round((ev.timeMs ?? 0) / 10);
 
   if (wi !== undefined && ev.errorClass === "wrong_word") {
-    const hit = nearestWordSpan(wordSpanByWi, wi, t10);
+    let line = timeline;
+    let hit = nearestWordSpan(wordSpanByWi, wi, t10);
+    if (!hit && opts.ownChunks && !findTwoSidedAnchors(timeline, index, wi, wi, t10, pf, tokenToId, shift10ms, 4, minWi, maxWi)) {
+      line = opts.ownChunks();
+      hit = nearestWordSpan(buildV6WordSpanIndex(line), wi, t10);
+    }
     let s10: number;
     let e10: number;
     let pw: V6PhraseWindow = { prevWi: null, nextWi: null };
@@ -872,14 +883,14 @@ export async function vetSingleV6MemorizationEvent(opts: {
     if (hit) {
       s10 = hit.node.start10;
       e10 = hit.node.end10;
-      pw = v6PhraseWindowFor(timeline, hit.idx);
-      const prevNode = hit.idx > 0 ? timeline[hit.idx - 1] : null;
-      const nextNode = hit.idx + 1 < timeline.length ? timeline[hit.idx + 1] : null;
-      const nextNextNode = hit.idx + 2 < timeline.length ? timeline[hit.idx + 2] : null;
+      pw = v6PhraseWindowFor(line, hit.idx);
+      const prevNode = hit.idx > 0 ? line[hit.idx - 1] : null;
+      const nextNode = hit.idx + 1 < line.length ? line[hit.idx + 1] : null;
+      const nextNextNode = hit.idx + 2 < line.length ? line[hit.idx + 2] : null;
       pausedBefore = !prevNode || v6PauseProbAfter(vad20, total20, prevNode.end10, hit.node.start10);
       pausedAfter = v6PauseProbAfter(vad20, total20, hit.node.end10, nextNode?.start10 ?? null);
       if (pw.prevWi != null && hit.idx > 0) {
-        const prevPrev = hit.idx > 1 ? timeline[hit.idx - 2] : null;
+        const prevPrev = hit.idx > 1 ? line[hit.idx - 2] : null;
         prevPausedBefore = !prevPrev || v6PauseProbAfter(vad20, total20, prevPrev.end10, prevNode!.start10);
       }
       if (pw.nextWi != null && nextNode) {
@@ -1769,7 +1780,7 @@ export function createV6Session(opts: CreateV6SessionOptions): Session {
 
   // Aligns only the active tail of rawTimeline (keeping finalized earlier 25-word chunks frozen so
   // incremental pushAudio alignment stays O(1) even on 30-minute continuous recitations!).
-  const getAlignedTimeline = (fillGaps: boolean): V6TimelineNode[] => {
+  const getAlignedTimeline = (fillGaps: boolean, joinSeams = true): V6TimelineNode[] => {
     if (!rawTimeline.length) return [];
     const curMaxWi = effectiveMaxWi();
     if (fillGaps) {
@@ -1791,6 +1802,7 @@ export function createV6Session(opts: CreateV6SessionOptions): Session {
       maxWi: curMaxWi,
       fillGaps: false,
       shift10ms,
+      joinSeams,
     });
   };
 
@@ -1833,6 +1845,7 @@ export function createV6Session(opts: CreateV6SessionOptions): Session {
         shift10ms,
         minWi: pMinWi,
         maxWi: effectiveMaxWi(),
+        ...(forceAll && policy.judgeLastWord && { ownChunks: () => getAlignedTimeline(false, false) }),
         onCandidate: opts.onCandidate,
       });
       if (res.keep) {
