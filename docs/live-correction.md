@@ -97,11 +97,6 @@ remains separate. Long ayahs wrap and scroll without truncation.
   clip through the SDK in correction mode and prints every flag.
 - Injected ONNX timelines exercise fbank → CTC → alignment → flag → isolated
   successful retry → continuation for both omissions and substitutions.
-- Run `node --import tsx test/correction-audio.ts` in `web/frontend` for real local
-  model regressions on four recordings in both modes plus silence. The script
-  uses existing local assets and does not download or upload anything.
-- The legacy `test:streaming` script references deleted frontend modules; the new
-  harness targets the current SDK/Zipformer pipeline instead.
 - Visual checks use Paper JSX/computed styles and screenshots for English/Arabic
   at 390px/1440px. Browser verification includes real WASM inference offline.
 

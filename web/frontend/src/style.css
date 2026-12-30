@@ -1,0 +1,19 @@
+:root {
+  color-scheme: light dark;
+  font: 1rem/1.5 system-ui, sans-serif;
+}
+main {
+  max-width: 40rem;
+  margin: 0 auto;
+  padding: 2rem 1rem;
+}
+button {
+  font: inherit;
+  padding: 0.6rem 1.5rem;
+}
+#ayah {
+  font: 2rem/2 "DigitalKhatt V2", serif;
+}
+.now {
+  color: light-dark(#0a6b45, #6fd3a5);
+}

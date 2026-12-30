@@ -26,6 +26,7 @@ export interface CheckerPolicy {
   confirm?: { after: "delay"; ms: number } | { after: "next-word" };
   /**
    * In a declared passage, confirm a sure omission early once at least this many later words are heard correctly.
+   * It waits while those words could still be the start of a non-Quran phrase, such as the basmala before a surah.
    * `afterWords` must be a positive integer. The usual two-ayah and end-of-session deadlines still apply.
    */
   confirmOmission?: { afterWords: number };
@@ -240,6 +241,12 @@ interface Issue {
   /** Word index of the error; for omissions the first omitted word, with `last` the last one. */
   word: number;
   last: number;
+  /**
+   * Where the reported warning starts, when words from `word` on were read before a restart: they were said, so
+   * the warning leaves them out. `word` still keys the issue and the gates still test the whole run, whose flanks
+   * are the audio either side of the restart.
+   */
+  shownFrom?: number;
   obsFrom: number;
   obsTo: number;
   observed?: string;
@@ -392,6 +399,8 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
   interface AyahSpan { wordFrom: number; wordTo: number; frameFrom: number; frameTo: number }
   const readAyah = new Map<number, AyahSpan>();
   const lockedAyah = new Map<number, AyahSpan>();
+  /** Where each word's right visits ended, oldest first: a restart can drop them from the window. */
+  const readEnds = new Map<number, number[]>();
   /** Last ayah the lock finished, or the alignment read through. A flash of the next ayah does not move it. */
   let settled = -1;
   let lockSurah = -1;
@@ -445,6 +454,11 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
   let frameMs = 0;
   let nowMs = 0;
   let trackerLocked = false;
+  /**
+   * The tracker has locked at least once. A declared passage is aligned from the first sound on, before that, and the
+   * opening of a phrase not yet heard whole (isti'adha) can fit words two ayahs into it.
+   */
+  let placed = false;
   /** Aligning against the declared passage; false while following a deliberate jump off it. */
   let declared = !!passage;
   /** Phonemes since the last anchor (or the latest `HISTORY` while not anchored). */
@@ -559,8 +573,8 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
       timeMs: nowMs,
       state,
       errorClass: issue.cls,
-      location: toRef(issue.word),
-      expected: ref.slice(words[issue.word].start, words[issue.last].end),
+      location: toRef(issue.shownFrom ?? issue.word),
+      expected: ref.slice(words[issue.shownFrom ?? issue.word].start, words[issue.last].end),
       ...(issue.heardUnion ? { observed: issue.heardUnion.observed } : issue.observed !== undefined ? { observed: issue.observed } : {}),
       confidence: conf,
       ...(occurrencesOn ? { occurrence: o.occurrence ?? occurrence } : {}),
@@ -955,6 +969,7 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
   const clearLedger = () => {
     readAyah.clear();
     lockedAyah.clear();
+    readEnds.clear();
     settled = -1;
     lockSurah = -1;
     pendingGap = null;
@@ -970,6 +985,37 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
       h.frameFrom = Math.min(h.frameFrom, frameFrom);
       h.frameTo = Math.max(h.frameTo, frameTo);
     }
+  };
+
+  const noteRead = (word: number, end: number) => {
+    const ends = readEnds.get(word);
+    if (!ends) return void readEnds.set(word, [end]);
+    if (ends.includes(end)) return;
+    ends.push(end);
+    ends.sort((x, y) => x - y);
+    if (ends.length > 8) ends.shift();
+  };
+
+  /**
+   * `word` was said in this pass before frame `by`: a right visit ended there, and the reciter did not go on past
+   * `past` and then come back to `word` or before it. One who did is on a new pass, and the earlier reading does
+   * not cover a skip in this one.
+   */
+  const saidBefore = (word: number, by: number, past: number) => {
+    const ends = readEnds.get(word);
+    let end = -1;
+    if (ends) for (const e of ends) if (e <= by) end = e;
+    if (end < 0) return false;
+    // Going on past it takes two words in a row: one read can be a passing alignment over the restart's audio.
+    let onPast = Infinity;
+    for (const [w, later] of readEnds) {
+      if (w <= past) continue;
+      const next = readEnds.get(nextWord(w));
+      for (const e of later) if (e > end && e < onPast && next?.some((f) => f > e && f <= by)) onPast = e;
+    }
+    if (onPast === Infinity) return true;
+    for (const [w, later] of readEnds) if (w <= word && later.some((e) => e > onPast && e <= by)) return false;
+    return true;
   };
 
   /** Letter identity of an ayah. A refrain copy occurs among its neighbours; a skipped unique ayah does not. */
@@ -1036,6 +1082,12 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
       const margin = absenceMargin(frames, idOf, [leftWords, wordPhones(ayahFirst[a], ayahLast[a]), rightWords], 1, leftSpan.frameFrom, rightTo);
       ledgerDone.add(a);
       if (margin === null || margin < PHRASE_SWITCH) continue;
+      // Words read before a restart were said, so the warning starts at the ayah's first word not read in this
+      // pass. A read from an earlier pass, or a tracker lock, does not move it. The issue stays keyed and judged on
+      // the whole ayah: its flanks are the audio either side of the restart.
+      let shown = ayahFirst[a];
+      while (shown <= ayahLast[a] && saidBefore(shown, boundary, ayahLast[a])) shown++;
+      if (shown > ayahLast[a]) continue;
       const wi = ayahFirst[a];
       if (decided.has(wi) || heldSlot(wi) || overlapsConfirmedSkip(wi, ayahLast[a])) continue;
       const openIssue = open.get(wi);
@@ -1053,7 +1105,7 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
         open.delete(wi);
         out.push(event(openIssue, "resolved"));
       }
-      const issue: Issue = { cls: "skipped_passage", word: wi, last: ayahLast[a], obsFrom: at, obsTo: at };
+      const issue: Issue = { cls: "skipped_passage", word: wi, last: ayahLast[a], obsFrom: at, obsTo: at, ...(shown > wi && { shownFrom: shown }) };
       ledgerIssues.set(wi, issue);
       ledgerSpans.set(wi, issue.last);
       issues.set(wi, issue);
@@ -1071,6 +1123,12 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
       // A wrong or omitted word on this ayah start is the skip misfiled. The fit already chose.
       const now = issues.get(wi);
       if (!now || now.cls === "wrong_word" || now.cls === "omitted_word") issues.set(wi, issue);
+      // So is one where the warning starts after a restart: the restart left that word with no visit of its own.
+      const from = issue.shownFrom;
+      if (from !== undefined && issues.get(wi) === issue) {
+        const misfiled = issues.get(from);
+        if (misfiled && (misfiled.cls === "wrong_word" || misfiled.cls === "omitted_word")) issues.delete(from);
+      }
     }
   };
 
@@ -1280,8 +1338,14 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
     }
     dp.rows = m;
 
+    // The same word can also end the ayah before a declared passage (ٱلْمِيزَانَ in 55:8 and 55:9). At equal cost the reciter
+    // is inside the passage, past an omission, not back before its start.
+    const start = declared && !latched && passage ? words[passage.from].start - lo : -1;
     let i = 0;
-    for (let k = 1; k <= n; k++) if (d[m * w + k] < d[m * w + i]) i = k;
+    for (let k = 1; k <= n; k++) {
+      const v = d[m * w + k], best = d[m * w + i];
+      if (v < best || (v === best && i <= start && k > start)) i = k;
+    }
     const steps: Step[] = [];
     let j = m;
     for (;;) {
@@ -1677,6 +1741,7 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
     for (const v of visits) {
       if (!counts(v) || wrong(v) || v.word < anchor! || v.obsFrom < 0 || v.obsTo <= v.obsFrom) continue;
       growSpan(readAyah, ayahOf[v.word], v.word, obs[v.obsFrom].start, obs[v.obsTo - 1].end + 1);
+      noteRead(v.word, obs[v.obsTo - 1].end + 1);
     }
     if (recoverAdditions) {
       // Use whole-word pronunciations here: a cheap one-consonant substitution is tolerated by the
@@ -1767,11 +1832,21 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
       if (!gap) return;
       // Evidence inside the gap means the words were said, differently: a wrong word, not an omission. Phrase marks
       // don't count against that, a garbled word can look like "amin".
-      const said = after ? obs.slice(gap.obsFrom, after.obsFrom) : [];
       const expected = words[gap.last].end - words[gap.word].start;
-      if (said.length >= Math.max(MIN_ADDED, expected / 2) && said.some((p) => CONSONANTS.has(p.p))) {
+      const enough = Math.max(MIN_ADDED, expected / 2);
+      let from = gap.obsFrom;
+      // A word from earlier in the passage said in this word's place is aligned as a jump back to its own copy, and the
+      // gap after that visit looks empty. The gap starts where the word before it ended, when one such visit is all
+      // there is between them.
+      const left = last.get(prevWord(gap.word));
+      if (gap.word === gap.last && after && after.obsFrom - from < enough && left && right.has(left.word) && left.obsTo < from) {
+        const between = visits.filter((v) => counts(v) && v.obsFrom >= left.obsTo && v.obsTo <= after.obsFrom);
+        if (between.length === 1 && between[0].word < left.word) from = left.obsTo;
+      }
+      const said = after ? obs.slice(from, after.obsFrom) : [];
+      if (said.length >= enough && said.some((p) => CONSONANTS.has(p.p))) {
         if (wrong(scoreGap(gap.word, gap.last, said), gap.last)) {
-          issues.set(gap.word, { ...gap, cls: "wrong_word", obsTo: after!.obsFrom, observed: said.map((p) => p.p).join(""), stringPath: true });
+          issues.set(gap.word, { ...gap, cls: "wrong_word", obsFrom: from, obsTo: after!.obsFrom, observed: said.map((p) => p.p).join(""), stringPath: true });
         }
         gap = null;
         return;
@@ -1875,8 +1950,19 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
         const pauseSeam = onStart(today) ? undefined : slide(alike).find((i) => onStart(i) && anchored(i));
         gap = pauseSeam ?? today;
       }
+      // A restart opens a new window, so words read before it have no visit here. They were said: drop the ends of
+      // the gap read before the restart in this pass, and the gap with them when nothing is left.
+      const start = obs[0]?.start ?? 0;
+      // Per word, not per ayah: the ayah's span also grows from reads after the restart and would hide this one.
+      const past = gap.last;
+      const readBefore = (w: number) => saidBefore(w, start, past);
+      let shown = gap.word;
+      while (shown <= gap.last && readBefore(shown)) shown = nextWord(shown);
+      while (gap.last > shown && readBefore(gap.last)) gap.last = prevWord(gap.last);
+      if (shown > gap.last) return void (gap = null);
+      // The issue keeps its key and its flanks; only the warning leaves out the words said before the restart.
       const n = words.slice(gap.word, gap.last + 1).filter((x) => x.end > x.start).length;
-      issues.set(gap.word, { ...gap, cls: n >= 3 ? "skipped_passage" : "omitted_word" });
+      issues.set(gap.word, { ...gap, cls: n >= 3 ? "skipped_passage" : "omitted_word", ...(shown > gap.word && { shownFrom: shown }) });
       gap = null;
     };
     for (let wi = first, top = Math.max(...seen); wi <= top; wi++) {
@@ -2388,6 +2474,24 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
   };
 
   /**
+   * confirmOmission: the words read on past an omission can be the opening of a non-Quran phrase, above all the basmala
+   * before the next surah. `markPhrases` marks a phrase only once all of it is heard, and until then its opening can
+   * align to later words of the passage (بِسمِ ٱللَّهِ as إِلَٰهِ in 114:3). The early confirmation waits while everything
+   * heard from the first of those words on still fits inside a phrase. The due signal and the usual deadlines are unchanged.
+   */
+  const phraseMayContinue = (o: Open, visits: Visit[]): boolean => {
+    let from = Infinity;
+    for (const v of visits) if (v.word > o.issue.last && v.obsFrom >= 0 && !wrong(v)) from = Math.min(from, v.obsFrom);
+    if (!Number.isFinite(from)) return false;
+    const heard = obs.slice(from).filter((p) => !p.junk).map((p) => p.p).join("");
+    if (!heard) return false;
+    return phrases.some((p) => {
+      const a = alignSubstring(p, 0, p.length, heard, () => true);
+      return a !== null && a.cost / UNIT / heard.length <= PHRASE_MAX_COST;
+    });
+  };
+
+  /**
    * Parallel phrases the alignment has entered and left: the written phonemes against each attested substitute,
    * over the frames from the shared entry word to the shared exit word. Suffix frames sit in that one span, so
    * they cannot be lent to a neighbour and counted again. The best path that clears `PHRASE_SWITCH` is a wrong word.
@@ -2634,7 +2738,7 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
       const followed = issue.pairOnset || onset(steps, issue);
       const past = head !== issue.word || (issue.pairOnset === true && final);
       const due = omission
-        ? final || ayahOf[reached] >= ayahOf[issue.last] + 2
+        ? final || (placed && ayahOf[reached] >= ayahOf[issue.last] + 2)
         : past &&
           followed &&
           (confirm.after === "next-word" || nowMs - o.sinceMs >= confirm.ms || (final && declared && (!latched || (policy.finaliseFree ?? true)) && [...right].some((wi) => wi > issue.last)));
@@ -2648,7 +2752,8 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
       // word was recited right; otherwise it ends uncertain.
       else if (final) decide(o, out, "uncertain");
       else if (omission && declared && !latched && judged) {
-        if (afterOmissionWords !== undefined && readOnPast(o, judged.visits, afterOmissionWords)) {
+        if (afterOmissionWords !== undefined && readOnPast(o, judged.visits, afterOmissionWords) &&
+          !phraseMayContinue(o, judged.visits)) {
           decide(o, out);
         } else if (omissionDue && !o.due && readOnPast(o, judged.visits)) {
           // The reader has read on past the omission. Send the early signal while the decision stays open.
@@ -2737,7 +2842,7 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
       const p = e as PositionEvent;
       // The continuation picked a copy. Held slots are judged against that member, not sealed here.
       if (p.relocated) {
-        trackerLocked = true;
+        trackerLocked = placed = true;
         const from = wordIndex(p.relocated.from);
         const to = wordIndex(p.relocated.to);
         resolveWatching();
@@ -2773,7 +2878,7 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
         next = null;
         continue;
       }
-      trackerLocked = true;
+      trackerLocked = placed = true;
       const start = wordIndex(p.observed[0].span.start);
       const end = wordIndex(p.observed[0].word);
       if (latched && !passage) {

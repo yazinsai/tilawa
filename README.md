@@ -32,7 +32,7 @@ npm i @tilawa/core onnxruntime-node  # Node
 Native apps (experimental) run the same engine, with the same sessions and events:
 
 - **iOS and macOS:** add `https://github.com/yazinsai/tilawa` in Swift Package Manager, product `Tilawa`. See the [Swift SDK](https://github.com/yazinsai/tilawa/blob/main/packages/tilawa-swift/README.md).
-- **Android:** `implementation("dev.tilawa:tilawa-android:3.0.0")`, from Maven Central. See the [Android SDK](https://github.com/yazinsai/tilawa/blob/main/packages/tilawa-android/README.md).
+- **Android:** `implementation("dev.tilawa:tilawa-android:3.1.0")`, from Maven Central. See the [Android SDK](https://github.com/yazinsai/tilawa/blob/main/packages/tilawa-android/README.md).
 - **Flutter:** `flutter pub add tilawa_sdk`. See the [Flutter plugin](https://github.com/yazinsai/tilawa/blob/main/packages/tilawa-flutter/README.md).
 
 In the browser, `onnxruntime-web`'s `.wasm` files load from `https://tilawa.dev/v6/runtime/ort/<your onnxruntime-web version>/` by default. The versions hosted there are listed in [`/v6/manifest.json`](https://tilawa.dev/v6/manifest.json) (1.30.0 at the time of writing). For any other version, pass `wasmPaths` or [self-host](https://github.com/yazinsai/tilawa/blob/main/docs/self-hosting.md).
@@ -166,4 +166,4 @@ The SDK code and Tilawa v6 weights (`tilawa-v6-lite-int8@2` and `tilawa-v6-verif
 
 - `packages/tilawa-core/`: the published SDK (`@tilawa/core`). `src/engine/` and `src/runtime/` are copied from `packages/core/` and `packages/sdk/` at a pinned commit by `scripts/sync-engine.mjs`.
 - `packages/core/`, `packages/sdk/`: the research engine and runtime, with the lab (`tools/lab.py`, `modal/`).
-- `web/`: the demo at tilawa.dev.
+- `web/`: a small web demo, the SDK's end-to-end check. The tilawa.dev site is in a separate repository.

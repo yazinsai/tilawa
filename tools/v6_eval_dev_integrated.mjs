@@ -101,7 +101,9 @@ const streamBackend = await ortMod.ortBackend(ort, join(streamDir, streamManifes
 const listener = sdk.createV6StreamListener(streamManifest, streamBackend, { topK: 5 });
 
 let verifier = null;
-if (values.verifier && existsSync(resolve(values.verifier))) {
+// A run without the verifier scores very differently, so a wrong path must not pass for a result.
+if (values.verifier && !existsSync(resolve(values.verifier))) throw new Error(`--verifier not found: ${values.verifier}`);
+if (values.verifier) {
   const vPath = resolve(values.verifier);
   const vExportPath = join(dirname(vPath), 'export.json');
   const vExportMeta = existsSync(vExportPath) ? JSON.parse(readFileSync(vExportPath, 'utf8')) : null;
