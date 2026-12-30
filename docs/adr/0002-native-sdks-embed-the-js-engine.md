@@ -94,6 +94,8 @@ The cheaper lever is in JS, for every platform at once: the FFT transforms 512 r
 
 What would reopen this: a target device where a session's JS exceeds a quarter of a core after that change. The seam then is a host function that turns PCM into features, called where the listener calls `Fbank.push`.
 
+Update, 2026-12-27: a contributor's C fbank did this in about 150 lines, bit-identical on the clip we tested and about 35 times faster in QuickJS. See [Runtime optimizations](../runtime-optimizations.md).
+
 ## Host contract
 
 Everything a Swift or Kotlin host implements. The executable reference is `packages/tilawa-core/test/embedded.test.ts`, whose `ortHost` is a complete host over onnxruntime-node, and the bench's recording host in `scripts/bench-embedded.mjs`.

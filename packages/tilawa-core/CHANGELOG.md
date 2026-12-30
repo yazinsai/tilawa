@@ -1,5 +1,18 @@
 # Changelog
 
+## 3.1.0
+
+Engine re-vendored at `a2983b9e`. Same models as 3.0.0. Thanks to @safisaf5, @aatirs7, @jssrom, @NerdFaisal404, @sigmaSd, @judelahage and @sayahafidz1.
+
+- **Fewer false pronunciation notes.** Holds (ghunna, shadda, madd) are judged only when the word itself was heard, a doubling that comes from joining is not expected after a stop, and words on both sides of a chunk seam are aligned together. A missing qalqalah on an ayah-final ب is now heard.
+- **Skips.** A `skipped_passage` after a restart starts at the first word that was not read, and no skip is confirmed before the reciter has been placed. At equal cost, the reciter is placed inside the declared passage.
+- **Swaps.** A word replaced by an earlier word of the passage is reported as `wrong_word`. In Pronunciation Mode, an opening و read as ف, or the reverse, is confirmed on less evidence.
+- **Position evidence.** `position` events add `audioMs`, `speechMs`, `freeRun` and `previousWordSupport`, and a locked candidate adds `support`. All are optional.
+- **Concurrent sessions.** Sessions of one Tilawa instance queue their audio inference. Web instances in the same page or worker also share the queue for their streaming encoder and verifier.
+- **Audio input.** `pushAudio` rejects a sample rate that is not a finite number above 0. Resampling is faster.
+- **Web.** The microphone is released when startup fails.
+- **Swift and Android.** The Swift package ships a privacy manifest. Android releases the engine when `create` or `dispose` is cancelled.
+
 ## 3.0.0
 
 Engine re-vendored at `d486d87b`. **Tilawa v6 (Lite)** — a breaking major release that removes all legacy 1.x/2.x models, alphabets, output heads, and confirmation gates in favor of the independently redesigned Tilawa v6 stack.

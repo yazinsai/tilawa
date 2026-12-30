@@ -30,6 +30,8 @@ describe("a hold's time", () => {
         const anchor = events[at - 1];
         expect(held.observed[0].word).toEqual(anchor.observed[0].word);
         expect(held.timeMs).toBe(anchor.timeMs);
+        expect(held.freeRun).toBe(true);
+        expect(held.speechMs).toBeGreaterThan(held.timeMs);
       });
     }
   }

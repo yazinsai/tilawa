@@ -1,15 +1,60 @@
-/** Streaming windowed-sinc resampler, low-passed just under the output Nyquist. */
+const gcd = (a: number, b: number): number => (b ? gcd(b, a % b) : a);
+
+/**
+ * Streaming windowed-sinc resampler, low-passed just under the output Nyquist. The next output sample sits
+ * `phase / up` of a sample after input `at`. Few phases come back over and over (one from 48 kHz to 16 kHz, 160 from
+ * 44.1 kHz), so each one's filter is computed once and kept.
+ */
 export class Resampler {
-  private readonly ratio: number;
   private readonly cutoff: number;
+  private readonly taps: number;
+  /** from / to, in lowest terms when they're whole. */
+  private readonly up: number;
+  private readonly down: number;
+  /** One filter per phase. When they'd take too much room, each is computed in `scratch` as it's needed. */
+  private readonly keep: boolean;
+  private readonly kernels: Float64Array[] = [];
+  private scratch?: Float64Array;
   private history = new Float32Array(0);
   /** Input position of the next output sample, relative to `history[0]`. */
-  private pos = 0;
+  private at = 0;
+  private phase = 0;
   private static readonly TAPS = 16;
+  /** Coefficients kept at most, half a megabyte. 11.025 kHz to 16 kHz, the most of the usual rates, needs 21,760. */
+  private static readonly MAX_KEPT = 65_536;
 
   constructor(readonly from: number, readonly to: number) {
-    this.ratio = from / to;
+    if (!Number.isFinite(from) || from <= 0) {
+      throw new RangeError(`sampleRate (from) must be a finite number above 0, got ${from}`);
+    }
+    if (!Number.isFinite(to) || to <= 0) {
+      throw new RangeError(`sampleRate (to) must be a finite number above 0, got ${to}`);
+    }
     this.cutoff = Math.min(1, to / from) * 0.95;
+    this.taps = Math.ceil(Resampler.TAPS / this.cutoff);
+    const whole = Number.isInteger(from) && Number.isInteger(to);
+    const g = whole ? gcd(from, to) : 1;
+    this.up = to / g;
+    this.down = from / g;
+    this.keep = whole && this.up * 2 * this.taps <= Resampler.MAX_KEPT;
+  }
+
+  /** The filter around `at` for this phase, its sum 1. */
+  private kernel(phase: number): Float64Array {
+    const known = this.keep && this.kernels[phase];
+    if (known) return known;
+    const { taps, cutoff } = this;
+    const h = this.keep ? (this.kernels[phase] = new Float64Array(2 * taps)) : (this.scratch ??= new Float64Array(2 * taps));
+    let norm = 0;
+    for (let j = 0; j < h.length; j++) {
+      const d = j - taps + 1 - phase / this.up;
+      const x = d * cutoff;
+      const w = 0.5 + 0.5 * Math.cos((Math.PI * d) / (taps + 1));
+      h[j] = (x === 0 ? 1 : Math.sin(Math.PI * x) / (Math.PI * x)) * w;
+      norm += h[j];
+    }
+    for (let j = 0; j < h.length; j++) h[j] /= norm;
+    return h;
   }
 
   push(input: Float32Array): Float32Array {
@@ -17,31 +62,27 @@ export class Resampler {
     const buf = new Float32Array(this.history.length + input.length);
     buf.set(this.history);
     buf.set(input, this.history.length);
-    const taps = Math.ceil(Resampler.TAPS / this.cutoff);
+    const { taps, up } = this;
     const out: number[] = [];
-    for (; this.pos + taps < buf.length; this.pos += this.ratio) {
-      const c = Math.floor(this.pos);
+    while (this.at + taps < buf.length) {
+      const h = this.kernel(this.phase);
+      const first = this.at - taps + 1;
       let s = 0;
-      let norm = 0;
-      for (let k = c - taps + 1; k <= c + taps; k++) {
-        const x = (k - this.pos) * this.cutoff;
-        const w = 0.5 + 0.5 * Math.cos((Math.PI * (k - this.pos)) / (taps + 1));
-        const h = (x === 0 ? 1 : Math.sin(Math.PI * x) / (Math.PI * x)) * w;
-        norm += h;
-        if (k >= 0) s += buf[k] * h;
-      }
-      out.push(s / norm);
+      for (let j = Math.max(0, -first); j < h.length; j++) s += buf[first + j] * h[j];
+      out.push(s);
+      const next = this.phase + this.down;
+      this.phase = next % up;
+      this.at += Math.round((next - this.phase) / up); // a whole number, but for rounding at rates that aren't
     }
-    const keep = Math.max(0, Math.floor(this.pos) - taps);
+    const keep = Math.max(0, this.at - taps);
     this.history = buf.slice(keep);
-    this.pos -= keep;
+    this.at -= keep;
     return Float32Array.from(out);
   }
 
   /** The samples still held back for the filter's right side. */
   flush(): Float32Array {
-    const taps = Math.ceil(Resampler.TAPS / this.cutoff);
-    return this.from === this.to ? new Float32Array(0) : this.push(new Float32Array(taps + 1));
+    return this.from === this.to ? new Float32Array(0) : this.push(new Float32Array(this.taps + 1));
   }
 }
 
