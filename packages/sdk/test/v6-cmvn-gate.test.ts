@@ -315,6 +315,21 @@ describe("Tilawa v6 running CMVN + calibrated gate + full-coverage verifier", ()
     }, cmvn, idx45);
     expect(fSlow.find((f) => f.errorClass === "makharij" && f.gate.state === "confirmed")).toBeDefined();
 
+    // 4b. Missing qalqalah on an ayah-final ب (5:109:15 ٱلْغُيُوبِ): the decode is `B` here either way, so plain ب is compared directly.
+    //    A clear release (ب far behind) passes; a weak one (ب close behind) is noted.
+    const wiGhuyub = wordIdx(5, 109, 15);
+    const ghuyub = idx45.waqfForms![wiGhuyub][0] ?? idx45.phonemes.slice(idx45.words[wiGhuyub].start, idx45.words[wiGhuyub].end);
+    expect(ghuyub.endsWith("B")).toBe(true);
+    for (const [delta, expected] of [[9, 0], [2, 1]] as const) {
+      const vBa = makeVerifierFor(ghuyub, { weakAltAt: { pos: ghuyub.length - 1, altCh: "ب", delta } });
+      const fBa = await vBa.verifyCandidate({
+        kind: "aligned_word", wi: wiGhuyub, start10ms: 100, end10ms: 190,
+        streamLlr: 0, vadRecitationProb: 0.95, vadNonSpeechProb: 0.02, declaredMode: true, pausedAfter: true,
+      }, cmvn, idx45);
+      expect(fBa.filter((f) => f.errorClass === "qalqalah" && f.gate.state === "confirmed"), `ب ${delta} nats behind`).toHaveLength(expected);
+      expect(fBa.filter((f) => f.errorClass !== "qalqalah" && f.gate.state === "confirmed")).toHaveLength(0);
+    }
+
     // 5. Root-cause precedence (@mohamedyousof): 1:2:3 رَبِّ read as رَبَّ (with both i->a AND slight ʀ->ر)
     //    must report `short_vowel`, NEVER misattributed as `tafkheem`!
     const wiRabb = wordIdx(1, 2, 3);
