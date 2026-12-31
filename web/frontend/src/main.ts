@@ -39,6 +39,30 @@ function showWord(quran: QuranText, at: WordRef) {
   [...el.children].forEach((w, i) => w.classList.toggle("now", i === now));
 }
 
+// Opt-in beep on a confirmed mistake. The microphone has no echo cancellation, so on loudspeakers the engine hears it.
+const beepBox = $("beep") as HTMLInputElement;
+let tones: AudioContext | null = null;
+let lastBeep = 0;
+// Made on the checkbox's own tap: iOS only starts audio created during one.
+beepBox.onchange = () => {
+  if (beepBox.checked) tones ??= new AudioContext();
+};
+
+function beep() {
+  // One beep for a burst: stopping confirms every open mistake at once.
+  if (!beepBox.checked || !tones || performance.now() - lastBeep < 400) return;
+  lastBeep = performance.now();
+  const at = tones.currentTime;
+  const osc = tones.createOscillator();
+  const gain = tones.createGain();
+  osc.frequency.value = 660;
+  gain.gain.setValueAtTime(0.2, at);
+  gain.gain.exponentialRampToValueAtTime(0.001, at + 0.15);
+  osc.connect(gain).connect(tones.destination);
+  osc.start(at);
+  osc.stop(at + 0.15);
+}
+
 function showMistake(e: CheckerEvent) {
   const { surah, ayah, word } = e.location;
   const li = document.createElement("li");
@@ -53,7 +77,10 @@ async function start() {
     const session = tilawa.startFreeRecitation();
     session.subscribe((e: EngineEvent) => {
       if (e.type === "position" && e.state === "locked" && e.observed[0]) showWord(quran, e.observed[0].word);
-      if (e.type === "checker" && e.state === "confirmed") showMistake(e);
+      if (e.type === "checker" && e.state === "confirmed") {
+        showMistake(e);
+        beep();
+      }
     });
     $("mistakes").replaceChildren();
     mic = await tilawa.listen(session, { prepared });

@@ -4,6 +4,7 @@ test.skip(!process.env.E2E_ENABLED, "set TILAWA_MODELS_DIR or TILAWA_MODELS_URL 
 
 test("free recitation of Yā-Sīn 36:1–5 is followed to its last word", async ({ page }) => {
   await page.goto("/");
+  await expect(page.locator("#beep")).not.toBeChecked();
   expect(await page.evaluate(() => crossOriginIsolated)).toBe(true);
   await page.click("#toggle");
   await expect(page.locator("#status")).toHaveText("Listening", { timeout: 120_000 });

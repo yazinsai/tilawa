@@ -1,6 +1,6 @@
 # Web demo
 
-A small page that follows free recitation with `@tilawa/core/web`: Start, the current ayah and word, and confirmed mistakes. It is the SDK's end-to-end check. The full demo is at [tilawa.dev](https://tilawa.dev).
+A small page that follows free recitation with `@tilawa/core/web`: Start, the current ayah and word, and confirmed mistakes (with a beep, if you tick it). It is the SDK's end-to-end check. The full demo is at [tilawa.dev](https://tilawa.dev).
 
 ```bash
 (cd ../../packages/tilawa-core && npm ci && npm run build)   # the demo uses the built package
