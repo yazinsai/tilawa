@@ -25,8 +25,9 @@ function stubCapture() {
   const createAudioContext = vi.fn();
   const connectToOutput = vi.fn();
   const port = { onmessage: null };
+  const track = Object.assign(new EventTarget(), { stop, readyState: "live" });
   vi.stubGlobal("navigator", {
-    mediaDevices: { getUserMedia: async () => ({ getTracks: () => [{ stop }] }) },
+    mediaDevices: { getUserMedia: async () => ({ getTracks: () => [track] }) },
   });
   vi.stubGlobal("AudioContext", class {
     state = "running";
@@ -49,7 +50,7 @@ function stubCapture() {
   });
   const createUrl = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:mic-worklet");
   const revokeUrl = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
-  return { stop, close, addModule, createAudioContext, connectToOutput, port, createUrl, revokeUrl };
+  return { track, stop, close, addModule, createAudioContext, connectToOutput, port, createUrl, revokeUrl };
 }
 
 describe.each([
@@ -111,4 +112,54 @@ it("stops the acquired track if constructing the audio context fails", async () 
   } finally {
     session.dispose();
   }
+});
+
+describe("a microphone that goes away (unplugged, or its permission withdrawn)", () => {
+  it("tells the app once, releases the capture and leaves the take open", async () => {
+    const capture = stubCapture();
+    const onError = vi.fn();
+    const session = tilawa.startFreeRecitation();
+    try {
+      await tilawa.listen(session, { onError });
+      capture.track.dispatchEvent(new Event("ended"));
+      capture.track.dispatchEvent(new Event("ended"));
+
+      expect(onError).toHaveBeenCalledTimes(1);
+      expect(onError.mock.calls[0][0]).toBeInstanceOf(MicrophoneError);
+      expect(onError.mock.calls[0][0]).toMatchObject({ reason: "unavailable" });
+      expect(capture.close).toHaveBeenCalledTimes(1);
+      expect(capture.port.onmessage).toBeNull();
+      expect(session.state).toBe("active");
+
+      const mic = await tilawa.listen(session, { onError });
+      await mic.stop();
+      expect(session.state).toBe("ended");
+    } finally {
+      session.dispose();
+    }
+  });
+
+  it("reports nothing once the take has stopped", async () => {
+    const capture = stubCapture();
+    const onError = vi.fn();
+    const session = tilawa.startFreeRecitation();
+    const mic = await tilawa.listen(session, { onError });
+    await mic.stop();
+    capture.track.dispatchEvent(new Event("ended"));
+    expect(onError).not.toHaveBeenCalled();
+  });
+
+  it("rejects when a prepared microphone was lost before listen()", async () => {
+    const capture = stubCapture();
+    const session = tilawa.startFreeRecitation();
+    try {
+      const prepared = prepareMicrophone();
+      capture.track.readyState = "ended";
+      await expect(tilawa.listen(session, { prepared })).rejects.toMatchObject({ name: "MicrophoneError", reason: "unavailable" });
+      expect(capture.close).toHaveBeenCalledTimes(1);
+      expect(session.state).toBe("active");
+    } finally {
+      session.dispose();
+    }
+  });
 });

@@ -10,8 +10,8 @@ const tokens = asset.inventory.compact_tokens;
 const at = (s: number, a: number, w: number) => index.words.findIndex((x) => x.surah === s && x.ayah === a && x.word === w);
 const text = (wi: number) => index.phonemes.slice(index.words[wi].start, index.words[wi].end);
 
-/** The hold notes on word `wi` when the verifier hears `heard` and no hold at all. */
-async function notes(wi: number, heard: string) {
+/** The hold findings on word `wi` when the verifier hears `heard` and no hold at all; `joined`: between its two neighbours. */
+async function holds(wi: number, heard: string, joined = false) {
   const V = tokens.length + 1, ids = [...heard].map((p) => tokens.indexOf(p) + 1);
   const backend = {
     kind: "mock",
@@ -35,11 +35,12 @@ async function notes(wi: number, heard: string) {
   const cmvn = new RunningCmvnBuffer();
   cmvn.push(new Float32Array(200 * MEL_BINS).fill(-10));
   const findings = await verifier.verifyCandidate(
-    { kind: "aligned_word", wi, start10ms: 50, end10ms: 110, streamLlr: 0, vadRecitationProb: 0.95, vadNonSpeechProb: 0.02, declaredMode: true, pausedBefore: false, pausedAfter: false },
+    { kind: "aligned_word", wi, start10ms: 50, end10ms: 110, ...(joined && { prevWi: wi - 1, nextWi: wi + 1, phraseStart10ms: 20, phraseEnd10ms: 170 }), streamLlr: 0, vadRecitationProb: 0.95, vadNonSpeechProb: 0.02, declaredMode: true, pausedBefore: false, pausedAfter: false },
     cmvn, index,
   );
-  return findings.filter((f) => ["shadda", "ghunna", "madd_natural"].includes(f.errorClass)).map((f) => f.errorClass).sort();
+  return findings.filter((f) => ["shadda", "ghunna", "madd_natural"].includes(f.errorClass));
 }
+const notes = async (wi: number, heard: string) => (await holds(wi, heard)).map((f) => f.errorClass).sort();
 
 describe("the holds of a word", () => {
   // إِنَّآ (108:1): a shadda, a ghunna and a madd.
@@ -54,5 +55,12 @@ describe("the holds of a word", () => {
   it("are judged when the word is heard, as written or with a letter changed", async () => {
     expect(await notes(inna, text(inna))).toEqual(["ghunna", "madd_natural", "shadda"]);
     expect(await notes(inna, text(inna).replace("ن", "ل"))).toEqual(["ghunna", "madd_natural", "shadda"]);
+  });
+
+  it.each([[2, 4, 6], [2, 5, 1], [114, 5, 1]])("say what was heard in the word alone, not in its neighbours (%i:%i:%i)", async (s, a, w) => {
+    const wi = at(s, a, w);
+    const found = await holds(wi, text(wi - 1) + text(wi) + text(wi + 1), true);
+    expect(found.length).toBeGreaterThan(0);
+    for (const f of found) expect(f.observedTokens, f.errorClass).toBe(text(wi));
   });
 });

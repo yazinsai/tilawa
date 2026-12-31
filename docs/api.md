@@ -111,7 +111,7 @@ interface Tilawa {
 | `vad?: boolean \| VadOptions` | Gate the audio with an energy voice-activity detector. **Default off.** With it on, silence is dropped before the model, so the session clock runs behind the wall clock. `VadOptions`: `marginDb` (default 12 dB above the learnt noise floor), `hangMs`, `preRollMs`. Keep the hangover longer than the confirm delay. |
 | `onLevel?: (db) => void` | Raw input level in dBFS, about every 20 ms, for a meter. |
 | `onEvents?: (events) => void` | The events each push produced. `subscribe` is usually simpler. |
-| `onError?: (e) => void` | A push failed (an inference error). Default: logged to the console, except `SessionEndedError`. |
+| `onError?: (e) => void` | A push failed (an inference error), or the microphone went away mid-take (a `MicrophoneError`: unplugged, or its permission withdrawn). Capture has then stopped, but the session is still active: call `listen()` again or `end()`. Discard a lost `Microphone` handle if you retry, because calling its `stop()` will end the retried session too. Default: logged to the console, except `SessionEndedError`. |
 | `prepared?: PreparedMicrophone` | From `prepareMicrophone()`, see below. `listen()` takes ownership. |
 
 The microphone is opened mono, with echo cancellation, noise suppression and auto gain control **off**. It runs at the device's rate and is resampled to 16 kHz.
