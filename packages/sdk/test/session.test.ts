@@ -59,6 +59,34 @@ describe("v6 sessions", () => {
     }
   });
 
+  it("flag a free recitation jump only with continuousReading", async () => {
+    const { model, eng: e } = await engine();
+    try {
+      const start = w(78, 1, 1);
+      const end = w(78, 6, 4);
+      const tail = find(end).end - find(start).start;
+      const away = index.phonemes.slice(find(w(79, 1, 1)).start, find(w(79, 3, 2)).end);
+      const fixture = syntheticFixture(index, {
+        id: "jump", from: start, to: end, chunkSize: 8,
+        edits: [{ kind: "gap", at: tail, frames: 100 }, { kind: "ins", at: tail, text: away }],
+      });
+      const jumped = (continuousReading?: boolean) => {
+        const s = e.startFreeRecitation({ continuousReading });
+        const out: EngineEvent[] = [];
+        for (const c of fixture.evidence) out.push(...s.pushEvidence(c));
+        out.push(...s.endEvidence());
+        return out.filter((ev): ev is CheckerEvent => ev.type === "checker" && ev.errorClass === "jumped_passage");
+      };
+      expect(jumped(true)).toMatchObject([{
+        state: "confirmed", location: w(79, 1, 1), jump: { from: end, to: w(79, 1, 1) },
+      }]);
+      expect(jumped()).toEqual([]);
+      expect(jumped(false)).toEqual([]);
+    } finally {
+      await model.backend.release();
+    }
+  });
+
   it("declares passages including cross-surah mushaf pages and rejects invalid ranges", async () => {
     const { model, eng: e } = await engine(false);
     try {

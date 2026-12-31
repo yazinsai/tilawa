@@ -47,6 +47,15 @@ export interface CheckerPolicy {
    */
   finaliseFree?: boolean;
   /**
+   * Free recitation as continuous reading: once the reciter has settled into a place (at least five words read right),
+   * a lock that does not continue it is a `jumped_passage` mistake carrying where they were and where they went
+   * ({@link CheckerEvent.jump}), instead of being followed silently. A lock continues the place in the same ayah, the
+   * next one (including the first ayah of the next surah), or up to two ayahs back, a correction. A skip the checker
+   * already confirmed between the two places stays a `skipped_passage`. Default false: free recitation follows the
+   * tracker wherever it locks.
+   */
+  continuousReading?: boolean;
+  /**
    * The checker's refinements of rc.1's rules ({@link CheckerRefinements}): `omissionDue` is on unless set `false`.
    */
   refinements?: CheckerRefinements;
@@ -159,6 +168,12 @@ const AHEAD_AYAHS = 2;
 const PHRASE_MAX_COST = 0.3;
 /** Consecutive words a lock off the declared passage spans before it counts as a deliberate jump. */
 const JUMP_WORDS = 4;
+/** Continuous reading: how many ayahs back a lock may land and still count as a correction. */
+const CONTINUOUS_BACK_AYAHS = 2;
+/** Continuous reading: words read right at a place before it counts as settled, so a wrong first lock is not a jump. */
+const CONTINUOUS_SETTLE_WORDS = 5;
+/** Continuous reading: words an echo of the old place needs to match; a repeated ayah can be as short as three words (26:131, 26:163). */
+const CONTINUOUS_ECHO_WORDS = 3;
 /**
  * Below this cost per phoneme the lock's words also fit the declared passage: a wrong word that forms another ayah
  * shares most of its words with the passage, a deliberate jump doesn't.
@@ -433,6 +448,7 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
    * so a wrong word that forms another ayah is still wrong; only a deliberate jump moves it.
    */
   const latched = !options.passage;
+  const continuousReading = latched && (policy.continuousReading ?? false);
   let passage = options.passage && { from: wordIndex(options.passage.from), to: wordIndex(options.passage.to) };
   /** Off the passage by more than an ayah either side. */
   const offPassage = (wi: number) => !!passage && (ayahOf[wi] < ayahOf[passage.from] - 1 || ayahOf[wi] > ayahOf[passage.to] + 1);
@@ -545,6 +561,16 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
   let lo = 0;
   let hi = 0;
   let furthest = -1;
+  /** Continuous reading: the last word read right before the lock was lost, so the re-lock can be judged against it. */
+  let leftAt = -1;
+  /** Continuous reading: the first word of the place whose lock was lost. */
+  let leftStart = -1;
+  /** Continuous reading: the last word the alignment read right at the current place. */
+  let placeRead = -1;
+  /** Continuous reading: the first word of the current place. */
+  let placeStart = -1;
+  /** Continuous reading: true once enough words were read right at the current place to have settled there. */
+  let placeSettled = false;
   const open = new Map<number, Open>();
   /** Words whose error was confirmed or ended uncertain; never reopened. */
   const decided = new Set<number>();
@@ -2672,6 +2698,13 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
     // cannot be located or reported; without this its index is out of range and the session dies.
     for (const wi of [...issues.keys()]) if (wi >= words.length) issues.delete(wi);
     furthest = Math.max(furthest, reached);
+    if (continuousReading && passage && right.size) {
+      // The last word read right at the old place, not a word the alignment matched ahead of the tracker's lock.
+      let read = -1;
+      for (const wi of right) if ((cursor < 0 || wi <= cursor) && wi > read) read = wi;
+      if (read >= 0) placeRead = read;
+      if (placeStart >= 0 && placeRead >= placeStart + CONTINUOUS_SETTLE_WORDS - 1) placeSettled = true;
+    }
     for (const [wi, o] of [...open]) {
       const now = issues.get(wi);
       if (!now) {
@@ -2774,6 +2807,106 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
     fromLock = false;
   };
 
+  /** Continuous reading: a new place starts at this first lock's first word; it settles once enough words there are read right. */
+  const enterPlace = (start: number) => {
+    placeRead = -1;
+    placeStart = start;
+    placeSettled = false;
+  };
+
+  /** Continuous reading: the same ayah, the next one (any surah), or up to two ayahs back for a correction. */
+  const continuesPlace = (fromWi: number, toWi: number, fromStart = -1) => {
+    let d = ayahOf[toWi] - ayahOf[fromWi];
+    // A place that started in the ayah before and has only touched the first word of the next ayah is still
+    // counted from the ayah the reciter read, so going back two ayahs from there is a correction.
+    if (d < 0 && fromStart >= 0 && fromStart < fromWi && toRef(fromWi).word === 1) d += 1;
+    return d <= 1 && d >= -CONTINUOUS_BACK_AYAHS;
+  };
+
+  /** Continuous reading: a skip already confirmed between the two places is this move, not a second mistake. */
+  const skipReported = (fromWi: number, toWi: number) =>
+    confirmedSkips.some((s) => s.word <= toWi && s.last >= fromWi);
+
+  /**
+   * Continuous reading: the words read at the old place are a repeated lookalike of the text shortly before the new
+   * lock. A settled place in a repeated passage can lock on another copy (26:108-110 for 26:163-164-163); when the
+   * tracker continues at the right copy, the words already read match an earlier copy, with up to two ayahs the
+   * reciter read in between (26:131 for 26:163, then 164-165 read before the lock at 26:166).
+   */
+  const sameWordText = (a: number, b: number) => {
+    if (a < 0 || b < 0 || a >= words.length || b >= words.length) return false;
+    const x = words[a];
+    const y = words[b];
+    return x.start !== x.end && y.start !== y.end && ref.slice(x.start, x.end) === ref.slice(y.start, y.end);
+  };
+
+  const echoesBefore = (fromStart: number, fromRead: number, toWi: number) => {
+    if (fromStart < 0 || fromRead < fromStart || toWi <= 0) return false;
+    const count = fromRead - fromStart + 1;
+    const same = sameWordText;
+    const minAyah = ayahOf[toWi] - 1 - CONTINUOUS_BACK_AYAHS;
+    for (let end = toWi - 1; end >= 0 && ayahOf[end] >= minAyah; end--) {
+      if (!same(fromRead, end)) continue;
+      for (let k = Math.min(count, end + 1); k >= CONTINUOUS_ECHO_WORDS; k--) {
+        let match = true;
+        for (let j = 1; j < k; j++) {
+          if (!same(fromRead - j, end - j)) {
+            match = false;
+            break;
+          }
+        }
+        if (match) return true;
+      }
+    }
+    return false;
+  };
+
+  /**
+   * Continuous reading: the old place was a lookalike copy of an ayah up to two ayahs after the new lock, so a move
+   * back is the reciter correcting from that ayah (for example, a lock on 79:17 for 20:24, then back to 20:22).
+   */
+  const correctsFromLookalike = (fromStart: number, fromRead: number, toWi: number) => {
+    if (fromStart < 0 || fromRead < fromStart || toWi < 0) return false;
+    const first = toRef(fromStart);
+    const count = fromRead - fromStart + 1;
+    if (first.word !== 1 || count < CONTINUOUS_SETTLE_WORDS) return false;
+    const target = toRef(toWi);
+    for (let ahead = 1; ahead <= CONTINUOUS_BACK_AYAHS; ahead++) {
+      const cand = wordIndex({ surah: target.surah, ayah: target.ayah + ahead, word: 1 });
+      if (cand < 0) continue;
+      let match = true;
+      for (let j = 0; j < count; j++) {
+        const b = cand + j;
+        if (b >= words.length || words[b].surah !== target.surah || words[b].ayah !== target.ayah + ahead ||
+          !sameWordText(fromStart + j, b)) { match = false; break; }
+      }
+      if (match) return true;
+    }
+    return false;
+  };
+
+  /**
+   * Continuous reading: the lock left the place the reciter had settled into. Confirmed on the lock itself: where the
+   * tracker locked is a fact, not a reading of the audio to wait on.
+   */
+  const jump = (fromWi: number, toWi: number, confidence: number, out: CheckerEvent[]) => {
+    const from = toRef(fromWi);
+    const to = toRef(toWi);
+    const e: CheckerEvent = {
+      type: "checker",
+      v: EVENT_SCHEMA_VERSION,
+      id: `${to.surah}:${to.ayah}:${to.word}#${++seq}`,
+      timeMs: nowMs,
+      state: "confirmed",
+      errorClass: "jumped_passage",
+      location: to,
+      confidence: Math.max(0, Math.min(1, confidence)),
+      jump: { from, to },
+    };
+    emitted.push(e);
+    out.push(e);
+  };
+
   const track = (events: EngineEvent[], out: CheckerEvent[]): number | null => {
     let next: number | null = null;
     for (const e of events) {
@@ -2809,8 +2942,17 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
         trackerLocked = false;
         // Lost, it latches again on the next lock.
         if (latched && passage) {
+          if (continuousReading) {
+            leftAt = placeSettled ? placeRead : -1;
+            leftStart = placeSettled ? placeStart : -1;
+          }
           passage = undefined;
           declared = false;
+          if (continuousReading) {
+            placeRead = -1;
+            placeStart = -1;
+            placeSettled = false;
+          }
         }
         if (declared) continue;
         if (anchor !== null) dropAnchor(out);
@@ -2821,15 +2963,26 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
       const start = wordIndex(p.observed[0].span.start);
       const end = wordIndex(p.observed[0].word);
       if (latched && !passage) {
+        if (continuousReading && leftAt >= 0 && !continuesPlace(leftAt, start, leftStart) && !skipReported(leftAt, start) &&
+          !echoesBefore(leftStart, leftAt, start) && !correctsFromLookalike(leftStart, leftAt, start))
+          jump(leftAt, start, p.observed[0].confidence, out);
+        leftAt = -1;
+        leftStart = -1;
         passage = { from: start, to: end };
         declared = true;
+        if (continuousReading) enterPlace(start);
         next = start;
         continue;
       }
       if (declared) {
         if (end - start + 1 < JUMP_WORDS || !offPassage(start) || !offPassage(end) || fitsPassage(start, end)) continue;
-        if (latched) passage = { from: start, to: end };
-        else declared = false;
+        if (continuousReading && placeSettled && !continuesPlace(placeRead, start, placeStart) && !skipReported(placeRead, start) &&
+          !echoesBefore(placeStart, placeRead, start) && !correctsFromLookalike(placeStart, placeRead, start))
+          jump(placeRead, start, p.observed[0].confidence, out);
+        if (latched) {
+          passage = { from: start, to: end };
+          if (continuousReading) enterPlace(start);
+        } else declared = false;
         if (anchor !== null) dropAnchor(out);
         next = start;
         continue;

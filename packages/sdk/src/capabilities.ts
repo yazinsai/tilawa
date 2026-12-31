@@ -4,6 +4,7 @@ export const MEMORIZATION_CLASSES: ErrorClass[] = ["wrong_word", "omitted_word",
 
 export const ALL_CLASSES: ErrorClass[] = [
   ...MEMORIZATION_CLASSES,
+  "jumped_passage",
   "short_vowel",
   "long_vowel",
   "vowel_length",

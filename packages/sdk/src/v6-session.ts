@@ -1545,6 +1545,7 @@ export function createV6Session(opts: CreateV6SessionOptions): Session {
       confirmOmission: policy.confirmOmission,
       minConfidence: policy.minConfidence,
       refinements: policy.refinements,
+      continuousReading: policy.continuousReading ?? false,
     },
     ...(passage && { passage }),
   });
