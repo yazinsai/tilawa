@@ -9,11 +9,12 @@
     <main>
       <h1>Tilawa SDK demo</h1>
       <p>Press Start and recite from anywhere in the Quran. Audio stays on this device.</p>
+      <p><label>Reciting from memory? Name the passage (optional): <input id="passage" size="10" placeholder="36:1-5" autocomplete="off" /></label></p>
       <button id="toggle" type="button">Start</button>
       <p id="status" role="status">The first start downloads 41.7 MB.</p>
       <p id="ref"></p>
       <p id="ayah" lang="ar" dir="rtl"></p>
-      <ul id="mistakes" aria-label="Confirmed mistakes"></ul>
+      <ul id="mistakes" aria-label="Mistakes"></ul>
     </main>
     <script type="module" src="/src/main.ts"></script>
   </body>

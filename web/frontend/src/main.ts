@@ -39,23 +39,43 @@ function showWord(quran: QuranText, at: WordRef) {
   [...el.children].forEach((w, i) => w.classList.toggle("now", i === now));
 }
 
+/** "36:1-5" is a passage recited from memory; empty is free recitation. */
+function passage() {
+  const text = ($("passage") as HTMLInputElement).value.trim();
+  if (!text) return null;
+  const m = /^(\d+):(\d+)-(\d+)$/.exec(text);
+  if (!m) throw new Error("write the passage like 36:1-5");
+  return { surah: +m[1], fromAyah: +m[2], toAyah: +m[3] };
+}
+
+/** Missed words on screen that are still owed (`due`), by checker id. */
+const owed = new Map<string, HTMLElement>();
+
+/** A mistake is listed once it is confirmed, or once a missed word is `due`, which is taken down if it is not confirmed. */
 function showMistake(e: CheckerEvent) {
+  if (e.state !== "confirmed" && !e.due) {
+    if (e.state !== "suspected") owed.get(e.id)?.remove();
+    return;
+  }
   const { surah, ayah, word } = e.location;
-  const li = document.createElement("li");
-  li.textContent = `${e.errorClass.replaceAll("_", " ")} at ${surah}:${ayah}, word ${word}`;
-  $("mistakes").append(li);
+  const li = owed.get(e.id) ?? document.createElement("li");
+  li.textContent = `${e.due ? "owed: " : ""}${e.errorClass.replaceAll("_", " ")} at ${surah}:${ayah}, word ${word}`;
+  if (e.due) owed.set(e.id, li);
+  if (!li.isConnected) $("mistakes").append(li);
 }
 
 async function start() {
   const prepared = prepareMicrophone(); // before any await: iOS only starts audio created during the tap
   try {
+    const range = passage(); // before the download: a mistyped passage should not cost 41.7 MB
     const [tilawa, quran] = await load();
-    const session = tilawa.startFreeRecitation();
+    const session = range ? tilawa.startMemorization(range) : tilawa.startFreeRecitation();
     session.subscribe((e: EngineEvent) => {
       if (e.type === "position" && e.state === "locked" && e.observed[0]) showWord(quran, e.observed[0].word);
-      if (e.type === "checker" && e.state === "confirmed") showMistake(e);
+      if (e.type === "checker") showMistake(e);
     });
     $("mistakes").replaceChildren();
+    owed.clear();
     mic = await tilawa.listen(session, { prepared });
     status("Listening");
     toggle.textContent = "Stop";
