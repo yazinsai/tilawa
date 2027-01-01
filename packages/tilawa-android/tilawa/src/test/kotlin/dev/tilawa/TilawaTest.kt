@@ -85,6 +85,20 @@ class TilawaTest {
     @Test fun `the AAR ships the built @tilawa core embedded bundle`() =
         assertArrayEquals(File(core, "dist/embedded/tilawa-embedded.js").readBytes(), bundle.readBytes())
 
+    @Test fun `native streaming fbank matches the SDK JavaScript frame for frame`() {
+        val script = File(System.getProperty("tilawa.fbankTest")!!).readBytes()
+        val speech = yasin.at16k().samples
+        for (pcm in listOf(FloatArray(16_000), speech.copyOfRange(32_000, 48_000))) {
+            val js = QuickJs { op, _, _ -> error("Unexpected host call: $op") }
+            try {
+                js.eval(script, "fbank-test.js")
+                js.call("checkFbank", "", pcm)
+            } finally {
+                js.close()
+            }
+        }
+    }
+
     @Test fun `pronunciation mode goes to the engine as its policy JSON`() {
         assertEquals("true", SessionPolicy(pronunciation = SessionPolicy.Pronunciation.All).toJson().get("pronunciation").toString())
         assertEquals("""{"classes":["madd_natural"]}""", SessionPolicy(pronunciation = SessionPolicy.Pronunciation.Only(listOf("madd_natural"))).toJson().get("pronunciation").toString())

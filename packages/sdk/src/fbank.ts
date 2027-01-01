@@ -114,6 +114,9 @@ function powerSpectrum(x: Float64Array, re: Float64Array, im: Float64Array, powe
   }
 }
 
+// Android's QuickJS binding returns contiguous frames for the default mel bank.
+type NativeFbank = (buffer: ArrayBuffer, byteOffset: number, byteLength: number) => ArrayBuffer;
+
 export class Fbank {
   private readonly bank: typeof melBank;
   /** The bank's weights end to end, and each filter's first and last-plus-one bin: one array read a weight. */
@@ -142,8 +145,19 @@ export class Fbank {
     const buf = new Float32Array(this.pending.length + samples.length);
     buf.set(this.pending);
     buf.set(samples, this.pending.length);
-    const { re, im } = this;
     const out: Float32Array[] = [];
+    if (buf.length < WIN) {
+      this.pending = buf;
+      return out;
+    }
+    const native = this.bank === melBank && (globalThis as typeof globalThis & { __fbank?: NativeFbank }).__fbank;
+    if (native) {
+      const frames = new Float32Array(native(buf.buffer, buf.byteOffset, buf.byteLength));
+      for (let i = 0; i < frames.length; i += MELS) out.push(frames.subarray(i, i + MELS));
+      this.pending = buf.slice(out.length * HOP);
+      return out;
+    }
+    const { re, im } = this;
     let off = 0;
     for (; off + WIN <= buf.length; off += HOP) {
       const { x, power } = this;

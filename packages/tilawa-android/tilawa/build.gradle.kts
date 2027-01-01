@@ -131,11 +131,23 @@ val hostJni = tasks.register<Exec>("hostJni") {
     )
 }
 
+// Exercise the SDK source before promotion, without changing the pinned bundle shipped in the AAR.
+val fbankTestScript = layout.buildDirectory.file("generated/fbank-test.js")
+val bundleFbankTest = tasks.register<Exec>("bundleFbankTest") {
+    val entry = file("src/test/fbank.js")
+    val esbuild = core.resolve("node_modules/.bin/esbuild")
+    inputs.files(entry, rootDir.resolve("../sdk/src/fbank.ts"), esbuild)
+    outputs.file(fbankTestScript)
+    commandLine(esbuild, entry, "--bundle", "--target=es2020", "--outfile=${fbankTestScript.get().asFile}")
+}
+
 // The v6 lite model + verifier for the tests that need them: `-Ptilawa.modelsDir`, default the Node SDK's cache. They skip without them.
 val modelsDir = File(providers.gradleProperty("tilawa.modelsDir").getOrElse(System.getProperty("user.home") + "/.cache/tilawa"))
 
 tasks.withType<Test>().configureEach {
-    dependsOn(hostJni)
+    dependsOn(hostJni, bundleFbankTest)
+    inputs.file(fbankTestScript)
+    systemProperty("tilawa.fbankTest", fbankTestScript.get().asFile.path)
     systemProperty("tilawa.modelsDir", modelsDir.path)
     systemProperty("java.library.path", layout.buildDirectory.dir("host-jni").get().asFile.path)
     systemProperty("tilawa.core", core.path)
