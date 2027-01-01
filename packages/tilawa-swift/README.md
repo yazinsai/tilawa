@@ -55,7 +55,7 @@ print(try await session.mistakes())
 await tilawa.dispose()
 ```
 
-`startMemorization(Passage(surah: 18, fromAyah: 60, toAyah: 70), policy: SessionPolicy(confirm: .nextWord))` starts a session for a declared passage. `SessionPolicy(pronunciation: .all)` (or `.only(["madd_natural"])`) turns on Pronunciation Mode. The engine returns positions, not text. Show words from your own Quran text. The reference the SDK downloads, `<cacheDirectory>/reference/ref-v6-45.json`, stores each ayah's Uthmani words in a compact dictionary (`dict` + `packedAyahs`), as the example app reads.
+`startMemorization(Passage(surah: 18, fromAyah: 60, toAyah: 70), policy: SessionPolicy(confirm: .nextWord))` starts a session for a declared passage. `SessionPolicy(pronunciation: .all)` (or `.only(["madd_natural"])`) turns on Pronunciation Mode. `SessionPolicy(refinements: ["passageHold": false])` follows a reader who leaves the declared passage's order, instead of waiting at their place. The engine returns positions, not text. Show words from your own Quran text. The reference the SDK downloads, `<cacheDirectory>/reference/ref-v6-45.json`, stores each ayah's Uthmani words in a compact dictionary (`dict` + `packedAyahs`), as the example app reads.
 
 `tier: .auto` (the default) loads Tilawa v6 `lite` (41.7 MB total: 25.7 MB streaming model + 13.7 MB verifier + 2.3 MB packed reference) on iOS and macOS.
 

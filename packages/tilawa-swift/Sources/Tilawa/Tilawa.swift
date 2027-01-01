@@ -154,6 +154,9 @@ public struct SessionPolicy: Codable, Sendable, Equatable {
     public var countSelfCorrections: Bool?
     /// Opt-in Pronunciation Mode (Tilawa v6). Default off.
     public var pronunciation: Pronunciation?
+    /// Tracker and checker rules, all on unless set `false`. `["passageHold": false]` follows a reader who leaves the
+    /// declared passage's order, instead of waiting at their place.
+    public var refinements: [String: Bool]?
 
     /// Pronunciation Mode: check aligned words for makharij, harakat, shadda, madd and tajweed too.
     public enum Pronunciation: Codable, Sendable, Equatable {
@@ -186,11 +189,13 @@ public struct SessionPolicy: Codable, Sendable, Equatable {
         private enum Keys: String, CodingKey { case classes }
     }
 
-    public init(confirm: Confirm? = nil, minConfidence: Double? = nil, countSelfCorrections: Bool? = nil, pronunciation: Pronunciation? = nil) {
+    public init(confirm: Confirm? = nil, minConfidence: Double? = nil, countSelfCorrections: Bool? = nil, pronunciation: Pronunciation? = nil,
+                refinements: [String: Bool]? = nil) {
         self.confirm = confirm
         self.minConfidence = minConfidence
         self.countSelfCorrections = countSelfCorrections
         self.pronunciation = pronunciation
+        self.refinements = refinements
     }
 }
 
