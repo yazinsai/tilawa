@@ -12145,7 +12145,7 @@ var Tilawa = (() => {
   }
 
   // src/version.ts
-  var SDK_VERSION = "3.1.0";
+  var SDK_VERSION = "3.2.0";
 
   // src/session.ts
   var internals = /* @__PURE__ */ new WeakMap();
