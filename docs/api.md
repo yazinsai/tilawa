@@ -1,6 +1,6 @@
 # API reference
 
-`@tilawa/core` 3.1.0 (Tilawa v6 Lite). Upgrading from 2.x: see [Upgrading from 2.x to 3.0](migration-2.x-to-3.0.md).
+`@tilawa/core` 3.2.0 (Tilawa v6 Lite). Upgrading from 2.x: see [Upgrading from 2.x to 3.0](migration-2.x-to-3.0.md).
 
 Start with the [quickstart](quickstart.md). This page lists every public export, by import path.
 

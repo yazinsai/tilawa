@@ -11,7 +11,7 @@ The default build uses the hosted ONNX models. For a smaller build with your own
 ```kotlin
 // app/build.gradle.kts (with mavenCentral() in your repositories)
 dependencies {
-    implementation("dev.tilawa:tilawa-android:3.1.0")
+    implementation("dev.tilawa:tilawa-android:3.2.0")
 }
 ```
 
