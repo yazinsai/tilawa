@@ -74,7 +74,8 @@ export function createReturnSearch(index: ReferenceIndex, home: number): ReturnS
         }
         next[k] = best;
         const s = best as State | null;
-        if (s && s.heard >= MIN_HEARD && gain(s) >= 0 && s.stray - s.cost / UNIT >= MIN_LEAD && (!found || gain(s) > gain(found))) found = s;
+        // Ayahs in a row can open alike: they go on from the place left before they repeat.
+        if (s && s.heard >= MIN_HEARD && gain(s) >= 0 && s.stray - s.cost / UNIT >= MIN_LEAD && (!found || gain(s) >= gain(found))) found = s;
       }
       row = next;
       return found && { offset: found.offset, heard: found.heard };

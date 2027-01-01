@@ -101,6 +101,60 @@ describe("a skip ahead", () => {
   });
 });
 
+describe("words the tracker shows before it notices a jump", () => {
+  for (const chunk of [1, 8, 32]) {
+    it(`do not hide a skip of two words (chunks of ${chunk})`, () => {
+      const r = recite([78, 1, 40], [[78, 1, 6], [78, 8, 12]], chunk);
+      expect(r.shown.filter((w) => w.ayah > 7)).toEqual([]);
+      expect(r.aways[0].e.observed[0].word).toEqual(lastOf([78, 6, 6]));
+    });
+
+    it(`do not finish a passage (chunks of ${chunk})`, () => {
+      const cut = inAyahs([67, 1, 4]).filter((w) => w.ayah < 4 || w.word <= 8).map((w) => index.phonemes.slice(w.start, w.end)).join("");
+      const r = recite([67, 1, 4], [cut, [18, 60, 62]], chunk);
+      expect(r.shown.filter((w) => w.surah !== 67)).toEqual([]);
+      expect(r.aways).toHaveLength(1);
+    });
+
+    it(`do not move the place left (chunks of ${chunk})`, () => {
+      const { aways } = recite([67, 1, 15], [[67, 1, 3], [67, 6, 6]], chunk);
+      expect(aways[0].e.observed[0].word).toEqual(lastOf([67, 3, 3]));
+    });
+  }
+});
+
+describe("a slip whose first sounds fit the passage", () => {
+  for (const [passage, upTo, stray] of [
+    [[97, 1, 5], [97, 4, 7], [45, 15, 16]],
+    [[41, 50, 54], [41, 51, 1], [15, 88, 90]],
+    [[36, 82, 83], [36, 82, 8], [13, 29, 30]],
+  ] as [Ayahs, [number, number, number], Ayahs][]) {
+    it(`${upTo.join(":")} -> ${stray[0]} keeps the place`, () => {
+      const read = inAyahs(passage).filter((w) => w.ayah < upTo[1] || (w.ayah === upTo[1] && w.word <= upTo[2]));
+      const r = recite(passage, [read.map((w) => index.phonemes.slice(w.start, w.end)).join(""), stray]);
+      expect(r.shown.filter((w) => w.surah !== passage[0])).toEqual([]);
+      expect(r.aways[0].e.observed[0].word).toEqual({ surah: upTo[0], ayah: upTo[1], word: upTo[2] });
+    });
+  }
+});
+
+describe("the passage's opening", () => {
+  it("is enough to hold a short passage", () => {
+    const r = recite([112, 1, 2], [[112, 1, 1], [67, 2, 3]]);
+    expect(r.shown.filter((w) => w.surah !== 112)).toEqual([]);
+  });
+
+  it("holds a skip after the first few words", () => {
+    const r = recite([36, 1, 5], [[36, 1, 2], [36, 4, 5]]);
+    expect(r.shown.filter((w) => w.ayah > 3)).toEqual([]);
+  });
+
+  it("does not hold a reader who began elsewhere with the same words", () => {
+    const r = recite([18, 1, 10], [[1, 1, 7]]);
+    expect(r.positions.at(-1)!.e.observed[0].word).toEqual(lastOf([1, 7, 7]));
+  });
+});
+
 describe("what is followed", () => {
   it("reading in order, with no hold, through refrains and look-alikes", () => {
     for (const a of [[55, 1, 30], [26, 105, 130], [2, 1, 20], [1, 1, 7]] as Ayahs[]) {
@@ -124,6 +178,12 @@ describe("what is followed", () => {
     expect(r.aways).toEqual([]);
     expect(r.shown.some((w) => w.at > r.starts[1] && w.at <= r.starts[2] && within(w, [67, 2, 4]))).toBe(true);
     expect(r.positions.at(-1)!.e.observed[0].word).toEqual(lastOf([67, 12, 12]));
+  });
+
+  it("going on from a repeat to a place already read", () => {
+    const r = recite([67, 1, 30], [[67, 1, 8], [67, 2, 3], [67, 7, 10]]);
+    expect(r.aways).toEqual([]);
+    expect(r.positions.at(-1)!.e.observed[0].word).toEqual(lastOf([67, 10, 10]));
   });
 
   it("reading on past the passage, and anywhere once it is read", () => {
