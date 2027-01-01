@@ -82,7 +82,7 @@ await session.dispose();
 await tilawa.dispose();
 ```
 
-`startFreeRecitation()` starts a session that finds the place anywhere in the Quran. Both take an optional `SessionPolicy(confirm: Confirm.nextWord, minConfidence: 0.6, countSelfCorrections: false)`. `pronunciation: Pronunciation.all` (or `Pronunciation.only(['madd_natural'])`) turns on Pronunciation Mode.
+`startFreeRecitation()` starts a session that finds the place anywhere in the Quran. Both take an optional `SessionPolicy(confirm: Confirm.nextWord, minConfidence: 0.6, countSelfCorrections: false)`. `pronunciation: Pronunciation.all` (or `Pronunciation.only(['madd_natural'])`) turns on Pronunciation Mode. `refinements: {'passageHold': false}` follows a reader who leaves the declared passage's order, instead of waiting at their place.
 
 The engine returns positions, not text. Show the words from your own Quran text: `word` indexes an ayah's Uthmani words as the reference lists them.
 

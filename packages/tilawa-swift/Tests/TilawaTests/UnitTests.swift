@@ -34,6 +34,13 @@ final class EventTests: XCTestCase {
         XCTAssertEqual(try JSONDecoder().decode(SessionPolicy.self, from: Data(json.utf8)).confirm, .nextWord)
     }
 
+    func testRefinementsSurviveTheFlutterPluginsPolicyMap() throws {
+        let json = #"{"refinements":{"passageHold":false}}"#
+        let policy = try JSONDecoder().decode(SessionPolicy.self, from: Data(json.utf8))
+        XCTAssertEqual(policy, SessionPolicy(refinements: ["passageHold": false]))
+        XCTAssertEqual(String(decoding: try JSONEncoder().encode(policy), as: UTF8.self), json)
+    }
+
     func testPronunciationEncodesAsTheEngineReadsIt() throws {
         for (policy, expected) in [(SessionPolicy.Pronunciation.all, #"{"pronunciation":true}"#),
                                    (.only(["madd_natural"]), #"{"pronunciation":{"classes":["madd_natural"]}}"#)] {

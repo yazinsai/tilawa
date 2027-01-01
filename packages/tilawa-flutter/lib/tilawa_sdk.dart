@@ -92,7 +92,7 @@ class Passage {
 
 /// docs/api.md#sessionpolicy. Null fields take the engine's defaults.
 class SessionPolicy {
-  const SessionPolicy({this.confirm, this.minConfidence, this.countSelfCorrections, this.pronunciation});
+  const SessionPolicy({this.confirm, this.minConfidence, this.countSelfCorrections, this.pronunciation, this.refinements});
 
   final Confirm? confirm;
 
@@ -105,11 +105,16 @@ class SessionPolicy {
   /// Opt-in Pronunciation Mode (Tilawa v6). Null is off.
   final Pronunciation? pronunciation;
 
+  /// Tracker and checker rules, all on unless set `false`. `{'passageHold': false}` follows a reader who leaves the
+  /// declared passage's order, instead of waiting at their place.
+  final Map<String, bool>? refinements;
+
   Map<String, Object?> _toMap() => {
         if (confirm case final c?) 'confirm': {'after': c._after, 'ms': ?c._ms},
         'minConfidence': ?minConfidence,
         'countSelfCorrections': ?countSelfCorrections,
         if (pronunciation case final p?) 'pronunciation': p._classes == null ? true : {'classes': p._classes},
+        'refinements': ?refinements,
       };
 }
 
