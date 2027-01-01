@@ -80,6 +80,7 @@ final class PositionEvent extends TilawaEvent {
         hold = m['hold'] as String?,
         relocated = m['relocated'] == null ? null : _relocation(m['relocated']),
         spanHold = m['spanHold'] as bool? ?? false,
+        away = m['away'] == null ? null : _word(m['away']),
         withdrawn = [for (final w in m['withdrawn'] as List? ?? const []) _word(w)],
         hypotheses = _candidates(m['hypotheses']);
 
@@ -101,6 +102,9 @@ final class PositionEvent extends TilawaEvent {
   final String? hold;
   final ({WordRef from, WordRef to})? relocated;
   final bool spanHold;
+
+  /// Memorization: the reader left their place, and this is the word heard there. [observed] stays at the place left.
+  final WordRef? away;
 
   /// Words shown earlier that should go dark again.
   final List<WordRef> withdrawn;

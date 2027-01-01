@@ -87,11 +87,13 @@ public struct PositionEvent: RawJSON, Sendable, Equatable {
     public var hold: String?
     public var relocated: Relocation?
     public var spanHold: Bool?
+    /// Memorization: the reader left their place, and this is the word heard there. `observed` stays at the place left.
+    public var away: WordRef?
     public var hypotheses: [PositionCandidate]?
     public internal(set) var json = ""
 
     enum CodingKeys: String, CodingKey {
-        case v, timeMs, referenceVersion, state, observed, expected, hold, relocated, spanHold, hypotheses
+        case v, timeMs, referenceVersion, state, observed, expected, hold, relocated, spanHold, away, hypotheses
     }
 }
 

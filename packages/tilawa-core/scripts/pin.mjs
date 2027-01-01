@@ -4,4 +4,4 @@
  * REPO is recorded in src/engine/SOURCE.json (shipped in dist).
  */
 export const REPO = "github.com/yazinsai/tilawa";
-export const COMMIT = "a2983b9e456063efc74710fa41b92466d279f55f";
+export const COMMIT = "ae5415d3e9249acd4441625d73a77b2c0635a4cc";

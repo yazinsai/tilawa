@@ -47,6 +47,8 @@ sealed interface TilawaEvent {
         val withdrawn: List<WordRef>,
         val hypotheses: List<Candidate>,
         override val json: String,
+        /** Memorization: the reader left their place, and this is the word heard there. [observed] stays at the place left. */
+        val away: WordRef? = null,
     ) : TilawaEvent {
         override val type get() = "position"
     }
@@ -100,7 +102,7 @@ sealed interface TilawaEvent {
                     o.getJSONArray("observed").candidates(), o.str("hold"),
                     o.optJSONObject("relocated")?.let { it.getJSONObject("from").word() to it.getJSONObject("to").word() },
                     o.optBoolean("spanHold"), o.optJSONArray("withdrawn")?.let { a -> List(a.length()) { a.getJSONObject(it).word() } } ?: emptyList(),
-                    o.optJSONArray("hypotheses")?.candidates() ?: emptyList(), json,
+                    o.optJSONArray("hypotheses")?.candidates() ?: emptyList(), json, o.optJSONObject("away")?.word(),
                 )
                 "checker" -> Checker(
                     o.getString("id"), o.getLong("timeMs"), o.getString("state"), o.getString("errorClass"), o.getJSONObject("location").word(),

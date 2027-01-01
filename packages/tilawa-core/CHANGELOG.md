@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **The place is kept when the reader strays.** In a memorization session, `position` no longer follows a reader who slips into another surah or skips more than a word ahead. It waits at the last word they read in order, sends one event with the new `away` field, and goes on when they come back. Skipped words are still reported. `refinements: { passageHold: false }` restores the old behaviour. Free recitation is unchanged.
+- **Quicker returns.** A reader who comes back is recognised within about two words instead of four to eight, and `expected` moves on with them again.
+- **Audio.** Feature extraction costs about half as much.
+
 ## 3.1.0
 
 Engine re-vendored at `a2983b9e`. Same models as 3.0.0. Thanks to @safisaf5, @aatirs7, @jssrom, @NerdFaisal404, @sigmaSd, @judelahage and @sayahafidz1.
