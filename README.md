@@ -71,7 +71,7 @@ const session = tilawa.startMemorization(
 );
 ```
 
-Cross-surah ranges are also supported via `{ from: { surah, ayah }, to: { surah, ayah } }`. Reading on past `toAyah` is still followed: call `end()` at the passage's end if that's where the session should stop.
+Cross-surah ranges are also supported via `{ from: { surah, ayah }, to: { surah, ayah } }`. If the reader slips into another surah or skips ahead, the position waits at the last word they read in order until they come back, and an event with `away` set tells you they left. Reading on past `toAyah` is still followed: call `end()` at the passage's end if that's where the session should stop.
 
 ## Node
 

@@ -626,6 +626,61 @@ var Tilawa = (() => {
     cut: 0
   };
 
+  // src/engine/return-search.ts
+  var BACK_AYAHS = 2;
+  var AHEAD_WORDS = 2;
+  var MIN_HEARD = 8;
+  var MAX_COST = 0.25;
+  var MIN_LEAD = 2.5;
+  function createReturnSearch(index, home) {
+    const { words, phonemes: ref } = index;
+    const opens = (i2) => i2 === 0 || words[i2].ayah !== words[i2 - 1].ayah || words[i2].surah !== words[i2 - 1].surah;
+    const starts = /* @__PURE__ */ new Set();
+    let i = home;
+    for (; i > 0 && !opens(i); i--) starts.add(words[i].start);
+    starts.add(words[i].start);
+    for (let back = 0; back < BACK_AYAHS && i > 0; back++) {
+      for (i--; !opens(i); ) i--;
+      starts.add(words[i].start);
+    }
+    const lo = words[i].start;
+    let ahead = home;
+    for (let n = 0; n < AHEAD_WORDS && ahead + 1 < words.length; ) {
+      if (words[++ahead].end === words[ahead].start) continue;
+      starts.add(words[ahead].start);
+      n++;
+    }
+    const hi = Math.min(ref.length, words[ahead].end + 48);
+    const gain = (s) => s.heard * MAX_COST * UNIT - s.cost;
+    let row = new Array(hi - lo + 1).fill(null);
+    return {
+      step(p, strayCost) {
+        const next = new Array(row.length).fill(null);
+        let found = null;
+        for (let k = 0; k < row.length; k++) {
+          const at = lo + k;
+          let best = null;
+          const offer = (from, cost, heard) => {
+            const s2 = { cost: from.cost + cost, heard: from.heard + heard, stray: from.stray + heard * strayCost, offset: from.offset };
+            if (gain(s2) > -2 * UNIT && (!best || gain(s2) > gain(best))) best = s2;
+          };
+          if (row[k]) offer(row[k], insertionCost(ref, at, p), 1);
+          if (k > 0) {
+            const sub = subCost(ref[at - 1], p);
+            if (row[k - 1]) offer(row[k - 1], sub, 1);
+            if (starts.has(at - 1)) offer({ cost: 0, heard: 0, stray: 0, offset: at - 1 }, sub, 1);
+            if (next[k - 1]) offer(next[k - 1], deletionCost(ref, at - 1), 0);
+          }
+          next[k] = best;
+          const s = best;
+          if (s && s.heard >= MIN_HEARD && gain(s) >= 0 && s.stray - s.cost / UNIT >= MIN_LEAD && (!found || gain(s) > gain(found))) found = s;
+        }
+        row = next;
+        return found && { offset: found.offset, heard: found.heard };
+      }
+    };
+  }
+
   // src/engine/gap-decode.ts
   var GAP_PAD_S = 0.3;
   var CONSONANTS2 = new Set("\u0621\u0628\u062A\u062B\u062C\u062D\u062E\u062F\u0630\u0631\u0632\u0633\u0634\u0635\u0636\u0637\u0638\u0639\u063A\u0641\u0642\u0643\u0644\u0645\u0646\u0647\u0648\u064A");
@@ -636,7 +691,7 @@ var Tilawa = (() => {
   // src/engine/local.ts
   var JUMP_COST = 2 * UNIT;
   var JUMP_DISTANCE = 1e-3;
-  var BACK_AYAHS = 2;
+  var BACK_AYAHS2 = 2;
   var AHEAD_AYAHS = 2;
   var SURAH_ENTRY = 3 * UNIT;
   var RECENT = 16;
@@ -680,7 +735,7 @@ var Tilawa = (() => {
       const a = ayahOf(offset);
       if (a === ayah) return;
       ayah = a;
-      const newLo = ayahStart[Math.max(0, a - BACK_AYAHS)];
+      const newLo = ayahStart[Math.max(0, a - BACK_AYAHS2)];
       const newHi = ayahEnd[Math.min(ayahEnd.length - 1, a + AHEAD_AYAHS)];
       const c = new Float64Array(newHi - newLo + 1).fill(Infinity);
       const o = new Int32Array(c.length);
@@ -1857,6 +1912,7 @@ var Tilawa = (() => {
   var WEAK_LAG = 8;
   var CONFIRM = 3;
   var CONFIRM_COST = 0.34;
+  var STRAY_COST = 0.5;
   var DECLARED_MIN = 5;
   var FIT_REACH = 2 * WINDOW;
   var DISTINCT = UNIT / 2;
@@ -1990,6 +2046,7 @@ var Tilawa = (() => {
     const rivalHold = refine.rivalHold !== false;
     const passageWindow = memorization && refine.passageWindow !== false;
     const restartNoEntry = refine.restartNoEntry !== false;
+    const passageHold = memorization && !!passage && refine.passageHold !== false;
     const bounds = passageWindow && passage && passage.from >= 0 && passage.to >= passage.from ? { from: passage.from, to: passage.to, phonemes: { from: index.words[passage.from].start, to: index.words[passage.to].end } } : null;
     const boundedAt = (offset) => !!bounds && offset >= bounds.phonemes.from && offset <= bounds.phonemes.to;
     const isWordStart = wordStartFn(index);
@@ -2034,6 +2091,8 @@ var Tilawa = (() => {
     let rawConf = [];
     let onsetCut = 0;
     let frozen = null;
+    let home = null;
+    let returning = null;
     let steady = null;
     const expectedHistory = [];
     const stepCosts = [];
@@ -2646,7 +2705,10 @@ var Tilawa = (() => {
       twin = null;
       keepLast(0);
     };
-    const expectedFor = (word) => frozen ?? word;
+    const expectedFor = (word) => {
+      if (passageHold && frozen && nearWord(frozen, word)) frozen = null;
+      return frozen ?? word;
+    };
     const expectedWhileLost = () => frozen ?? steady;
     const near = (m, offset) => {
       if (boundedAt(offset) && lastWord(m) > bounds.to) return false;
@@ -2762,9 +2824,9 @@ var Tilawa = (() => {
       const span = longestSpanAt(allSpans, destWi);
       if (span) {
         const dest = span.starts.find((st) => destWi >= st && destWi < st + span.length);
-        const home = span.starts.find((st) => fromWi >= st && fromWi < st + span.length);
-        if (dest !== void 0 && home !== void 0 && dest !== home) {
-          excursion = { home, dest, length: span.length, entry: Math.max(0, Math.min(span.length - 1, at - dest)), phones: "", trimmed: false };
+        const home2 = span.starts.find((st) => fromWi >= st && fromWi < st + span.length);
+        if (dest !== void 0 && home2 !== void 0 && dest !== home2) {
+          excursion = { home: home2, dest, length: span.length, entry: Math.max(0, Math.min(span.length - 1, at - dest)), phones: "", trimmed: false };
           return;
         }
       }
@@ -2897,6 +2959,36 @@ var Tilawa = (() => {
         startLocal({ offset: dest.end, length: 0, cost: 0, per: 0, votes: 0, path: [] });
       }
       return emit(event, (from) => quietTrace(from, "locked"));
+    };
+    const comeBack = (ph) => {
+      const to = home ?? frozen;
+      if (!passageHold || !to) return returning = null;
+      if (!returning || refOrder(returning.to, to) !== 0) returning = { to, search: createReturnSearch(index, wordOf(to)), heard: [] };
+      returning.heard.push(ph);
+      if (returning.heard.length > WINDOW) returning.heard.shift();
+      const back = returning.search.step(ph.p, local ? local.position().stepCost : STRAY_COST);
+      if (!back || back.heard > returning.heard.length) return null;
+      const run = returning.heard.slice(-back.heard);
+      const text = run.map((h) => h.p).join("");
+      const a = fitAt(back.offset, text);
+      if (!a || a.start !== back.offset || a.per > maxPer) return null;
+      const heardAt = (j) => run[j];
+      const m = { offset: a.start, length: a.end - a.start, cost: a.cost, per: a.per, votes: 0, path: a.path };
+      const end = ref(lockWord(m, heardAt));
+      const cost = m.cost / UNIT / text.length;
+      const confidence = Math.max(0, 1 - m.per / maxPer) * Math.max(0, 1 - cost / maxCost);
+      home = frozen = returning = excursion = null;
+      forget();
+      startLocal(m, heardAt);
+      return emitMatch({
+        type: "position",
+        v: EVENT_SCHEMA_VERSION,
+        timeMs: lastFrame * (frameMs ?? 0),
+        referenceVersion: index.version,
+        expected: end,
+        observed: [{ word: end, span: { start: ref(firstWord(m)), end }, confidence, cost, per: m.per }],
+        state: "locked"
+      }, (from) => quietTrace(from, "locked"), m);
     };
     const opensAyah = (wi) => spoken(ayahStartOf(wi)) === wi;
     const consonantsOf2 = (wi) => {
@@ -3041,6 +3133,11 @@ var Tilawa = (() => {
           }
         }
         if (!local) {
+          const back2 = comeBack(ph);
+          if (back2) {
+            events.push(back2);
+            continue;
+          }
           const heardPhrase2 = hear(ph.p, null, NaN);
           if (heardPhrase2) {
             forget();
@@ -3055,6 +3152,11 @@ var Tilawa = (() => {
         }
         const before = local.save();
         local.step(ph.p);
+        const back = comeBack(ph);
+        if (back) {
+          events.push(back);
+          continue;
+        }
         if (consonantConfirm || rivalHold) {
           const w = index.wordAt(Math.max(0, local.position().offset - 1));
           wordHeard = w === wordHeard.word ? { word: w, heard: wordHeard.heard + ph.p } : { word: w, heard: ph.p };
@@ -3523,6 +3625,9 @@ var Tilawa = (() => {
       return events.map((event) => event.type === "position" ? { ...event, audioMs } : event);
     };
     return {
+      awaitReturn(word) {
+        home = word;
+      },
       push: (evidence) => stamp(pushPhonemes(evidence)),
       end: () => stamp(endTake())
     };
@@ -6865,6 +6970,128 @@ var Tilawa = (() => {
     };
   }
 
+  // src/engine/passage-hold.ts
+  var ARM_WORDS = 8;
+  var STEP_WORDS = 1;
+  var AWAY_WORDS = 3;
+  var LEAD_AYAHS2 = 2;
+  var HEARD_MAX = 600;
+  var SAID_COST = 0.5;
+  var SKIPPED_COST = 0.25;
+  function createPassageHold(index, passage) {
+    const { words } = index;
+    const key = (w) => `${w.surah}:${w.ayah}:${w.word}`;
+    const at = new Map(words.map((w, i) => [key(w), i]));
+    const indexOf = (w) => at.get(key(w)) ?? -1;
+    const spokenBetween = (from, to) => {
+      let n = 0;
+      for (let i = from; i < to; i++) if (words[i].end > words[i].start) n++;
+      return n;
+    };
+    const ref = (i) => ({ surah: words[i].surah, ayah: words[i].ayah, word: words[i].word });
+    const last = indexOf(passage.to);
+    let first = indexOf(passage.from);
+    for (let ayahs = 0; first > 0; first--) {
+      const before = words[first - 1];
+      if (before.surah !== words[first].surah) break;
+      if (before.ayah !== words[first].ayah && ayahs++ === LEAD_AYAHS2) break;
+    }
+    let furthest = -1;
+    let shown = null;
+    let away = null;
+    const strays = [];
+    const dropped = /* @__PURE__ */ new Set();
+    let heard = "";
+    const said = (from, to, landed) => {
+      const ref2 = index.phonemes.slice(words[from].start, words[to].start);
+      const obs = heard.slice(0, Math.max(0, heard.length - landed));
+      if (!ref2.length || obs.length < ref2.length * SAID_COST) return false;
+      const skippedTo = Math.min(to, ...strays.filter((s) => s.from > from && spokenBetween(s.from, s.to + 1) >= AWAY_WORDS).map((s) => s.from));
+      const unread = words[skippedTo].start - words[from].start;
+      let row = new Float64Array(obs.length + 1);
+      for (let i = 1; i <= ref2.length; i++) {
+        const next = new Float64Array(obs.length + 1);
+        next[0] = row[0] + deletionCost(ref2, i - 1);
+        for (let j = 1; j <= obs.length; j++) {
+          next[j] = Math.min(row[j - 1] + subCost(ref2[i - 1], obs[j - 1]), row[j] + deletionCost(ref2, i - 1), next[j - 1] + insertionCost(ref2, i, obs[j - 1]));
+        }
+        row = next;
+        if (i === unread && skippedTo < to && Math.min(...row) / UNIT / i > SKIPPED_COST) return false;
+      }
+      return row[obs.length] / UNIT / ref2.length < SAID_COST;
+    };
+    const follows = (start, word) => {
+      if (word < first) return false;
+      if (word <= furthest || spokenBetween(furthest + 1, start) <= STEP_WORDS) return true;
+      if (away && start === away.from) return false;
+      return said(furthest + 1, start, words[word].end - words[start].start);
+    };
+    const position = (e) => {
+      const candidate = e.observed[0];
+      if (e.state !== "locked" || !candidate) return away ? null : e;
+      const word = indexOf(candidate.word);
+      const start = indexOf(candidate.span.start);
+      if (furthest < 0) {
+        if (start >= first && word <= last && spokenBetween(start, word + 1) >= ARM_WORDS) {
+          furthest = word;
+          heard = "";
+        }
+        shown = e;
+        return e;
+      }
+      if (furthest >= last || follows(start, word)) {
+        if (word > furthest) {
+          furthest = word;
+          heard = "";
+        }
+        for (let i = strays.length - 1; i >= 0; i--) if (word >= strays[i].from && word <= strays[i].to) strays.splice(i, 1);
+        away = null;
+        shown = e;
+        return e;
+      }
+      if (away && start === away.from) away.to = Math.max(away.to, word);
+      else strays.push(away = { from: start, to: word });
+      if (shown.away || spokenBetween(start, word + 1) < AWAY_WORDS) return null;
+      const { withdrawn: _, previousWordSupport: __, hold: ___, relocated: ____, ...held } = shown;
+      const event = { ...held, timeMs: e.timeMs, speechMs: e.speechMs, freeRun: true, away: candidate.word };
+      const trusted = e.expected ? indexOf(e.expected) : -1;
+      const at2 = indexOf(held.observed[0].word);
+      if (trusted >= indexOf(held.observed[0].span.start) && trusted < at2) {
+        const { support: _____, ...observed } = held.observed[0];
+        const word2 = ref(trusted);
+        event.observed = [{ ...observed, word: word2, span: { ...observed.span, end: word2 } }];
+        event.expected = word2;
+        event.withdrawn = [];
+        for (let i = trusted + 1; i <= at2; i++) event.withdrawn.push(ref(i));
+        furthest = trusted;
+      }
+      return shown = event;
+    };
+    return {
+      hear(phonemes) {
+        for (const ph of phonemes) heard += ph.p;
+        if (heard.length > HEARD_MAX) heard = heard.slice(-HEARD_MAX);
+      },
+      show(events) {
+        const out = [];
+        for (const e of events) {
+          if (e.type === "position") {
+            const p = position(e);
+            if (p?.away && out.at(-1)?.type === "position" && out.at(-1).state === "lost") out.pop();
+            if (p) out.push(p);
+          } else if (e.type !== "checker" || !stray(e)) out.push(e);
+        }
+        return out;
+      },
+      home: () => away ? shown.observed[0].word : null
+    };
+    function stray(e) {
+      const word = indexOf(e.location);
+      if (strays.some((s) => word >= s.from && word <= s.to + ARM_WORDS)) dropped.add(e.id);
+      return dropped.has(e.id);
+    }
+  }
+
   // src/engine/v6-gate.ts
   var sigmoid = (x) => x >= 0 ? 1 / (1 + Math.exp(-x)) : Math.exp(x) / (1 + Math.exp(x));
   function defaultV6GateConfig() {
@@ -8430,7 +8657,7 @@ var Tilawa = (() => {
               verifierEditRatio: editRatio,
               declaredMode: span.declaredMode
             };
-            pushIfEmit(findings, includePass, span.kind, span.wi, "shadda", features, gateCfg, observedTokens);
+            pushIfEmit(findings, includePass, span.kind, span.wi, "shadda", features, gateCfg, midObsTokens);
           }
           if (hasNasal) {
             const holdDurationRatio = Math.min(2, sumNasal / 10);
@@ -8445,7 +8672,7 @@ var Tilawa = (() => {
               verifierEditRatio: editRatio,
               declaredMode: span.declaredMode
             };
-            pushIfEmit(findings, includePass, span.kind, span.wi, "ghunna", features, gateCfg, observedTokens);
+            pushIfEmit(findings, includePass, span.kind, span.wi, "ghunna", features, gateCfg, midObsTokens);
           }
           if (maxMaddClass > 0) {
             const minFrames = maxMaddClass === 4 ? 24 : maxMaddClass === 3 ? 18 : 10;
@@ -8474,7 +8701,7 @@ var Tilawa = (() => {
               verifierEditRatio: editRatio,
               declaredMode: span.declaredMode
             };
-            pushIfEmit(findings, includePass, span.kind, span.wi, "madd_natural", features, gateCfg, observedTokens);
+            pushIfEmit(findings, includePass, span.kind, span.wi, "madd_natural", features, gateCfg, midObsTokens);
           }
         }
         return findings;
@@ -9703,79 +9930,73 @@ var Tilawa = (() => {
     });
   };
   var melBank = makeMelBank(SAMPLE_RATE / 2 - 400);
-  var cos = Float64Array.from({ length: NFFT / 2 }, (_, k) => Math.cos(-2 * Math.PI * k / NFFT));
-  var sin = Float64Array.from({ length: NFFT / 2 }, (_, k) => Math.sin(-2 * Math.PI * k / NFFT));
-  var reversed = Uint16Array.from({ length: NFFT }, (_, i) => {
+  var HALF = NFFT / 2;
+  var cos = Float64Array.from({ length: NFFT }, (_, k) => Math.cos(2 * Math.PI * k / NFFT));
+  var sin = Float64Array.from({ length: NFFT }, (_, k) => Math.sin(2 * Math.PI * k / NFFT));
+  var reversed = Uint8Array.from({ length: HALF }, (_, i) => {
     let r = 0;
-    for (let b = 1, x = i; b < NFFT; b <<= 1, x >>= 1) r = r << 1 | x & 1;
+    for (let q = 1, x = i; q < HALF; q <<= 2, x >>= 2) r = r << 2 | x & 3;
     return r;
   });
-  function fft(re, im) {
-    for (let i = 0; i < NFFT; i++) {
-      const j = reversed[i];
-      if (i < j) {
-        const r = re[i];
-        re[i] = re[j];
-        re[j] = r;
-      }
+  function powerSpectrum(x, re, im, power) {
+    for (let a = 0; a < HALF; a += 4) {
+      const p = reversed[a] * 2;
+      const ar = x[p], ai = x[p + 1];
+      const br = x[p + 128], bi = x[p + 129];
+      const cr = x[p + 256], ci = x[p + 257];
+      const dr = x[p + 384], di = x[p + 385];
+      const sr = ar + cr, si = ai + ci, tr = ar - cr, ti = ai - ci;
+      const ur = br + dr, ui = bi + di, vr = br - dr, vi = bi - di;
+      re[a] = sr + ur;
+      im[a] = si + ui;
+      re[a + 1] = tr + vi;
+      im[a + 1] = ti - vr;
+      re[a + 2] = sr - ur;
+      im[a + 2] = si - ui;
+      re[a + 3] = tr - vi;
+      im[a + 3] = ti + vr;
     }
-    for (let a = 0; a < NFFT; a += 2) {
-      const xr = re[a + 1];
-      re[a + 1] = re[a] - xr;
-      re[a] += xr;
-    }
-    {
-      const wr = cos[NFFT / 4];
-      const wi = sin[NFFT / 4];
-      for (let a = 0; a < NFFT; a += 4) {
-        const b = a + 2;
-        const xr = re[b];
-        re[b] = re[a] - xr;
-        re[a] += xr;
-        const c = a + 1, e = a + 3;
-        const yr = re[e] * wr;
-        const yi = re[e] * wi;
-        re[e] = re[c] - yr;
-        im[e] = -yi;
-        re[c] += yr;
-        im[c] = yi;
-      }
-    }
-    for (let len = 8; len < NFFT; len <<= 1) {
-      const half2 = len >> 1;
-      const stride = NFFT / len;
-      for (let a = 0; a < NFFT; a += len) {
-        const b = a + half2;
-        const xr = re[b];
-        const xi = im[b];
-        re[b] = re[a] - xr;
-        im[b] = im[a] - xi;
-        re[a] += xr;
-        im[a] += xi;
-      }
-      for (let k = 1; k < half2; k++) {
-        const wr = cos[k * stride];
-        const wi = sin[k * stride];
-        for (let a = k; a < NFFT; a += len) {
-          const b = a + half2;
-          const xr = re[b] * wr - im[b] * wi;
-          const xi = re[b] * wi + im[b] * wr;
-          re[b] = re[a] - xr;
-          im[b] = im[a] - xi;
-          re[a] += xr;
-          im[a] += xi;
+    for (let q = 4; q < HALF; q <<= 2) {
+      const stride = NFFT / (4 * q);
+      for (let k = 0; k < q; k++) {
+        const c1 = cos[k * stride], s1 = sin[k * stride];
+        const c2 = cos[2 * k * stride], s2 = sin[2 * k * stride];
+        const c3 = cos[3 * k * stride], s3 = sin[3 * k * stride];
+        for (let a = k; a < HALF; a += 4 * q) {
+          const b = a + q, c = b + q, d = c + q;
+          let r = re[b], i = im[b];
+          const br = r * c1 + i * s1, bi = i * c1 - r * s1;
+          r = re[c];
+          i = im[c];
+          const cr = r * c2 + i * s2, ci = i * c2 - r * s2;
+          r = re[d];
+          i = im[d];
+          const dr = r * c3 + i * s3, di = i * c3 - r * s3;
+          r = re[a];
+          i = im[a];
+          const sr = r + cr, si = i + ci, tr = r - cr, ti = i - ci;
+          const ur = br + dr, ui = bi + di, vr = br - dr, vi = bi - di;
+          re[a] = sr + ur;
+          im[a] = si + ui;
+          re[b] = tr + vi;
+          im[b] = ti - vr;
+          re[c] = sr - ur;
+          im[c] = si - ui;
+          re[d] = tr - vi;
+          im[d] = ti + vr;
         }
       }
     }
-    const half = NFFT >> 1;
-    re[0] += re[half];
-    im[0] += im[half];
-    for (let a = 1; a < half; a++) {
-      const b = a + half;
-      const wr = cos[a];
-      const wi = sin[a];
-      re[a] += re[b] * wr - im[b] * wi;
-      im[a] += re[b] * wi + im[b] * wr;
+    power[0] = (re[0] + im[0]) ** 2;
+    for (let k = 1, j = HALF - 1; k <= j; k++, j--) {
+      const ar = re[k], ai = im[k], br = re[j], bi = im[j];
+      const er = (ar + br) / 2, ei = (ai - bi) / 2;
+      const or = (ai + bi) / 2, oi = (br - ar) / 2;
+      const c = cos[k], s = sin[k];
+      const tr = or * c + oi * s, ti = oi * c - or * s;
+      const pr = er + tr, pi = ei + ti, mr = er - tr, mi = ei - ti;
+      power[k] = pr * pr + pi * pi;
+      power[j] = mr * mr + mi * mi;
     }
   }
   var Fbank = class {
@@ -9795,8 +10016,11 @@ var Tilawa = (() => {
       this.flat = { starts, ends, weights };
     }
     pending = new Float32Array(0);
-    re = new Float64Array(NFFT);
-    im = new Float64Array(NFFT);
+    /** The FFT's input. Samples WIN to NFFT - 1 are always zero. */
+    x = new Float64Array(NFFT);
+    re = new Float64Array(HALF);
+    im = new Float64Array(HALF);
+    power = new Float64Array(HALF);
     /** Accepts 16 kHz float samples in [-1, 1]; returns every newly complete frame. */
     push(samples) {
       const buf = new Float32Array(this.pending.length + samples.length);
@@ -9806,23 +10030,22 @@ var Tilawa = (() => {
       const out = [];
       let off = 0;
       for (; off + WIN <= buf.length; off += HOP) {
-        re.fill(0, WIN);
-        im.fill(0);
+        const { x, power } = this;
         let mean = 0;
         for (let i = 0; i < WIN; i++) mean += buf[off + i];
         mean /= WIN;
         let prev = buf[off] - mean;
         for (let i = 0; i < WIN; i++) {
-          const x = buf[off + i] - mean;
-          re[i] = (x - 0.97 * prev) * povey[i];
-          prev = x;
+          const s = buf[off + i] - mean;
+          x[i] = (s - 0.97 * prev) * povey[i];
+          prev = s;
         }
-        fft(re, im);
+        powerSpectrum(x, re, im, power);
         const frame = new Float32Array(MELS);
         const { starts, ends, weights } = this.flat;
         for (let m = 0, w = 0; m < MELS; m++) {
           let e = 0;
-          for (let k = starts[m], end = ends[m]; k < end; k++, w++) e += weights[w] * (re[k] * re[k] + im[k] * im[k]);
+          for (let k = starts[m], end = ends[m]; k < end; k++, w++) e += weights[w] * power[k];
           frame[m] = Math.log(Math.max(e, EPS));
         }
         out.push(frame);
@@ -11233,6 +11456,8 @@ var Tilawa = (() => {
       },
       ...passage && { passage }
     });
+    const hold = passage && policy.refinements?.passageHold !== false ? createPassageHold(index, passage) : null;
+    const shownMistakes = () => hold ? hold.show(checker.mistakes()) : checker.mistakes();
     const subscribers = /* @__PURE__ */ new Set();
     const pf = new PosteriorFrames(streamManifest.vocabSize);
     let vad20Buf = new Float32Array(3e3);
@@ -11285,6 +11510,10 @@ var Tilawa = (() => {
       }
     };
     const emit = (events) => {
+      if (hold) {
+        events = hold.show(events);
+        tracker.awaitReturn(hold.home());
+      }
       const audioMs = pf.endFrame * streamManifest.frameMs;
       if (usedAudio && audioMs > 0) {
         events = events.map((e) => e.type === "position" ? { ...e, audioMs } : e);
@@ -11313,6 +11542,7 @@ var Tilawa = (() => {
       }
       const te = tracker.push(trackerInput(ev));
       const ce = checker.push(ev, te);
+      hold?.hear(ev.phonemes);
       const out = [...te, ...ce];
       const wasEmpty = rawTimeline.length === 0;
       for (const e of te) {
@@ -11627,7 +11857,7 @@ var Tilawa = (() => {
         emitted.push(...emit(teEnd));
         if (!verifier) {
           emitted.push(...emit(ceEnd));
-          finalMistakes = checker.mistakes();
+          finalMistakes = shownMistakes();
           return emitted;
         }
         const nonConfirmedEnd = [];
@@ -11650,7 +11880,7 @@ var Tilawa = (() => {
         if (usedAudio) throw new Error("Cannot call endEvidence() after pushAudio(); use await session.end() for acoustic verification");
         const te = tracker.end();
         const ce = checker.end(te);
-        finalMistakes = checker.mistakes();
+        finalMistakes = shownMistakes();
         return emit([...te, ...ce]);
       },
       mistakes: () => finalMistakes,
