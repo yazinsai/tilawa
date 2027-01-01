@@ -162,6 +162,19 @@ describe("edges of a slip", () => {
       expect(r.positions.at(-1)!.e.away).toBeUndefined();
     });
 
+    it(`a slip that opens with the passage's next word (chunks of ${chunk})`, () => {
+      const r = recite([18, 1, 5], [upTo([18, 1, 5], 5, 15), [2, 160, 162]], chunk);
+      expect(r.shown.filter((w) => w.surah !== 18)).toEqual([]);
+    });
+
+    it(`a return to the passage's last word alone, the Quran's too (chunks of ${chunk})`, () => {
+      for (const [passage, ayah, word, stray] of [[[112, 1, 4], 4, 4, [67, 2, 2]], [[114, 1, 6], 6, 2, [18, 60, 60]]] as [Ayahs, number, number, Ayahs][]) {
+        const r = recite(passage, [upTo(passage, ayah, word), stray, rest(passage, ayah, word)], chunk);
+        expect(r.positions.at(-1)!.e.away).toBeUndefined();
+        expect(r.shown.at(-1)).toMatchObject(lastOf(passage));
+      }
+    });
+
     it(`every word shown past the place left is withdrawn (chunks of ${chunk})`, () => {
       const r = recite([20, 24, 25], [upTo([20, 24, 25], 25, 3), [18, 60, 60]], chunk);
       const left = r.aways[0].e;

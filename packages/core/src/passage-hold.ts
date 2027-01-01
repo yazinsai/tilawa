@@ -138,11 +138,13 @@ export function createPassageHold(index: ReferenceIndex, passage: { from: WordRe
    */
   const leftAt = (start: number, word: number): number => {
     const at = indexOf(shown!.observed[0].word);
-    const landing = index.phonemes.slice(words[start].start, words[word].end);
+    // A landing can be found from its second word on.
+    const opens = start > 0 && words[start - 1].ayah === words[start].ayah && words[start - 1].surah === words[start].surah ? start - 1 : start;
+    const landing = index.phonemes.slice(words[opens].start, words[word].end);
     const obs = heard.slice(Math.max(0, lit - TAIL), now);
     // after[j]: what is left from obs[j] on, read from the start of a landing word. Its first ones can be the
     // reader's last words, misheard.
-    const opens = new Set(words.slice(start, word + 1).map((w) => w.start - words[start].start));
+    const starts = new Set(words.slice(opens, word + 1).map((w) => w.start - words[opens].start));
     const after = new Float64Array(obs.length + 1).fill(Infinity);
     after[obs.length] = 0;
     let next = new Float64Array(obs.length + 1);
@@ -153,7 +155,7 @@ export function createPassageHold(index: ReferenceIndex, passage: { from: WordRe
         for (let j = obs.length - 1; j >= 0; j--) row[j] = Math.min(next[j + 1] + subCost(landing[i], obs[j]), next[j] + UNIT, row[j + 1] + UNIT);
         next = row;
       }
-      if (opens.has(i)) for (let j = 0; j < obs.length; j++) after[j] = Math.min(after[j], next[j]);
+      if (starts.has(i)) for (let j = 0; j < obs.length; j++) after[j] = Math.min(after[j], next[j]);
     }
     for (let j = obs.length - 1; j >= 0; j--) after[j] = Math.min(after[j], after[j + 1] + BETWEEN_COST * UNIT);
     let from = Math.min(at, furthest);
@@ -305,7 +307,8 @@ export function createPassageHold(index: ReferenceIndex, passage: { from: WordRe
     const twin = twinOf(start, word, jumped ? left : indexOf(shown!.observed[0].word));
     if (twin?.sure) {
       const at = ref(twin.word);
-      return follow({ ...e, expected: at, observed: [{ ...candidate, word: at, span: { start: ref(twin.start), end: at } }] }, start, twin.word);
+      const { previousWordSupport: _, ...rest } = e;
+      return follow({ ...rest, expected: at, observed: [{ ...candidate, word: at, span: { start: ref(twin.start), end: at } }] }, start, twin.word);
     }
     if (jumped) {
       // The opening only resembled the passage's: the place was never sure.

@@ -10,6 +10,7 @@ const MIN_HEARD = 8;
 const MAX_COST = 0.25;
 /** Or the last words of the passage, when they are all that is left to read and fewer, read exactly. */
 const MIN_LAST = 4;
+const LAST_LEAD = 2;
 /** And it must fit them better than the place the reader strayed to, by this many plain edits. */
 const MIN_LEAD = 2.5;
 
@@ -80,8 +81,8 @@ export function createReturnSearch(index: ReferenceIndex, home: number, last = -
         next[k] = best;
         const s = best as State | null;
         // Ayahs in a row can open alike: they go on from the place left before they repeat.
-        const enough = s && (s.heard >= MIN_HEARD || (at === rest?.to && s.offset === rest.from && s.cost === 0 && s.heard >= MIN_LAST));
-        if (s && enough && gain(s) >= 0 && s.stray - s.cost / UNIT >= MIN_LEAD && (!found || gain(s) >= gain(found))) found = s;
+        const ending = s && at === rest?.to && s.offset === rest.from && s.cost === 0 && s.heard >= MIN_LAST;
+        if (s && (ending || s.heard >= MIN_HEARD) && gain(s) >= 0 && s.stray - s.cost / UNIT >= (ending ? LAST_LEAD : MIN_LEAD) && (!found || gain(s) >= gain(found))) found = s;
       }
       row = next;
       return found && { offset: found.offset, heard: found.heard };
