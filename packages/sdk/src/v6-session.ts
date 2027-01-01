@@ -22,6 +22,7 @@ import {
   buildPosteriorFrames,
   confusionClass,
   createChecker,
+  createPassageHold,
   createTracker,
   defaultV6GateConfig,
   fillSpokenGapsCtc,
@@ -1549,6 +1550,11 @@ export function createV6Session(opts: CreateV6SessionOptions): Session {
     ...(passage && { passage }),
   });
 
+  // The tracker and the checker follow the speech; what is shown stays with the reader's passage.
+  const hold = passage && policy.refinements?.passageHold !== false ? createPassageHold(index, passage) : null;
+
+  const shownMistakes = () => (hold ? (hold.show(checker.mistakes()) as CheckerEvent[]) : checker.mistakes());
+
   const subscribers = new Set<(e: EngineEvent) => void>();
   // Incremental O(1)-amortized buffers (eliminates O(N^2) chunk re-merging on every pushAudio!).
   const pf = new PosteriorFrames(streamManifest.vocabSize);
@@ -1606,6 +1612,10 @@ export function createV6Session(opts: CreateV6SessionOptions): Session {
   };
 
   const emit = (events: EngineEvent[]) => {
+    if (hold) {
+      events = hold.show(events);
+      tracker.awaitReturn(hold.home());
+    }
     // The v6 listener provides finalized posterior rows, even during silence. Date the emitted
     // position with that watermark without changing the evidence used for tracker acquisition.
     const audioMs = pf.endFrame * streamManifest.frameMs;
@@ -1637,6 +1647,7 @@ export function createV6Session(opts: CreateV6SessionOptions): Session {
     }
     const te = tracker.push(trackerInput(ev));
     const ce = checker.push(ev, te);
+    hold?.hear(ev.phonemes);
     const out = [...te, ...ce];
     const wasEmpty = rawTimeline.length === 0;
     for (const e of te) {
@@ -1989,7 +2000,7 @@ export function createV6Session(opts: CreateV6SessionOptions): Session {
 
         if (!verifier) {
           emitted.push(...emit(ceEnd));
-          finalMistakes = checker.mistakes();
+          finalMistakes = shownMistakes();
           return emitted;
         }
 
@@ -2015,7 +2026,7 @@ export function createV6Session(opts: CreateV6SessionOptions): Session {
       if (usedAudio) throw new Error("Cannot call endEvidence() after pushAudio(); use await session.end() for acoustic verification");
       const te = tracker.end();
       const ce = checker.end(te);
-      finalMistakes = checker.mistakes();
+      finalMistakes = shownMistakes();
       return emit([...te, ...ce]);
     },
     mistakes: () => finalMistakes,
