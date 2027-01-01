@@ -631,8 +631,9 @@ var Tilawa = (() => {
   var AHEAD_WORDS = 2;
   var MIN_HEARD = 8;
   var MAX_COST = 0.25;
+  var MIN_LAST = 4;
   var MIN_LEAD = 2.5;
-  function createReturnSearch(index, home) {
+  function createReturnSearch(index, home, last = -1) {
     const { words, phonemes: ref } = index;
     const opens = (i2) => i2 === 0 || words[i2].ayah !== words[i2 - 1].ayah || words[i2].surah !== words[i2 - 1].surah;
     const starts = /* @__PURE__ */ new Set();
@@ -650,12 +651,15 @@ var Tilawa = (() => {
       starts.add(words[ahead].start);
       n++;
     }
+    let next = home + 1;
+    while (next < last && words[next].end === words[next].start) next++;
+    const rest = next <= last ? { from: words[next].start, to: words[last].end } : null;
     const hi = Math.min(ref.length, words[ahead].end + 48);
     const gain = (s) => s.heard * MAX_COST * UNIT - s.cost;
     let row = new Array(hi - lo + 1).fill(null);
     return {
       step(p, strayCost) {
-        const next = new Array(row.length).fill(null);
+        const next2 = new Array(row.length).fill(null);
         let found = null;
         for (let k = 0; k < row.length; k++) {
           const at = lo + k;
@@ -669,13 +673,14 @@ var Tilawa = (() => {
             const sub = subCost(ref[at - 1], p);
             if (row[k - 1]) offer(row[k - 1], sub, 1);
             if (starts.has(at - 1)) offer({ cost: 0, heard: 0, stray: 0, offset: at - 1 }, sub, 1);
-            if (next[k - 1]) offer(next[k - 1], deletionCost(ref, at - 1), 0);
+            if (next2[k - 1]) offer(next2[k - 1], deletionCost(ref, at - 1), 0);
           }
-          next[k] = best;
+          next2[k] = best;
           const s = best;
-          if (s && s.heard >= MIN_HEARD && gain(s) >= 0 && s.stray - s.cost / UNIT >= MIN_LEAD && (!found || gain(s) > gain(found))) found = s;
+          const enough = s && (s.heard >= MIN_HEARD || at === rest?.to && s.offset === rest.from && s.cost === 0 && s.heard >= MIN_LAST);
+          if (s && enough && gain(s) >= 0 && s.stray - s.cost / UNIT >= MIN_LEAD && (!found || gain(s) >= gain(found))) found = s;
         }
-        row = next;
+        row = next2;
         return found && { offset: found.offset, heard: found.heard };
       }
     };
@@ -2963,7 +2968,7 @@ var Tilawa = (() => {
     const comeBack = (ph) => {
       const to = home ?? frozen;
       if (!passageHold || !to) return returning = null;
-      if (!returning || refOrder(returning.to, to) !== 0) returning = { to, search: createReturnSearch(index, wordOf(to)), heard: [] };
+      if (!returning || refOrder(returning.to, to) !== 0) returning = { to, search: createReturnSearch(index, wordOf(to), passage.to), heard: [] };
       returning.heard.push(ph);
       if (returning.heard.length > WINDOW) returning.heard.shift();
       const back = returning.search.step(ph.p, local ? local.position().stepCost : STRAY_COST);
@@ -6972,12 +6977,21 @@ var Tilawa = (() => {
 
   // src/engine/passage-hold.ts
   var ARM_WORDS = 8;
+  var OPENING_WORDS = 3;
   var STEP_WORDS = 1;
   var AWAY_WORDS = 3;
   var LEAD_AYAHS2 = 2;
   var HEARD_MAX = 600;
+  var TAIL = 60;
+  var TAIL_WORDS = 16;
+  var BETWEEN_COST = 0.75;
+  var LEAD_SHARE = 0.4;
+  var MIN_LEAD2 = 2;
+  var MAX_LEAD = 5;
   var SAID_COST = 0.5;
   var SKIPPED_COST = 0.25;
+  var TWIN_HEARD = 6;
+  var TWIN_WORDS = 12;
   function createPassageHold(index, passage) {
     const { words } = index;
     const key = (w) => `${w.surah}:${w.ayah}:${w.word}`;
@@ -6990,24 +7004,36 @@ var Tilawa = (() => {
     };
     const ref = (i) => ({ surah: words[i].surah, ayah: words[i].ayah, word: words[i].word });
     const last = indexOf(passage.to);
-    let first = indexOf(passage.from);
+    const opening = indexOf(passage.from);
+    let first = opening;
     for (let ayahs = 0; first > 0; first--) {
       const before = words[first - 1];
       if (before.surah !== words[first].surah) break;
       if (before.ayah !== words[first].ayah && ayahs++ === LEAD_AYAHS2) break;
     }
+    const openingWords = Math.min(OPENING_WORDS, spokenBetween(opening, last + 1));
     let furthest = -1;
+    let sureFrom = -1;
+    let done = false;
     let shown = null;
+    let run = -1;
+    let unread = [];
     let away = null;
-    const strays = [];
+    let strays = [];
     const dropped = /* @__PURE__ */ new Set();
     let heard = "";
+    let since = 0;
+    let lit = 0;
+    let times = [];
+    let now = 0;
+    let settled = null;
     const said = (from, to, landed) => {
       const ref2 = index.phonemes.slice(words[from].start, words[to].start);
-      const obs = heard.slice(0, Math.max(0, heard.length - landed));
+      const obs = heard.slice(since, Math.max(since, now - landed));
       if (!ref2.length || obs.length < ref2.length * SAID_COST) return false;
-      const skippedTo = Math.min(to, ...strays.filter((s) => s.from > from && spokenBetween(s.from, s.to + 1) >= AWAY_WORDS).map((s) => s.from));
-      const unread = words[skippedTo].start - words[from].start;
+      let skippedTo = to;
+      for (const s of strays) if (s.from > from && s.from < skippedTo && spokenBetween(s.from, s.to + 1) >= AWAY_WORDS) skippedTo = s.from;
+      const unread2 = words[skippedTo].start - words[from].start;
       let row = new Float64Array(obs.length + 1);
       for (let i = 1; i <= ref2.length; i++) {
         const next = new Float64Array(obs.length + 1);
@@ -7016,61 +7042,188 @@ var Tilawa = (() => {
           next[j] = Math.min(row[j - 1] + subCost(ref2[i - 1], obs[j - 1]), row[j] + deletionCost(ref2, i - 1), next[j - 1] + insertionCost(ref2, i, obs[j - 1]));
         }
         row = next;
-        if (i === unread && skippedTo < to && Math.min(...row) / UNIT / i > SKIPPED_COST) return false;
+        if (i === unread2 && skippedTo < to && Math.min(...row) / UNIT / i > SKIPPED_COST) return false;
       }
       return row[obs.length] / UNIT / ref2.length < SAID_COST;
     };
-    const follows = (start, word) => {
+    const leftAt = (start, word) => {
+      const at2 = indexOf(shown.observed[0].word);
+      const landing = index.phonemes.slice(words[start].start, words[word].end);
+      const obs = heard.slice(Math.max(0, lit - TAIL), now);
+      const opens = new Set(words.slice(start, word + 1).map((w) => w.start - words[start].start));
+      const after = new Float64Array(obs.length + 1).fill(Infinity);
+      after[obs.length] = 0;
+      let next = new Float64Array(obs.length + 1);
+      for (let j = obs.length - 1; j >= 0; j--) next[j] = next[j + 1] + UNIT;
+      for (let i = landing.length; i >= 0; i--) {
+        if (i < landing.length) {
+          const row2 = new Float64Array(obs.length + 1);
+          for (let j = obs.length - 1; j >= 0; j--) row2[j] = Math.min(next[j + 1] + subCost(landing[i], obs[j]), next[j] + UNIT, row2[j + 1] + UNIT);
+          next = row2;
+        }
+        if (opens.has(i)) for (let j = 0; j < obs.length; j++) after[j] = Math.min(after[j], next[j]);
+      }
+      for (let j = obs.length - 1; j >= 0; j--) after[j] = Math.min(after[j], after[j + 1] + BETWEEN_COST * UNIT);
+      let from = Math.min(at2, furthest);
+      for (let n = 0; n < TAIL_WORDS && from > 0; from--) if (words[from].end > words[from].start) n++;
+      const lo = words[from].start;
+      const to = Math.max(at2, furthest);
+      const text = index.phonemes.slice(lo, words[to].end);
+      let row = new Float64Array(text.length + 1);
+      const cost = new Float64Array(text.length + 1).fill(Infinity);
+      for (let j = 0; ; j++) {
+        for (let i = 0; i <= text.length; i++) cost[i] = Math.min(cost[i], row[i] + after[j]);
+        if (j === obs.length) break;
+        const then = new Float64Array(text.length + 1);
+        then[0] = row[0] + UNIT;
+        for (let i = 1; i <= text.length; i++) then[i] = Math.min(row[i - 1] + subCost(text[i - 1], obs[j]), row[i] + insertionCost(text, i, obs[j]), then[i - 1] + deletionCost(text, i - 1));
+        row = then;
+      }
+      const upTo = (w) => {
+        const end = w < to ? words[w + 1].end - 1 : words[w].end;
+        let best2 = Infinity;
+        for (let i = words[w].end; i <= end; i++) best2 = Math.min(best2, cost[i - lo]);
+        return best2;
+      };
+      let best = at2;
+      const shownCost = upTo(at2);
+      let least = Infinity;
+      for (let w = from; w <= to; w++) {
+        if (w === at2 || words[w].end === words[w].start) continue;
+        const c = upTo(w);
+        const lead = Math.min(MAX_LEAD, Math.max(MIN_LEAD2, LEAD_SHARE * (words[at2].end - words[w].end)));
+        if (c <= shownCost - lead * UNIT && c <= least) [best, least] = [w, c];
+      }
+      return best;
+    };
+    const follows = (start, word, left) => {
       if (word < first) return false;
-      if (word <= furthest || spokenBetween(furthest + 1, start) <= STEP_WORDS) return true;
+      if (word <= furthest) return true;
+      if (spokenBetween(furthest + 1, start) <= STEP_WORDS) return spokenBetween(left + 1, start) <= STEP_WORDS;
       if (away && start === away.from) return false;
       return said(furthest + 1, start, words[word].end - words[start].start);
+    };
+    const twinOf = (start, word, left) => {
+      const same = (a, b) => index.phonemes.slice(words[a].start, words[a].end) === index.phonemes.slice(words[b].start, words[b].end);
+      const before = (i) => {
+        for (i--; i >= 0 && words[i].end === words[i].start; ) i--;
+        return i;
+      };
+      const after = (i) => {
+        for (i++; i < words.length && words[i].end === words[i].start; ) i++;
+        return i;
+      };
+      for (let n = STEP_WORDS + 2 + spokenBetween(start, word), q = Math.max(first, before(left)); n >= 0 && q <= last; n--, q = after(q)) {
+        let wrong = 0;
+        let heardSame = 0;
+        let [a, b] = [q, word];
+        let from = q;
+        for (let k = 0; k < TWIN_WORDS && b >= start && a >= first && wrong <= STEP_WORDS; k++, a = before(a), b = before(b)) {
+          from = a;
+          if (!same(a, b)) wrong++;
+          else if (a > left) heardSame += words[a].end - words[a].start;
+        }
+        if (wrong <= STEP_WORDS && spokenBetween(left + 1, from) <= STEP_WORDS) return { word: q, start: from, sure: same(q, word) && (start === run || heardSame >= TWIN_HEARD) };
+      }
+      return null;
+    };
+    const follow = (e, start, word) => {
+      if (word > furthest || settled && spokenBetween(settled.from, word + 1) >= ARM_WORDS) settled = null;
+      else if (!settled && !away && word < indexOf(shown.observed[0].word)) settled = { shown, lit, from: word };
+      if (word > furthest) {
+        furthest = word;
+        since = now;
+      }
+      strays = strays.filter((s) => word < s.from || word > s.to);
+      away = null;
+      run = start;
+      lit = now;
+      return shown = e;
+    };
+    const leave = (left) => {
+      const observed = shown.observed[0];
+      const at2 = indexOf(observed.word);
+      unread = [];
+      if (left === at2) return;
+      for (let i = left + 1; i <= at2; i++) unread.push(ref(i));
+      if (at2 === furthest) furthest = left;
+      const { support: _, ...held } = observed;
+      const word = ref(left);
+      const start = indexOf(observed.span.start) <= left ? observed.span.start : word;
+      shown = { ...shown, expected: word, observed: [{ ...held, word, span: { start, end: word } }] };
+    };
+    const strayed = (start, word) => {
+      if (away && start === away.from) {
+        away.to = Math.max(away.to, word);
+        return;
+      }
+      away = { from: start, to: word };
+      strays = strays.filter((s) => {
+        if (s.to < start || s.from > word) return true;
+        away = { from: Math.min(s.from, away.from), to: Math.max(s.to, away.to) };
+        return false;
+      });
+      strays.push(away);
     };
     const position = (e) => {
       const candidate = e.observed[0];
       if (e.state !== "locked" || !candidate) return away ? null : e;
+      while (now < times.length && times[now] <= e.timeMs) now++;
       const word = indexOf(candidate.word);
       const start = indexOf(candidate.span.start);
+      const read = spokenBetween(start, word + 1);
       if (furthest < 0) {
-        if (start >= first && word <= last && spokenBetween(start, word + 1) >= ARM_WORDS) {
-          furthest = word;
-          heard = "";
+        if (start >= first && word <= last && read >= (start <= opening ? openingWords : ARM_WORDS)) {
+          sureFrom = start;
+          return follow(e, start, word);
         }
         shown = e;
         return e;
       }
-      if (furthest >= last || follows(start, word)) {
-        if (word > furthest) {
-          furthest = word;
-          heard = "";
+      if (done) return e;
+      let left = furthest;
+      const jumped = !away && start !== run;
+      if (jumped) {
+        if (settled) ({ shown, lit } = settled);
+        left = leftAt(start, word);
+        if ((start > furthest || start < first) && furthest >= last && spokenBetween(left + 1, last + 1) === 0) {
+          done = true;
+          return e;
         }
-        for (let i = strays.length - 1; i >= 0; i--) if (word >= strays[i].from && word <= strays[i].to) strays.splice(i, 1);
-        away = null;
-        shown = e;
-        return e;
       }
-      if (away && start === away.from) away.to = Math.max(away.to, word);
-      else strays.push(away = { from: start, to: word });
-      if (shown.away || spokenBetween(start, word + 1) < AWAY_WORDS) return null;
+      if (follows(start, word, left)) return follow(e, start, word);
+      const twin = twinOf(start, word, jumped ? left : indexOf(shown.observed[0].word));
+      if (twin?.sure) {
+        const at2 = ref(twin.word);
+        return follow({ ...e, expected: at2, observed: [{ ...candidate, word: at2, span: { start: ref(twin.start), end: at2 } }] }, start, twin.word);
+      }
+      if (jumped) {
+        if (spokenBetween(sureFrom, furthest + 1) < ARM_WORDS && spokenBetween(sureFrom, left + 1) < openingWords) {
+          furthest = -1;
+          shown = e;
+          return e;
+        }
+        leave(left);
+      }
+      strayed(start, word);
+      if (shown.away || twin || read < AWAY_WORDS) return null;
       const { withdrawn: _, previousWordSupport: __, hold: ___, relocated: ____, ...held } = shown;
-      const event = { ...held, timeMs: e.timeMs, speechMs: e.speechMs, freeRun: true, away: candidate.word };
-      const trusted = e.expected ? indexOf(e.expected) : -1;
-      const at2 = indexOf(held.observed[0].word);
-      if (trusted >= indexOf(held.observed[0].span.start) && trusted < at2) {
-        const { support: _____, ...observed } = held.observed[0];
-        const word2 = ref(trusted);
-        event.observed = [{ ...observed, word: word2, span: { ...observed.span, end: word2 } }];
-        event.expected = word2;
-        event.withdrawn = [];
-        for (let i = trusted + 1; i <= at2; i++) event.withdrawn.push(ref(i));
-        furthest = trusted;
-      }
-      return shown = event;
+      return shown = { ...held, timeMs: e.timeMs, speechMs: e.speechMs, freeRun: true, away: candidate.word, ...unread.length && { withdrawn: unread } };
     };
     return {
-      hear(phonemes) {
-        for (const ph of phonemes) heard += ph.p;
-        if (heard.length > HEARD_MAX) heard = heard.slice(-HEARD_MAX);
+      hear({ phonemes, frameMs }) {
+        for (const ph of phonemes) {
+          heard += ph.p;
+          times.push((ph.end + 1) * frameMs);
+        }
+        const over = heard.length - HEARD_MAX;
+        if (over <= 0) return;
+        heard = heard.slice(over);
+        times = times.slice(over);
+        since = Math.max(0, since - over);
+        lit = Math.max(0, lit - over);
+        now = Math.max(0, now - over);
+        if (settled) settled.lit = Math.max(0, settled.lit - over);
       },
       show(events) {
         const out = [];
@@ -11542,7 +11695,7 @@ var Tilawa = (() => {
       }
       const te = tracker.push(trackerInput(ev));
       const ce = checker.push(ev, te);
-      hold?.hear(ev.phonemes);
+      hold?.hear(ev);
       const out = [...te, ...ce];
       const wasEmpty = rawTimeline.length === 0;
       for (const e of te) {

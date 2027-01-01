@@ -8,6 +8,8 @@ const AHEAD_WORDS = 2;
 /** A return needs this many phonemes, at no more than this cost each, in plain edits. */
 const MIN_HEARD = 8;
 const MAX_COST = 0.25;
+/** Or the last words of the passage, when they are all that is left to read and fewer, read exactly. */
+const MIN_LAST = 4;
 /** And it must fit them better than the place the reader strayed to, by this many plain edits. */
 const MIN_LEAD = 2.5;
 
@@ -31,7 +33,7 @@ interface State {
  * Listens for a reader who strayed from word `home` to come back to it. They are expected there, so a few phonemes
  * from a word start near it are enough, as long as the place they strayed to does not explain them too.
  */
-export function createReturnSearch(index: ReferenceIndex, home: number): ReturnSearch {
+export function createReturnSearch(index: ReferenceIndex, home: number, last = -1): ReturnSearch {
   const { words, phonemes: ref } = index;
   const opens = (i: number) => i === 0 || words[i].ayah !== words[i - 1].ayah || words[i].surah !== words[i - 1].surah;
   const starts = new Set<number>();
@@ -49,6 +51,9 @@ export function createReturnSearch(index: ReferenceIndex, home: number): ReturnS
     starts.add(words[ahead].start);
     n++;
   }
+  let next = home + 1;
+  while (next < last && words[next].end === words[next].start) next++;
+  const rest = next <= last ? { from: words[next].start, to: words[last].end } : null;
   const hi = Math.min(ref.length, words[ahead].end + 48);
   /** How much better than `MAX_COST` a run fits: the best run to a state is the one that fits most speech well. */
   const gain = (s: State) => s.heard * MAX_COST * UNIT - s.cost;
@@ -74,7 +79,9 @@ export function createReturnSearch(index: ReferenceIndex, home: number): ReturnS
         }
         next[k] = best;
         const s = best as State | null;
-        if (s && s.heard >= MIN_HEARD && gain(s) >= 0 && s.stray - s.cost / UNIT >= MIN_LEAD && (!found || gain(s) > gain(found))) found = s;
+        // Ayahs in a row can open alike: they go on from the place left before they repeat.
+        const enough = s && (s.heard >= MIN_HEARD || (at === rest?.to && s.offset === rest.from && s.cost === 0 && s.heard >= MIN_LAST));
+        if (s && enough && gain(s) >= 0 && s.stray - s.cost / UNIT >= MIN_LEAD && (!found || gain(s) >= gain(found))) found = s;
       }
       row = next;
       return found && { offset: found.offset, heard: found.heard };

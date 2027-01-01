@@ -1647,7 +1647,7 @@ export function createV6Session(opts: CreateV6SessionOptions): Session {
     }
     const te = tracker.push(trackerInput(ev));
     const ce = checker.push(ev, te);
-    hold?.hear(ev.phonemes);
+    hold?.hear(ev);
     const out = [...te, ...ce];
     const wasEmpty = rawTimeline.length === 0;
     for (const e of te) {
