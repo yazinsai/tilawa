@@ -1542,6 +1542,7 @@ export function createV6Session(opts: CreateV6SessionOptions): Session {
     phrases,
     policy: {
       countResolved: policy.countSelfCorrections ?? false,
+      returnedWord: policy.returnedWord,
       confirm: policy.confirm,
       confirmOmission: policy.confirmOmission,
       minConfidence: policy.minConfidence,
@@ -1689,6 +1690,7 @@ export function createV6Session(opts: CreateV6SessionOptions): Session {
             phrases,
             policy: {
               countResolved: policy.countSelfCorrections ?? false,
+              returnedWord: policy.returnedWord,
               confirm: policy.confirm,
               confirmOmission: policy.confirmOmission,
               minConfidence: policy.minConfidence,
