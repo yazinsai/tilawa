@@ -1706,7 +1706,7 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
   const comeBack = (ph: DecodedPhoneme): PositionEvent | null => {
     const to = home ?? frozen;
     if (!passageHold || !to) return (returning = null);
-    if (!returning || refOrder(returning.to, to) !== 0) returning = { to, search: createReturnSearch(index, wordOf(to)), heard: [] };
+    if (!returning || refOrder(returning.to, to) !== 0) returning = { to, search: createReturnSearch(index, wordOf(to), passage!.to), heard: [] };
     returning.heard.push(ph);
     if (returning.heard.length > WINDOW) returning.heard.shift();
     const back = returning.search.step(ph.p, local ? local.position().stepCost : STRAY_COST);

@@ -34,7 +34,7 @@ function recite(passage: Ayahs, parts: (Ayahs | string)[], chunk = 8) {
     const evidence: PhonemeEvidence = { inventory: index.inventoryId, frameMs: 40, phonemes };
     const moved = tracker.push(evidence);
     const found = checker.push(evidence, moved);
-    hold.hear(phonemes);
+    hold.hear(evidence);
     show(i + phonemes.length, [...moved, ...found]);
   }
   const moved = tracker.end();
@@ -138,6 +138,39 @@ describe("a slip whose first sounds fit the passage", () => {
   }
 });
 
+describe("edges of a slip", () => {
+  const upTo = (passage: Ayahs, ayah: number, word: number) =>
+    inAyahs(passage).filter((w) => w.ayah < ayah || (w.ayah === ayah && w.word <= word)).map((w) => index.phonemes.slice(w.start, w.end)).join("");
+  const rest = (passage: Ayahs, ayah: number, word: number) =>
+    inAyahs(passage).filter((w) => w.ayah > ayah || (w.ayah === ayah && w.word > word)).map((w) => index.phonemes.slice(w.start, w.end)).join("");
+
+  for (const chunk of [1, 8, 32]) {
+    it(`a step back it only resembled does not finish the passage (chunks of ${chunk})`, () => {
+      const r = recite([18, 1, 5], [upTo([18, 1, 5], 5, 14), [2, 160, 161]], chunk);
+      expect(r.shown.filter((w) => w.surah !== 18)).toEqual([]);
+    });
+
+    it(`two words left out of a short passage (chunks of ${chunk})`, () => {
+      const r = recite([112, 1, 4], [[112, 1, 2], rest([112, 3, 4], 3, 2)], chunk);
+      expect(r.aways).toHaveLength(1);
+      expect(r.shown.filter((w) => w.ayah > 3)).toEqual([]);
+    });
+
+    it(`a return to the passage's last two short words (chunks of ${chunk})`, () => {
+      const r = recite([3, 4, 5], [upTo([3, 4, 5], 5, 9), [18, 60, 60], rest([3, 4, 5], 5, 9)], chunk);
+      expect(r.shown.at(-1)).toMatchObject(lastOf([3, 5, 5]));
+      expect(r.positions.at(-1)!.e.away).toBeUndefined();
+    });
+
+    it(`every word shown past the place left is withdrawn (chunks of ${chunk})`, () => {
+      const r = recite([20, 24, 25], [upTo([20, 24, 25], 25, 3), [18, 60, 60]], chunk);
+      const left = r.aways[0].e;
+      expect(left.observed[0].word).toEqual({ surah: 20, ayah: 25, word: 3 });
+      if (r.shown.some((w) => w.ayah === 25 && w.word === 4)) expect(left.withdrawn).toContainEqual({ surah: 20, ayah: 25, word: 4 });
+    });
+  }
+});
+
 describe("the passage's opening", () => {
   it("is enough to hold a short passage", () => {
     const r = recite([112, 1, 2], [[112, 1, 1], [67, 2, 3]]);
@@ -171,6 +204,24 @@ describe("what is followed", () => {
     const r = recite([67, 1, 30], [text]);
     expect(r.aways).toEqual([]);
     expect(r.positions.at(-1)!.e.observed[0].word).toEqual(lastOf([67, 8, 8]));
+  });
+
+  for (const [surah, ayah, word, other] of [[26, 124, 5, 142], [26, 106, 5, 124]]) {
+    it(`${surah}:${ayah} with the name from ${surah}:${other}, then read on`, () => {
+      const wrong = inAyahs([surah, other, other])[word - 1];
+      const text = inAyahs([surah, ayah, ayah + 3]).map((w) => (w.ayah === ayah && w.word === word ? wrong : w)).map((w) => index.phonemes.slice(w.start, w.end)).join("");
+      const r = recite([surah, ayah, ayah + 10], [text]);
+      expect(r.aways).toEqual([]);
+      expect(r.shown.filter((w) => w.ayah > ayah + 3)).toEqual([]);
+      expect(r.positions.at(-1)!.e.observed[0].word).toEqual(lastOf([surah, ayah + 3, ayah + 3]));
+    });
+  }
+
+  it("a word said unclearly", () => {
+    const text = inAyahs([41, 30, 34]).map((w) => (w.ayah === 32 && w.word === 1 ? "نز" : w.ayah === 32 && w.word === 2 ? "" : index.phonemes.slice(w.start, w.end))).join("");
+    const r = recite([41, 30, 40], [text]);
+    expect(r.aways).toEqual([]);
+    expect(r.positions.at(-1)!.e.observed[0].word).toEqual(lastOf([41, 34, 34]));
   });
 
   it("going back to repeat", () => {

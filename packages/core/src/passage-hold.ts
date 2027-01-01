@@ -1,6 +1,6 @@
 import { deletionCost, insertionCost, subCost, UNIT } from "./fuzzy.js";
 import type { CheckerEvent, EngineEvent, PositionEvent, WordRef } from "./events.js";
-import type { DecodedPhoneme } from "./evidence.js";
+import type { PhonemeEvidence } from "./evidence.js";
 import type { ReferenceIndex } from "./reference.js";
 
 /** Words read in order from a lock inside the passage before its place is held: more than any refrain repeats alone. */
@@ -20,17 +20,26 @@ const TAIL = 60;
 /** Words before the place shown that they may have been at. */
 const TAIL_WORDS = 16;
 /** What a phoneme between the place left and the next one costs, in plain edits: it was read from neither. */
-const BETWEEN_COST = 0.5;
-/** Plain edits by which another place must fit them better than the one shown. */
+const BETWEEN_COST = 0.75;
+/**
+ * Plain edits by which another place must fit them better than the one shown: this share of the words that would then
+ * not have been read, within these bounds. A word said unclearly is still a word read.
+ */
+const LEAD_SHARE = 0.4;
 const MIN_LEAD = 2;
+const MAX_LEAD = 5;
 /** Below this cost per phoneme, in plain edits, the words a jump passed over were said. */
 const SAID_COST = 0.5;
 /** And the words before the part the reader had already skipped to, found anywhere in it, at this cost. */
 const SKIPPED_COST = 0.25;
+/** Phonemes of a look-alike's words that must be the passage's next ones: fewer can be any common word. */
+const TWIN_HEARD = 6;
+/** Words compared with a look-alike's, back from the one shown. */
+const TWIN_WORDS = 12;
 
 export interface PassageHold {
-  /** The phonemes of the evidence chunk whose events come next. */
-  hear(phonemes: readonly DecodedPhoneme[]): void;
+  /** The evidence chunk whose events come next. */
+  hear(evidence: Pick<PhonemeEvidence, "phonemes" | "frameMs">): void;
   /** The events to show for the ones the tracker and the checker returned, in order. */
   show(events: EngineEvent[]): EngineEvent[];
   /** The place held for the reader while they are elsewhere, for the tracker to listen for; null while followed. */
@@ -92,14 +101,18 @@ export function createPassageHold(index: ReferenceIndex, passage: { from: WordRe
   let heard = "";
   /** Where in `heard` the furthest word was shown. */
   let since = 0;
-  /** And where the evidence that showed the last one started. */
+  /** And the last one. */
   let lit = 0;
-  let chunk = 0;
+  /** When each phoneme in `heard` ended, and how many were by the event being shown: a chunk can hold what came after. */
+  let times: number[] = [];
+  let now = 0;
+  /** The place shown before a step back to word `from`, until enough was read there: it can be a fleeting match. */
+  let settled: { shown: PositionEvent; lit: number; from: number } | null = null;
 
   /** The words from `from` up to `to` were said just before what was heard of the word at `to` on. */
   const said = (from: number, to: number, landed: number): boolean => {
     const ref = index.phonemes.slice(words[from].start, words[to].start);
-    const obs = heard.slice(since, Math.max(since, heard.length - landed));
+    const obs = heard.slice(since, Math.max(since, now - landed));
     if (!ref.length || obs.length < ref.length * SAID_COST) return false;
     // Reading on from where a skip landed says the end of the gap, never its start.
     let skippedTo = to;
@@ -126,7 +139,7 @@ export function createPassageHold(index: ReferenceIndex, passage: { from: WordRe
   const leftAt = (start: number, word: number): number => {
     const at = indexOf(shown!.observed[0].word);
     const landing = index.phonemes.slice(words[start].start, words[word].end);
-    const obs = heard.slice(Math.max(0, lit - TAIL));
+    const obs = heard.slice(Math.max(0, lit - TAIL), now);
     // after[j]: what is left from obs[j] on, read from the start of a landing word. Its first ones can be the
     // reader's last words, misheard.
     const opens = new Set(words.slice(start, word + 1).map((w) => w.start - words[start].start));
@@ -167,11 +180,13 @@ export function createPassageHold(index: ReferenceIndex, passage: { from: WordRe
       return best;
     };
     let best = at;
-    let least = upTo(at) - MIN_LEAD * UNIT;
+    const shownCost = upTo(at);
+    let least = Infinity;
     for (let w = from; w <= to; w++) {
       if (w === at || words[w].end === words[w].start) continue;
       const c = upTo(w);
-      if (c < least) [best, least] = [w, c];
+      const lead = Math.min(MAX_LEAD, Math.max(MIN_LEAD, LEAD_SHARE * (words[at].end - words[w].end)));
+      if (c <= shownCost - lead * UNIT && c <= least) [best, least] = [w, c];
     }
     return best;
   };
@@ -186,15 +201,49 @@ export function createPassageHold(index: ReferenceIndex, passage: { from: WordRe
     return said(furthest + 1, start, words[word].end - words[start].start);
   };
 
+  /**
+   * One wrong word can make an ayah into its look-alike elsewhere, such as the same story with another prophet's name,
+   * and the tracker goes there. While what it follows there is also what comes after word `left`, but for that one
+   * word, the reader is still in the passage. Returns the passage's word and the run's first, `sure` once enough of it
+   * was heard; null when it reads differently.
+   */
+  const twinOf = (start: number, word: number, left: number): { word: number; start: number; sure: boolean } | null => {
+    const same = (a: number, b: number) => index.phonemes.slice(words[a].start, words[a].end) === index.phonemes.slice(words[b].start, words[b].end);
+    const before = (i: number) => {
+      for (i--; i >= 0 && words[i].end === words[i].start; ) i--;
+      return i;
+    };
+    const after = (i: number) => {
+      for (i++; i < words.length && words[i].end === words[i].start; ) i++;
+      return i;
+    };
+    // The last word can be shown again, or one before it.
+    for (let n = STEP_WORDS + 2 + spokenBetween(start, word), q = Math.max(first, before(left)); n >= 0 && q <= last; n--, q = after(q)) {
+      let wrong = 0;
+      let heardSame = 0;
+      let [a, b] = [q, word];
+      let from = q;
+      for (let k = 0; k < TWIN_WORDS && b >= start && a >= first && wrong <= STEP_WORDS; k++, a = before(a), b = before(b)) {
+        from = a;
+        if (!same(a, b)) wrong++;
+        else if (a > left) heardSame += words[a].end - words[a].start;
+      }
+      if (wrong <= STEP_WORDS && spokenBetween(left + 1, from) <= STEP_WORDS) return { word: q, start: from, sure: same(q, word) && (start === run || heardSame >= TWIN_HEARD) };
+    }
+    return null;
+  };
+
   const follow = (e: PositionEvent, start: number, word: number): PositionEvent => {
+    if (word > furthest || (settled && spokenBetween(settled.from, word + 1) >= ARM_WORDS)) settled = null;
+    else if (!settled && !away && word < indexOf(shown!.observed[0].word)) settled = { shown: shown!, lit, from: word };
     if (word > furthest) {
       furthest = word;
-      since = heard.length;
+      since = now;
     }
     strays = strays.filter((s) => word < s.from || word > s.to);
     away = null;
     run = start;
-    lit = chunk;
+    lit = now;
     return (shown = e);
   };
 
@@ -229,6 +278,7 @@ export function createPassageHold(index: ReferenceIndex, passage: { from: WordRe
   const position = (e: PositionEvent): PositionEvent | null => {
     const candidate = e.observed[0];
     if (e.state !== "locked" || !candidate) return away ? null : e;
+    while (now < times.length && times[now] <= e.timeMs) now++;
     const word = indexOf(candidate.word);
     const start = indexOf(candidate.span.start);
     const read = spokenBetween(start, word + 1);
@@ -244,13 +294,19 @@ export function createPassageHold(index: ReferenceIndex, passage: { from: WordRe
     let left = furthest;
     const jumped = !away && start !== run;
     if (jumped) {
+      if (settled) ({ shown, lit } = settled);
       left = leftAt(start, word);
-      if (furthest >= last && spokenBetween(left + 1, last + 1) <= STEP_WORDS) {
+      if ((start > furthest || start < first) && furthest >= last && spokenBetween(left + 1, last + 1) === 0) {
         done = true;
         return e;
       }
     }
     if (follows(start, word, left)) return follow(e, start, word);
+    const twin = twinOf(start, word, jumped ? left : indexOf(shown!.observed[0].word));
+    if (twin?.sure) {
+      const at = ref(twin.word);
+      return follow({ ...e, expected: at, observed: [{ ...candidate, word: at, span: { start: ref(twin.start), end: at } }] }, start, twin.word);
+    }
     if (jumped) {
       // The opening only resembled the passage's: the place was never sure.
       if (spokenBetween(sureFrom, furthest + 1) < ARM_WORDS && spokenBetween(sureFrom, left + 1) < openingWords) {
@@ -261,21 +317,25 @@ export function createPassageHold(index: ReferenceIndex, passage: { from: WordRe
       leave(left);
     }
     strayed(start, word);
-    if (shown!.away || read < AWAY_WORDS) return null;
+    if (shown!.away || twin || read < AWAY_WORDS) return null;
     const { withdrawn: _, previousWordSupport: __, hold: ___, relocated: ____, ...held } = shown!;
     return (shown = { ...held, timeMs: e.timeMs, speechMs: e.speechMs, freeRun: true, away: candidate.word, ...(unread.length && { withdrawn: unread }) });
   };
 
   return {
-    hear(phonemes) {
-      chunk = heard.length;
-      for (const ph of phonemes) heard += ph.p;
+    hear({ phonemes, frameMs }) {
+      for (const ph of phonemes) {
+        heard += ph.p;
+        times.push((ph.end + 1) * frameMs);
+      }
       const over = heard.length - HEARD_MAX;
       if (over <= 0) return;
       heard = heard.slice(over);
+      times = times.slice(over);
       since = Math.max(0, since - over);
       lit = Math.max(0, lit - over);
-      chunk = Math.max(0, chunk - over);
+      now = Math.max(0, now - over);
+      if (settled) settled.lit = Math.max(0, settled.lit - over);
     },
     show(events) {
       const out: EngineEvent[] = [];
