@@ -1581,7 +1581,7 @@ export function createV6Verifier(manifest: V6VerifierManifest, backend: Inferenc
             verifierEditRatio: editRatio,
             declaredMode: span.declaredMode,
           };
-          pushIfEmit(findings, includePass, span.kind, span.wi, "shadda", features, gateCfg, observedTokens);
+          pushIfEmit(findings, includePass, span.kind, span.wi, "shadda", features, gateCfg, midObsTokens);
         }
         if (hasNasal) {
           const holdDurationRatio = Math.min(2.0, sumNasal / 10.0);
@@ -1596,7 +1596,7 @@ export function createV6Verifier(manifest: V6VerifierManifest, backend: Inferenc
             verifierEditRatio: editRatio,
             declaredMode: span.declaredMode,
           };
-          pushIfEmit(findings, includePass, span.kind, span.wi, "ghunna", features, gateCfg, observedTokens);
+          pushIfEmit(findings, includePass, span.kind, span.wi, "ghunna", features, gateCfg, midObsTokens);
         }
         if (maxMaddClass > 0) {
           // Expected hold-head mass (20ms frames): calibrated so clean studio medians sit near ~0.9-1.0
@@ -1628,7 +1628,7 @@ export function createV6Verifier(manifest: V6VerifierManifest, backend: Inferenc
             verifierEditRatio: editRatio,
             declaredMode: span.declaredMode,
           };
-          pushIfEmit(findings, includePass, span.kind, span.wi, "madd_natural", features, gateCfg, observedTokens);
+          pushIfEmit(findings, includePass, span.kind, span.wi, "madd_natural", features, gateCfg, midObsTokens);
         }
       }
 

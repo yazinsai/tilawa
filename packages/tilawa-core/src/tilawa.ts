@@ -86,7 +86,10 @@ export interface MicrophoneOptions {
   /** Raw input level in dBFS, about every 20 ms; for a meter. */
   onLevel?: (db: number) => void;
   onEvents?: (events: EngineEvent[]) => void;
-  /** A failed push (inference error). Default: logged, except `SessionEndedError`. */
+  /**
+   * A failed push (inference error), or a `MicrophoneError` when the microphone goes away mid-take: capture has then
+   * stopped and the session is still active. Default: logged, except `SessionEndedError`.
+   */
   onError?: (e: unknown) => void;
   /** Web: a context + stream acquired by `prepareMicrophone()` inside the user's tap. */
   prepared?: PreparedMicrophone;

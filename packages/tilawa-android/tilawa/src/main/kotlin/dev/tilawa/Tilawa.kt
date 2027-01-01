@@ -17,9 +17,9 @@ data class TilawaOptions(
     val tier: String = "auto",
     /** Where models and the reference are fetched from. Default `https://tilawa.dev/v6/`. */
     val assetBase: String? = null,
-    /** ONNX Runtime intra-op threads. Default 1. */
+    /** Inference threads. Default 1. */
     val threads: Int? = null,
-    /** ONNX Runtime execution providers: `"cpu"` (default), `"xnnpack"`, `"nnapi"`. */
+    /** ONNX: `"cpu"` (default), `"xnnpack"`, `"nnapi"`. LiteRT: `"xnnpack"` (default) or `"cpu"`. */
     val providers: List<String>? = null,
     val recordEvidence: Boolean = false,
     /** Anonymous usage counts (docs/telemetry.md). `false` turns them off. */
@@ -91,7 +91,7 @@ class TilawaException(val name: String, message: String, val detail: String? = n
 
 /**
  * The engine, loaded: create one per app session with [create], early, and start sessions on it. Runs `@tilawa/core`'s own
- * engine (docs/adr/0002) in QuickJS on a thread of its own, with ONNX Runtime for the model.
+ * engine (docs/adr/0002) in QuickJS on a thread of its own.
  */
 class Tilawa private constructor(
     internal val engine: Engine,
@@ -160,14 +160,24 @@ class Tilawa private constructor(
             return create(bundle, File(app.noBackupFilesDir, "tilawa"), app.packageName, store, options, app)
         }
 
-        internal suspend fun create(bundle: ByteArray, cacheDir: File, app: String, store: KeyValueStore?, options: TilawaOptions, context: Context? = null): Tilawa {
-            val engine = Engine(cacheDir, store, options.onProgress)
+        internal suspend fun create(
+            bundle: ByteArray,
+            cacheDir: File,
+            app: String,
+            store: KeyValueStore?,
+            options: TilawaOptions,
+            context: Context? = null,
+            runtime: ModelRuntime = androidRuntime,
+        ): Tilawa {
+            val o = JSONObject(options.extra).put("tier", if (options.tier == "auto") "lite" else options.tier).put("recordEvidence", options.recordEvidence)
+                .putOpt("assetBase", options.assetBase).putOpt("threads", options.threads).putOpt("providers", options.providers?.let(::JSONArray))
+            if (!options.telemetry) o.put("telemetry", false)
+            runtime.validate(o)
+            val engine = Engine(cacheDir, store, options.onProgress, runtime)
             try {
                 engine.boot(bundle)
-                val o = JSONObject(options.extra).put("tier", if (options.tier == "auto") "lite" else options.tier).put("recordEvidence", options.recordEvidence)
-                    .putOpt("assetBase", options.assetBase).putOpt("threads", options.threads).putOpt("providers", options.providers?.let(::JSONArray))
-                if (!options.telemetry) o.put("telemetry", false)
-                val (model, capabilities) = engine.call("create", JSONObject().put("options", o).put("app", app).putOpt("platform", options.telemetryPlatform))
+                val (model, capabilities) = engine.call("create", JSONObject().put("options", o).put("app", app)
+                    .putOpt("platform", options.telemetryPlatform).put("backend", runtime.name))
                 val m = JSONObject(model)
                 val info = ModelInfo(m.getString("id"), m.str("version"), m.str("sha256"), m.str("tier"), m.getString("backend"))
                 val caps = TilawaEvent.parse(capabilities) as? TilawaEvent.Capabilities
