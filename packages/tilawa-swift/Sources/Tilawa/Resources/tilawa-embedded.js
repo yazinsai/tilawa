@@ -632,6 +632,7 @@ var Tilawa = (() => {
   var MIN_HEARD = 8;
   var MAX_COST = 0.25;
   var MIN_LAST = 4;
+  var LAST_LEAD = 2;
   var MIN_LEAD = 2.5;
   function createReturnSearch(index, home, last = -1) {
     const { words, phonemes: ref } = index;
@@ -677,8 +678,8 @@ var Tilawa = (() => {
           }
           next2[k] = best;
           const s = best;
-          const enough = s && (s.heard >= MIN_HEARD || at === rest?.to && s.offset === rest.from && s.cost === 0 && s.heard >= MIN_LAST);
-          if (s && enough && gain(s) >= 0 && s.stray - s.cost / UNIT >= MIN_LEAD && (!found || gain(s) >= gain(found))) found = s;
+          const ending = s && at === rest?.to && s.offset === rest.from && s.cost === 0 && s.heard >= MIN_LAST;
+          if (s && (ending || s.heard >= MIN_HEARD) && gain(s) >= 0 && s.stray - s.cost / UNIT >= (ending ? LAST_LEAD : MIN_LEAD) && (!found || gain(s) >= gain(found))) found = s;
         }
         row = next2;
         return found && { offset: found.offset, heard: found.heard };
@@ -5926,7 +5927,7 @@ var Tilawa = (() => {
       const issues = /* @__PURE__ */ new Map();
       if (!seen.length) return null;
       const first = Math.min(...seen) + (fromLock ? 1 : 0);
-      const reached = Math.max(...seen.filter((wi) => right.has(wi)), first);
+      const reached = Math.min(Math.max(...seen.filter((wi) => right.has(wi)), first), words.length - 1);
       let gap = null;
       const flush = (after) => {
         if (!gap) return;
@@ -7048,9 +7049,10 @@ var Tilawa = (() => {
     };
     const leftAt = (start, word) => {
       const at2 = indexOf(shown.observed[0].word);
-      const landing = index.phonemes.slice(words[start].start, words[word].end);
+      const opens = start > 0 && words[start - 1].ayah === words[start].ayah && words[start - 1].surah === words[start].surah ? start - 1 : start;
+      const landing = index.phonemes.slice(words[opens].start, words[word].end);
       const obs = heard.slice(Math.max(0, lit - TAIL), now);
-      const opens = new Set(words.slice(start, word + 1).map((w) => w.start - words[start].start));
+      const starts = new Set(words.slice(opens, word + 1).map((w) => w.start - words[opens].start));
       const after = new Float64Array(obs.length + 1).fill(Infinity);
       after[obs.length] = 0;
       let next = new Float64Array(obs.length + 1);
@@ -7061,7 +7063,7 @@ var Tilawa = (() => {
           for (let j = obs.length - 1; j >= 0; j--) row2[j] = Math.min(next[j + 1] + subCost(landing[i], obs[j]), next[j] + UNIT, row2[j + 1] + UNIT);
           next = row2;
         }
-        if (opens.has(i)) for (let j = 0; j < obs.length; j++) after[j] = Math.min(after[j], next[j]);
+        if (starts.has(i)) for (let j = 0; j < obs.length; j++) after[j] = Math.min(after[j], next[j]);
       }
       for (let j = obs.length - 1; j >= 0; j--) after[j] = Math.min(after[j], after[j + 1] + BETWEEN_COST * UNIT);
       let from = Math.min(at2, furthest);
@@ -7195,7 +7197,8 @@ var Tilawa = (() => {
       const twin = twinOf(start, word, jumped ? left : indexOf(shown.observed[0].word));
       if (twin?.sure) {
         const at2 = ref(twin.word);
-        return follow({ ...e, expected: at2, observed: [{ ...candidate, word: at2, span: { start: ref(twin.start), end: at2 } }] }, start, twin.word);
+        const { previousWordSupport: _2, ...rest } = e;
+        return follow({ ...rest, expected: at2, observed: [{ ...candidate, word: at2, span: { start: ref(twin.start), end: at2 } }] }, start, twin.word);
       }
       if (jumped) {
         if (spokenBetween(sureFrom, furthest + 1) < ARM_WORDS && spokenBetween(sureFrom, left + 1) < openingWords) {
