@@ -1565,6 +1565,16 @@ export function createV6Session(opts: CreateV6SessionOptions): Session {
   const pendingVet: CheckerEvent[] = [];
   const latestChecker = new Map<string, CheckerEvent>();
   const confirmedMemWords = new Set<string>();
+  /** Words of each memorization mistake still `suspected`, by event id. Their pronunciation waits for its outcome. */
+  const openMemWis = new Map<string, number[]>();
+  /** Words of a confirmed omission or skip, up to when it was confirmed. Read after that, they are judged again. */
+  const omittedUntil10 = new Map<number, number>();
+  const mistakeWis = (ev: CheckerEvent): number[] => {
+    const wi = wordMap.get(v6WordKey(ev.location));
+    if (wi === undefined) return [];
+    const last = ev.errorClass === "omitted_word" || ev.errorClass === "skipped_passage" ? resolveExactEndWi(index, wi, ev.expected) : wi;
+    return Array.from({ length: last - wi + 1 }, (_, i) => wi + i);
+  };
   const verifiedPronStartsByWi = new Map<number, number[]>();
   const wasPronVerified = (wi: number, start10: number): boolean => {
     const prev = verifiedPronStartsByWi.get(wi);
@@ -1750,6 +1760,10 @@ export function createV6Session(opts: CreateV6SessionOptions): Session {
       // Queue `confirmed` checker alerts for low-latency (~500 ms) live mid-session verifier vetting.
       const live: EngineEvent[] = [];
       for (const e of out) {
+        if (e.type === "checker") {
+          if (e.state === "suspected") openMemWis.set(e.id, mistakeWis(e));
+          else openMemWis.delete(e.id);
+        }
         if (e.type === "checker" && e.state === "confirmed") {
           pendingVet.push(e);
         } else {
@@ -1846,7 +1860,10 @@ export function createV6Session(opts: CreateV6SessionOptions): Session {
       });
       if (res.keep) {
         vettedOut.push(ev);
-        if (ev.location) confirmedMemWords.add(v6WordKey(ev.location));
+        confirmedMemWords.add(v6WordKey(ev.location));
+        if (ev.errorClass === "omitted_word" || ev.errorClass === "skipped_passage") {
+          for (const wi of mistakeWis(ev)) omittedUntil10.set(wi, Math.round(ev.timeMs / 10));
+        }
       } else {
         vettedOut.push({ ...ev, state: "uncertain" });
       }
@@ -1888,13 +1905,7 @@ export function createV6Session(opts: CreateV6SessionOptions): Session {
     }
 
     const aligned = getAlignedTimeline(true);
-    const pendingMemWis = new Set<number>();
-    for (const ev of pendingVet) {
-      if (ev.location) {
-        const w = wordMap.get(v6WordKey(ev.location));
-        if (w !== undefined) pendingMemWis.add(w);
-      }
-    }
+    const pendingMemWis = new Set([...pendingVet.map(mistakeWis), ...openMemWis.values()].flat());
 
     // Verify word `idx` only once `idx + 1` is complete and `idx + 2` has locked (so `nextWi` and
     // `nextPausedAfter` are settled, matching batch!), unless `forceAll` at session end.
@@ -1909,6 +1920,8 @@ export function createV6Session(opts: CreateV6SessionOptions): Session {
         if (pendingMemWis.has(sp.wi)) continue;
       }
       markPronVerified(sp.wi, sp.start10);
+      // Nobody said this word: what is aligned to it is the reading that follows the omission.
+      if (sp.start10 < (omittedUntil10.get(sp.wi) ?? 0)) continue;
       const res = await verifyV6PronunciationNode({
         timeline: aligned,
         idx,
