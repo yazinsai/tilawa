@@ -20,7 +20,7 @@ export class TilawaLoadError extends Error {
 
 export type MicrophoneErrorReason = "denied" | "unavailable" | "insecure-context";
 
-/** `listen()` could not open the microphone. */
+/** `listen()` could not open the microphone, or lost it (passed to `onError`). */
 export class MicrophoneError extends Error {
   override name = "MicrophoneError";
   constructor(readonly reason: MicrophoneErrorReason, message: string, options?: { cause?: unknown }) {

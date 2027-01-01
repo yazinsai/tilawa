@@ -32,7 +32,7 @@ npm i @tilawa/core onnxruntime-node  # Node
 Native apps (experimental) run the same engine, with the same sessions and events:
 
 - **iOS and macOS:** add `https://github.com/yazinsai/tilawa` in Swift Package Manager, product `Tilawa`. See the [Swift SDK](https://github.com/yazinsai/tilawa/blob/main/packages/tilawa-swift/README.md).
-- **Android:** `implementation("dev.tilawa:tilawa-android:3.1.0")`, from Maven Central. See the [Android SDK](https://github.com/yazinsai/tilawa/blob/main/packages/tilawa-android/README.md).
+- **Android:** `implementation("dev.tilawa:tilawa-android:3.2.0")`, from Maven Central. See the [Android SDK](https://github.com/yazinsai/tilawa/blob/main/packages/tilawa-android/README.md).
 - **Flutter:** `flutter pub add tilawa_sdk`. See the [Flutter plugin](https://github.com/yazinsai/tilawa/blob/main/packages/tilawa-flutter/README.md).
 
 In the browser, `onnxruntime-web`'s `.wasm` files load from `https://tilawa.dev/v6/runtime/ort/<your onnxruntime-web version>/` by default. The versions hosted there are listed in [`/v6/manifest.json`](https://tilawa.dev/v6/manifest.json) (1.30.0 at the time of writing). For any other version, pass `wasmPaths` or [self-host](https://github.com/yazinsai/tilawa/blob/main/docs/self-hosting.md).
@@ -71,7 +71,7 @@ const session = tilawa.startMemorization(
 );
 ```
 
-Cross-surah ranges are also supported via `{ from: { surah, ayah }, to: { surah, ayah } }`. Reading on past `toAyah` is still followed: call `end()` at the passage's end if that's where the session should stop.
+Cross-surah ranges are also supported via `{ from: { surah, ayah }, to: { surah, ayah } }`. If the reader slips into another surah or skips ahead, the position waits at the last word they read in order until they come back, and an event with `away` set tells you they left. Reading on past `toAyah` is still followed: call `end()` at the passage's end if that's where the session should stop.
 
 ## Node
 

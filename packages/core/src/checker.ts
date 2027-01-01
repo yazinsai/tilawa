@@ -1833,7 +1833,7 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
     // The lock span's first word can be a cut-off tail or leading junk: span edges are only good to a word.
     const first = Math.min(...seen) + (fromLock ? 1 : 0);
     // A wrong visit far ahead can be junk aligned to a short word; only correct visits show how far the reciter got.
-    const reached = Math.max(...seen.filter((wi) => right.has(wi)), first);
+    const reached = Math.min(Math.max(...seen.filter((wi) => right.has(wi)), first), words.length - 1);
     let gap: Issue | null = null;
     const flush = (after?: Visit) => {
       if (!gap) return;

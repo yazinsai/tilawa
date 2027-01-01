@@ -16,7 +16,7 @@ let package = Package(
     products: [.library(name: "tilawa-sdk", targets: ["tilawa_sdk"])],
     dependencies: [
         .package(name: "FlutterFramework", path: "../FlutterFramework"),
-        inRepo ? .package(path: root.path) : .package(url: "https://github.com/yazinsai/tilawa", from: "3.1.0"),
+        inRepo ? .package(path: root.path) : .package(url: "https://github.com/yazinsai/tilawa", from: "3.2.0"),
     ],
     targets: [
         .target(

@@ -179,6 +179,7 @@ export async function startMicrophone(session: TilawaSession, o: MicrophoneOptio
       URL.revokeObjectURL(url);
     }
     if (session.state !== "active") throw new SessionEndedError("The session ended during microphone startup");
+    if (stream.getTracks().some((t) => t.readyState === "ended")) throw microphoneLost();
     return attachMicrophone(ctx, stream, session, o);
   } catch (e) {
     if (o.prepared) o.prepared.release();
@@ -196,7 +197,7 @@ function releaseCapture(ctx?: AudioContext, stream?: MediaStream): void {
 function attachMicrophone(ctx: AudioContext, stream: MediaStream, session: TilawaSession, o: MicrophoneOptions): Microphone {
   const vadOptions = o.vad === true ? {} : o.vad ?? DEFAULTS.vad;
   const onError = o.onError ?? ((e: unknown) => {
-    if (!(e instanceof SessionEndedError)) console.error("@tilawa/core: audio push failed", e);
+    if (!(e instanceof SessionEndedError)) console.error("@tilawa/core: listening failed", e);
   });
   const source = ctx.createMediaStreamSource(stream);
   const tap = new AudioWorkletNode(ctx, "tilawa-tap");
@@ -217,6 +218,15 @@ function attachMicrophone(ctx: AudioContext, stream: MediaStream, session: Tilaw
     tap.port.onmessage = null;
     releaseCapture(ctx, stream);
   };
+
+  // The browser ends a track itself when the device is unplugged or the permission withdrawn, never for our own
+  // stop(). From then on only silence would arrive. The session stays open: the app can listen again or end it.
+  const onLost = () => {
+    if (stopped) return;
+    stopTracks();
+    onError(microphoneLost());
+  };
+  stream.getTracks().forEach((t) => t.addEventListener("ended", onLost));
 
   tap.port.onmessage = (ev: MessageEvent<Float32Array>) => {
     if (stopped || session.state !== "active") return;
@@ -250,6 +260,9 @@ function attachMicrophone(ctx: AudioContext, stream: MediaStream, session: Tilaw
     },
   };
 }
+
+const microphoneLost = () =>
+  new MicrophoneError("unavailable", "The microphone stopped: it was unplugged, or its permission was withdrawn");
 
 function microphoneError(e: unknown): MicrophoneError {
   if (e instanceof MicrophoneError) return e;

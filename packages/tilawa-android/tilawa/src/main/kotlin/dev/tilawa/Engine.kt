@@ -1,15 +1,10 @@
 package dev.tilawa
 
-import ai.onnxruntime.OnnxJavaType
-import ai.onnxruntime.OnnxTensor
-import ai.onnxruntime.OrtEnvironment
-import ai.onnxruntime.OrtSession
 import java.io.File
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.nio.ByteBuffer
-import java.nio.ByteOrder
 import java.security.MessageDigest
 import java.util.concurrent.Executors
 import kotlinx.coroutines.CompletableDeferred
@@ -60,7 +55,7 @@ internal interface KeyValueStore {
 }
 
 /**
- * The host of docs/adr/0002: the embedded engine on its own thread in QuickJS, ONNX Runtime for the model, the file cache
+ * The host of docs/adr/0002: the embedded engine on its own thread in QuickJS, the model runtime, the file cache
  * and telemetry's HTTP. Calls go through [call]; the engine answers each with lines of JSON (events stay as the engine
  * serialised them).
  */
@@ -68,15 +63,16 @@ internal class Engine(
     private val cacheDir: File,
     private val store: KeyValueStore?,
     private val onProgress: ((DownloadProgress) -> Unit)?,
+    private val runtime: ModelRuntime = androidRuntime,
 ) {
     private val executor = Executors.newSingleThreadExecutor { Thread(null, it, "tilawa-engine", STACK_BYTES) }
     private val thread = executor.asCoroutineDispatcher()
     private val io = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val ort = OrtEnvironment.getEnvironment()
     private lateinit var js: QuickJs
 
     // Engine-thread state.
-    private val models = HashMap<String, OrtSession>()
+    private val models = HashMap<String, ModelRunner>()
+    private var activeSession: String? = null
     private val calls = HashMap<Int, CompletableDeferred<Reply>>()
     private var nextId = 0
     private var nextModel = 0
@@ -105,7 +101,7 @@ internal class Engine(
             val id = ++nextId
             calls[id] = done
             try {
-                js.call("__tilawa", JSONObject().put("id", id).put("op", op).put("arg", arg).toString(), pcm)
+                dispatch(id, op, arg, pcm)
             } catch (e: Throwable) {
                 calls.remove(id)
                 done.completeExceptionally(e) // no-op when the call settled before the throw
@@ -116,7 +112,18 @@ internal class Engine(
 
     /** Queues `op` without waiting for it (the microphone's pushes). A failed push reaches the session's events. */
     fun post(op: String, arg: JSONObject, pcm: FloatArray? = null) = onThread {
-        js.call("__tilawa", JSONObject().put("id", 0).put("op", op).put("arg", arg).toString(), pcm)
+        dispatch(0, op, arg, pcm)
+    }
+
+    // Model runs are synchronous. QuickJs.call drains every push/end job on this thread before
+    // the next command (including a microphone push) can run. A pause can reset any one listener.
+    private fun dispatch(id: Int, op: String, arg: JSONObject, pcm: FloatArray?) {
+        activeSession = if (op == "push" || op == "end") arg.getString("session") else null
+        try {
+            js.call("__tilawa", JSONObject().put("id", id).put("op", op).put("arg", arg).toString(), pcm)
+        } finally {
+            activeSession = null
+        }
     }
 
     /**
@@ -151,7 +158,11 @@ internal class Engine(
     private fun host(op: String, arg: String?, buffers: Array<ByteBuffer>?): Any? = when (op) {
         "done" -> done(JSONObject(arg!!), buffers)
         "event" -> JSONObject(arg!!).let { sessions[it.getString("session")]?.deliver(it.getString("event")) }
-        "ended" -> JSONObject(arg!!).let { sessions.remove(it.getString("session"))?.finish(it.optJSONObject("error")?.let(::error)) }
+        "ended" -> JSONObject(arg!!).let {
+            val id = it.getString("session")
+            models.values.forEach { model -> model.endSession(id) }
+            sessions.remove(id)?.finish(it.optJSONObject("error")?.let(::error))
+        }
         "uuid" -> java.util.UUID.randomUUID().toString() // SecureRandom
         "loadModel" -> loadModel(JSONObject(arg!!))
         "run" -> run(JSONObject(arg!!), buffers!!)
@@ -187,50 +198,16 @@ internal class Engine(
     private fun error(e: JSONObject) = TilawaException(e.getString("name"), e.getString("message"), e.optString("detail").ifEmpty { null })
 
     private fun loadModel(file: JSONObject): String {
-        val options = OrtSession.SessionOptions().apply {
-            setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
-            setIntraOpNumThreads(file.optInt("threads", 1))
-            val providers = file.optJSONArray("providers") ?: JSONArray()
-            for (i in 0 until providers.length()) when (val p = providers.getString(i)) {
-                "cpu" -> {}
-                "xnnpack" -> addXnnpack(emptyMap())
-                "nnapi" -> addNnapi()
-                else -> throw IllegalArgumentException("Unsupported ONNX Runtime provider: $p")
-            }
-        }
         val id = (++nextModel).toString()
-        models[id] = ort.createSession(ensure(file).path, options)
+        models[id] = runtime.load(ensure(file), file)
         return id
     }
 
     /** One inference: every output, as `[outputs' JSON, bytes, bytes, ...]`. */
     private fun run(req: JSONObject, buffers: Array<ByteBuffer>): Array<Any> {
-        val session = models[req.getString("model")] ?: error("No model ${req.getString("model")}")
-        val feeds = req.getJSONArray("feeds")
-        val inputs = HashMap<String, OnnxTensor>()
-        try {
-            for (i in 0 until feeds.length()) {
-                val f = feeds.getJSONObject(i)
-                val dims = f.getJSONArray("dims").let { d -> LongArray(d.length()) { d.getLong(it) } }
-                val type = TYPES[f.getString("type")] ?: error("Unsupported tensor type ${f.getString("type")}")
-                // A direct buffer over the JS ArrayBuffer: ONNX Runtime reads it in place.
-                inputs[f.getString("name")] = OnnxTensor.createTensor(ort, buffers[i].order(ByteOrder.nativeOrder()), dims, type)
-            }
-            session.run(inputs).use { result ->
-                val meta = JSONArray()
-                val out = arrayListOf<Any>("")
-                for ((name, value) in result) {
-                    val t = value as OnnxTensor
-                    meta.put(JSONObject().put("name", name).put("type", NAMES[t.info.type]).put("dims", JSONArray(t.info.shape)))
-                    // byteBuffer is already a copy on a heap array of exactly the tensor's size: hand that array over as-is.
-                    out += t.byteBuffer.let { b -> if (b.hasArray() && b.arrayOffset() == 0 && b.remaining() == b.array().size) b.array() else ByteArray(b.remaining()).also { b.get(it) } }
-                }
-                out[0] = meta.toString()
-                return out.toTypedArray()
-            }
-        } finally {
-            inputs.values.forEach { it.close() }
-        }
+        val modelId = req.getString("model")
+        val runner = models[modelId] ?: error("No model $modelId")
+        return runner.run(req.putOpt("session", activeSession), buffers)
     }
 
     /** The cached file for `file.key`, downloaded and verified when missing or the wrong size (ADR 0002, Files). */
@@ -296,13 +273,7 @@ internal class Engine(
     }
 
     companion object {
-        private const val STACK_BYTES = 4L shl 20 // QuickJS's own limit is 1 MB; ONNX Runtime and JNI run on top
-        private val TYPES = mapOf(
-            "float32" to OnnxJavaType.FLOAT, "float64" to OnnxJavaType.DOUBLE, "float16" to OnnxJavaType.FLOAT16,
-            "bfloat16" to OnnxJavaType.BFLOAT16, "int8" to OnnxJavaType.INT8, "uint8" to OnnxJavaType.UINT8,
-            "int16" to OnnxJavaType.INT16, "int32" to OnnxJavaType.INT32, "int64" to OnnxJavaType.INT64, "bool" to OnnxJavaType.BOOL,
-        )
-        private val NAMES = TYPES.entries.associate { (k, v) -> v to k }
+        private const val STACK_BYTES = 4L shl 20 // QuickJS's own limit is 1 MB; the model runtime and JNI run on top
 
         /** Runs after the bundle: the host object for Tilawa.create, and the ops Kotlin calls through `__tilawa`. */
         private val GLUE = """
@@ -340,7 +311,6 @@ internal class Engine(
               };
               const native = {
                 platform: "android",
-                backend: "onnxruntime-android",
                 loadModel: (file) => host("loadModel", JSON.stringify(file)),
                 run(model, feeds) {
                   const out = host("run", JSON.stringify({ model, feeds: feeds.map(({ name, type, dims }) => ({ name, type, dims })) }), feeds.map((f) => f.data));
@@ -358,8 +328,8 @@ internal class Engine(
                 return s;
               };
               const ops = {
-                async create({ options, app, platform = native.platform }) {
-                  tilawa = await Tilawa.create(options, { ...native, app, platform });
+                async create({ options, app, platform = native.platform, backend }) {
+                  tilawa = await Tilawa.create(options, { ...native, app, platform, backend });
                   return [JSON.stringify(tilawa.model), JSON.stringify(tilawa.capabilities)];
                 },
                 start({ passage, policy }) {

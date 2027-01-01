@@ -1,5 +1,17 @@
 # Changelog
 
+## 3.2.0
+
+Same models as 3.0.0. Thanks to @NerdFaisal404, @abdelkareemkobo and @rakeenA.
+
+- **The place is kept when the reader strays.** In a memorization session, `position` no longer follows a reader who slips into another surah or skips more than a word ahead. It waits at the last word they read in order, sends one event with the new `away` field, and goes on when they come back. Skipped words are still reported. `refinements: { passageHold: false }` restores the old behaviour. Free recitation is unchanged.
+- **Quicker returns.** A reader who comes back is recognised within about two words instead of four to eight, and `expected` moves on with them again.
+- **Audio.** Feature extraction costs about half as much.
+- **Hold notes.** The `observed` text of a `missing_shadda`, `ghunna` or `madd_natural` note is the word alone, without the words around it.
+- **Web microphone.** When the microphone is unplugged or its permission is withdrawn mid-take, `onError` gets a `MicrophoneError`. The session stays active, so the app can listen again or end it.
+- **Checker.** Reading the last word of the Quran after a slip no longer throws at the end of the session.
+- **Swift, Android and Flutter.** `position` events have `away`. Android can be built with LiteRT in place of ONNX Runtime, about 30 MB smaller on arm64, if you supply the converted models.
+
 ## 3.1.0
 
 Engine re-vendored at `a2983b9e`. Same models as 3.0.0. Thanks to @safisaf5, @aatirs7, @jssrom, @NerdFaisal404, @sigmaSd, @judelahage and @sayahafidz1.

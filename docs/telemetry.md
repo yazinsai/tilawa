@@ -72,4 +72,4 @@ On React Native, pass `app` with your bundle id or package name and a `store`, s
 
 ## What we see
 
-An admin page on tilawa.dev lists, per app, for the last 7 or 30 days: sessions started, distinct installs, sessions per install, total and median recitation minutes, and errors, plus recent errors grouped by code and message. Apps named `localhost` or `127.0.0.1` are hidden by default, so development doesn't count as usage.
+An admin page on tilawa.dev lists, per app, for the last 7 or 30 days: sessions started, distinct installs, sessions per install, total and median recitation minutes, and errors, plus recent errors grouped by code and message. It also shows each app's platforms, SDK versions, models and session modes, and charts its activity per day. Node, `localhost` and local-network runs are listed apart as tests and scripts, so development doesn't count as usage.
