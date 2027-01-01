@@ -22,8 +22,21 @@ const source = process.env.TILAWA_MODELS_DIR
 export const CLIP = resolve(process.env.E2E_CLIP ?? "e2e/fixtures/multi_036_001_005.wav");
 const work = mkdtempSync(join(tmpdir(), "tilawa-e2e-"));
 const wav = join(work, "clip-16k.wav");
-if (source && existsSync(CLIP))
-  execFileSync("ffmpeg", ["-v", "error", "-y", "-i", CLIP, "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", wav]);
+/** The same clip with 8–14 s (ayah 3) cut out: a skip inside a declared passage, for e2e/skip.spec.ts. */
+const skipWav = join(work, "skip-16k.wav");
+if (source && existsSync(CLIP)) {
+  const pcm = ["-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le"];
+  execFileSync("ffmpeg", ["-v", "error", "-y", "-i", CLIP, ...pcm, wav]);
+  execFileSync("ffmpeg", ["-v", "error", "-y", "-i", CLIP, "-af", "aselect='not(between(t,8,14))',asetpts=N/SR/TB", ...pcm, skipWav]);
+}
+const fakeMic = (file: string) => ({
+  args: [
+    "--use-fake-ui-for-media-stream",
+    "--use-fake-device-for-media-stream",
+    `--use-file-for-fake-audio-capture=${file}%noloop`,
+    "--autoplay-policy=no-user-gesture-required",
+  ],
+});
 process.env.E2E_ENABLED = source ? "1" : "";
 
 export default defineConfig({
@@ -35,16 +48,12 @@ export default defineConfig({
   use: {
     baseURL: `http://localhost:${PORT}`,
     permissions: ["microphone"],
-    launchOptions: {
-      args: [
-        "--use-fake-ui-for-media-stream",
-        "--use-fake-device-for-media-stream",
-        `--use-file-for-fake-audio-capture=${wav}%noloop`,
-        "--autoplay-policy=no-user-gesture-required",
-      ],
-    },
+    launchOptions: fakeMic(wav),
   },
-  projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
+  projects: [
+    { name: "chromium", use: { ...devices["Desktop Chrome"] }, testIgnore: /skip/ },
+    { name: "skip", use: { ...devices["Desktop Chrome"], launchOptions: fakeMic(skipWav) }, testMatch: /skip/ },
+  ],
   webServer: source
     ? {
         command: [
