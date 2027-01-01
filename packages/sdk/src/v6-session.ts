@@ -146,19 +146,25 @@ export function v6PhraseWindowFor(timeline: readonly V6TimelineNode[], idx: numb
   };
 }
 
+/**
+ * The words heard, in order, from the locked positions. Taken from `observed`, not `expected`: in a memorization session
+ * `expected` is where the reader should go on from, so it waits at the last word before a skip, and the words read after
+ * the skip would never be on the timeline.
+ */
 export function extractRawV6Timeline(
   events: readonly EngineEvent[],
   wordMap: ReadonlyMap<string, number>,
 ): V6TimelineNode[] {
   const rawTimeline: V6TimelineNode[] = [];
   for (const ev of events) {
-    if (ev.type === "position" && ev.state === "locked" && ev.expected) {
-      const wi = wordMap.get(v6WordKey(ev.expected));
+    if (ev.type === "position" && ev.state === "locked" && ev.observed[0]) {
+      const heard = ev.observed[0].word;
+      const wi = wordMap.get(v6WordKey(heard));
       if (wi === undefined) continue;
       const t10 = Math.round((ev.timeMs ?? 0) / 10);
       const prev = rawTimeline.at(-1);
       if (!prev || prev.wi !== wi) {
-        rawTimeline.push({ wi, t10, start10: Math.max(0, t10 - 60), end10: t10 + 10, ref: ev.expected, aligned: false });
+        rawTimeline.push({ wi, t10, start10: Math.max(0, t10 - 60), end10: t10 + 10, ref: heard, aligned: false });
       } else {
         prev.t10 = Math.max(prev.t10, t10);
         prev.end10 = Math.max(prev.end10, t10 + 10);
@@ -368,6 +374,27 @@ export function resolveExactEndWi(index: ReferenceIndex, wi: number, expected?: 
   if (expected && expected.length > 0 && wi >= 0 && wi < index.words.length) {
     const endP = index.words[wi].start + expected.length;
     while (last + 1 < index.words.length && index.words[last].end < endP) last++;
+  }
+  return last;
+}
+
+/** Words on each side of a gap its anchors are looked for in. */
+const SKIP_ANCHOR_RADIUS = 6;
+/** Words in order that place a reader after a gap: one or two can be a fleeting match. */
+const LANDING_WORDS = 3;
+
+/**
+ * Last word of the gap a `skipped_passage` starts at `first`. The checker may name only the first part of a long gap, up
+ * to `last`: the words after it were not read either. The gap ends before the first place past `last` where the reader
+ * was heard to read `LANDING_WORDS` in order. `last` when there is none yet.
+ */
+export function resolveSkipEndWi(timeline: readonly V6TimelineNode[], first: number, last: number): number {
+  let left = timeline.length - 1;
+  while (left >= 0 && !(timeline[left].wi < first && timeline[left].wi >= first - SKIP_ANCHOR_RADIUS)) left--;
+  if (left < 0) return last;
+  for (let i = left + 1; i + LANDING_WORDS <= timeline.length; i++) {
+    const landing = timeline.slice(i, i + LANDING_WORDS);
+    if (landing[0].wi > last && landing.every((n, k) => n.wi === landing[0].wi + k)) return landing[0].wi - 1;
   }
   return last;
 }
@@ -976,9 +1003,10 @@ export async function vetSingleV6MemorizationEvent(opts: {
   if (wi !== undefined && (ev.errorClass === "omitted_word" || ev.errorClass === "skipped_passage" || ev.errorClass === "added_word")) {
     const isAdded = ev.errorClass === "added_word";
     const isSkip = ev.errorClass === "skipped_passage";
-    const endWi = isAdded ? wi - 1 : resolveExactEndWi(index, wi, ev.expected);
+    const namedEndWi = isAdded ? wi - 1 : resolveExactEndWi(index, wi, ev.expected);
+    const endWi = isSkip ? resolveSkipEndWi(timeline, wi, namedEndWi) : namedEndWi;
     const spanCount = isAdded ? 0 : endWi - wi + 1;
-    const anchor = findTwoSidedAnchors(timeline, index, wi, endWi, t10, pf, tokenToId, shift10ms, isSkip ? 6 : 4, minWi, maxWi);
+    const anchor = findTwoSidedAnchors(timeline, index, wi, endWi, t10, pf, tokenToId, shift10ms, isSkip ? SKIP_ANCHOR_RADIUS : 4, minWi, maxWi);
     if (!anchor) {
       // Fail closed when no chronological two-sided anchor exists!
       if (onCandidate) {
@@ -1651,13 +1679,14 @@ export function createV6Session(opts: CreateV6SessionOptions): Session {
     const out = [...te, ...ce];
     const wasEmpty = rawTimeline.length === 0;
     for (const e of te) {
-      if (e.type === "position" && e.state === "locked" && e.expected) {
-        const wi = wordMap.get(v6WordKey(e.expected));
+      if (e.type === "position" && e.state === "locked" && e.observed[0]) {
+        const heard = e.observed[0].word;
+        const wi = wordMap.get(v6WordKey(heard));
         if (wi !== undefined) {
           const t10 = Math.round((e.timeMs ?? 0) / 10);
           const prev = rawTimeline.at(-1);
           if (!prev || prev.wi !== wi) {
-            rawTimeline.push({ wi, t10, start10: Math.max(0, t10 - 60), end10: t10 + 10, ref: e.expected, aligned: false });
+            rawTimeline.push({ wi, t10, start10: Math.max(0, t10 - 60), end10: t10 + 10, ref: heard, aligned: false });
           } else {
             prev.t10 = Math.max(prev.t10, t10);
             prev.end10 = Math.max(prev.end10, t10 + 10);
@@ -1982,13 +2011,14 @@ export function createV6Session(opts: CreateV6SessionOptions): Session {
         const teEnd = tracker.end();
         const ceEnd = checker.end(teEnd);
         for (const e of teEnd) {
-          if (e.type === "position" && e.state === "locked" && e.expected) {
-            const wi = wordMap.get(v6WordKey(e.expected));
+          if (e.type === "position" && e.state === "locked" && e.observed[0]) {
+            const heard = e.observed[0].word;
+            const wi = wordMap.get(v6WordKey(heard));
             if (wi !== undefined) {
               const t10 = Math.round((e.timeMs ?? 0) / 10);
               const prev = rawTimeline.at(-1);
               if (!prev || prev.wi !== wi) {
-                rawTimeline.push({ wi, t10, start10: Math.max(0, t10 - 60), end10: t10 + 10, ref: e.expected, aligned: false });
+                rawTimeline.push({ wi, t10, start10: Math.max(0, t10 - 60), end10: t10 + 10, ref: heard, aligned: false });
               } else {
                 prev.t10 = Math.max(prev.t10, t10);
                 prev.end10 = Math.max(prev.end10, t10 + 10);
