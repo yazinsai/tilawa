@@ -1,3 +1,7 @@
+## 3.2.0
+
+- Update the bundled web engine, SwiftPM dependency and Android SDK dependency to `3.2.0`: a memorization session keeps the reader's place when they slip into another surah or skip ahead. `PositionEvent.away` is the word heard there.
+
 ## 3.1.0
 
 - Update the bundled web engine, SwiftPM dependency and Android SDK dependency to `3.1.0`: fewer false pronunciation notes, more accurate skipped-passage warnings, and safe concurrent sessions.

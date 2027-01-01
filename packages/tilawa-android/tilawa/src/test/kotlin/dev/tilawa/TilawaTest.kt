@@ -69,6 +69,7 @@ class TilawaTest {
                 assetBase = registry.toURI().toString(),
                 extra = options.extra + ("manifest" to manifest) + ("verifierManifest" to verifierManifest),
             ),
+            runtime = OnnxRuntime,
         )
     }
 
@@ -101,9 +102,11 @@ class TilawaTest {
         model.copyTo(File(registry, "models/tilawa-v6-lite-int8/2/model.onnx"))
         verifier.copyTo(File(registry, "models/tilawa-v6-verifier-int8/2/verifier.onnx"))
         File(core, "assets/ref-v6-45.json").copyTo(File(registry, "reference/ref-v6-45.json"))
-        val tilawa = Tilawa.create(bundle.readBytes(), tmp.newFolder(), "dev.tilawa.test", null, TilawaOptions(assetBase = registry.toURI().toString(), telemetry = false))
+        val tilawa = Tilawa.create(bundle.readBytes(), tmp.newFolder(), "dev.tilawa.test", null,
+            TilawaOptions(assetBase = registry.toURI().toString(), telemetry = false), runtime = OnnxRuntime)
         val silence = Clip.wav(File(core, "test/fixtures/tlog-clean-00010-630.wav").readBytes())
         for ((name, run) in reciteLite(tilawa, silence, yasin)) assertEquals(name, expectedEvents(name), run.first)
+        checkInterleaved(tilawa, yasin.at16k())
         tilawa.dispose()
     }
 

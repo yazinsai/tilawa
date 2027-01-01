@@ -1,3 +1,5 @@
+import { createReturnSearch } from "./return-search.js";
+import type { ReturnSearch } from "./return-search.js";
 import type { AlignmentOp } from "./align.js";
 import { PosteriorFrames } from "./ctc.js";
 import { CONSONANTS, MID_WORD_START, UNIT, alignSubstring, collapseHeld, fitBounds, growingFit, insertionCost, isHeld } from "./fuzzy.js";
@@ -85,7 +87,7 @@ export interface TrackerOptions {
 /**
  * Refinements of the 1.0.0-rc.1 tracker's rules. All on by default (set `false` to turn off):
  * - Declared-start rules (memorization mode): `declaredStart`, `declaredLeadIn`, `declaredMove`, `noLostBeforeLock`,
- *   `passageWindow`.
+ *   `passageWindow`, `passageHold`.
  * - Tracker-lock rules: `consonantConfirm`, `rivalHold`, `restartNoEntry`.
  *
  * Off, a field keeps the rule it replaces, so each can be measured alone.
@@ -221,10 +223,20 @@ export interface TrackerRefinements {
    * against 18:1) can take the restart. Risk: none known; entering a surah in order costs what it did.
    */
   restartNoEntry?: boolean;
+  /**
+   * Memorization with a declared passage: a reader who strays is waited for. The session shows the last word they read
+   * in order while they are elsewhere or have skipped ahead (`createPassageHold`), and the tracker, which goes on
+   * following them, listens for them to come back to it (`createReturnSearch`) instead of searching the whole Quran
+   * for where they went next. Once they are back, the expected word moves on with them. Risk: a reader who means to go
+   * on from the place they skipped to is not followed there until they read up to it.
+   */
+  passageHold?: boolean;
 }
 
 export interface Tracker {
   push(evidence: PhonemeEvidence): EngineEvent[];
+  /** refinements.passageHold: the place the session holds for a reader who left it (`PassageHold.home`); null for none. */
+  awaitReturn(home: WordRef | null): void;
   end(): EngineEvent[];
 }
 
@@ -279,6 +291,8 @@ const WEAK_LAG = 8;
 /** A new local run shows once its last this many phonemes cost at most `CONFIRM_COST` plain edits each on average. */
 const CONFIRM = 3;
 const CONFIRM_COST = 0.34;
+/** refinements.passageHold: what a phoneme costs, in plain edits, while the reader is nowhere the tracker knows. */
+const STRAY_COST = 0.5;
 /**
  * refinements.declaredStart: the declared opening locks once this many phonemes were heard (leading phrases set aside),
  * or its whole first word when that is shorter, and never on fewer than `CONFIRM`, the evidence a new local run shows
@@ -541,6 +555,7 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
   const rivalHold = refine.rivalHold !== false;
   const passageWindow = memorization && refine.passageWindow !== false;
   const restartNoEntry = refine.restartNoEntry !== false;
+  const passageHold = memorization && !!passage && refine.passageHold !== false;
   /** refinements.passageWindow: the declared passage's first and last words, and its phonemes; null without one. */
   const bounds = passageWindow && passage && passage.from >= 0 && passage.to >= passage.from
     ? { from: passage.from, to: passage.to, phonemes: { from: index.words[passage.from].start, to: index.words[passage.to].end } }
@@ -633,6 +648,10 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
   let onsetCut = 0;
   /** Memorization mode: the expected bookmark held in place after the reciter jumped away from it. */
   let frozen: WordRef | null = null;
+  /** refinements.passageHold: the place held for the reader (`awaitReturn`). */
+  let home: WordRef | null = null;
+  /** refinements.passageHold: listens for the reader to come back to `home`, or to `frozen` before any is held. */
+  let returning: { to: WordRef; search: ReturnSearch; heard: DecodedPhoneme[] } | null = null;
   /** The expected bookmark from before local fit last turned weak. */
   let steady: WordRef | null = null;
   /**
@@ -1387,7 +1406,10 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
   };
 
   /** Memorization holds the expected bookmark where a jump left it; free mode follows the reciter. */
-  const expectedFor = (word: WordRef): WordRef => frozen ?? word;
+  const expectedFor = (word: WordRef): WordRef => {
+    if (passageHold && frozen && nearWord(frozen, word)) frozen = null;
+    return frozen ?? word;
+  };
   /** Neither a jump nor a passage change happened, so the bookmark stays where local tracking last trusted it. */
   const expectedWhileLost = () => frozen ?? steady;
 
@@ -1680,6 +1702,38 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
     return emit(event, (from) => quietTrace(from, "locked"));
   };
 
+  /** refinements.passageHold: the lock on the place the reader left, once what they say now reads on from it. */
+  const comeBack = (ph: DecodedPhoneme): PositionEvent | null => {
+    const to = home ?? frozen;
+    if (!passageHold || !to) return (returning = null);
+    if (!returning || refOrder(returning.to, to) !== 0) returning = { to, search: createReturnSearch(index, wordOf(to), passage!.to), heard: [] };
+    returning.heard.push(ph);
+    if (returning.heard.length > WINDOW) returning.heard.shift();
+    const back = returning.search.step(ph.p, local ? local.position().stepCost : STRAY_COST);
+    if (!back || back.heard > returning.heard.length) return null;
+    const run = returning.heard.slice(-back.heard);
+    const text = run.map((h) => h.p).join("");
+    const a = fitAt(back.offset, text);
+    if (!a || a.start !== back.offset || a.per > maxPer) return null;
+    const heardAt: HeardAt = (j) => run[j];
+    const m: Match = { offset: a.start, length: a.end - a.start, cost: a.cost, per: a.per, votes: 0, path: a.path };
+    const end = ref(lockWord(m, heardAt));
+    const cost = m.cost / UNIT / text.length;
+    const confidence = Math.max(0, 1 - m.per / maxPer) * Math.max(0, 1 - cost / maxCost);
+    home = frozen = returning = excursion = null;
+    forget();
+    startLocal(m, heardAt);
+    return emitMatch({
+      type: "position",
+      v: EVENT_SCHEMA_VERSION,
+      timeMs: lastFrame * (frameMs ?? 0),
+      referenceVersion: index.version,
+      expected: end,
+      observed: [{ word: end, span: { start: ref(firstWord(m)), end }, confidence, cost, per: m.per }],
+      state: "locked",
+    }, (from) => quietTrace(from, "locked"), m);
+  };
+
   /** Word `wi` is its ayah's first spoken word. */
   const opensAyah = (wi: number) => spoken(ayahStartOf(wi)) === wi;
   /** refinements.consonantConfirm: the consonants of word `wi`, a doubled one once (as the local search counts them). */
@@ -1881,6 +1935,11 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
         }
       }
       if (!local) {
+        const back = comeBack(ph);
+        if (back) {
+          events.push(back);
+          continue;
+        }
         const heardPhrase = hear(ph.p, null, NaN);
         if (heardPhrase) {
           forget();
@@ -1895,6 +1954,11 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
       }
       const before = local.save();
       local.step(ph.p);
+      const back = comeBack(ph);
+      if (back) {
+        events.push(back);
+        continue;
+      }
       if (consonantConfirm || rivalHold) {
         const w = index.wordAt(Math.max(0, local.position().offset - 1));
         wordHeard = w === wordHeard.word ? { word: w, heard: wordHeard.heard + ph.p } : { word: w, heard: ph.p };
@@ -2555,6 +2619,9 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
     return events.map(event => event.type === "position" ? { ...event, audioMs } : event);
   };
   return {
+    awaitReturn(word) {
+      home = word;
+    },
     push: evidence => stamp(pushPhonemes(evidence)),
     end: () => stamp(endTake()),
   };

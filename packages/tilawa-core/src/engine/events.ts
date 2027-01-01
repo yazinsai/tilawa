@@ -99,6 +99,11 @@ export interface PositionEvent {
    * them (from its span's start to its word) shows it again.
    */
   withdrawn?: WordRef[];
+  /**
+   * Memorization: the reader has left their place, for another part of the Quran or by skipping ahead, and this is the
+   * word heard there. `observed` stays at the last word read in order, and no other position comes until they return.
+   */
+  away?: WordRef;
   /** Present only when the tracker was created with `trace: true`. */
   trace?: TrackerTrace;
   /** While `ambiguous`: the competing hypotheses retained, best first. */

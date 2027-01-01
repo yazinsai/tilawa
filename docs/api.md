@@ -1,6 +1,6 @@
 # API reference
 
-`@tilawa/core` 3.1.0 (Tilawa v6 Lite). Upgrading from 2.x: see [Upgrading from 2.x to 3.0](migration-2.x-to-3.0.md).
+`@tilawa/core` 3.2.0 (Tilawa v6 Lite). Upgrading from 2.x: see [Upgrading from 2.x to 3.0](migration-2.x-to-3.0.md).
 
 Start with the [quickstart](quickstart.md). This page lists every public export, by import path.
 
@@ -84,7 +84,7 @@ interface Tilawa {
 ```
 
 - **`startFreeRecitation(policy?)`**: a session for recitation from anywhere in the Quran. The tracker finds the place.
-- **`startMemorization({ surah, fromAyah, toAyah }, policy?)`**: a session for a declared passage. The tracker stays in it while the reader is inside it, `position.expected` is the word the reader should be on, and mistakes are judged against the passage. A reader who reads on past `toAyah` is still followed, and the next ayah or two are checked as part of the recitation: call `end()` at the passage's end, or ignore events whose `location` is past it. Throws a `RangeError` for an empty or reversed passage.
+- **`startMemorization({ surah, fromAyah, toAyah }, policy?)`**: a session for a declared passage. The place shown stays with the reader's own recitation: if they slip into another surah, or skip more than a word ahead, it waits at the last word they read in order until they come back to it, and a `position` event with `away` says so. Going back to repeat is followed. So is going on from a repeat to anywhere already read. The hold starts after the passage's first 3 words, or 8 words in order for a reader who starts further in, and ends when the passage is finished. `refinements: { passageHold: false }` follows the reader anywhere instead. `position.expected` is the word the reader should be on, and mistakes are judged against the passage. A reader who reads on past `toAyah` is still followed, and the next ayah or two are checked as part of the recitation: call `end()` at the passage's end, or ignore events whose `location` is past it. Throws a `RangeError` for an empty or reversed passage.
 - **`listen(session, options?)`**: web only. Opens the microphone and streams it into the session. On Node and React Native it rejects with `MicrophoneError("unavailable")`: push audio yourself.
 - **`capabilities`**: the `capabilities` event every session sends first.
 - **`model`**: `TilawaModelInfo` `{ id, version, sha256, tier, backend, fallbacks }`. `version`, `sha256` and `tier` are null for a passed-in model that isn't in the registry. `backend` is, for example, `onnxruntime-web/webgpu`. `fallbacks` says why each earlier web provider was skipped.
@@ -111,7 +111,7 @@ interface Tilawa {
 | `vad?: boolean \| VadOptions` | Gate the audio with an energy voice-activity detector. **Default off.** With it on, silence is dropped before the model, so the session clock runs behind the wall clock. `VadOptions`: `marginDb` (default 12 dB above the learnt noise floor), `hangMs`, `preRollMs`. Keep the hangover longer than the confirm delay. |
 | `onLevel?: (db) => void` | Raw input level in dBFS, about every 20 ms, for a meter. |
 | `onEvents?: (events) => void` | The events each push produced. `subscribe` is usually simpler. |
-| `onError?: (e) => void` | A push failed (an inference error). Default: logged to the console, except `SessionEndedError`. |
+| `onError?: (e) => void` | A push failed (an inference error), or the microphone went away mid-take (a `MicrophoneError`: unplugged, or its permission withdrawn). Capture has then stopped, but the session is still active: call `listen()` again or `end()`. Discard a lost `Microphone` handle if you retry, because calling its `stop()` will end the retried session too. Default: logged to the console, except `SessionEndedError`. |
 | `prepared?: PreparedMicrophone` | From `prepareMicrophone()`, see below. `listen()` takes ownership. |
 
 The microphone is opened mono, with echo cancellation, noise suppression and auto gain control **off**. It runs at the device's rate and is resampled to 16 kHz.
@@ -217,6 +217,8 @@ Where the reader is.
 | `observed` | `PositionCandidate[]` | Candidate places, best first, each a distinct location. Can be empty. |
 | `expected` | `WordRef \| null` | Memorization sessions: the passage word the reader should be on. Null in free recitation. |
 | `hold?` | `"start"` | Set on the locked event that starts a misfit hold: the heard words stopped fitting and the tracker is waiting before it moves. |
+| `away?` | `WordRef` | Memorization sessions: the reader left their place, and this is the word heard there. `observed` stays at the last word read in order, and no other position comes until they return: the next `locked` event without `away` is the return. Show the reader where to pick up again. Added in 3.2. |
+| `withdrawn?` | `WordRef[]` | Words shown earlier that the reader was not reading there: show them dark again. |
 | `relocated?` | `{ from: WordRef; to: WordRef }` | A passage that appears in near-identical copies resolved to one copy. `from` equal to `to` means the current copy was confirmed. |
 | `spanHold?` | `true` | The first lock is inside such a passage and is still waiting for a word that tells the copies apart. |
 | `hypotheses?` | `PositionCandidate[]` | While `ambiguous`: the competing places the tracker is holding, best first. Added in 2.0. |

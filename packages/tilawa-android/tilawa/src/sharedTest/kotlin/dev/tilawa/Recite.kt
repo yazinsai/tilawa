@@ -14,6 +14,8 @@ import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 
 /** A mono 16-bit PCM WAV, decoded as @tilawa/core's decodeWav does (sample / 32768). */
 class Clip(val sampleRate: Int, val samples: FloatArray) {
@@ -85,6 +87,29 @@ suspend fun recite(session: TilawaSession, clip: Clip): Pair<List<String>, Long>
     collecting.join()
     session.dispose()
     events.map { it.json } to ms
+}
+
+/** Two listeners at the same frame count must not share the encoder's history. */
+suspend fun checkInterleaved(tilawa: Tilawa, clip: Clip) {
+    val chunks = List(8) { i -> clip.samples.copyOfRange(i * clip.sampleRate, (i + 1) * clip.sampleRate) }
+    suspend fun run(interleave: Boolean): List<String> {
+        val a = tilawa.startFreeRecitation()
+        val b = if (interleave) tilawa.startFreeRecitation() else null
+        val events = mutableListOf<String>()
+        for ((i, samples) in chunks.withIndex()) {
+            a.pushAudio(samples, clip.sampleRate).mapTo(events) { it.json }
+            // Same clock, different audio. Exercise posted pushes and drain B before A.
+            b?.send(chunks[chunks.lastIndex - i], clip.sampleRate)
+        }
+        b?.end()
+        b?.dispose()
+        a.end().mapTo(events) { it.json }
+        a.dispose()
+        return events
+    }
+    val solo = run(false)
+    assertTrue("the clip must produce positions", solo.any { JSONObject(it).getString("type") == "position" })
+    assertEquals(solo, run(true))
 }
 
 /** Node's expected events, with the host's backend name in place of onnxruntime-node's. */
