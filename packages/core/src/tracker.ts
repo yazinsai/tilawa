@@ -42,7 +42,11 @@ export interface TrackerOptions {
   minLockConfidence?: number;
   /** Bonus for the intended or filename ayah (full) and its neighbours (half). Bounded so it can't override fit or separation. */
   prior?: { surah: number; ayah: number; weight: number };
-  /** Full prior bonus, uniformly, for any ayah inside one of the inclusive ranges (a surah or a page); `ayah: Infinity` ends at the surah's last ayah. Same cap as `prior`. */
+  /**
+   * Full prior bonus, uniformly, for any ayah inside one of the inclusive ranges (a surah or a page); `ayah: Infinity` ends at the surah's last ayah. Capped at two plain
+   * edits before the first lock, and like `prior` after it. It can settle a tie between identical ayahs; the other copies are then
+   * followed alongside, and take over when the reader goes on as one of them does.
+   */
   priorRange?: { ranges: { from: AyahRef; to: AyahRef }[]; weight: number };
   /**
    * Memorization: the declared passage's first and last words. In global search it wins any tie it is part of: a
@@ -262,6 +266,10 @@ interface Match {
 const MAX_BASMALA_PER = 0.25;
 /** The largest prior bonus, in `UNIT`s; below `minSeparation` so a prior alone never separates. */
 const MAX_PRIOR_BONUS = UNIT / 2;
+/** Largest `priorRange` bonus: two plain edits. Enough to settle look-alikes on the open page, too little to rescue a poor fit. */
+const MAX_RANGE_BONUS = 2 * UNIT;
+/** A copy elsewhere takes over once the words since the lock fit it this many plain edits better than the place shown. */
+const COPY_MARGIN = 3;
 /** Nats of CTC likelihood, relative to the decoded sequence, that cost as much as one plain edit. */
 const NATS_PER_EDIT = 3;
 /** Posteriors are rejected when fewer decoded phonemes than this appear in the top-k over their frames. */
@@ -528,7 +536,27 @@ export function trackerInput(evidence: PhonemeEvidence): PhonemeEvidence {
 }
 
 /** The live session and lab replay first search on the same one-second grid. */
-export const TRACKER_ACQUIRE_MS = 1000;
+export const TRACKER_ACQUIRE_MS = 250;
+
+/** The opening isti'adha may follow this many stray phonemes (a breath or noise decoded as a sound). */
+const ISTIADHA_LEAD = 6;
+
+/**
+ * The isti'adha a reciter opens with says nothing about where they are, yet 16:98, 23:97 and 2:67 share its words.
+ * `heard` is everything decoded since the session began. Returns where the isti'adha ends in it, so the caller can
+ * drop that much and start over; 0 while it may still come; null once it can no longer be the opening.
+ */
+export function istiadhaEnd(heard: string, index: ReferenceIndex, phrases: PhraseAsset): number | null {
+  const phrase = phrases.phrases.find((ph) => ph.name === "istiadha");
+  if (!phrase) return null;
+  const p = normalizePhonemesForReference(phrase.p, index);
+  const reach = p.length + ISTIADHA_LEAD + 4;
+  const a = alignSubstring(heard, 0, Math.min(heard.length, reach), p, (o) => o <= ISTIADHA_LEAD);
+  // Whole: close enough, with its last two phonemes heard rather than cheap to leave out.
+  if (a && a.cost / UNIT / p.length <= PHRASE_MAX_COST
+    && a.path.filter((o) => o.op === "match" && o.obsAt >= p.length - 2).length >= 2) return a.end;
+  return heard.length < reach ? 0 : null;
+}
 
 export function createTracker(index: ReferenceIndex, options: TrackerOptions = {}): Tracker {
   const maxGramOccurrences = options.maxGramOccurrences ?? 5000;
@@ -599,6 +627,14 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
   let pending: { m: Match; held: number } | null = null;
   /** After a misfit: global search over a rolling window, one phoneme at a time, until it locks again. */
   let reacquiring = false;
+  /** Places that fit the first lock's words as well as the one `priorRange` chose, each followed since the lock. */
+  let copies: { search: LocalSearch; cost: number; at: number }[] = [];
+  /** The word of the chosen place that lines up with each copy's `at`: the last one the lock heard. */
+  let homeAt = -1;
+  /** What the words since the lock cost where the tracker is, in plain edits. */
+  let homeCost = 0;
+  /** From the last search that locked: the other places its words alone could not rule out. */
+  let tied: Match[] = [];
   /**
    * Lock kept while that search runs. A misfit used to emit `lost` before any destination had committed, and the
    * checker then dropped the anchor and the tokens heard in the gap. `lost` is emitted only when a lock commits off
@@ -885,7 +921,7 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
         }
         return false;
       });
-      if (inside) bonus = Math.max(bonus, MAX_PRIOR_BONUS * Math.min(1, Math.max(0, priorRange.weight)));
+      if (inside) bonus = Math.max(bonus, (everLocked ? MAX_PRIOR_BONUS : MAX_RANGE_BONUS) * Math.min(1, Math.max(0, priorRange.weight)));
     }
     if (!prior) return bonus;
     let best = 0;
@@ -1079,6 +1115,8 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
         }
       }
     }
+    const chosen = decision.lock;
+    tied = chosen && priorRange && !everLocked ? fitting.filter((c) => c.m !== chosen && c.m.cost - chosen.cost < required).map((c) => c.m) : [];
     return { event: decision.event, lock: decision.lock, trace: decision.trace, top: decision.top };
   };
 
@@ -1204,6 +1242,8 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
   /** The latest phonemes are a phrase still being said: hold off locking, a prefix like "a'udhu billahi" is Quran text too. */
   const phraseInProgress = (): boolean => {
     for (const phrase of phraseList) {
+      // Nothing waits on an opening isti'adha: `istiadhaEnd` lets the caller start over once it has been said.
+      if (!everLocked && !options.passage && phrase.name === "istiadha") continue;
       const n = phrase.p.length;
       for (let k = Math.min(n - 2, heard.length); k >= PHRASE_PREFIX; k--) {
         const a = alignSubstring(phrase.p, 0, n - 2, heard.slice(-k), (o) => o === 0, { strictStart: true });
@@ -1402,6 +1442,8 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
     afterBasmala = null;
     afterPhrase = false;
     twin = null;
+    copies = [];
+    homeCost = 0;
     keepLast(0);
   };
 
@@ -1702,6 +1744,45 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
     return emit(event, (from) => quietTrace(from, "locked"));
   };
 
+  /**
+   * The open page chose between places that sound alike. Each other place hears the same phonemes: one that the words
+   * since the lock fit better by `COPY_MARGIN` is where the reader is, and one they fit worse by as much is dropped.
+   */
+  const considerCopies = (p: string, pos: LocalPosition): PositionEvent | null => {
+    if (!copies.length) return null;
+    homeCost += pos.stepCost;
+    for (const c of copies) {
+      c.search.step(p);
+      c.cost += c.search.position().stepCost;
+    }
+    copies = copies.filter((c) => c.cost - homeCost < COPY_MARGIN);
+    if (!copies.length) return null;
+    const best = copies.reduce((a, b) => (b.cost < a.cost ? b : a));
+    const to = best.search.position();
+    if (homeCost - best.cost < COPY_MARGIN || to.stepCost > 0) return null;
+    const others = copies.filter((c) => c !== best && c.cost - best.cost < COPY_MARGIN).map((c) => ({ ...c, cost: c.cost - best.cost }));
+    const from = homeAt;
+    const at = index.wordAt(Math.max(0, to.offset - 1));
+    const word = ref(at);
+    const event: PositionEvent = {
+      type: "position",
+      v: EVENT_SCHEMA_VERSION,
+      timeMs: lastFrame * (frameMs ?? 0),
+      referenceVersion: index.version,
+      expected: expectedFor(word),
+      observed: [withSupport({ word, span: { start: ref(index.wordAt(to.origin)), end: word }, confidence: 1, cost: to.recentCost, per: 0 }, best.search.support(at))],
+      state: "locked",
+      relocated: { from: ref(from), to: ref(best.at), copy: true },
+    };
+    stepCosts.length = 0;
+    excursion = null;
+    startLocal({ offset: to.offset, length: 0, cost: 0, per: 0, votes: 0, path: [] });
+    copies = others;
+    homeAt = best.at;
+    emittedSinceLock = true;
+    return emit(event, (state) => quietTrace(state, "locked"));
+  };
+
   /** refinements.passageHold: the lock on the place the reader left, once what they say now reads on from it. */
   const comeBack = (ph: DecodedPhoneme): PositionEvent | null => {
     const to = home ?? frozen;
@@ -1983,6 +2064,7 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
             continue;
           }
           local.restore(heardState[from]);
+          copies = [];
           wordHeard = { word: -1, heard: "" };
           if (heardPhrase.name === "takbir") fatihaNext = true;
           afterPhrase = true;
@@ -1995,7 +2077,7 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
         }
       }
       const pos = local.position();
-      const relocated = considerTwin(ph.p, pos);
+      const relocated = considerCopies(ph.p, pos) ?? considerTwin(ph.p, pos);
       if (relocated) {
         events.push(relocated);
         continue;
@@ -2093,7 +2175,11 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
     if (!lockedOn) events.push(...evaluateSuffix(phonemes.length));
     if (lockedOn) {
       lockEvent = events.at(-1) as PositionEvent;
+      const others = tied;
+      const lockAt = lastWord(lockedOn);
       startLocal(lockedOn);
+      homeAt = lockAt;
+      copies = others.map((m) => ({ search: createLocalSearch(index, { offset: m.offset + m.length, origin: m.offset, edits: Math.round(m.per * m.length) }), cost: 0, at: lastWord(m) }));
       posteriors = null;
     }
     return events;

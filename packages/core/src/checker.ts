@@ -957,6 +957,22 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
     // Ayahs already read stay read, so the next lock can still close a gap this jump opened.
   };
 
+  /**
+   * The reader was at another copy of the text all along: what seemed wrong after the shared words (past `from`) was
+   * that copy's own continuation, so those issues are withdrawn. Issues inside the shared words stand.
+   */
+  const leaveCopy = (from: number, out: CheckerEvent[]) => {
+    for (const [wi, o] of [...open]) {
+      if (wi <= from) continue;
+      open.delete(wi);
+      ledgerIssues.delete(wi);
+      out.push(event(o, "resolved"));
+    }
+    releaseFrozen(out, true, from + 1);
+    if (anchor !== null) dropAnchor(out);
+    clearLedger();
+  };
+
   const clearLedger = () => {
     readAyah.clear();
     lockedAyah.clear();
@@ -2785,6 +2801,13 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
         const from = wordIndex(p.relocated.from);
         const to = wordIndex(p.relocated.to);
         resolveWatching();
+        if (p.relocated.copy && p.observed[0]) {
+          leaveCopy(from, out);
+          cursor = wordIndex(p.observed[0].word);
+          if (latched) passage = { from: to, to: Math.max(to, cursor) };
+          next = cursor;
+          continue;
+        }
         if (from >= 0 && to >= 0 && from !== to) rebase(from, to, out);
         else releaseFrozen(out, false);
         continue;

@@ -26,6 +26,11 @@ export interface SessionPolicy {
   confirmOmission?: CheckerPolicy["confirmOmission"];
   /** Below this mean decoder confidence an error ends `uncertain`. Default 0.6. */
   minConfidence?: number;
+  /**
+   * Free recitation: where the reader probably is, such as the page on screen. Finds the place sooner and settles
+   * look-alike ayahs; a reader who starts elsewhere is still found. Ignored when a passage is declared.
+   */
+  near?: MemorizationRange;
   /** Evidence cell size in ms (default: one CTC frame = 40 ms). */
   evidenceMs?: number;
   /** Refinements of the tracker and checker rules: all on by default unless set `false`. */
