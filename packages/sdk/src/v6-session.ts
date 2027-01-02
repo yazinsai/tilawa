@@ -24,6 +24,7 @@ import {
   createChecker,
   createPassageHold,
   createTracker,
+  istiadhaEnd,
   defaultV6GateConfig,
   fillSpokenGapsCtc,
   trackerInput,
@@ -1531,14 +1532,14 @@ export function createV6Session(opts: CreateV6SessionOptions): Session {
   const pMinWi = passage ? (wordMap.get(v6WordKey(passage.from)) ?? 0) : 0;
   const pMaxWi = passage ? (wordMap.get(v6WordKey(passage.to)) ?? Infinity) : Infinity;
 
-  const tracker = createTracker(index, {
+  const newTracker = () => createTracker(index, {
     mode,
     phrases,
     acquireMs: TRACKER_ACQUIRE_MS,
     refinements: policy.refinements,
     ...(passage ? { passage } : policy.near && { priorRange: { ranges: [policy.near], weight: 1 } }),
   });
-  const checker = createChecker(index, {
+  const newChecker = () => createChecker(index, {
     phrases,
     policy: {
       countResolved: policy.countSelfCorrections ?? false,
@@ -1549,6 +1550,11 @@ export function createV6Session(opts: CreateV6SessionOptions): Session {
     },
     ...(passage && { passage }),
   });
+
+  let tracker = newTracker();
+  let checker = newChecker();
+  /** Everything decoded since the start, while it may still be the opening isti'adha; null once settled. */
+  let opening: string | null = phrases ? "" : null;
 
   // The tracker and the checker follow the speech; what is shown stays with the reader's passage.
   const hold = passage && policy.refinements?.passageHold !== false ? createPassageHold(index, passage) : null;
@@ -1645,10 +1651,42 @@ export function createV6Session(opts: CreateV6SessionOptions): Session {
         openingChunks.length = 0;
       }
     }
+    // Nothing waits for the opening isti'adha. Once it has been said, whatever it was matched to is withdrawn and
+    // the search starts over on what follows.
+    const withdrawn: EngineEvent[] = [];
+    if (opening !== null) {
+      const before = opening.length;
+      opening += ev.phonemes.map((p) => p.p).join("");
+      const end = istiadhaEnd(opening, index, phrases!);
+      if (end !== 0) opening = null;
+      if (end) {
+        let at = before;
+        let used = 0;
+        while (used < ev.phonemes.length && at < end) at += ev.phonemes[used++].p.length;
+        ev = { ...ev, phonemes: ev.phonemes.slice(used) };
+        const timeMs = (ev.posteriors ? ev.posteriors.startFrame + ev.posteriors.nFrames : 0) * ev.frameMs;
+        if (rawTimeline.length) {
+          withdrawn.push({ type: "position", v: EVENT_SCHEMA_VERSION, timeMs, referenceVersion: index.version, expected: null, observed: [], state: "acquiring" });
+        }
+        for (const e of latestChecker.values()) {
+          if (e.state === "suspected" || e.state === "confirmed") withdrawn.push({ ...e, timeMs, state: "uncertain" });
+        }
+        tracker = newTracker();
+        checker = newChecker();
+        rawTimeline.length = 0;
+        pendingVet.length = 0;
+        latestChecker.clear();
+        finalMistakes = [];
+        alignedPrefixFrozen = [];
+        frozenRawStart = 0;
+        openingChunks.length = 0;
+        openingReplayed = mode !== "free";
+      }
+    }
     const te = tracker.push(trackerInput(ev));
     const ce = checker.push(ev, te);
     hold?.hear(ev);
-    const out = [...te, ...ce];
+    const out = [...withdrawn, ...te, ...ce];
     const wasEmpty = rawTimeline.length === 0;
     for (const e of te) {
       if (e.type === "position" && e.state === "locked" && e.expected) {

@@ -538,6 +538,26 @@ export function trackerInput(evidence: PhonemeEvidence): PhonemeEvidence {
 /** The live session and lab replay first search on the same one-second grid. */
 export const TRACKER_ACQUIRE_MS = 250;
 
+/** The opening isti'adha may follow this many stray phonemes (a breath or noise decoded as a sound). */
+const ISTIADHA_LEAD = 6;
+
+/**
+ * The isti'adha a reciter opens with says nothing about where they are, yet 16:98, 23:97 and 2:67 share its words.
+ * `heard` is everything decoded since the session began. Returns where the isti'adha ends in it, so the caller can
+ * drop that much and start over; 0 while it may still come; null once it can no longer be the opening.
+ */
+export function istiadhaEnd(heard: string, index: ReferenceIndex, phrases: PhraseAsset): number | null {
+  const phrase = phrases.phrases.find((ph) => ph.name === "istiadha");
+  if (!phrase) return null;
+  const p = normalizePhonemesForReference(phrase.p, index);
+  const reach = p.length + ISTIADHA_LEAD + 4;
+  const a = alignSubstring(heard, 0, Math.min(heard.length, reach), p, (o) => o <= ISTIADHA_LEAD);
+  // Whole: close enough, with its last two phonemes heard rather than cheap to leave out.
+  if (a && a.cost / UNIT / p.length <= PHRASE_MAX_COST
+    && a.path.filter((o) => o.op === "match" && o.obsAt >= p.length - 2).length >= 2) return a.end;
+  return heard.length < reach ? 0 : null;
+}
+
 export function createTracker(index: ReferenceIndex, options: TrackerOptions = {}): Tracker {
   const maxGramOccurrences = options.maxGramOccurrences ?? 5000;
   const maxCandidates = options.maxCandidates ?? 64;
@@ -1222,6 +1242,8 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
   /** The latest phonemes are a phrase still being said: hold off locking, a prefix like "a'udhu billahi" is Quran text too. */
   const phraseInProgress = (): boolean => {
     for (const phrase of phraseList) {
+      // Nothing waits on an opening isti'adha: `istiadhaEnd` lets the caller start over once it has been said.
+      if (!everLocked && !options.passage && phrase.name === "istiadha") continue;
       const n = phrase.p.length;
       for (let k = Math.min(n - 2, heard.length); k >= PHRASE_PREFIX; k--) {
         const a = alignSubstring(phrase.p, 0, n - 2, heard.slice(-k), (o) => o === 0, { strictStart: true });
