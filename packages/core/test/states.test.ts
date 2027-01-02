@@ -91,10 +91,10 @@ describe("prior", () => {
 describe("range prior", () => {
   const opening = (priorRange?: TrackerOptions["priorRange"]) => recite(w(2, 1, 1), w(2, 1, lastWord(2, 1)), [], { priorRange });
 
-  it("ranks a candidate inside the range first, but cannot break the tie", () => {
+  it("ranks a candidate inside the range first, and settles the tie", () => {
     const e = opening({ ranges: [{ from: { surah: 31, ayah: 1 }, to: { surah: 31, ayah: 34 } }], weight: 1 });
     expect(e.observed[0].span.start).toEqual(w(31, 1, 1));
-    expect(e.state).toBe("ambiguous");
+    expect(e.state).not.toBe("ambiguous");
   });
 
   it("gives nothing to candidates outside the range", () => {

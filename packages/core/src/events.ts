@@ -86,7 +86,12 @@ export interface PositionEvent {
    * continuation confirmed the locked copy, and held slot accusations are judged against it. Different means the
    * heard word fit only the other member: the span is re-read against that copy.
    */
-  relocated?: { from: WordRef; to: WordRef };
+  relocated?: {
+    from: WordRef;
+    to: WordRef;
+    /** The place `priorRange` chose between identical passages was the wrong one: the reader went on as at `to`. */
+    copy?: true;
+  };
   /**
    * The session's first lock has not yet heard a word outside every slot-differing span. Slot accusations wait
    * for the continuation. Absent once that word arrives, and on every later lock.

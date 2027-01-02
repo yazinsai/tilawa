@@ -1536,7 +1536,7 @@ export function createV6Session(opts: CreateV6SessionOptions): Session {
     phrases,
     acquireMs: TRACKER_ACQUIRE_MS,
     refinements: policy.refinements,
-    ...(passage && { passage }),
+    ...(passage ? { passage } : policy.near && { priorRange: { ranges: [policy.near], weight: 1 } }),
   });
   const checker = createChecker(index, {
     phrases,
